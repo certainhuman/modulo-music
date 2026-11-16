@@ -4,6 +4,7 @@
 pub mod api;
 pub mod auth;
 pub mod catalog;
+pub mod collections;
 pub mod config;
 pub mod db;
 pub mod fetch;

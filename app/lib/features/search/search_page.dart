@@ -282,6 +282,9 @@ String? _libraryId(WidgetRef ref, String musicbrainzId, String? catalogId) {
 }
 
 void _openInLibrary(WidgetRef ref, String albumId) {
+  // Among the albums, so that going back from it leads to them.
+  ref.read(libraryViewProvider.notifier).show(LibraryView.albums);
+  ref.read(openPlaylistProvider.notifier).close();
   ref.read(openAlbumProvider.notifier).open(albumId);
   ref.read(selectedDestinationProvider.notifier).select(Destination.library);
 }

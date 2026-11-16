@@ -151,6 +151,83 @@ class AlbumDetail {
   final List<AlbumTrack> tracks;
 }
 
+/// The album a track is from, for when the track is shown away from it.
+class AlbumRef {
+  const AlbumRef({required this.id, required this.title});
+
+  factory AlbumRef.fromJson(Json json) =>
+      AlbumRef(id: json['id'] as String, title: json['title'] as String);
+
+  final String id;
+  final String title;
+}
+
+/// A track as it stands in someone's favourites or in a playlist: by
+/// itself, so it says which album it is from.
+class ListedTrack {
+  const ListedTrack({required this.track, this.album});
+
+  factory ListedTrack.fromJson(Json json) {
+    final album = json['album'] as Json?;
+    return ListedTrack(
+      track: Track.fromJson(json),
+      album: album == null ? null : AlbumRef.fromJson(album),
+    );
+  }
+
+  final Track track;
+
+  /// `null` for a track that is on no album.
+  final AlbumRef? album;
+}
+
+class Playlist {
+  const Playlist({
+    required this.id,
+    required this.name,
+    required this.trackCount,
+  });
+
+  factory Playlist.fromJson(Json json) => Playlist(
+    id: json['id'] as String,
+    name: json['name'] as String,
+    trackCount: json['track_count'] as int,
+  );
+
+  final String id;
+  final String name;
+  final int trackCount;
+}
+
+/// A track at its place in a playlist.
+class PlaylistEntry {
+  const PlaylistEntry({required this.entryId, required this.listed});
+
+  factory PlaylistEntry.fromJson(Json json) => PlaylistEntry(
+    entryId: json['entry_id'] as String,
+    listed: ListedTrack.fromJson(json),
+  );
+
+  /// Identifies this place in the playlist, as opposed to the track, which
+  /// can be in a playlist more than once.
+  final String entryId;
+  final ListedTrack listed;
+}
+
+class PlaylistDetail {
+  const PlaylistDetail({required this.playlist, required this.entries});
+
+  factory PlaylistDetail.fromJson(Json json) => PlaylistDetail(
+    playlist: Playlist.fromJson(json),
+    entries: _list(json['tracks'], PlaylistEntry.fromJson),
+  );
+
+  final Playlist playlist;
+
+  /// In playing order.
+  final List<PlaylistEntry> entries;
+}
+
 /// What a search of MusicBrainz found, best match first.
 class SearchResults<T> {
   const SearchResults({required this.items, required this.isPartial});

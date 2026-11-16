@@ -23,12 +23,28 @@ class LibraryRepository {
 
   static const _albums = 'albums';
   static String _album(String id) => 'album-$id';
+  static const _favourites = 'favourites';
+  static const _playlists = 'playlists';
+  static String _playlist(String id) => 'playlist-$id';
 
   Future<List<Album>> albums() async =>
       ServerApi.parseAlbums(await _document(_albums, _api.albumsDocument));
 
   Future<AlbumDetail> album(String id) async => AlbumDetail.fromJson(
     await _document(_album(id), () => _api.albumDocument(id)),
+  );
+
+  /// The signed-in person's favourite tracks, newest first.
+  Future<List<ListedTrack>> favourites() async => ServerApi.parseFavourites(
+    await _document(_favourites, _api.favouritesDocument),
+  );
+
+  Future<List<Playlist>> playlists() async => ServerApi.parsePlaylists(
+    await _document(_playlists, _api.playlistsDocument),
+  );
+
+  Future<PlaylistDetail> playlist(String id) async => PlaylistDetail.fromJson(
+    await _document(_playlist(id), () => _api.playlistDocument(id)),
   );
 
   /// The saved copy of an album, without asking the server.

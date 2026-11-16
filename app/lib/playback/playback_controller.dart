@@ -12,10 +12,32 @@ import 'package:modulo/system/system_media_session.dart';
 
 /// A track in the play queue, with what the player shows alongside it.
 class QueueItem {
-  const QueueItem({required this.track, required this.albumTitle});
+  const QueueItem({
+    required this.track,
+    required this.albumTitle,
+    this.albumId,
+  });
+
+  /// From a track in a list of the person's own, such as a playlist.
+  QueueItem.listed(ListedTrack listed)
+    : track = listed.track,
+      albumTitle = listed.album?.title ?? '',
+      albumId = listed.album?.id;
 
   final Track track;
+
+  /// Empty for a track that is on no album.
   final String albumTitle;
+  final String? albumId;
+
+  /// The track as favourites and playlists hold one.
+  ListedTrack get listed => ListedTrack(
+    track: track,
+    album: switch (albumId) {
+      final id? => AlbumRef(id: id, title: albumTitle),
+      null => null,
+    },
+  );
 }
 
 class PlaybackState {
@@ -128,24 +150,38 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   /// Plays [album] starting at the track with [startTrackId].
+  Future<void> playAlbum(AlbumDetail album, {required String startTrackId}) {
+    final items = [
+      for (final entry in album.tracks)
+        QueueItem(
+          track: entry.track,
+          albumTitle: album.album.title,
+          albumId: album.album.id,
+        ),
+    ];
+    return playList(
+      items,
+      startAt: items.indexWhere((item) => item.track.id == startTrackId),
+    );
+  }
+
+  /// Plays [items] in order, starting with the one at [startAt].
   ///
-  /// Tracks saved on this device play from there. The rest are streamed, so
-  /// they are only queued while the server can be reached, and tracks the
-  /// server has no audio for are never queued.
-  Future<void> playAlbum(
-    AlbumDetail album, {
-    required String startTrackId,
-  }) async {
+  /// Not all of them need be playable. Tracks saved on this device play
+  /// from there. The rest are streamed, so they are only queued while the
+  /// server can be reached, and tracks the server has no audio for are
+  /// never queued. If the one at [startAt] cannot be played, nothing is.
+  Future<void> playList(List<QueueItem> items, {required int startAt}) async {
+    if (startAt < 0 || startAt >= items.length) return;
     final downloads = ref.read(downloadsProvider);
     final online = ref.read(onlineProvider);
-    final queue = [
-      for (final entry in album.tracks)
-        if (entry.track.isPlayable &&
-            (online || downloads.isSaved(entry.track.id)))
-          QueueItem(track: entry.track, albumTitle: album.album.title),
-    ];
-    final startAt = queue.indexWhere((item) => item.track.id == startTrackId);
-    if (startAt < 0) return;
+    bool canPlay(QueueItem item) =>
+        item.track.isPlayable && (online || downloads.isSaved(item.track.id));
+    if (!canPlay(items[startAt])) return;
+
+    final queue = items.where(canPlay).toList();
+    // By place in the list, not by track: a playlist can hold a track twice.
+    startAt = items.take(startAt).where(canPlay).length;
 
     final server = ref.read(serverApiProvider);
     _position = Duration.zero;

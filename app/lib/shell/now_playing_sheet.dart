@@ -1,5 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/library/add_to_playlist.dart';
+import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
@@ -52,6 +55,32 @@ class NowPlayingSheet extends ConsumerWidget {
             const SeekBar(),
             const SizedBox(height: 8),
             const TransportControls(large: true),
+            const SizedBox(height: 8),
+            // At the foot of the sheet, where the thumb is.
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FavouriteButton(track: current.listed, iconSize: 28),
+                const SizedBox(width: 32),
+                IconButton(
+                  tooltip: 'Add to playlist',
+                  iconSize: 28,
+                  icon: const Icon(Icons.playlist_add),
+                  // Playlists are kept on the server.
+                  onPressed: ref.watch(onlineProvider)
+                      ? () {
+                          // This sheet makes way for the list of playlists,
+                          // and for the message that says where the track
+                          // went, which it would otherwise cover.
+                          final navigator = Navigator.of(context);
+                          final behind = navigator.context;
+                          navigator.pop();
+                          showAddToPlaylist(behind, track: current.listed);
+                        }
+                      : null,
+                ),
+              ],
+            ),
           ],
         ),
       ),

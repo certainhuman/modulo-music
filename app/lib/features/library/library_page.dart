@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/album_page.dart';
+import 'package:modulo/features/library/favourites_view.dart';
+import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -9,13 +12,20 @@ import 'package:modulo/widgets/art_placeholder.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 
-/// The album open in the library, or `null` while the album list shows.
-///
-/// Held in a provider rather than in the page so that it survives switching
-/// tabs and resizing between the desktop and mobile shells.
+/// Where the library is looking stays put through switching sections and
+/// resizing between the desktop and mobile shells, which is why it is held
+/// in providers rather than in the page. It starts afresh for whoever signs
+/// in next.
+void _startAfreshOnSignIn(Ref ref) =>
+    ref.watch(sessionProvider.select((session) => session.value?.token));
+
+/// The album open in the library, or `null` while none is.
 class OpenAlbum extends Notifier<String?> {
   @override
-  String? build() => null;
+  String? build() {
+    _startAfreshOnSignIn(ref);
+    return null;
+  }
 
   void open(String albumId) => state = albumId;
 
@@ -24,23 +34,111 @@ class OpenAlbum extends Notifier<String?> {
 
 final openAlbumProvider = NotifierProvider<OpenAlbum, String?>(OpenAlbum.new);
 
+/// The playlist open in the library, or `null` while none is.
+class OpenPlaylist extends Notifier<String?> {
+  @override
+  String? build() {
+    _startAfreshOnSignIn(ref);
+    return null;
+  }
+
+  void open(String playlistId) => state = playlistId;
+
+  void close() => state = null;
+}
+
+final openPlaylistProvider = NotifierProvider<OpenPlaylist, String?>(
+  OpenPlaylist.new,
+);
+
+/// The lists the library can show.
+enum LibraryView {
+  albums('Albums'),
+  favourites('Favourites'),
+  playlists('Playlists');
+
+  const LibraryView(this.label);
+
+  final String label;
+}
+
+class SelectedLibraryView extends Notifier<LibraryView> {
+  @override
+  LibraryView build() {
+    _startAfreshOnSignIn(ref);
+    return LibraryView.albums;
+  }
+
+  void show(LibraryView view) => state = view;
+}
+
+final libraryViewProvider = NotifierProvider<SelectedLibraryView, LibraryView>(
+  SelectedLibraryView.new,
+);
+
 class LibraryPage extends ConsumerWidget {
   const LibraryPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final openAlbum = ref.watch(openAlbumProvider);
+    final openPlaylist = ref.watch(openPlaylistProvider);
     return PopScope(
-      // The system back gesture returns to the album list first.
-      canPop: openAlbum == null,
+      // The system back gesture closes what is open before it leaves.
+      canPop: openAlbum == null && openPlaylist == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) ref.read(openAlbumProvider.notifier).close();
+        if (didPop) return;
+        if (openAlbum != null) {
+          ref.read(openAlbumProvider.notifier).close();
+        } else {
+          ref.read(openPlaylistProvider.notifier).close();
+        }
       },
-      child: openAlbum == null
-          ? const _AlbumList()
-          // Keyed so that going straight from one album to another, as
-          // search does, starts a fresh page.
-          : AlbumPage(key: ValueKey(openAlbum), albumId: openAlbum),
+      child: switch ((openAlbum, openPlaylist)) {
+        // Keyed so that going straight from one album to another, as
+        // search does, starts a fresh page.
+        (final album?, _) => AlbumPage(key: ValueKey(album), albumId: album),
+        (null, final playlist?) => PlaylistPage(
+          key: ValueKey(playlist),
+          playlistId: playlist,
+        ),
+        (null, null) => const _Lists(),
+      },
+    );
+  }
+}
+
+/// The library's lists, with a switch between them.
+class _Lists extends ConsumerWidget {
+  const _Lists();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final view = ref.watch(libraryViewProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: SegmentedButton<LibraryView>(
+            showSelectedIcon: false,
+            segments: [
+              for (final view in LibraryView.values)
+                ButtonSegment(value: view, label: Text(view.label)),
+            ],
+            selected: {view},
+            onSelectionChanged: (selection) =>
+                ref.read(libraryViewProvider.notifier).show(selection.single),
+          ),
+        ),
+        Expanded(
+          child: switch (view) {
+            LibraryView.albums => const _AlbumList(),
+            LibraryView.favourites => const FavouritesView(),
+            LibraryView.playlists => const PlaylistsView(),
+          },
+        ),
+      ],
     );
   }
 }

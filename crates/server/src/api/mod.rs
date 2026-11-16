@@ -2,12 +2,13 @@
 
 mod auth;
 mod catalog;
+mod collections;
 mod error;
 mod fetch;
 mod library;
 mod metadata;
 
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router, middleware};
 use serde::Serialize;
 
@@ -71,6 +72,30 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/library/scan",
             get(library::scan_status).post(library::start_scan),
+        )
+        .route("/favourites", get(collections::favourites))
+        .route(
+            "/favourites/{track_id}",
+            put(collections::add_favourite).delete(collections::remove_favourite),
+        )
+        .route(
+            "/playlists",
+            get(collections::playlists).post(collections::create_playlist),
+        )
+        .route(
+            "/playlists/{id}",
+            get(collections::playlist)
+                .patch(collections::rename_playlist)
+                .delete(collections::delete_playlist),
+        )
+        .route("/playlists/{id}/tracks", post(collections::add_to_playlist))
+        .route(
+            "/playlists/{id}/tracks/{entry_id}",
+            delete(collections::remove_from_playlist),
+        )
+        .route(
+            "/playlists/{id}/tracks/{entry_id}/move",
+            post(collections::move_in_playlist),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

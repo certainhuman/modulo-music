@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/now_playing_sheet.dart';
 import 'package:modulo/shell/seek_bar.dart';
@@ -115,6 +116,9 @@ class _TrackSummary extends ConsumerWidget {
                   ],
                 ),
         ),
+        // Always in the same place whatever is on screen, so favouriting
+        // what is playing is one press away.
+        if (current != null) FavouriteButton(track: current.listed),
       ],
     );
   }

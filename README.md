@@ -57,6 +57,11 @@ account.
   fetched, and play.
 - **What is stored.** Passwords are stored only as Argon2id hashes, and
   tokens only as SHA-256 hashes.
+- **What is whose.** The catalog and its audio are shared by everyone on the
+  server. Favourites and playlists belong to one account: nobody else can
+  see or change them, administrators included, and they go when the account
+  is deleted. A playlist's name is unique within its account, whatever its
+  case.
 
 Two things the server does not do yet: it does not limit repeated sign-in
 attempts, and it speaks plain HTTP. To use it beyond a network you trust, put
@@ -88,6 +93,14 @@ it behind a reverse proxy that adds HTTPS.
 | `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition. Supports `Range`. |
 | `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result. |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
+| `GET /favourites` | Your favourite tracks, newest first, each with the album it is from. |
+| `PUT /favourites/{track_id}`, `DELETE /favourites/{track_id}` | Make a track a favourite, or no longer one. Doing either twice changes nothing more. |
+| `GET /playlists`, `POST /playlists` | Your playlists, by name; make one. Body: `{"name"}`. |
+| `GET /playlists/{id}` | One playlist with its tracks in order. Each has an `entry_id` for its place in the playlist. |
+| `PATCH /playlists/{id}`, `DELETE /playlists/{id}` | Rename a playlist (`{"name"}`); delete it. |
+| `POST /playlists/{id}/tracks` | Add a track at the end. Body: `{"track_id"}`. A track can be in a playlist more than once. |
+| `DELETE /playlists/{id}/tracks/{entry_id}` | Take one place out of a playlist. |
+| `POST /playlists/{id}/tracks/{entry_id}/move` | Move one entry. Body: `{"position"}`, counted from zero. |
 
 Searches take `limit` (default 20, at most 100). Lists take `limit` (default
 100, at most 500) and `offset`. Importing something already in the catalog
@@ -223,6 +236,25 @@ comes one of two ways:
 - A file in the server's music folder that matches the track (see Local
   files), after a scan.
 
+### Favourites and playlists
+
+The Library has three lists: Albums, Favourites and Playlists.
+
+- **Favourites.** Every track has a heart: on its row in an album, a
+  playlist or the favourites, and beside whatever is playing. On a phone the
+  heart is on the mini player and at the foot of the full player, within
+  reach of the thumb. Favourites list newest first, and tapping one plays
+  them all from there.
+- **Playlists.** The menu at the end of a track's row adds it to a playlist,
+  or to a new one made on the spot; the full player on a phone has the same
+  button. A playlist plays from the track tapped, can hold a track more than
+  once, and is reordered by dragging a track by its handle. Its own menu
+  renames or deletes it.
+
+Both are kept on the server, so they are the same on every device you sign
+in on. Tracks without audio can be favourites and in playlists; they are
+skipped when playing.
+
 ### Working without the server
 
 The app keeps a copy of what the server tells it about the library, and
@@ -240,6 +272,9 @@ and offers to try again.
   starts clean. Settings shows how many tracks are saved and can remove them.
 - The first sign-in on a device needs the server. After that the app
   remembers who was signed in and trusts that while offline.
+- Favourites and the playlists you have opened are shown from the saved
+  copy, and play as far as their audio is saved. Changing them needs the
+  server: hearts and playlist menus are switched off while offline.
 
 Playback goes through media_kit (libmpv). Windows, macOS and Android builds
 bundle it. On Linux, install it first, for example
@@ -280,12 +315,14 @@ From `app/`, end-to-end tests that call the Rust core through the bridge:
 flutter test integration_test -d windows
 ```
 
-Three more tests in that folder are skipped unless they are given a running
+Four more tests in that folder are skipped unless they are given a running
 server. One plays, seeks and skips through the first album. One downloads
 that album, starts the app again with the network cut off, and plays it from
-the device. The third, on Windows only, asks Windows what it believes is
-playing and sends the app its pause, play, seek and next commands. All need
-the first album to have at least two playable tracks of 20 seconds or more.
+the device. One favourites a track, builds and reorders a playlist, plays
+from it, and removes both again. The fourth, on Windows only, asks Windows
+what it believes is playing and sends the app its pause, play, seek and next
+commands. All need the first album to have at least two playable tracks of
+20 seconds or more.
 
 They sign in through the app with the throwaway account named in
 `app/integration_test/support/sign_in.dart`, creating it if the server is new.

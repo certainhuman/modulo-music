@@ -475,6 +475,98 @@ pub async fn get_track(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<Track>>
     Ok(Some(track))
 }
 
+/// The most IDs put into one query. SQLite allows far more; this keeps any
+/// one statement to a sensible size.
+const IDS_PER_QUERY: usize = 500;
+
+/// The tracks with these IDs, each with its credits and renditions. IDs the
+/// catalog does not have are simply not in the answer.
+pub async fn tracks_by_id(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Track>> {
+    let mut tracks: HashMap<Uuid, Track> = HashMap::with_capacity(ids.len());
+    for ids in ids.chunks(IDS_PER_QUERY) {
+        let mut query = sqlx::QueryBuilder::new(
+            "SELECT 0 AS disc, 0 AS position, t.id, t.mb_recording_id, t.title, t.duration_ms,
+                    c.artist_id, c.credited_name, c.join_phrase
+             FROM track t
+             LEFT JOIN track_artist c ON c.track_id = t.id
+             WHERE t.id IN (",
+        );
+        let mut list = query.separated(", ");
+        for id in ids {
+            list.push_bind(*id);
+        }
+        query.push(") ORDER BY t.id, c.position");
+        let rows: Vec<TrackRow> = query.build_query_as().fetch_all(db).await?;
+        // One row per credit, in credit order.
+        for row in rows {
+            let track = tracks.entry(row.id).or_insert_with(|| Track {
+                id: row.id,
+                musicbrainz_id: row.mb_recording_id,
+                title: row.title,
+                duration_ms: row.duration_ms,
+                artists: Vec::new(),
+                renditions: Vec::new(),
+            });
+            if let Some(credit) =
+                credit_from_parts(row.artist_id, row.credited_name, row.join_phrase)
+            {
+                track.artists.push(credit);
+            }
+        }
+
+        let mut query = sqlx::QueryBuilder::new(
+            "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
+                    sample_rate_hz, bit_depth, channels, duration_ms, size_bytes
+             FROM rendition
+             WHERE track_id IN (",
+        );
+        let mut list = query.separated(", ");
+        for id in ids {
+            list.push_bind(*id);
+        }
+        query.push(")");
+        let rows: Vec<RenditionRow> = query.build_query_as().fetch_all(db).await?;
+        for (track_id, renditions) in group_renditions(rows) {
+            if let Some(track) = tracks.get_mut(&track_id) {
+                track.renditions = renditions.into_iter().map(|(r, _)| r).collect();
+            }
+        }
+    }
+    Ok(tracks)
+}
+
+/// For each of these tracks that is on an album, the ID and title of one:
+/// the earliest released, which for a track on its original album and on
+/// later compilations is the album people know it from.
+pub async fn albums_of_tracks(
+    db: &SqlitePool,
+    track_ids: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, (Uuid, String)>> {
+    let mut albums = HashMap::with_capacity(track_ids.len());
+    for ids in track_ids.chunks(IDS_PER_QUERY) {
+        let mut query = sqlx::QueryBuilder::new(
+            "SELECT at.track_id, a.id, a.title
+             FROM album_track at
+             JOIN album a ON a.id = at.album_id
+             WHERE at.track_id IN (",
+        );
+        let mut list = query.separated(", ");
+        for id in ids {
+            list.push_bind(*id);
+        }
+        // Undated albums last; the ID settles what is left, so the choice
+        // is the same every time.
+        query.push(
+            ") ORDER BY at.track_id, a.first_release_date IS NULL, a.first_release_date, a.id",
+        );
+        let rows: Vec<(Uuid, Uuid, String)> = query.build_query_as().fetch_all(db).await?;
+        for (track_id, album_id, title) in rows {
+            albums.entry(track_id).or_insert((album_id, title));
+        }
+    }
+    Ok(albums)
+}
+
 pub struct RenditionInput<'a> {
     pub track_id: Uuid,
     pub provider: &'a str,

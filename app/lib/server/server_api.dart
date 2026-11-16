@@ -238,6 +238,74 @@ class ServerApi {
   Future<AlbumFetch> requestAlbumFetch(String albumId) async =>
       AlbumFetch.fromJson(await _post(_fetchPath(albumId), null));
 
+  // --- Favourites and playlists --------------------------------------------
+
+  /// The signed-in person's favourite tracks, newest first, as the server
+  /// sent them. Kept in this form so it can be saved for offline use and
+  /// read back with [parseFavourites].
+  Future<Json> favouritesDocument() => _get(['api', 'v1', 'favourites']);
+
+  static List<ListedTrack> parseFavourites(Json document) => [
+    for (final item in document['items'] as List<dynamic>)
+      ListedTrack.fromJson(item as Json),
+  ];
+
+  /// Makes a track a favourite. Doing so twice is the same as once.
+  Future<void> addFavourite(String trackId) =>
+      _send('PUT', ['api', 'v1', 'favourites', trackId]);
+
+  /// Makes a track no longer a favourite, whether or not it was one.
+  Future<void> removeFavourite(String trackId) =>
+      _send('DELETE', ['api', 'v1', 'favourites', trackId]);
+
+  /// The signed-in person's playlists, by name, as the server sent them.
+  Future<Json> playlistsDocument() => _get(['api', 'v1', 'playlists']);
+
+  static List<Playlist> parsePlaylists(Json document) => [
+    for (final item in document['items'] as List<dynamic>)
+      Playlist.fromJson(item as Json),
+  ];
+
+  /// One playlist with its tracks, as the server sent it.
+  Future<Json> playlistDocument(String id) =>
+      _get(['api', 'v1', 'playlists', id]);
+
+  Future<Playlist> createPlaylist(String name) async => Playlist.fromJson(
+    await _post(['api', 'v1', 'playlists'], {'name': name}),
+  );
+
+  Future<Playlist> renamePlaylist(String id, String name) async =>
+      Playlist.fromJson(
+        await _send(
+          'PATCH',
+          ['api', 'v1', 'playlists', id],
+          body: {'name': name},
+        ),
+      );
+
+  Future<void> deletePlaylist(String id) =>
+      _send('DELETE', ['api', 'v1', 'playlists', id]);
+
+  /// Puts a track at the end of a playlist, and returns the playlist as it
+  /// then stands. A track already in the playlist is added again.
+  Future<Playlist> addToPlaylist(String id, String trackId) async =>
+      Playlist.fromJson(
+        await _post(
+          ['api', 'v1', 'playlists', id, 'tracks'],
+          {'track_id': trackId},
+        ),
+      );
+
+  /// Takes one place out of a playlist. See [PlaylistEntry.entryId].
+  Future<void> removeFromPlaylist(String id, String entryId) =>
+      _send('DELETE', ['api', 'v1', 'playlists', id, 'tracks', entryId]);
+
+  /// Moves one entry of a playlist to [position], counted from zero.
+  Future<void> moveInPlaylist(String id, String entryId, int position) => _post(
+    ['api', 'v1', 'playlists', id, 'tracks', entryId, 'move'],
+    {'position': position},
+  );
+
   // --- Plumbing ------------------------------------------------------------
 
   Uri _url(List<String> path, {Map<String, String>? query}) => baseUrl.replace(

@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/album_fetch.dart';
+import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -335,6 +337,11 @@ class _TrackTile extends ConsumerWidget {
       final rendition => rendition.codec.toUpperCase(),
     };
     final failure = fetch?.state == FetchState.failed ? fetch?.error : null;
+    // The track as favourites and playlists hold one: with its album.
+    final listed = ListedTrack(
+      track: track,
+      album: AlbumRef(id: album.album.id, title: album.album.title),
+    );
 
     return ListTile(
       enabled: track.isPlayable && (online || saved),
@@ -383,6 +390,8 @@ class _TrackTile extends ConsumerWidget {
               if (duration != null) formatDuration(duration),
             ].join('  '),
           ),
+          FavouriteButton(track: listed),
+          TrackMenu(track: listed),
         ],
       ),
       onTap: () => ref

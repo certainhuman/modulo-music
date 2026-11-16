@@ -433,6 +433,128 @@ void main() {
     });
   });
 
+  group('favourites and playlists', () {
+    late FakeServer server;
+    late ServerApi api;
+
+    setUp(() {
+      server = FakeServer();
+      api = _apiWith(server.client);
+    });
+
+    Future<List<ListedTrack>> favourites() async =>
+        ServerApi.parseFavourites(await api.favouritesDocument());
+
+    Future<PlaylistDetail> playlist(String id) async =>
+        PlaylistDetail.fromJson(await api.playlistDocument(id));
+
+    test('favourites come newest first, each with its album', () async {
+      expect(await favourites(), isEmpty);
+
+      await api.addFavourite(paranoidAndroidTrackId);
+      await api.addFavourite(nightDriveTrackId);
+      // Again changes nothing.
+      await api.addFavourite(paranoidAndroidTrackId);
+
+      final listed = await favourites();
+      expect(listed.map((listed) => listed.track.title), [
+        'Night Drive',
+        'Paranoid Android',
+      ]);
+      expect(listed[1].track.artist, 'Radiohead');
+      expect(listed[1].track.isPlayable, isTrue);
+      expect(listed[1].album!.id, okComputerAlbumId);
+      expect(listed[1].album!.title, 'OK Computer');
+
+      await api.removeFavourite(nightDriveTrackId);
+      await api.removeFavourite(nightDriveTrackId);
+      expect((await favourites()).single.track.id, paranoidAndroidTrackId);
+    });
+
+    test('a track the server does not know cannot be a favourite', () async {
+      await expectLater(
+        api.addFavourite('missing'),
+        throwsA(_serverError('No such track.')),
+      );
+    });
+
+    test('playlists are made, filled, reordered and emptied', () async {
+      final made = await api.createPlaylist('Mix');
+      expect(made.name, 'Mix');
+      expect(made.trackCount, 0);
+
+      await api.addToPlaylist(made.id, nightDriveTrackId);
+      await api.addToPlaylist(made.id, paranoidAndroidTrackId);
+      final after = await api.addToPlaylist(made.id, nightDriveTrackId);
+      expect(after.trackCount, 3);
+
+      var detail = await playlist(made.id);
+      expect(detail.playlist.trackCount, 3);
+      expect(detail.entries.map((entry) => entry.listed.track.title), [
+        'Night Drive',
+        'Paranoid Android',
+        'Night Drive',
+      ]);
+      // The same track at two places of their own.
+      expect(detail.entries[0].entryId, isNot(detail.entries[2].entryId));
+      expect(detail.entries[1].listed.album!.title, 'OK Computer');
+
+      final places = [for (final entry in detail.entries) entry.entryId];
+      await api.moveInPlaylist(made.id, places[1], 0);
+      await api.removeFromPlaylist(made.id, places[0]);
+      detail = await playlist(made.id);
+      expect(detail.entries.map((entry) => entry.listed.track.title), [
+        'Paranoid Android',
+        'Night Drive',
+      ]);
+      // The first "Night Drive" went; the second kept its place.
+      expect(detail.entries.map((entry) => entry.entryId), [
+        places[1],
+        places[2],
+      ]);
+
+      final listed = ServerApi.parsePlaylists(await api.playlistsDocument());
+      expect(listed.single.trackCount, 2);
+    });
+
+    test('playlists are renamed and deleted', () async {
+      final mix = await api.createPlaylist('Mix');
+      await api.createPlaylist('Dinner');
+
+      final renamed = await api.renamePlaylist(mix.id, 'Morning');
+      expect(renamed.name, 'Morning');
+      await expectLater(
+        api.renamePlaylist(mix.id, 'dinner'),
+        throwsA(_serverError('You already have a playlist with that name.')),
+      );
+
+      await api.deletePlaylist(mix.id);
+      final left = ServerApi.parsePlaylists(await api.playlistsDocument());
+      expect(left.map((playlist) => playlist.name), ['Dinner']);
+      await expectLater(
+        api.playlistDocument(mix.id),
+        throwsA(_serverError('No such playlist.')),
+      );
+    });
+
+    test('each account has its own', () async {
+      server.addAccount('sam', 'sams-password');
+      final sam = _apiWith(server.client, token: server.startSession('sam'));
+      await api.addFavourite(nightDriveTrackId);
+      final mine = await api.createPlaylist('Mine');
+
+      expect(
+        ServerApi.parseFavourites(await sam.favouritesDocument()),
+        isEmpty,
+      );
+      expect(ServerApi.parsePlaylists(await sam.playlistsDocument()), isEmpty);
+      await expectLater(
+        sam.playlistDocument(mine.id),
+        throwsA(_serverError('No such playlist.')),
+      );
+    });
+  });
+
   group('a server that takes a request and then says nothing', () {
     /// What became of a request: nothing yet, or the failure it ended in.
     Object? outcome;

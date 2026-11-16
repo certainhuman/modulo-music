@@ -25,6 +25,28 @@ const airbagTrackId = '01a1e33e-2c28-7561-8f7f-b91484930982';
 const paranoidAndroidTrackId = '01a1e33e-1a88-7148-9dac-88ec77e87e56';
 const karmaPoliceTrackId = '01a1e33e-2c29-73f1-82f4-2b48087cbd57';
 
+/// The one track of "Fixtures", which the server has audio for.
+const nightDriveTrackId = '01a1e33e-1a8a-70e4-b070-701d3eb10a97';
+
+/// A playlist as the fake server keeps one.
+class FakePlaylist {
+  FakePlaylist(this.id, this.name);
+
+  final String id;
+  String name;
+
+  /// Its places in order, each as the entry's ID and the track's.
+  final entries = <(String, String)>[];
+
+  List<String> get trackIds => [for (final (_, trackId) in entries) trackId];
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'track_count': entries.length,
+  };
+}
+
 class FakeAccount {
   FakeAccount({
     required this.id,
@@ -180,6 +202,177 @@ class FakeServer {
     ],
   });
 
+  /// When set, changes to favourites and playlists fail as they would if
+  /// the server's database were in trouble.
+  bool collectionsBroken = false;
+
+  /// Favourite tracks by lower-cased username, newest first.
+  final favouritesOf = <String, List<String>>{};
+
+  /// Playlists by lower-cased username.
+  final playlistsOf = <String, List<FakePlaylist>>{};
+
+  /// The administrator's favourite tracks, newest first.
+  List<String> get favourites => favouritesOf.putIfAbsent('admin', () => []);
+
+  /// The administrator's playlists.
+  List<FakePlaylist> get playlists =>
+      playlistsOf.putIfAbsent('admin', () => []);
+
+  /// Makes a playlist for the administrator holding [trackIds] in order.
+  FakePlaylist addPlaylist(String name, [List<String> trackIds = const []]) {
+    final playlist = FakePlaylist('playlist-${++_serial}', name);
+    for (final trackId in trackIds) {
+      playlist.entries.add(('entry-${++_serial}', trackId));
+    }
+    playlists.add(playlist);
+    return playlist;
+  }
+
+  /// A track as favourites and playlists list one: as on its album, with
+  /// audio added if it was fetched since, and with the album it is from.
+  Map<String, dynamic>? _listed(String trackId) {
+    for (final albumId in [
+      fixturesAlbumId,
+      okComputerAlbumId,
+      pabloHoneyAlbumId,
+    ]) {
+      final album = _album(albumId);
+      if (album == null) continue;
+      for (final item in album['tracks'] as List<dynamic>) {
+        final track = item as Map<String, dynamic>;
+        if (track['id'] != trackId) continue;
+        return {
+            ...track,
+            'album': {'id': album['id'], 'title': album['title']},
+          }
+          ..remove('disc')
+          ..remove('position');
+      }
+    }
+    return null;
+  }
+
+  /// Favourites and playlists, for the account that is asking. Returns
+  /// `null` for a request that is about neither.
+  http.Response? _collections(
+    http.Request request,
+    Map<String, dynamic> body,
+    FakeAccount me,
+  ) {
+    final path = request.url.pathSegments;
+    if (path.length < 3 ||
+        path[0] != 'api' ||
+        path[1] != 'v1' ||
+        (path[2] != 'favourites' && path[2] != 'playlists')) {
+      return null;
+    }
+    final owner = me.username.toLowerCase();
+    final favourites = favouritesOf.putIfAbsent(owner, () => []);
+    final playlists = playlistsOf.putIfAbsent(owner, () => []);
+    if (request.method != 'GET' && collectionsBroken) {
+      return _error(500, 'internal', 'internal error');
+    }
+    final noContent = http.Response('', 204);
+    final noPlaylist = _error(404, 'not_found', 'no such playlist');
+    final noTrack = _error(404, 'not_found', 'no such track');
+    final noEntry = _error(404, 'not_found', 'no such playlist entry');
+    FakePlaylist? playlist(String id) =>
+        playlists.where((playlist) => playlist.id == id).firstOrNull;
+
+    /// A name as it would be stored, or the refusal to store it.
+    Object named(Object? given, {FakePlaylist? renaming}) {
+      final name = (given as String).trim();
+      if (name.isEmpty) {
+        return _error(400, 'bad_request', 'a playlist needs a name');
+      }
+      final taken = playlists.any(
+        (other) =>
+            other != renaming && other.name.toLowerCase() == name.toLowerCase(),
+      );
+      return taken
+          ? _error(
+              409,
+              'playlist_exists',
+              'you already have a playlist with that name',
+            )
+          : name;
+    }
+
+    switch ((request.method, path.sublist(2))) {
+      case ('GET', ['favourites']):
+        return _json({
+          'items': [for (final id in favourites) ?_listed(id)],
+        });
+      case ('PUT', ['favourites', final trackId]):
+        if (_listed(trackId) == null) return noTrack;
+        if (!favourites.contains(trackId)) favourites.insert(0, trackId);
+        return noContent;
+      case ('DELETE', ['favourites', final trackId]):
+        favourites.remove(trackId);
+        return noContent;
+      case ('GET', ['playlists']):
+        final sorted = [
+          ...playlists,
+        ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        return _json({
+          'items': [for (final playlist in sorted) playlist.toJson()],
+        });
+      case ('POST', ['playlists']):
+        final name = named(body['name']);
+        if (name is! String) return name as http.Response;
+        final made = FakePlaylist('playlist-${++_serial}', name);
+        playlists.add(made);
+        return _json(made.toJson());
+      case ('GET', ['playlists', final id]):
+        final found = playlist(id);
+        if (found == null) return noPlaylist;
+        return _json({
+          ...found.toJson(),
+          'tracks': [
+            for (final (entryId, trackId) in found.entries)
+              if (_listed(trackId) case final track?)
+                {'entry_id': entryId, ...track},
+          ],
+        });
+      case ('PATCH', ['playlists', final id]):
+        final found = playlist(id);
+        if (found == null) return noPlaylist;
+        final name = named(body['name'], renaming: found);
+        if (name is! String) return name as http.Response;
+        found.name = name;
+        return _json(found.toJson());
+      case ('DELETE', ['playlists', final id]):
+        final found = playlist(id);
+        if (found == null) return noPlaylist;
+        playlists.remove(found);
+        return noContent;
+      case ('POST', ['playlists', final id, 'tracks']):
+        final found = playlist(id);
+        if (found == null) return noPlaylist;
+        final trackId = body['track_id'] as String;
+        if (_listed(trackId) == null) return noTrack;
+        found.entries.add(('entry-${++_serial}', trackId));
+        return _json(found.toJson());
+      case ('DELETE', ['playlists', final id, 'tracks', final entryId]):
+        final found = playlist(id);
+        if (found == null) return noEntry;
+        final before = found.entries.length;
+        found.entries.removeWhere((entry) => entry.$1 == entryId);
+        return found.entries.length < before ? noContent : noEntry;
+      case ('POST', ['playlists', final id, 'tracks', final entryId, 'move']):
+        final found = playlist(id);
+        final from = found?.entries.indexWhere((entry) => entry.$1 == entryId);
+        if (found == null || from == null || from < 0) return noEntry;
+        final entry = found.entries.removeAt(from);
+        final to = (body['position'] as int).clamp(0, found.entries.length);
+        found.entries.insert(to, entry);
+        return noContent;
+      default:
+        return _error(404, 'not_found', 'no such thing');
+    }
+  }
+
   http.Response get _busy => _error(
     503,
     'musicbrainz_busy',
@@ -320,6 +513,9 @@ class FakeServer {
     if (me == null) {
       return _error(401, 'unauthorized', 'sign in to use this server');
     }
+    final collections = _collections(request, body, me);
+    if (collections != null) return collections;
+
     final forbidden = _error(
       403,
       'forbidden',

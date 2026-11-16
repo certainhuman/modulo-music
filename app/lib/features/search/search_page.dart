@@ -1,15 +1,361 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/features/search/search.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
+import 'package:modulo/shell/destination.dart';
+import 'package:modulo/widgets/art_placeholder.dart';
 import 'package:modulo/widgets/empty_state.dart';
+import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/format.dart';
 
-class SearchPage extends StatelessWidget {
+/// Finds albums and songs on MusicBrainz and adds them to the library.
+class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
 
   @override
+  ConsumerState<SearchPage> createState() => _SearchPageState();
+}
+
+class _SearchPageState extends ConsumerState<SearchPage> {
+  late final _text = TextEditingController(text: ref.read(searchProvider).text);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const EmptyState(
-      icon: Icons.search,
-      title: 'Search is not available yet',
-      message: 'It arrives once the library has something to find.',
+    // Searching and adding both happen on the server.
+    if (!ref.watch(onlineProvider)) {
+      return const EmptyState(
+        icon: Icons.cloud_off,
+        title: 'Search needs the server',
+        message:
+            'Music is found and added on the server. What is saved on this '
+            'device is in the library.',
+      );
+    }
+
+    final request = ref.watch(searchProvider);
+    final search = ref.read(searchProvider.notifier);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: TextField(
+              controller: _text,
+              // Ready to type on arrival, but not when coming back to
+              // results, where the keyboard would cover them.
+              autofocus: request.text.isEmpty,
+              textInputAction: TextInputAction.search,
+              onSubmitted: search.submit,
+              decoration: InputDecoration(
+                hintText: 'Album, song or artist',
+                prefixIcon: const Icon(Icons.search),
+                border: const OutlineInputBorder(),
+                suffixIcon: ListenableBuilder(
+                  listenable: _text,
+                  builder: (context, _) => _text.text.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                          tooltip: 'Clear',
+                          icon: const Icon(Icons.close),
+                          onPressed: _text.clear,
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: SegmentedButton<SearchKind>(
+            showSelectedIcon: false,
+            segments: [
+              for (final kind in SearchKind.values)
+                ButtonSegment(value: kind, label: Text(kind.label)),
+            ],
+            selected: {request.kind},
+            onSelectionChanged: (selection) => search.show(selection.single),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: request.text.isEmpty
+              ? const EmptyState(
+                  icon: Icons.search,
+                  title: 'Find music to add',
+                  message:
+                      'Search for an album, a song or an artist. A title '
+                      'with its artist finds the right one fastest.',
+                )
+              : switch (request.kind) {
+                  SearchKind.albums => _Results(
+                    results: ref.watch(albumSearchProvider(request.text)),
+                    onRetry: () =>
+                        ref.invalidate(albumSearchProvider(request.text)),
+                    tile: (album) => _AlbumTile(album: album),
+                  ),
+                  SearchKind.tracks => _Results(
+                    results: ref.watch(trackSearchProvider(request.text)),
+                    onRetry: () =>
+                        ref.invalidate(trackSearchProvider(request.text)),
+                    tile: (track) => _TrackTile(track: track),
+                  ),
+                },
+        ),
+      ],
+    );
+  }
+}
+
+/// The outcome of one search: waiting, failed, nothing, or a list.
+class _Results<T> extends StatelessWidget {
+  const _Results({
+    required this.results,
+    required this.onRetry,
+    required this.tile,
+  });
+
+  final AsyncValue<SearchResults<T>> results;
+  final VoidCallback onRetry;
+  final Widget Function(T result) tile;
+
+  @override
+  Widget build(BuildContext context) {
+    return results.when(
+      // A search takes seconds, so asking again must be seen to do
+      // something rather than leave the old answer up.
+      skipLoadingOnRefresh: false,
+      loading: () => const _Searching(),
+      error: (error, _) => ErrorState(message: '$error', onRetry: onRetry),
+      data: (results) => results.items.isEmpty
+          ? const EmptyState(
+              icon: Icons.search_off,
+              title: 'Nothing found',
+              message: 'Check the spelling, or try fewer words.',
+            )
+          : ListView(
+              children: [
+                if (results.isPartial) const _PartialNote(),
+                for (final result in results.items) tile(result),
+              ],
+            ),
+    );
+  }
+}
+
+class _Searching extends StatelessWidget {
+  const _Searching();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(),
+          const SizedBox(height: 16),
+          Text(
+            'Asking MusicBrainz. This can take a few seconds.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Says that the results may be missing the best match, and what to do
+/// about it.
+class _PartialNote extends StatelessWidget {
+  const _PartialNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline, size: 18, color: color),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Too many matches to check them all. If what you want is not '
+              'here, add the artist\'s name.',
+              style: theme.textTheme.bodySmall?.copyWith(color: color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AlbumTile extends ConsumerWidget {
+  const _AlbumTile({required this.album});
+
+  final AlbumSearchResult album;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final albumId = _libraryId(ref, album.musicbrainzId, album.catalogId);
+    return ListTile(
+      leading: const ArtPlaceholder(icon: Icons.album),
+      title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [album.artist, ?album.year, ?album.kind].join(' · '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: _AddOrOpen(
+        musicbrainzId: album.musicbrainzId,
+        title: album.title,
+        albumId: albumId,
+        addLabel: 'Add',
+      ),
+      onTap: albumId == null ? null : () => _openInLibrary(ref, albumId),
+    );
+  }
+}
+
+class _TrackTile extends ConsumerWidget {
+  const _TrackTile({required this.track});
+
+  final TrackSearchResult track;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final album = track.album;
+    final duration = track.duration;
+    final albumId = album == null
+        ? null
+        : _libraryId(ref, album.musicbrainzId, album.catalogId);
+    return ListTile(
+      leading: const ArtPlaceholder(icon: Icons.music_note),
+      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [
+          track.artist,
+          if (album != null) 'on ${album.title}',
+          if (duration != null) formatDuration(duration),
+        ].join(' · '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      // A song comes with its album: that is what gets added.
+      trailing: album == null
+          ? null
+          : _AddOrOpen(
+              musicbrainzId: album.musicbrainzId,
+              title: album.title,
+              albumId: albumId,
+              addLabel: 'Add album',
+            ),
+      onTap: albumId == null ? null : () => _openInLibrary(ref, albumId),
+    );
+  }
+}
+
+/// The ID in the library of an album from a search result, or `null` if it
+/// is not there. It may have been added since the search ran.
+String? _libraryId(WidgetRef ref, String musicbrainzId, String? catalogId) {
+  final import = ref.watch(
+    albumImportsProvider.select((imports) => imports[musicbrainzId]),
+  );
+  return import is ImportDone ? import.albumId : catalogId;
+}
+
+void _openInLibrary(WidgetRef ref, String albumId) {
+  ref.read(openAlbumProvider.notifier).open(albumId);
+  ref.read(selectedDestinationProvider.notifier).select(Destination.library);
+}
+
+/// The button at the end of a result: adds its album to the library, shows
+/// that going on, and afterwards opens the album there.
+class _AddOrOpen extends ConsumerWidget {
+  const _AddOrOpen({
+    required this.musicbrainzId,
+    required this.title,
+    required this.albumId,
+    required this.addLabel,
+  });
+
+  final String musicbrainzId;
+
+  /// The album's title, for messages.
+  final String title;
+
+  /// The album's ID in the library, or `null` if it is not there.
+  final String? albumId;
+  final String addLabel;
+
+  Future<void> _add(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String message) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+
+    try {
+      await ref.read(albumImportsProvider.notifier).add(musicbrainzId);
+    } on ServerException catch (error) {
+      say('Could not add "$title". ${error.message}');
+      return;
+    }
+    // Adding brings in what the album is, not its audio.
+    say('Added "$title". Its tracks play once the server has their audio.');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final adding = ref.watch(
+      albumImportsProvider.select(
+        (imports) => imports[musicbrainzId] is ImportRunning,
+      ),
+    );
+    if (adding) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: SizedBox.square(
+          dimension: 24,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            semanticsLabel: 'Adding $title',
+          ),
+        ),
+      );
+    }
+    final albumId = this.albumId;
+    if (albumId != null) {
+      return Tooltip(
+        message: 'Open "$title" in the library',
+        child: TextButton(
+          onPressed: () => _openInLibrary(ref, albumId),
+          child: const Text('Open'),
+        ),
+      );
+    }
+    return Tooltip(
+      message: 'Add "$title" to the library',
+      child: FilledButton.tonal(
+        onPressed: () => _add(context, ref),
+        child: Text(addLabel),
+      ),
     );
   }
 }

@@ -1,4 +1,5 @@
-//! Scanning the music folder and streaming audio from it.
+//! Scanning the music folder, and streaming audio from it and from the
+//! server's own audio folder.
 
 use std::sync::Arc;
 
@@ -12,6 +13,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use uuid::Uuid;
 
+use super::auth::Admin;
 use super::error::ApiError;
 use crate::AppState;
 use crate::catalog::store;
@@ -26,8 +28,8 @@ pub async fn scan_status(State(state): State<AppState>) -> Result<Json<ScanStatu
 }
 
 /// Starts a scan of the music folder in the background. Asking again while
-/// one is running changes nothing.
-pub async fn start_scan(State(state): State<AppState>) -> Result<Response, ApiError> {
+/// one is running changes nothing. Administrators only.
+pub async fn start_scan(State(state): State<AppState>, _: Admin) -> Result<Response, ApiError> {
     let library = local_library(&state)?;
     library.start_scan();
     Ok((StatusCode::ACCEPTED, Json(library.status())).into_response())
@@ -49,10 +51,17 @@ pub async fn stream_track(
         });
     };
 
-    let path = (source.provider == local::PROVIDER)
-        .then(|| state.local.as_ref()?.path_of(&source.provider_ref))
-        .flatten()
-        .ok_or(ApiError::NoAudio)?;
+    // Files in the music folder are the `local` provider's. Every other
+    // provider's audio was fetched into the server's own folder.
+    let path = if source.provider == local::PROVIDER {
+        state
+            .local
+            .as_ref()
+            .and_then(|library| library.path_of(&source.provider_ref))
+    } else {
+        state.audio.path_of(&source.provider_ref)
+    }
+    .ok_or(ApiError::NoAudio)?;
 
     let content_type = content_type(&path);
     let response = match ServeFile::new_with_mime(&path, &content_type)
@@ -63,7 +72,8 @@ pub async fn stream_track(
         Err(never) => match never {},
     };
     if response.status() == StatusCode::NOT_FOUND {
-        // The index says the file exists but it has gone since the last scan.
+        // The index says the file exists, but it has gone: from the music
+        // folder since the last scan, or from the audio folder by hand.
         tracing::warn!(file = %path.display(), "file for a rendition is missing");
         return Err(ApiError::NoAudio);
     }

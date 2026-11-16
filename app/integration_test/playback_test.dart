@@ -1,8 +1,8 @@
 // Plays music from a real Modulo server through the real audio engine.
 //
-// It needs a running server whose first album has at least two playable
-// tracks, each at least 20 seconds long, and it is skipped unless the
-// server's address is given:
+// It needs a running test server (see `support/sign_in.dart`) whose first
+// album has at least two playable tracks, each at least 20 seconds long, and
+// it is skipped unless the server's address is given:
 //
 //   flutter test integration_test/playback_test.dart -d windows \
 //     --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4650
@@ -13,26 +13,16 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/auth/token_store.dart';
+import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _server = String.fromEnvironment('MODULO_TEST_SERVER');
+import 'support/sign_in.dart';
 
-/// Pumps frames until [condition] holds, failing after [timeout].
-Future<void> _waitFor(
-  WidgetTester tester,
-  String what,
-  bool Function() condition, {
-  Duration timeout = const Duration(seconds: 20),
-}) async {
-  final deadline = DateTime.now().add(timeout);
-  while (!condition()) {
-    if (DateTime.now().isAfter(deadline)) fail('Timed out waiting for $what');
-    await tester.pump(const Duration(milliseconds: 100));
-  }
-}
+const _server = String.fromEnvironment('MODULO_TEST_SERVER');
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -42,8 +32,8 @@ void main() {
     skip: _server.isEmpty,
     (tester) async {
       MediaKit.ensureInitialized();
-      // In-memory preferences, so the test neither reads nor changes the
-      // address saved by a real installation of the app.
+      // In-memory preferences and token store, so the test neither reads
+      // nor changes what a real installation of the app has saved.
       SharedPreferences.setMockInitialValues({'server_url': _server});
       final preferences = await SharedPreferences.getInstance();
 
@@ -52,11 +42,14 @@ void main() {
           retry: (_, _) => null,
           overrides: [
             sharedPreferencesProvider.overrideWithValue(preferences),
+            tokenStoreProvider.overrideWithValue(MemoryTokenStore()),
+            offlineStoreProvider.overrideWithValue(MemoryOfflineStore()),
             coreVersionProvider.overrideWithValue('not loaded'),
           ],
           child: const ModuloApp(),
         ),
       );
+      await signInThroughTheApp(tester);
       final container = ProviderScope.containerOf(
         tester.element(find.byType(ModuloApp)),
       );
@@ -66,13 +59,13 @@ void main() {
 
       // Open the first album in the library.
       final tiles = find.byType(ListTile);
-      await _waitFor(
+      await waitFor(
         tester,
         'the album list',
         () => tiles.evaluate().isNotEmpty,
       );
       await tester.tap(tiles.first);
-      await _waitFor(
+      await waitFor(
         tester,
         'the track list',
         () =>
@@ -82,7 +75,7 @@ void main() {
 
       // Tap its first track.
       await tester.tap(tiles.first);
-      await _waitFor(
+      await waitFor(
         tester,
         'playback to start and advance',
         () => playback().playing && position() > const Duration(seconds: 1),
@@ -95,7 +88,7 @@ void main() {
       await container
           .read(playbackProvider.notifier)
           .seek(const Duration(seconds: 12));
-      await _waitFor(
+      await waitFor(
         tester,
         'the seek to land',
         () => position() >= const Duration(seconds: 12),
@@ -104,7 +97,7 @@ void main() {
 
       // Skip to the next track with the button a person would press.
       await tester.tap(find.byTooltip('Next'));
-      await _waitFor(
+      await waitFor(
         tester,
         'the next track to play',
         () =>
@@ -118,7 +111,7 @@ void main() {
       // reports "paused" a moment before the last position updates arrive,
       // so let it settle before taking the first reading.
       await tester.tap(find.byTooltip('Pause'));
-      await _waitFor(tester, 'playback to pause', () => !playback().playing);
+      await waitFor(tester, 'playback to pause', () => !playback().playing);
       await tester.pump(const Duration(milliseconds: 500));
       final pausedAt = position();
       await tester.pump(const Duration(seconds: 2));

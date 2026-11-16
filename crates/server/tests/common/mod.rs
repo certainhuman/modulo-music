@@ -3,12 +3,13 @@
 
 #![allow(dead_code)] // Each test binary uses a different subset.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
-use modulo_server::{AppState, db};
+use modulo_server::storage::AudioStore;
+use modulo_server::{AppState, auth, db};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -45,11 +46,39 @@ pub fn client(server: &MockServer) -> MusicBrainz {
     MusicBrainz::new(&server.uri(), "modulo-tests", pacing).unwrap()
 }
 
+/// The bearer token of the administrator that [`state`] signs in. The HTTP
+/// helpers below send it unless a request brings its own.
+pub const ADMIN_TOKEN: &str = "test-admin-token";
+pub const ADMIN_USERNAME: &str = "admin";
+
+/// A server with an empty catalog and one administrator, already signed in
+/// under [`ADMIN_TOKEN`].
 pub async fn state(server: &MockServer) -> AppState {
+    let state = state_without_accounts(server).await;
+    // These tests authenticate by token, so the account needs no real
+    // password hash; this one matches no password.
+    let admin = auth::store::create_user(&state.db, ADMIN_USERNAME, "!", true)
+        .await
+        .unwrap();
+    auth::store::create_session(
+        &state.db,
+        admin.id,
+        &auth::hash_token(ADMIN_TOKEN),
+        "test harness",
+    )
+    .await
+    .unwrap();
+    state
+}
+
+/// A server as it is when first started: no accounts at all.
+pub async fn state_without_accounts(server: &MockServer) -> AppState {
     AppState {
         db: db::open_in_memory().await.unwrap(),
         musicbrainz: Arc::new(client(server)),
         local: None,
+        audio: Arc::new(AudioStore::new(PathBuf::from("no audio folder"))),
+        fetcher: None,
     }
 }
 
@@ -92,7 +121,21 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 
-pub async fn send_raw(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Bytes) {
+/// Sends a request as the administrator from [`state`], unless the request
+/// already says who it is from.
+pub async fn send_raw(app: &Router, mut request: Request<Body>) -> (StatusCode, HeaderMap, Bytes) {
+    if !request.headers().contains_key(header::AUTHORIZATION) {
+        let value = format!("Bearer {ADMIN_TOKEN}").parse().unwrap();
+        request.headers_mut().insert(header::AUTHORIZATION, value);
+    }
+    send_raw_as_is(app, request).await
+}
+
+/// Sends a request exactly as given, without signing it in as anyone.
+pub async fn send_raw_as_is(
+    app: &Router,
+    request: Request<Body>,
+) -> (StatusCode, HeaderMap, Bytes) {
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let headers = response.headers().clone();
@@ -120,8 +163,6 @@ pub async fn post(app: &Router, uri: &str, body: Value) -> (StatusCode, Value) {
 }
 
 // --- Music folders ----------------------------------------------------------
-
-use std::path::PathBuf;
 
 use lofty::config::WriteOptions;
 use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};

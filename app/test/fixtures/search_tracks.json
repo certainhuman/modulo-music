@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "musicbrainz_id": "9e2ad5bc-c6f9-40d2-a36f-3122ee2072a3",
+      "title": "Karma Police",
+      "artist": "Radiohead",
+      "duration_ms": 262426,
+      "first_release_date": "1997-05-21",
+      "album": {
+        "musicbrainz_id": "b1392450-e666-3926-a536-22c65f834433",
+        "title": "OK Computer",
+        "catalog_id": "01a1e33e-1a88-7148-9dac-88eb92c7c10a"
+      }
+    },
+    {
+      "musicbrainz_id": "06b3d902-e913-4ba5-bc65-d1f77c43ed3e",
+      "title": "Karma Police",
+      "artist": "Pierce the Veil",
+      "duration_ms": 268000,
+      "first_release_date": "2024-04-19",
+      "album": {
+        "musicbrainz_id": "da9d53c0-2116-4368-b234-b3403073aca7",
+        "title": "The Jaws of Life",
+        "catalog_id": null
+      }
+    },
+    {
+      "musicbrainz_id": "77282331-44f3-4ef8-b14b-037fbd73fc36",
+      "title": "Karma Police",
+      "artist": "Easy Star All-Stars feat. Citizen Cope",
+      "duration_ms": 288093,
+      "first_release_date": "2006-08-22",
+      "album": {
+        "musicbrainz_id": "a78c934c-81a7-3117-83fa-f9c379c1a68b",
+        "title": "Radiodread",
+        "catalog_id": null
+      }
+    }
+  ],
+  "partial": false
+}

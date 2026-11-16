@@ -1,0 +1,74 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
+import 'package:modulo/server/server_providers.dart';
+
+/// The library, from the server when it can be reached and from the copy
+/// saved on this device when it cannot.
+///
+/// Every answer from the server is saved as it arrives, so the saved copy is
+/// as fresh as the last time each thing was looked at.
+class LibraryRepository {
+  LibraryRepository({
+    required this._api,
+    required this._store,
+    required this._reportOnline,
+  });
+
+  final ServerApi _api;
+  final OfflineStore _store;
+  final void Function(bool online) _reportOnline;
+
+  static const _albums = 'albums';
+  static String _album(String id) => 'album-$id';
+
+  Future<List<Album>> albums() async =>
+      ServerApi.parseAlbums(await _document(_albums, _api.albumsDocument));
+
+  Future<AlbumDetail> album(String id) async => AlbumDetail.fromJson(
+    await _document(_album(id), () => _api.albumDocument(id)),
+  );
+
+  /// The saved copy of an album, without asking the server.
+  Future<AlbumDetail?> savedAlbum(String id) async {
+    final document = await _store.readDocument(_album(id));
+    return document == null ? null : AlbumDetail.fromJson(document);
+  }
+
+  /// Fetches a document and saves it. If the server cannot be reached, the
+  /// saved copy is returned instead; only if there is none does the failure
+  /// surface. Any other failure, such as being signed out, always surfaces.
+  Future<Json> _document(String name, Future<Json> Function() fetch) async {
+    final Json fresh;
+    try {
+      fresh = await fetch();
+    } on ServerUnreachableException {
+      _reportOnline(false);
+      final saved = await _store.readDocument(name);
+      if (saved == null) rethrow;
+      return saved;
+    }
+    _reportOnline(true);
+    await _store.writeDocument(name, fresh);
+    return fresh;
+  }
+}
+
+final libraryRepositoryProvider = Provider<LibraryRepository>(
+  (ref) => LibraryRepository(
+    api: ref.watch(serverApiProvider),
+    store: ref.watch(offlineStoreProvider),
+    reportOnline: (online) =>
+        ref.read(onlineProvider.notifier).set(online: online),
+  ),
+);
+
+final albumsProvider = FutureProvider<List<Album>>(
+  (ref) => ref.watch(libraryRepositoryProvider).albums(),
+);
+
+final albumProvider = FutureProvider.family<AlbumDetail, String>(
+  (ref, id) => ref.watch(libraryRepositoryProvider).album(id),
+);

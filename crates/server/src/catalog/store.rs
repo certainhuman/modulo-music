@@ -310,6 +310,27 @@ fn credit_from_parts(
     })
 }
 
+/// Which of these MusicBrainz release groups are in the catalog, and under
+/// which catalog ID.
+pub async fn albums_by_musicbrainz_id(
+    db: &SqlitePool,
+    release_group_ids: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, Uuid>> {
+    if release_group_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut query = sqlx::QueryBuilder::new(
+        "SELECT mb_release_group_id, id FROM album WHERE mb_release_group_id IN (",
+    );
+    let mut ids = query.separated(", ");
+    for id in release_group_ids {
+        ids.push_bind(*id);
+    }
+    query.push(")");
+    let rows: Vec<(Uuid, Uuid)> = query.build_query_as().fetch_all(db).await?;
+    Ok(rows.into_iter().collect())
+}
+
 pub async fn list_albums(db: &SqlitePool, page: Page) -> sqlx::Result<Vec<Album>> {
     let rows: Vec<AlbumRow> = sqlx::query_as(
         "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,
@@ -458,6 +479,8 @@ pub struct RenditionInput<'a> {
     pub track_id: Uuid,
     pub provider: &'a str,
     pub provider_ref: &'a str,
+    /// Where fetched audio came from, in its source's own terms.
+    pub origin: Option<&'a str>,
     pub codec: &'a str,
     pub lossless: bool,
     pub bitrate_kbps: Option<u32>,
@@ -479,11 +502,12 @@ pub async fn upsert_rendition(
     let id = Uuid::now_v7();
     let stored: Uuid = sqlx::query_scalar(
         "INSERT INTO rendition
-             (id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
+             (id, track_id, provider, provider_ref, origin, codec, lossless, bitrate_kbps,
               sample_rate_hz, bit_depth, channels, duration_ms, size_bytes, modified_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (provider, provider_ref) DO UPDATE SET
              track_id = excluded.track_id,
+             origin = excluded.origin,
              codec = excluded.codec,
              lossless = excluded.lossless,
              bitrate_kbps = excluded.bitrate_kbps,
@@ -499,6 +523,7 @@ pub async fn upsert_rendition(
     .bind(rendition.track_id)
     .bind(rendition.provider)
     .bind(rendition.provider_ref)
+    .bind(rendition.origin)
     .bind(rendition.codec)
     .bind(rendition.lossless)
     .bind(rendition.bitrate_kbps)
@@ -583,6 +608,13 @@ pub struct Source {
 pub async fn best_source(db: &SqlitePool, track_id: Uuid) -> sqlx::Result<Option<Source>> {
     let renditions = renditions_of_track(db, track_id).await?;
     Ok(renditions.into_iter().next().map(|(_, source)| source))
+}
+
+pub async fn album_exists(db: &SqlitePool, id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM album WHERE id = ?)")
+        .bind(id)
+        .fetch_one(db)
+        .await
 }
 
 pub async fn track_exists(db: &SqlitePool, id: Uuid) -> sqlx::Result<bool> {

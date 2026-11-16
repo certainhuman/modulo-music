@@ -1,0 +1,366 @@
+// Finding music on MusicBrainz and adding it to the library, through the
+// real app widgets against a fake server that answers with recordings of the
+// real one.
+
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/app_harness.dart';
+import 'support/fakes.dart';
+
+Future<void> _openSearch(WidgetTester tester) async {
+  await tester.tap(inRail('Search'));
+  await tester.pumpAndSettle();
+}
+
+/// Types [text] into the search field and presses the keyboard's search key.
+Future<void> _searchFor(WidgetTester tester, String text) async {
+  await tester.enterText(find.byType(TextField), text);
+  await tester.testTextInput.receiveAction(TextInputAction.search);
+  await tester.pumpAndSettle();
+}
+
+/// The result row showing [text], and something inside it.
+Finder _row(String text) =>
+    find.ancestor(of: find.text(text), matching: find.byType(ListTile));
+
+Finder _inRow(String text, Finder what) =>
+    find.descendant(of: _row(text), matching: what);
+
+/// Whether the sidebar shows the library as the section on screen.
+bool _onLibrary(WidgetTester tester) =>
+    tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex ==
+    0;
+
+void main() {
+  testWidgets('search starts by saying what it is for', (tester) async {
+    final app = await pumpApp(tester, desktop);
+
+    await _openSearch(tester);
+
+    expect(find.text('Find music to add'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    // Nothing is asked of the server until something is searched for.
+    expect(app.server.searches, isEmpty);
+  });
+
+  testWidgets('searching lists albums, best match first', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+
+    await _searchFor(tester, '  radiohead ');
+
+    expect(app.server.searches, ['albums: radiohead']);
+    expect(find.text('Find music to add'), findsNothing);
+    final titles = [
+      for (final tile in tester.widgetList<ListTile>(find.byType(ListTile)))
+        (tile.title! as Text).data,
+    ];
+    expect(titles, ['OK Computer', 'Pablo Honey', 'The Bends', 'Kid A']);
+    expect(find.text('Radiohead · 1993 · Album'), findsOneWidget);
+  });
+
+  testWidgets('an empty search asks nothing', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+
+    await _searchFor(tester, '   ');
+
+    expect(app.server.searches, isEmpty);
+    expect(find.text('Find music to add'), findsOneWidget);
+  });
+
+  testWidgets('an album already in the library opens there', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+
+    // In the library: it can be opened, not added again.
+    expect(_inRow('OK Computer', find.text('Open')), findsOneWidget);
+    expect(_inRow('OK Computer', find.text('Add')), findsNothing);
+    expect(_inRow('Pablo Honey', find.text('Add')), findsOneWidget);
+
+    await tester.tap(_inRow('OK Computer', find.text('Open')));
+    await tester.pumpAndSettle();
+
+    expect(_onLibrary(tester), isTrue);
+    expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+    expect(find.text('Paranoid Android'), findsOneWidget);
+    expect(app.server.imports, isEmpty);
+  });
+
+  testWidgets('adding an album puts it in the library', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+
+    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.pumpAndSettle();
+
+    expect(app.server.imports, [pabloHoneyMusicbrainzId]);
+    expect(_inRow('Pablo Honey', find.text('Open')), findsOneWidget);
+    expect(_inRow('Pablo Honey', find.text('Add')), findsNothing);
+    // The others are untouched.
+    expect(_inRow('The Bends', find.text('Add')), findsOneWidget);
+    // What was added is the album's details, not its audio.
+    expect(
+      find.text(
+        'Added "Pablo Honey". Its tracks play once the server has their '
+        'audio.',
+      ),
+      findsOneWidget,
+    );
+    // The message sits above the player, not over its controls.
+    expect(
+      tester.getRect(find.byType(SnackBar)).bottom,
+      lessThanOrEqualTo(tester.getRect(find.byTooltip('Previous')).top),
+    );
+
+    await tester.tap(_inRow('Pablo Honey', find.text('Open')));
+    await tester.pumpAndSettle();
+
+    expect(_onLibrary(tester), isTrue);
+    expect(find.text('Radiohead · 1993 · Album'), findsOneWidget);
+    expect(find.text('Creep'), findsOneWidget);
+    expect(find.text('No audio  3:57'), findsOneWidget);
+
+    // And it is in the album list, without the list being asked for by hand.
+    await tester.tap(find.byTooltip('Back to albums'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pablo Honey'), findsOneWidget);
+    expect(find.text('OK Computer'), findsOneWidget);
+  });
+
+  testWidgets('adding shows that it is under way and cannot be repeated', (
+    tester,
+  ) async {
+    final server = FakeServer()..holdImports = Completer<void>();
+    await pumpApp(tester, desktop, server: server);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+
+    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    // Not pumpAndSettle: the progress indicator never stops moving.
+    await tester.pump();
+
+    expect(
+      _inRow('Pablo Honey', find.byType(CircularProgressIndicator)),
+      findsOneWidget,
+    );
+    expect(_inRow('Pablo Honey', find.text('Add')), findsNothing);
+    expect(_inRow('The Bends', find.text('Add')), findsOneWidget);
+
+    server.holdImports!.complete();
+    await tester.pumpAndSettle();
+
+    expect(_inRow('Pablo Honey', find.text('Open')), findsOneWidget);
+    expect(server.imports, hasLength(1));
+  });
+
+  testWidgets('an album that cannot be added says why and can be tried again', (
+    tester,
+  ) async {
+    final server = FakeServer();
+    await pumpApp(tester, desktop, server: server);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+    server.musicBrainzBusy = true;
+
+    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Could not add "Pablo Honey". MusicBrainz is busy or rate-limiting '
+        'requests.',
+      ),
+      findsOneWidget,
+    );
+    expect(_inRow('Pablo Honey', find.text('Add')), findsOneWidget);
+    expect(server.imports, isEmpty);
+
+    server.musicBrainzBusy = false;
+    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.pumpAndSettle();
+
+    expect(_inRow('Pablo Honey', find.text('Open')), findsOneWidget);
+    expect(find.textContaining('Added "Pablo Honey"'), findsOneWidget);
+  });
+
+  testWidgets('songs are found with the album each comes on', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await _searchFor(tester, 'karma police');
+
+    await tester.tap(find.text('Songs'));
+    await tester.pumpAndSettle();
+
+    expect(app.server.searches, [
+      'albums: karma police',
+      'tracks: karma police',
+    ]);
+    expect(find.text('Karma Police'), findsNWidgets(3));
+    const radiohead = 'Radiohead · on OK Computer · 4:22';
+    const cover = 'Pierce the Veil · on The Jaws of Life · 4:28';
+    // A song is added by adding its album, and the button says so.
+    expect(_inRow(cover, find.text('Add album')), findsOneWidget);
+    expect(_inRow(radiohead, find.text('Open')), findsOneWidget);
+
+    await tester.tap(_inRow(radiohead, find.text('Open')));
+    await tester.pumpAndSettle();
+
+    expect(_onLibrary(tester), isTrue);
+    expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+  });
+
+  testWidgets('a search and its results outlast a visit elsewhere', (
+    tester,
+  ) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+    await tester.tap(find.text('Songs'));
+    await tester.pumpAndSettle();
+    expect(app.server.searches, hasLength(2));
+
+    await tester.tap(inRail('Library'));
+    await tester.pumpAndSettle();
+    await _openSearch(tester);
+
+    // Still on songs, with the words in the field, and nothing asked again.
+    expect(find.text('Karma Police'), findsNWidgets(3));
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'radiohead',
+    );
+    await tester.tap(find.text('Albums'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pablo Honey'), findsOneWidget);
+    expect(app.server.searches, hasLength(2));
+  });
+
+  testWidgets('searching for the same words again asks again', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+
+    await _searchFor(tester, 'radiohead');
+
+    expect(app.server.searches, ['albums: radiohead', 'albums: radiohead']);
+    expect(find.text('Pablo Honey'), findsOneWidget);
+  });
+
+  testWidgets('a search that fails says why and can be tried again', (
+    tester,
+  ) async {
+    final server = FakeServer()..musicBrainzBusy = true;
+    await pumpApp(tester, desktop, server: server);
+    await _openSearch(tester);
+
+    await _searchFor(tester, 'radiohead');
+
+    expect(
+      find.text('MusicBrainz is busy or rate-limiting requests.'),
+      findsOneWidget,
+    );
+    // The server answered, so this is not the app being offline.
+    expect(find.textContaining('Offline.'), findsNothing);
+
+    server.musicBrainzBusy = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pablo Honey'), findsOneWidget);
+  });
+
+  testWidgets('a search that finds nothing says so', (tester) async {
+    final server = FakeServer()..nothingFound = true;
+    await pumpApp(tester, desktop, server: server);
+    await _openSearch(tester);
+
+    await _searchFor(tester, 'qwertyuiop');
+
+    expect(find.text('Nothing found'), findsOneWidget);
+    expect(find.byType(ListTile), findsNothing);
+  });
+
+  testWidgets('too many matches to check comes with advice', (tester) async {
+    final server = FakeServer()..searchesArePartial = true;
+    await pumpApp(tester, desktop, server: server);
+    await _openSearch(tester);
+    const advice =
+        'Too many matches to check them all. If what you want is not here, '
+        'add the artist\'s name.';
+
+    await _searchFor(tester, 'love');
+    expect(find.text(advice), findsOneWidget);
+    expect(find.text('Pablo Honey'), findsOneWidget);
+
+    server.searchesArePartial = false;
+    await _searchFor(tester, 'love radiohead');
+    expect(find.text(advice), findsNothing);
+  });
+
+  testWidgets('offline, search says it needs the server', (tester) async {
+    final server = FakeServer()..unreachable = true;
+    await pumpApp(tester, desktop, server: server);
+
+    await _openSearch(tester);
+
+    expect(find.text('Search needs the server'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+
+    // Back online, it is there.
+    server.unreachable = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Find music to add'), findsOneWidget);
+  });
+
+  testWidgets('a search belongs to whoever made it', (tester) async {
+    await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+    await openSettings(tester);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(field('Username'), 'admin');
+    await tester.enterText(field('Password'), FakeServer.adminPassword);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+
+    // The next person starts in the library, with an empty search.
+    expect(_onLibrary(tester), isTrue);
+    await _openSearch(tester);
+    expect(find.text('Find music to add'), findsOneWidget);
+    expect(find.text('Pablo Honey'), findsNothing);
+  });
+
+  testWidgets('on a phone, search works from the bottom bar', (tester) async {
+    final app = await pumpApp(tester, phone);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Search'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _searchFor(tester, 'radiohead');
+    expect(tester.takeException(), isNull);
+    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.pumpAndSettle();
+    await tester.tap(_inRow('Pablo Honey', find.text('Open')));
+    await tester.pumpAndSettle();
+
+    expect(app.server.imports, [pabloHoneyMusicbrainzId]);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+    expect(find.text('Creep'), findsOneWidget);
+  });
+}

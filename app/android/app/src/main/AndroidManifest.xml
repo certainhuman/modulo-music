@@ -1,13 +1,24 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- To reach the Modulo server. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- To keep playing with the screen off or the app in the background:
+         a foreground service of the media-playback kind, and a wake lock so
+         the device does not sleep in the middle of a track. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <!-- usesCleartextTraffic: a self-hosted server on the home network is
-         usually reached over plain http, which Android blocks by default. -->
+         usually reached over plain http, which Android blocks by default.
+         allowBackup: the saved sign-in is encrypted with a key that never
+         leaves the device, so a backup restored elsewhere could not read it
+         and would only break signing in. -->
     <application
         android:label="Modulo"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="true"
+        android:allowBackup="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -30,6 +41,27 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- The audio_service plugin's playback service: it shows the media
+             notification and lock-screen controls, and keeps the app alive
+             while music plays in the background. -->
+        <service
+            android:name="com.ryanheise.audioservice.AudioService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true"
+            tools:ignore="Instantiatable">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <!-- Headset and Bluetooth buttons, also while the app is closed. -->
+        <receiver
+            android:name="com.ryanheise.audioservice.MediaButtonReceiver"
+            android:exported="true"
+            tools:ignore="Instantiatable">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

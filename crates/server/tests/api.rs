@@ -41,31 +41,74 @@ async fn health_reports_ok_and_versions() {
     assert_eq!(body["core_version"], modulo_core::version());
 }
 
-#[tokio::test]
-async fn album_search_returns_importable_results() {
-    let server = MockServer::start().await;
+/// MusicBrainz answering an album search with the recorded results: a
+/// one-release single by Lemaitre first, then Radiohead's album with its 39
+/// editions, both called "OK Computer" and both scored 100.
+async fn mount_album_search(server: &MockServer) {
     Mock::given(path("/ws/2/release-group"))
-        .and(query_param("query", "ok computer"))
-        .and(query_param("limit", "20"))
+        .and(query_param(
+            "query",
+            "(releasegroup:ok OR artist:ok) AND (releasegroup:computer OR artist:computer) AND status:official",
+        ))
+        // Always as many as MusicBrainz gives, to have enough to rank.
+        .and(query_param("limit", "100"))
         .respond_with(recorded("search_albums.json"))
-        .mount(&server)
+        .mount(server)
         .await;
+}
+
+#[tokio::test]
+async fn album_search_returns_importable_results_with_the_best_known_first() {
+    let server = MockServer::start().await;
+    mount_album_search(&server).await;
     let app = app(&server).await;
 
     let (status, body) = get(&app, "/api/v1/metadata/albums?q=OK%20Computer").await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        body["items"][1],
+        body["items"][0],
         json!({
             "musicbrainz_id": ALBUM,
             "title": "OK Computer",
             "artist": "Radiohead",
             "kind": "Album",
             "first_release_date": "1997-05-21",
-            "score": 100,
+            "catalog_id": null,
         })
     );
+    assert_eq!(body["items"][1]["artist"], "Lemaitre & RebMoe");
+    // The recording says thousands matched, and only a page was looked at.
+    assert_eq!(body["partial"], true);
+}
+
+#[tokio::test]
+async fn a_search_limit_is_applied_after_ranking() {
+    let server = MockServer::start().await;
+    mount_album_search(&server).await;
+    let app = app(&server).await;
+
+    let (status, body) = get(&app, "/api/v1/metadata/albums?q=OK%20Computer&limit=1").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["artist"], "Radiohead");
+}
+
+#[tokio::test]
+async fn album_search_says_which_results_are_already_in_the_catalog() {
+    let server = MockServer::start().await;
+    mount_album_search(&server).await;
+    mount_album(&server).await;
+    let app = app(&server).await;
+    let imported = import_album(&app).await;
+
+    let (status, body) = get(&app, "/api/v1/metadata/albums?q=OK%20Computer").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["catalog_id"], imported["id"]);
+    assert_eq!(body["items"][1]["catalog_id"], Value::Null);
 }
 
 #[tokio::test]
@@ -91,11 +134,46 @@ async fn track_search_names_an_album_the_track_is_on() {
             "album": {
                 "musicbrainz_id": "c04a6717-c069-3a51-bb98-2c11c166b17f",
                 "title": "Psychoasis",
+                "catalog_id": null,
             },
-            "score": 100,
         })
     );
     assert_eq!(body["items"][1]["duration_ms"], 364_720);
+}
+
+#[tokio::test]
+async fn track_search_puts_the_well_known_recording_first_on_its_studio_album() {
+    // Recorded from MusicBrainz and trimmed: two covers with one release
+    // each, then Radiohead's recording, whose releases here are compilations,
+    // singles, an EP, a soundtrack, a live album and, last, OK Computer.
+    let server = MockServer::start().await;
+    Mock::given(path("/ws/2/recording"))
+        .and(query_param(
+            "query",
+            "(recording:karma OR artist:karma) AND (recording:police OR artist:police) AND status:official",
+        ))
+        .and(query_param("limit", "100"))
+        .respond_with(recorded("search_tracks_karma_police.json"))
+        .mount(&server)
+        .await;
+    mount_album(&server).await;
+    let app = app(&server).await;
+
+    let (status, body) = get(&app, "/api/v1/metadata/tracks?q=karma%20police").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["artist"], "Radiohead");
+    assert_eq!(
+        body["items"][0]["album"],
+        json!({ "musicbrainz_id": ALBUM, "title": "OK Computer", "catalog_id": null })
+    );
+    assert_eq!(body["items"][1]["artist"], "Rivera");
+
+    // Once that album is in the catalog, the result says so.
+    let imported = import_album(&app).await;
+    let (_, body) = get(&app, "/api/v1/metadata/tracks?q=karma%20police").await;
+    assert_eq!(body["items"][0]["album"]["catalog_id"], imported["id"]);
+    assert_eq!(body["items"][1]["album"]["catalog_id"], Value::Null);
 }
 
 #[tokio::test]

@@ -2,8 +2,11 @@
 
 pub mod model;
 
+use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::time::Duration;
 
+use reqwest::header::RETRY_AFTER;
 use reqwest::{StatusCode, Url};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
@@ -17,8 +20,21 @@ use model::{
 
 /// The most editions MusicBrainz returns for one browse request.
 const BROWSE_LIMIT: u32 = 100;
+/// The most results MusicBrainz returns for one search request.
+const SEARCH_PAGE: u32 = 100;
+/// A search that matches no more than this is fetched whole, a page at a
+/// time, so that the caller can rank everything that matched. See
+/// [`MusicBrainz::search_albums`].
+const SEARCH_WHOLE_UP_TO: u32 = 300;
+/// The most words of a search that are each required to match.
+const SEARCH_WORDS: usize = 12;
 /// How many times a request is retried after MusicBrainz reports it is busy.
-const BUSY_RETRIES: u32 = 2;
+///
+/// MusicBrainz sheds load by refusing a share of all requests, whoever sends
+/// them, so on a busy day several refusals in a row are normal.
+const BUSY_RETRIES: u32 = 4;
+/// The longest wait before one retry, whatever MusicBrainz asks for.
+const LONGEST_BUSY_WAIT: Duration = Duration::from_secs(4);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, thiserror::Error)]
@@ -48,7 +64,8 @@ pub enum SetupError {
 pub struct Pacing {
     /// Minimum time between the starts of two requests.
     pub min_interval: Duration,
-    /// Wait before retrying after a "busy" answer; doubles on each retry.
+    /// Wait before retrying after a "busy" answer that does not say how
+    /// long to wait; doubles on each retry.
     pub busy_backoff: Duration,
 }
 
@@ -57,8 +74,61 @@ impl Default for Pacing {
     fn default() -> Self {
         Self {
             min_interval: Duration::from_secs(1),
-            busy_backoff: Duration::from_secs(2),
+            busy_backoff: Duration::from_secs(1),
         }
+    }
+}
+
+/// What a search found, for the caller to rank.
+#[derive(Debug)]
+pub struct Found<T> {
+    /// In MusicBrainz's order, which says little: see [`Matching`].
+    pub items: Vec<T>,
+    pub matching: Matching,
+    /// Whether `items` is everything that matched. When it is not, the best
+    /// match may be among those left out, and a more specific search (the
+    /// artist's name added to a title) is the way to reach it.
+    pub complete: bool,
+}
+
+/// How the results of a search were matched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Matching {
+    /// Every word searched for is in the title or the artist's name, and
+    /// there is an official release. MusicBrainz's scores are of little use
+    /// here, because a word found in both title and artist counts double.
+    EveryWord,
+    /// MusicBrainz's own free-text matching against titles, used when nothing
+    /// has every word: a misspelling, or a word from somewhere else such as
+    /// "live". Its scores say how close each title is.
+    Loose,
+}
+
+/// One page of a search answer.
+trait SearchPage: DeserializeOwned {
+    type Item;
+    /// The number that matched in all, and the items on this page.
+    fn into_parts(self) -> (u32, Vec<Self::Item>);
+    fn id(item: &Self::Item) -> Uuid;
+}
+
+impl SearchPage for ReleaseGroupSearch {
+    type Item = ReleaseGroup;
+    fn into_parts(self) -> (u32, Vec<ReleaseGroup>) {
+        (self.count, self.release_groups)
+    }
+    fn id(item: &ReleaseGroup) -> Uuid {
+        item.id
+    }
+}
+
+impl SearchPage for RecordingSearch {
+    type Item = Recording;
+    fn into_parts(self) -> (u32, Vec<Recording>) {
+        (self.count, self.recordings)
+    }
+    fn id(item: &Recording) -> Uuid {
+        item.id
     }
 }
 
@@ -99,19 +169,42 @@ impl MusicBrainz {
     }
 
     pub async fn search_artists(&self, text: &str, limit: u32) -> Result<Vec<Artist>, Error> {
-        let found: ArtistSearch = self.search("artist", text, limit).await?;
+        let found: ArtistSearch = self
+            .get(
+                "artist",
+                &[
+                    ("query", plain_text_query(text)),
+                    ("limit", limit.to_string()),
+                ],
+            )
+            .await?;
         Ok(found.artists)
     }
 
-    /// Searches release groups, which is what listeners mean by "albums".
-    pub async fn search_albums(&self, text: &str, limit: u32) -> Result<Vec<ReleaseGroup>, Error> {
-        let found: ReleaseGroupSearch = self.search("release-group", text, limit).await?;
-        Ok(found.release_groups)
+    /// Searches release groups, which is what listeners mean by "albums",
+    /// and returns the candidates for the caller to rank.
+    ///
+    /// The words may be a title, an artist, or both in any order. MusicBrainz
+    /// orders results by how well the text matches and by nothing else, and
+    /// returns 100 at a time, so a famous album can sit anywhere among
+    /// hundreds of equal matches. Two things are done about that:
+    ///
+    /// - Each word is required to be in the title or the artist's name, and
+    ///   an official release is required, which keeps the candidates few.
+    /// - When no more than 300 match, all of them are fetched, at a
+    ///   second a page.
+    ///
+    /// When nothing has every word, MusicBrainz's own looser matching is used
+    /// instead. [`Found`] says which happened.
+    pub async fn search_albums(&self, text: &str) -> Result<Found<ReleaseGroup>, Error> {
+        self.search::<ReleaseGroupSearch>("release-group", "releasegroup", text)
+            .await
     }
 
-    pub async fn search_tracks(&self, text: &str, limit: u32) -> Result<Vec<Recording>, Error> {
-        let found: RecordingSearch = self.search("recording", text, limit).await?;
-        Ok(found.recordings)
+    /// Searches recordings. Works as [`Self::search_albums`] does.
+    pub async fn search_tracks(&self, text: &str) -> Result<Found<Recording>, Error> {
+        self.search::<RecordingSearch>("recording", "recording", text)
+            .await
     }
 
     /// Lists the editions of a release group, without their track lists.
@@ -152,20 +245,76 @@ impl MusicBrainz {
         .await
     }
 
-    async fn search<T: DeserializeOwned>(
+    async fn search<P: SearchPage>(
         &self,
         entity: &str,
+        title_field: &str,
         text: &str,
-        limit: u32,
-    ) -> Result<T, Error> {
-        self.get(
-            entity,
-            &[
-                ("query", plain_text_query(text)),
-                ("limit", limit.to_string()),
-            ],
-        )
-        .await
+    ) -> Result<Found<P::Item>, Error> {
+        if let Some(query) = every_word_query(title_field, text) {
+            let (total, mut items) = self.search_page::<P>(entity, &query, 0).await?;
+            if !items.is_empty() {
+                // How far through the matches the pages fetched reach. Not
+                // the same as how many items are kept: see below.
+                let mut fetched = items.len() as u32;
+                let mut seen: HashSet<Uuid> = items.iter().map(P::id).collect();
+                // Bounded by requests as well as by results, in case a
+                // server keeps answering with short pages.
+                for _ in 1..SEARCH_WHOLE_UP_TO / SEARCH_PAGE {
+                    if fetched >= total || total > SEARCH_WHOLE_UP_TO {
+                        break;
+                    }
+                    match self.search_page::<P>(entity, &query, fetched).await {
+                        Ok((_, more)) if more.is_empty() => break,
+                        Ok((_, more)) => {
+                            fetched += more.len() as u32;
+                            // MusicBrainz orders equal matches differently
+                            // from one request to the next, so a later page
+                            // can repeat what an earlier one had.
+                            items.extend(more.into_iter().filter(|item| seen.insert(P::id(item))));
+                        }
+                        // What was found so far is still worth showing.
+                        Err(error) => {
+                            tracing::warn!(%error, "could not fetch the rest of a search");
+                            break;
+                        }
+                    }
+                }
+                return Ok(Found {
+                    complete: fetched >= total,
+                    items,
+                    matching: Matching::EveryWord,
+                });
+            }
+        }
+
+        let (total, items) = self
+            .search_page::<P>(entity, &plain_text_query(text), 0)
+            .await?;
+        Ok(Found {
+            complete: items.len() as u32 >= total,
+            items,
+            matching: Matching::Loose,
+        })
+    }
+
+    async fn search_page<P: SearchPage>(
+        &self,
+        entity: &str,
+        query: &str,
+        offset: u32,
+    ) -> Result<(u32, Vec<P::Item>), Error> {
+        let page: P = self
+            .get(
+                entity,
+                &[
+                    ("query", query.to_owned()),
+                    ("limit", SEARCH_PAGE.to_string()),
+                    ("offset", offset.to_string()),
+                ],
+            )
+            .await?;
+        Ok(page.into_parts())
     }
 
     async fn get<T: DeserializeOwned>(
@@ -202,9 +351,15 @@ impl MusicBrainz {
             match status {
                 StatusCode::NOT_FOUND => return Err(Error::NotFound),
                 _ if busy && retries_left > 0 => {
-                    tracing::debug!(%status, ?backoff, "MusicBrainz is busy, retrying");
+                    // MusicBrainz says how long to wait, and when it is only
+                    // shedding load that is no time at all: the spacing
+                    // between requests is wait enough.
+                    let wait = retry_after(&response)
+                        .unwrap_or(backoff)
+                        .min(LONGEST_BUSY_WAIT);
+                    tracing::debug!(%status, ?wait, "MusicBrainz is busy, retrying");
                     retries_left -= 1;
-                    tokio::time::sleep(backoff).await;
+                    tokio::time::sleep(wait).await;
                     backoff *= 2;
                 }
                 _ if busy => return Err(Error::Busy),
@@ -218,6 +373,37 @@ impl MusicBrainz {
         tokio::time::sleep_until(*next_slot).await;
         *next_slot = Instant::now() + self.pacing.min_interval;
     }
+}
+
+/// The wait a "busy" answer asks for, when it gives one in seconds.
+fn retry_after(response: &reqwest::Response) -> Option<Duration> {
+    let seconds = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+    Some(Duration::from_secs(seconds.trim().parse().ok()?))
+}
+
+/// A query for things that have an official release and every word of `text`
+/// in their title or their artist's name, so that "karma police radiohead",
+/// "radiohead karma police" and plain "karma police" all find the same song.
+///
+/// `title_field` is the search field holding the title of the kind of thing
+/// searched for. Returns `None` when `text` has no words to require.
+fn every_word_query(title_field: &str, text: &str) -> Option<String> {
+    let mut query = String::new();
+    let words = text
+        .split_whitespace()
+        // A lone "&" or "-" is no word, and would match nothing.
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .take(SEARCH_WORDS);
+    for word in words {
+        let word = plain_text_query(word);
+        write!(query, "({title_field}:{word} OR artist:{word}) AND ")
+            .expect("writing to a String cannot fail");
+    }
+    if query.is_empty() {
+        return None;
+    }
+    query.push_str("status:official");
+    Some(query)
 }
 
 /// Turns what a person typed into a MusicBrainz search query.
@@ -274,6 +460,35 @@ mod tests {
     }
 
     #[test]
+    fn every_word_queries_require_each_word_in_the_title_or_artist() {
+        assert_eq!(
+            every_word_query("recording", "Karma  Police radiohead").as_deref(),
+            Some(concat!(
+                "(recording:karma OR artist:karma) AND ",
+                "(recording:police OR artist:police) AND ",
+                "(recording:radiohead OR artist:radiohead) AND ",
+                "status:official"
+            ))
+        );
+        // Query syntax in a word is escaped, and punctuation alone is dropped.
+        assert_eq!(
+            every_word_query("releasegroup", "AC/DC & OR").as_deref(),
+            Some(concat!(
+                r"(releasegroup:ac\/dc OR artist:ac\/dc) AND ",
+                "(releasegroup:or OR artist:or) AND ",
+                "status:official"
+            ))
+        );
+        assert_eq!(every_word_query("recording", " - !! "), None);
+    }
+
+    #[test]
+    fn every_word_queries_stop_at_a_dozen_words() {
+        let query = every_word_query("recording", &"word ".repeat(40)).unwrap();
+        assert_eq!(query.matches("recording:word").count(), SEARCH_WORDS);
+    }
+
+    #[test]
     fn rejects_urls_that_are_not_http() {
         let result = MusicBrainz::new("ftp://example.org", "test", Pacing::default());
         assert!(matches!(result, Err(SetupError::Url { .. })));
@@ -283,11 +498,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn requests_are_spaced_by_the_minimum_interval() {
-        let pacing = Pacing {
-            min_interval: Duration::from_secs(1),
-            busy_backoff: Duration::from_secs(2),
-        };
-        let client = MusicBrainz::new("http://localhost", "test", pacing).unwrap();
+        let client = MusicBrainz::new("http://localhost", "test", Pacing::default()).unwrap();
 
         let start = Instant::now();
         client.wait_for_slot().await;

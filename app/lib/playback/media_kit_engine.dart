@@ -22,8 +22,14 @@ class MediaKitEngine implements PlaybackEngine {
   Stream<String> get errors => _player.stream.error;
 
   @override
-  Future<void> open(List<Uri> queue, {required int startAt}) => _player.open(
-    Playlist([for (final url in queue) Media(url.toString())], index: startAt),
+  Future<void> open(
+    List<Uri> queue, {
+    required int startAt,
+    Map<String, String> headers = const {},
+  }) => _player.open(
+    Playlist([
+      for (final url in queue) Media(url.toString(), httpHeaders: headers),
+    ], index: startAt),
   );
 
   @override
@@ -40,6 +46,9 @@ class MediaKitEngine implements PlaybackEngine {
 
   @override
   Future<void> previous() => _player.previous();
+
+  @override
+  Future<void> stop() => _player.stop();
 
   @override
   Future<void> dispose() => _player.dispose();

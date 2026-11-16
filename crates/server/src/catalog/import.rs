@@ -91,7 +91,7 @@ fn choose_release(editions: &[ReleaseSummary]) -> Option<&ReleaseSummary> {
 /// Orders MusicBrainz dates (`YYYY`, `YYYY-MM`, `YYYY-MM-DD` or none) so that
 /// earlier sorts first, a partial date sorts after every exact date it could
 /// stand for, and a missing date sorts last.
-fn date_sort_key(date: Option<&str>) -> String {
+pub(crate) fn date_sort_key(date: Option<&str>) -> String {
     const LATEST: &str = "9999-99-99";
     match date {
         Some(date) if date.len() < LATEST.len() => format!("{date}{}", &LATEST[date.len()..]),

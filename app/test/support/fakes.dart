@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:modulo/playback/playback_engine.dart';
+import 'package:modulo/system/system_media_session.dart';
 
 /// A response the real server gave, saved under `test/fixtures`.
 String fixture(String name) => File('test/fixtures/$name').readAsStringSync();
@@ -12,37 +14,423 @@ String fixture(String name) => File('test/fixtures/$name').readAsStringSync();
 const fixturesAlbumId = '01a1e33e-1a8a-70e4-b070-701cf85b665c';
 const okComputerAlbumId = '01a1e33e-1a88-7148-9dac-88eb92c7c10a';
 
-/// Stands in for the Modulo server, answering with recorded responses.
+/// "Pablo Honey": in `search_albums.json` as an album not yet in the
+/// library, and in `album_imported.json` as what adding it returns.
+const pabloHoneyMusicbrainzId = 'cd76f76b-ff15-3784-a71d-4da3078a6851';
+const pabloHoneyAlbumId = '01a1e5dd-f659-7075-8751-477d42a53b66';
+
+/// Tracks of "OK Computer". The server has audio for "Paranoid Android"
+/// only; "Airbag" and "Karma Police" are two of the eleven without.
+const airbagTrackId = '01a1e33e-2c28-7561-8f7f-b91484930982';
+const paranoidAndroidTrackId = '01a1e33e-1a88-7148-9dac-88ec77e87e56';
+const karmaPoliceTrackId = '01a1e33e-2c29-73f1-82f4-2b48087cbd57';
+
+class FakeAccount {
+  FakeAccount({
+    required this.id,
+    required this.username,
+    required this.password,
+    required this.isAdmin,
+  });
+
+  final String id;
+  final String username;
+  final String password;
+  final bool isAdmin;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'username': username,
+    'is_admin': isAdmin,
+  };
+}
+
+/// Stands in for the Modulo server. Its catalog answers are recordings of
+/// the real server's; its accounts and sign-in are a small working model
+/// that follows the same rules and gives the same errors.
 class FakeServer {
+  /// A server with one administrator who is already signed in on one
+  /// device, under [adminToken].
+  FakeServer() {
+    addAccount('admin', adminPassword, isAdmin: true);
+    sessions[adminToken] = 'admin';
+  }
+
+  /// A server as first started, with no accounts.
+  FakeServer.fresh();
+
+  static const adminToken = 'fake-admin-token';
+  static const adminPassword = 'admin-password';
+
   /// When set, every request fails as if the server were unreachable.
   bool unreachable = false;
 
   /// Every URL requested, in order.
   final requests = <Uri>[];
 
+  /// Accounts by lower-cased username.
+  final accounts = <String, FakeAccount>{};
+
+  /// Signed-in tokens, and the lower-cased username each belongs to.
+  final sessions = <String, String>{};
+
+  /// The device name given with each sign-in, in order.
+  final deviceNames = <String?>[];
+
+  /// When set, asking for a track's audio fails with this HTTP status.
+  int? audioFailure;
+
+  /// The tracks whose audio was asked for, in order.
+  final audioRequests = <String>[];
+
+  /// Every search made, in order, as `albums: words` or `tracks: words`.
+  /// Whatever the words, the answer is the recorded one: Radiohead's albums,
+  /// or recordings of "Karma Police".
+  final searches = <String>[];
+
+  /// When set, searching and adding fail the way they do when MusicBrainz
+  /// turns the server away.
+  bool musicBrainzBusy = false;
+
+  /// When set, searches find nothing.
+  bool nothingFound = false;
+
+  /// When set, searches say that more matched than could be looked at.
+  bool searchesArePartial = false;
+
+  /// When set, adding an album does not answer until this completes.
+  Completer<void>? holdImports;
+
+  /// The MusicBrainz IDs of the albums added, in order. Only "Pablo Honey"
+  /// can be added.
+  final imports = <String>[];
+
+  /// Whether the server has somewhere to fetch audio from.
+  bool fetchAvailable = false;
+
+  /// The albums audio was asked for, in order.
+  final fetchRequests = <String>[];
+
+  /// By track ID, what the server reports about the tracks it has been
+  /// asked to fetch audio for and has not got yet. Asking queues them; the
+  /// methods below move them along as the server's worker would.
+  final fetching = <String, Map<String, Object?>>{};
+
+  /// The tracks the server has fetched audio for since the recordings in
+  /// `test/fixtures` were made.
+  final fetched = <String>{};
+
+  void fetchStarts(String trackId) =>
+      fetching[trackId] = {'state': 'running', 'error': null};
+
+  void fetchFails(String trackId, String reason) =>
+      fetching[trackId] = {'state': 'failed', 'error': reason};
+
+  void fetchSucceeds(String trackId) {
+    fetching.remove(trackId);
+    fetched.add(trackId);
+  }
+
+  /// An album as recorded, with audio added for the tracks fetched since.
+  Map<String, dynamic>? _album(String id) {
+    final recording = switch (id) {
+      fixturesAlbumId => 'album_fixtures.json',
+      okComputerAlbumId => 'album_ok_computer.json',
+      pabloHoneyAlbumId when imports.isNotEmpty => 'album_imported.json',
+      _ => null,
+    };
+    if (recording == null) return null;
+    final album = jsonDecode(fixture(recording)) as Map<String, dynamic>;
+    for (final item in album['tracks'] as List<dynamic>) {
+      final track = item as Map<String, dynamic>;
+      if (fetched.contains(track['id'])) {
+        (track['renditions'] as List<dynamic>).add({
+          'id': 'fetched-${track['id']}',
+          'provider': 'youtube',
+          'codec': 'opus',
+          'lossless': false,
+          'bitrate_kbps': 152,
+          'sample_rate_hz': 48000,
+          'bit_depth': null,
+          'channels': 2,
+          'duration_ms': track['duration_ms'],
+          'size_bytes': 4000000,
+        });
+      }
+    }
+    return album;
+  }
+
+  /// The tracks of an album that still have no audio, in album order.
+  Iterable<String> _tracksWithoutAudio(Map<String, dynamic> album) sync* {
+    for (final item in album['tracks'] as List<dynamic>) {
+      final track = item as Map<String, dynamic>;
+      if ((track['renditions'] as List<dynamic>).isEmpty) {
+        yield track['id'] as String;
+      }
+    }
+  }
+
+  http.Response _fetchStatus(Map<String, dynamic> album) => _json({
+    'available': fetchAvailable,
+    'tracks': [
+      for (final trackId in _tracksWithoutAudio(album))
+        if (fetching[trackId] case final status?)
+          {'track_id': trackId, ...status},
+    ],
+  });
+
+  http.Response get _busy => _error(
+    503,
+    'musicbrainz_busy',
+    'MusicBrainz is busy or rate-limiting requests',
+  );
+
+  http.Response _search(String kind, Uri url, String recording) {
+    searches.add('$kind: ${url.queryParameters['q']}');
+    if (musicBrainzBusy) return _busy;
+    final results = jsonDecode(fixture(recording)) as Map<String, dynamic>;
+    if (nothingFound) results['items'] = <Object?>[];
+    results['partial'] = searchesArePartial;
+    // As on the real server, an album added since shows as in the library.
+    for (final item in results['items'] as List<dynamic>) {
+      final album = item as Map<String, dynamic>;
+      if (imports.contains(album['musicbrainz_id'])) {
+        album['catalog_id'] = pabloHoneyAlbumId;
+      }
+    }
+    return _json(results);
+  }
+
+  /// The album list: the recorded one, plus "Pablo Honey" once it is added.
+  http.Response _albums() {
+    final albums = jsonDecode(fixture('albums.json')) as Map<String, dynamic>;
+    if (imports.isNotEmpty) {
+      final added =
+          jsonDecode(fixture('album_imported.json')) as Map<String, dynamic>
+            ..remove('tracks')
+            ..remove('musicbrainz_release_id');
+      (albums['items'] as List<dynamic>).add(added);
+    }
+    return _json(albums);
+  }
+
+  /// The audio the server has for a track: a short run of bytes that
+  /// differs from track to track, so mix-ups show.
+  static List<int> audioOf(String trackId) =>
+      List.generate(2000, (index) => (trackId.hashCode + index) % 256);
+
+  int _serial = 0;
+
+  FakeAccount addAccount(
+    String username,
+    String password, {
+    bool isAdmin = false,
+  }) {
+    final account = FakeAccount(
+      id: 'user-${++_serial}',
+      username: username,
+      password: password,
+      isAdmin: isAdmin,
+    );
+    return accounts[username.toLowerCase()] = account;
+  }
+
+  /// Signs [username] in on another device and returns the token it gets.
+  String startSession(String username) {
+    final token = 'token-${++_serial}';
+    sessions[token] = username.toLowerCase();
+    return token;
+  }
+
+  static const _jsonHeaders = {
+    'content-type': 'application/json; charset=utf-8',
+  };
+
+  static http.Response _json(Object body, [int status = 200]) => http.Response(
+    body is String ? body : jsonEncode(body),
+    status,
+    headers: _jsonHeaders,
+  );
+
+  static http.Response _error(int status, String code, String message) =>
+      _json({
+        'error': {'code': code, 'message': message},
+      }, status);
+
+  http.Response _signIn(FakeAccount account, Map<String, dynamic> body) {
+    final token = 'token-${++_serial}';
+    sessions[token] = account.username.toLowerCase();
+    deviceNames.add(body['device_name'] as String?);
+    return _json({'token': token, 'user': account.toJson()});
+  }
+
   late final http.Client client = MockClient((request) async {
     requests.add(request.url);
     if (unreachable) throw http.ClientException('Connection refused');
 
-    final body = switch (request.url.pathSegments) {
-      ['health'] => fixture('health.json'),
-      ['api', 'v1', 'catalog', 'albums'] => fixture('albums.json'),
-      ['api', 'v1', 'catalog', 'albums', fixturesAlbumId] => fixture(
-        'album_fixtures.json',
-      ),
-      ['api', 'v1', 'catalog', 'albums', okComputerAlbumId] => fixture(
-        'album_ok_computer.json',
-      ),
-      _ => null,
-    };
-    const headers = {'content-type': 'application/json; charset=utf-8'};
-    return body == null
-        ? http.Response(
-            '{"error":{"code":"not_found","message":"no such thing"}}',
-            404,
-            headers: headers,
-          )
-        : http.Response(body, 200, headers: headers);
+    final path = request.url.pathSegments;
+    final body = request.body.isEmpty
+        ? const <String, dynamic>{}
+        : jsonDecode(request.body) as Map<String, dynamic>;
+
+    // What needs no sign-in.
+    switch ((request.method, path)) {
+      case ('GET', ['health']):
+        return _json(fixture('health.json'));
+      case ('GET', ['api', 'v1', 'setup']):
+        return _json({'needs_setup': accounts.isEmpty});
+      case ('POST', ['api', 'v1', 'setup']):
+        if (accounts.isNotEmpty) {
+          return _error(
+            409,
+            'already_set_up',
+            'this server already has an account; sign in instead',
+          );
+        }
+        final password = body['password'] as String;
+        if (password.length < 8) {
+          return _error(
+            400,
+            'bad_request',
+            'the password must be at least 8 characters',
+          );
+        }
+        final username = (body['username'] as String).trim();
+        return _signIn(addAccount(username, password, isAdmin: true), body);
+      case ('POST', ['api', 'v1', 'auth', 'sign-in']):
+        final username = (body['username'] as String).trim().toLowerCase();
+        final account = accounts[username];
+        if (account == null || account.password != body['password']) {
+          return _error(
+            401,
+            'invalid_credentials',
+            'the username or password is wrong',
+          );
+        }
+        return _signIn(account, body);
+    }
+
+    // Everything else does.
+    final authorization = request.headers['Authorization'] ?? '';
+    final token = authorization.startsWith('Bearer ')
+        ? authorization.substring('Bearer '.length)
+        : null;
+    final me = accounts[sessions[token]];
+    if (me == null) {
+      return _error(401, 'unauthorized', 'sign in to use this server');
+    }
+    final forbidden = _error(
+      403,
+      'forbidden',
+      'only an administrator can do this',
+    );
+
+    switch ((request.method, path)) {
+      case ('GET', ['api', 'v1', 'auth', 'me']):
+        return _json(me.toJson());
+      case ('POST', ['api', 'v1', 'auth', 'sign-out']):
+        sessions.remove(token);
+        return http.Response('', 204);
+      case ('GET', ['api', 'v1', 'users']):
+        if (!me.isAdmin) return forbidden;
+        final users = accounts.values.toList()
+          ..sort((a, b) => a.username.compareTo(b.username));
+        return _json({
+          'items': [for (final user in users) user.toJson()],
+        });
+      case ('POST', ['api', 'v1', 'users']):
+        if (!me.isAdmin) return forbidden;
+        final username = (body['username'] as String).trim();
+        final password = body['password'] as String;
+        if (username.isEmpty) {
+          return _error(400, 'bad_request', 'the username must not be empty');
+        }
+        if (password.length < 8) {
+          return _error(
+            400,
+            'bad_request',
+            'the password must be at least 8 characters',
+          );
+        }
+        if (accounts.containsKey(username.toLowerCase())) {
+          return _error(
+            409,
+            'username_taken',
+            'that username is already taken',
+          );
+        }
+        final isAdmin = body['is_admin'] as bool? ?? false;
+        return _json(addAccount(username, password, isAdmin: isAdmin).toJson());
+      case ('DELETE', ['api', 'v1', 'users', final id]):
+        if (!me.isAdmin) return forbidden;
+        if (id == me.id) {
+          return _error(
+            409,
+            'cannot_delete_self',
+            'you cannot delete the account you are signed in with',
+          );
+        }
+        final username = accounts.keys
+            .where((name) => accounts[name]!.id == id)
+            .firstOrNull;
+        if (username == null) return _error(404, 'not_found', 'no such user');
+        accounts.remove(username);
+        sessions.removeWhere((_, owner) => owner == username);
+        return http.Response('', 204);
+      case ('GET', ['api', 'v1', 'catalog', 'tracks', final trackId, 'stream']):
+        audioRequests.add(trackId);
+        final failure = audioFailure;
+        if (failure != null) return _error(failure, 'internal', 'broken');
+        return http.Response.bytes(
+          audioOf(trackId),
+          200,
+          headers: {'content-type': 'audio/flac'},
+        );
+      case ('GET', ['api', 'v1', 'metadata', 'albums']):
+        return _search('albums', request.url, 'search_albums.json');
+      case ('GET', ['api', 'v1', 'metadata', 'tracks']):
+        return _search('tracks', request.url, 'search_tracks.json');
+      case ('POST', ['api', 'v1', 'catalog', 'albums']):
+        await holdImports?.future;
+        if (musicBrainzBusy) return _busy;
+        if (body['musicbrainz_id'] != pabloHoneyMusicbrainzId) {
+          return _error(404, 'not_found', 'MusicBrainz has no such album');
+        }
+        imports.add(pabloHoneyMusicbrainzId);
+        return _json(fixture('album_imported.json'));
+      case ('GET', ['api', 'v1', 'catalog', 'albums']):
+        return _albums();
+      case ('GET', ['api', 'v1', 'catalog', 'albums', final id]):
+        final album = _album(id);
+        return album == null
+            ? _error(404, 'not_found', 'no such album')
+            : _json(album);
+      case ('GET', ['api', 'v1', 'catalog', 'albums', final id, 'fetch']):
+        final album = _album(id);
+        return album == null
+            ? _error(404, 'not_found', 'no such album')
+            : _fetchStatus(album);
+      case ('POST', ['api', 'v1', 'catalog', 'albums', final id, 'fetch']):
+        fetchRequests.add(id);
+        if (!fetchAvailable) {
+          return _error(
+            409,
+            'fetch_disabled',
+            'no source of audio is configured (set MODULO_YTDLP)',
+          );
+        }
+        final album = _album(id);
+        if (album == null) return _error(404, 'not_found', 'no such album');
+        for (final trackId in _tracksWithoutAudio(album)) {
+          // Tracks already waiting keep their place; failed ones go again.
+          if (fetching[trackId]?['state'] case 'queued' || 'running') continue;
+          fetching[trackId] = {'state': 'queued', 'error': null};
+        }
+        return _fetchStatus(album);
+      default:
+        return _error(404, 'not_found', 'no such thing');
+    }
   });
 }
 
@@ -58,6 +446,9 @@ class FakeEngine implements PlaybackEngine {
   /// Everything asked of the engine after [open], e.g. `pause`, `seek 1500`.
   final calls = <String>[];
   List<Uri> queue = const [];
+
+  /// The headers the queue is to be fetched with.
+  Map<String, String> headers = const {};
   int _current = 0;
 
   void reportPosition(Duration position) => _position.add(position);
@@ -82,8 +473,13 @@ class FakeEngine implements PlaybackEngine {
   Stream<String> get errors => _errors.stream;
 
   @override
-  Future<void> open(List<Uri> queue, {required int startAt}) async {
+  Future<void> open(
+    List<Uri> queue, {
+    required int startAt,
+    Map<String, String> headers = const {},
+  }) async {
     this.queue = queue;
+    this.headers = headers;
     _current = startAt;
     _index.add(startAt);
     _playing.add(true);
@@ -120,5 +516,36 @@ class FakeEngine implements PlaybackEngine {
   }
 
   @override
+  Future<void> stop() async {
+    calls.add('stop');
+    queue = const [];
+    _playing.add(false);
+  }
+
+  @override
   Future<void> dispose() async {}
+}
+
+/// Stands in for the operating system's media controls: records what it was
+/// told is playing and lets a test press its buttons.
+class FakeSystemMediaSession implements SystemMediaSession {
+  final _commands = StreamController<MediaCommand>.broadcast();
+
+  /// Everything published, in order. `null` means "nothing is playing".
+  final published = <NowPlayingInfo?>[];
+
+  /// When set, publishing fails, as it would if the system were unreachable.
+  bool broken = false;
+
+  /// Simulates the system asking for something, such as a media key press.
+  void send(MediaCommand command) => _commands.add(command);
+
+  @override
+  Stream<MediaCommand> get commands => _commands.stream;
+
+  @override
+  Future<void> publish(NowPlayingInfo? nowPlaying) async {
+    if (broken) throw StateError('the system media controls are gone');
+    published.add(nowPlaying);
+  }
 }

@@ -1,25 +1,49 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
 
 /// One album's track list. Tapping a track plays the album from there.
-class AlbumPage extends ConsumerWidget {
+class AlbumPage extends ConsumerStatefulWidget {
   const AlbumPage({super.key, required this.albumId});
 
   final String albumId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AlbumPage> createState() => _AlbumPageState();
+}
+
+class _AlbumPageState extends ConsumerState<AlbumPage> {
+  @override
+  void initState() {
+    super.initState();
+    // An album that was open before is shown at once as it was then, and
+    // asked for again behind that: its tracks may have gained audio since.
+    final album = albumProvider(widget.albumId);
+    if (ref.read(album).hasValue) {
+      Future.microtask(() {
+        if (mounted) ref.invalidate(album);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final albumId = widget.albumId;
     final album = ref.watch(albumProvider(albumId));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Header(album: album.value?.album),
+        _Header(album: album.value),
         Expanded(
           child: album.when(
             loading: () => const Center(child: CircularProgressIndicator()),
@@ -39,14 +63,15 @@ class _Header extends ConsumerWidget {
   const _Header({required this.album});
 
   /// `null` while the album is loading or failed to load.
-  final Album? album;
+  final AlbumDetail? album;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final album = this.album;
+    final detail = album;
+    final album_ = detail?.album;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 16, 4),
+      padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
       child: Row(
         children: [
           IconButton(
@@ -55,19 +80,19 @@ class _Header extends ConsumerWidget {
             onPressed: () => ref.read(openAlbumProvider.notifier).close(),
           ),
           const SizedBox(width: 4),
-          if (album != null)
+          if (album_ != null)
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    album.title,
+                    album_.title,
                     style: theme.textTheme.titleLarge,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    [album.artist, ?album.year, ?album.kind].join(' · '),
+                    [album_.artist, ?album_.year, ?album_.kind].join(' · '),
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -77,8 +102,157 @@ class _Header extends ConsumerWidget {
                 ],
               ),
             ),
+          if (detail != null) _FetchControl(album: detail),
+          if (detail != null) _DownloadControl(album: detail),
         ],
       ),
+    );
+  }
+}
+
+/// Has the server fetch audio for the album's tracks that have none, and
+/// shows how that is going. Takes no space when there is nothing to fetch
+/// or nowhere to fetch it from.
+class _FetchControl extends ConsumerWidget {
+  const _FetchControl({required this.album});
+
+  final AlbumDetail album;
+
+  Future<void> _request(BuildContext context, WidgetRef ref) async {
+    final albumId = album.album.id;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(serverApiProvider).requestAlbumFetch(albumId);
+    } on ServerException catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      return;
+    }
+    // Start following it.
+    if (context.mounted) ref.invalidate(albumFetchProvider(albumId));
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final missing = album.tracks
+        .where((entry) => !entry.track.isPlayable)
+        .length;
+    // Fetching is the server's doing, so there is nothing to offer offline.
+    if (missing == 0 || !ref.watch(onlineProvider)) {
+      return const SizedBox.shrink();
+    }
+    final albumId = album.album.id;
+
+    // Each time a track stops waiting, it may have audio now: look again.
+    ref.listen(albumFetchProvider(albumId), (previous, next) {
+      final before = previous?.value?.waiting;
+      final after = next.value?.waiting;
+      if (before != null && after != null && after < before) {
+        ref.invalidate(albumProvider(albumId));
+      }
+    });
+
+    final fetch = ref.watch(albumFetchProvider(albumId)).value;
+    if (fetch == null || !fetch.isAvailable) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    final waiting = fetch.waiting;
+    if (waiting > 0) {
+      // Kept short: on a phone it shares a line with the album's title. The
+      // tracks below say which is waiting and which is being fetched.
+      return Tooltip(
+        message: waiting == 1
+            ? 'The server is getting audio for 1 track'
+            : 'The server is getting audio for $waiting tracks',
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('$waiting to go', style: theme.textTheme.bodySmall),
+              const SizedBox(width: 12),
+              const SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Tooltip(
+        message: missing == 1
+            ? 'Have the server fetch audio for the track without any'
+            : 'Have the server fetch audio for the $missing tracks without any',
+        child: FilledButton.tonalIcon(
+          onPressed: () => _request(context, ref),
+          icon: const Icon(Icons.cloud_download_outlined),
+          label: const Text('Get audio'),
+        ),
+      ),
+    );
+  }
+}
+
+/// Saves the album's audio to this device, shows how that is going, and
+/// removes it again.
+class _DownloadControl extends ConsumerWidget {
+  const _DownloadControl({required this.album});
+
+  final AlbumDetail album;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // An album the server has no audio for has nothing to download.
+    if (!album.tracks.any((entry) => entry.track.isPlayable)) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    final downloads = ref.watch(downloadsProvider);
+    final online = ref.watch(onlineProvider);
+    final controller = ref.read(downloadsProvider.notifier);
+    final status = downloads.album(album.album.id);
+
+    if (status.inProgress) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Saving ${status.saved + 1} of ${status.wanted}',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(width: 12),
+          SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(
+              value: downloads.progress,
+              strokeWidth: 2,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Stop and remove download',
+            icon: const Icon(Icons.close),
+            onPressed: () => controller.removeAlbum(album.album.id),
+          ),
+        ],
+      );
+    }
+    if (status.isComplete) {
+      return IconButton(
+        tooltip: 'Remove download',
+        icon: Icon(Icons.download_done, color: theme.colorScheme.primary),
+        onPressed: () => controller.removeAlbum(album.album.id),
+      );
+    }
+    // Downloading needs the server. A download that stopped part-way is
+    // offered again rather than started over.
+    return IconButton(
+      tooltip: status.isWanted ? 'Finish download' : 'Download album',
+      icon: Icon(
+        status.isWanted ? Icons.sync_problem : Icons.download_outlined,
+      ),
+      onPressed: online ? () => controller.keepAlbum(album) : null,
     );
   }
 }
@@ -137,11 +311,33 @@ class _TrackTile extends ConsumerWidget {
     final isCurrent = ref.watch(
       playbackProvider.select((state) => state.current?.track.id == track.id),
     );
+    final saved = ref.watch(
+      downloadsProvider.select((downloads) => downloads.isSaved(track.id)),
+    );
+    final online = ref.watch(onlineProvider);
+    // Whether the server is fetching audio for this track, or tried to.
+    final fetch = track.isPlayable || !online
+        ? null
+        : ref.watch(
+            albumFetchProvider(album.album.id)
+                .select((fetch) => fetch.value?.tracks[track.id]),
+          );
     final duration = track.duration;
     final best = track.renditions.firstOrNull;
+    final description = switch (best) {
+      null => switch (fetch?.state) {
+        FetchState.queued => 'Waiting',
+        FetchState.running => 'Getting audio',
+        FetchState.failed || null => 'No audio',
+      },
+      // Offline, audio that is only on the server cannot be played.
+      _ when !online && !saved => 'Not saved',
+      final rendition => rendition.codec.toUpperCase(),
+    };
+    final failure = fetch?.state == FetchState.failed ? fetch?.error : null;
 
     return ListTile(
-      enabled: track.isPlayable,
+      enabled: track.isPlayable && (online || saved),
       selected: isCurrent,
       leading: SizedBox(
         width: 32,
@@ -152,15 +348,42 @@ class _TrackTile extends ConsumerWidget {
         ),
       ),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      // The artist is only worth a line when it differs from the album's.
-      subtitle: track.artist == album.album.artist
-          ? null
-          : Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: Text(
-        [
-          if (best != null) best.codec.toUpperCase() else 'No audio',
-          if (duration != null) formatDuration(duration),
-        ].join('  '),
+      subtitle: switch (failure) {
+        // Why the server could not get audio for it.
+        final reason? => Text(
+          reason,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: theme.colorScheme.error),
+        ),
+        // The artist is only worth a line when it differs from the album's.
+        _ when track.artist != album.album.artist => Text(
+          track.artist,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        _ => null,
+      },
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (saved)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Icon(
+                Icons.download_done,
+                size: 16,
+                semanticLabel: 'Saved on this device',
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          Text(
+            [
+              description,
+              if (duration != null) formatDuration(duration),
+            ].join('  '),
+          ),
+        ],
       ),
       onTap: () => ref
           .read(playbackProvider.notifier)

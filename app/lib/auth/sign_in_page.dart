@@ -1,0 +1,308 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/auth/session.dart';
+import 'package:modulo/server/server_api.dart';
+import 'package:modulo/server/server_providers.dart';
+
+/// Shown while signed out: choose the server, then sign in to it, or create
+/// its first account if it has none yet.
+class SignInPage extends ConsumerWidget {
+  const SignInPage({super.key, this.restoreError});
+
+  /// Why a saved sign-in could not be restored at start-up, if that is how
+  /// the app got here.
+  final Object? restoreError;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final restoreError = this.restoreError;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Modulo',
+                    style: theme.textTheme.headlineMedium,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  const _ServerAddress(),
+                  const SizedBox(height: 24),
+                  if (restoreError != null)
+                    _Problem(
+                      message: '$restoreError',
+                      onRetry: () => ref.invalidate(sessionProvider),
+                    )
+                  else
+                    const _Account(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ServerAddress extends ConsumerStatefulWidget {
+  const _ServerAddress();
+
+  @override
+  ConsumerState<_ServerAddress> createState() => _ServerAddressState();
+}
+
+class _ServerAddressState extends ConsumerState<_ServerAddress> {
+  late final _controller = TextEditingController(
+    text: ref.read(serverUrlProvider).toString(),
+  );
+  String? _problem;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _connect() async {
+    final url = ServerApi.parseBaseUrl(_controller.text);
+    setState(() {
+      _problem = url == null
+          ? 'Enter an address such as http://192.168.1.10:4650'
+          : null;
+    });
+    if (url == null) return;
+    await ref.read(serverUrlProvider.notifier).set(url);
+    // Ask again even if the address is unchanged, so "Connect" doubles as
+    // "try again".
+    ref.invalidate(needsSetupProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: 'Server address',
+              border: const OutlineInputBorder(),
+              errorText: _problem,
+            ),
+            onSubmitted: (_) => _connect(),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FilledButton.tonal(
+            onPressed: _connect,
+            child: const Text('Connect'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A failure to reach the server, with a way to try again.
+class _Problem extends StatelessWidget {
+  const _Problem({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        Icon(Icons.cloud_off, size: 40, color: theme.colorScheme.error),
+        const SizedBox(height: 12),
+        Text(message, textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        TextButton.icon(
+          onPressed: onRetry,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Try again'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Asks the server whether it has been set up, and shows the matching form.
+class _Account extends ConsumerWidget {
+  const _Account();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref
+        .watch(needsSetupProvider)
+        .when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => _Problem(
+            message: '$error',
+            onRetry: () => ref.invalidate(needsSetupProvider),
+          ),
+          // Keyed so that switching between the two starts with empty fields.
+          data: (needsSetup) => _CredentialsForm(
+            key: ValueKey(needsSetup),
+            firstAccount: needsSetup,
+          ),
+        );
+  }
+}
+
+class _CredentialsForm extends ConsumerStatefulWidget {
+  const _CredentialsForm({super.key, required this.firstAccount});
+
+  /// Whether this creates the server's first account rather than signing in
+  /// to an existing one.
+  final bool firstAccount;
+
+  @override
+  ConsumerState<_CredentialsForm> createState() => _CredentialsFormState();
+}
+
+class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  final _repeated = TextEditingController();
+  String? _problem;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    _repeated.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final username = _username.text.trim();
+    final password = _password.text;
+    final problem = switch (null) {
+      _ when username.isEmpty => 'Enter a username.',
+      _ when password.isEmpty => 'Enter a password.',
+      _ when widget.firstAccount && password != _repeated.text =>
+        'The two passwords are not the same.',
+      _ => null,
+    };
+    setState(() {
+      _problem = problem;
+      _busy = problem == null;
+    });
+    if (problem != null) return;
+
+    final session = ref.read(sessionProvider.notifier);
+    try {
+      if (widget.firstAccount) {
+        await session.setUp(username: username, password: password);
+      } else {
+        await session.signIn(username: username, password: password);
+      }
+    } on ServerException catch (error) {
+      if (mounted) {
+        setState(() {
+          _problem = error.message;
+          _busy = false;
+        });
+      }
+    }
+    // On success this page is replaced by the app, so there is nothing to
+    // reset.
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final problem = _problem;
+    return AutofillGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.firstAccount) ...[
+            Text(
+              'Create the first account',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'This server has no accounts yet. The one you create now will '
+              'be its administrator.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+          TextField(
+            controller: _username,
+            autocorrect: false,
+            autofillHints: const [AutofillHints.username],
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Username',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _password,
+            obscureText: true,
+            autofillHints: [
+              if (widget.firstAccount)
+                AutofillHints.newPassword
+              else
+                AutofillHints.password,
+            ],
+            textInputAction: widget.firstAccount
+                ? TextInputAction.next
+                : TextInputAction.done,
+            decoration: const InputDecoration(
+              labelText: 'Password',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: widget.firstAccount ? null : (_) => _submit(),
+          ),
+          if (widget.firstAccount) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _repeated,
+              obscureText: true,
+              autofillHints: const [AutofillHints.newPassword],
+              decoration: const InputDecoration(
+                labelText: 'Password again',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ],
+          if (problem != null) ...[
+            const SizedBox(height: 12),
+            Text(problem, style: TextStyle(color: theme.colorScheme.error)),
+          ],
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _busy ? null : _submit,
+            child: Text(widget.firstAccount ? 'Create account' : 'Sign in'),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,157 @@
+// The on-disk store, against a real temporary folder.
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:modulo/offline/offline_store.dart';
+
+void main() {
+  late Directory root;
+  late FileOfflineStore store;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('modulo_offline_test');
+    // The store's own folder does not exist yet, as on a first run.
+    store = FileOfflineStore(Directory('${root.path}/offline'));
+  });
+
+  tearDown(() => root.delete(recursive: true));
+
+  List<String> audioFiles() {
+    final folder = Directory('${root.path}/offline/audio');
+    if (!folder.existsSync()) return [];
+    return [for (final entry in folder.listSync()) entry.uri.pathSegments.last]
+      ..sort();
+  }
+
+  group('documents', () {
+    test('are read back as they were written', () async {
+      final document = {
+        'items': [
+          {'id': 'a', 'title': 'Ágætis byrjun', 'year': null},
+        ],
+      };
+
+      await store.writeDocument('albums', document);
+
+      expect(await store.readDocument('albums'), document);
+    });
+
+    test('are replaced by a later write', () async {
+      await store.writeDocument('albums', {'version': 1});
+      await store.writeDocument('albums', {'version': 2});
+
+      expect(await store.readDocument('albums'), {'version': 2});
+    });
+
+    test('that were never written read as nothing', () async {
+      expect(await store.readDocument('albums'), isNull);
+    });
+
+    test('that are damaged read as nothing rather than failing', () async {
+      await store.writeDocument('albums', {'version': 1});
+      File('${root.path}/offline/documents/albums.json')
+          .writeAsStringSync('{"version": ');
+
+      expect(await store.readDocument('albums'), isNull);
+    });
+
+    test('can have names that are not safe as file names', () async {
+      await store.writeDocument('album-../../escape', {'ok': true});
+
+      expect(await store.readDocument('album-../../escape'), {'ok': true});
+      // Nothing was written outside the store's own folder.
+      final names = [
+        for (final entry in root.listSync())
+          entry.path.split(Platform.pathSeparator).last,
+      ];
+      expect(names, ['offline']);
+    });
+  });
+
+  group('audio', () {
+    test('is saved to a file that can be played from', () async {
+      final location = await store.saveAudio(
+        'track-1',
+        Stream.fromIterable([
+          [1, 2, 3],
+          [4, 5],
+        ]),
+        extension: 'flac',
+      );
+
+      expect(location.scheme, 'file');
+      expect(File.fromUri(location).readAsBytesSync(), [1, 2, 3, 4, 5]);
+      expect(audioFiles(), ['track-1.flac']);
+      expect(await store.savedTracks(), {'track-1': location});
+    });
+
+    test('that fails part-way leaves nothing behind', () async {
+      Stream<List<int>> broken() async* {
+        yield [1, 2, 3];
+        throw const SocketException('connection lost');
+      }
+
+      await expectLater(
+        store.saveAudio('track-1', broken(), extension: 'flac'),
+        throwsA(isA<SocketException>()),
+      );
+
+      expect(audioFiles(), isEmpty);
+      expect(await store.savedTracks(), isEmpty);
+    });
+
+    test('saved again replaces the earlier file, whatever its kind', () async {
+      await store.saveAudio('track-1', Stream.value([1]), extension: 'mp3');
+      await store.saveAudio('track-1', Stream.value([2]), extension: 'flac');
+
+      expect(audioFiles(), ['track-1.flac']);
+    });
+
+    test('can be removed one track at a time', () async {
+      await store.saveAudio('track-1', Stream.value([1]), extension: 'flac');
+      await store.saveAudio('track-10', Stream.value([2]), extension: 'flac');
+
+      await store.removeTrack('track-1');
+
+      // Not fooled by an ID that merely starts the same way.
+      expect((await store.savedTracks()).keys, ['track-10']);
+      // Removing what is not there is fine.
+      await store.removeTrack('track-1');
+    });
+
+    test('left half-downloaded by a closed app is cleared away', () async {
+      await store.saveAudio('track-1', Stream.value([1]), extension: 'flac');
+      File('${root.path}/offline/audio/track-2.part').writeAsBytesSync([9]);
+
+      expect((await store.savedTracks()).keys, ['track-1']);
+      expect(audioFiles(), ['track-1.flac']);
+    });
+
+    test('keeps IDs that are not safe as file names apart', () async {
+      final location = await store.saveAudio(
+        '../escape/id',
+        Stream.value([7]),
+        extension: 'flac',
+      );
+
+      expect((await store.savedTracks()).keys, ['../escape/id']);
+      expect(File.fromUri(location).parent.path, endsWith('audio'));
+      await store.removeTrack('../escape/id');
+      expect(await store.savedTracks(), isEmpty);
+    });
+  });
+
+  test('clearing removes documents and audio alike', () async {
+    await store.writeDocument('albums', {'version': 1});
+    await store.saveAudio('track-1', Stream.value([1]), extension: 'flac');
+
+    await store.clear();
+
+    expect(await store.readDocument('albums'), isNull);
+    expect(await store.savedTracks(), isEmpty);
+    // And it can be used again afterwards.
+    await store.writeDocument('albums', {'version': 2});
+    expect(await store.readDocument('albums'), {'version': 2});
+  });
+}

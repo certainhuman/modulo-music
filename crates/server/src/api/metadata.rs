@@ -1,5 +1,7 @@
 //! Searching MusicBrainz for things that could be added to the catalog.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Query, State};
 use serde::{Deserialize, Serialize};
@@ -8,11 +10,19 @@ use uuid::Uuid;
 use super::Items;
 use super::error::ApiError;
 use crate::AppState;
-use crate::musicbrainz::model::{self, display_credit};
+use crate::catalog::import::date_sort_key;
+use crate::catalog::store;
+use crate::musicbrainz::model::{RecordingRelease, display_credit};
+use crate::musicbrainz::{Found, Matching};
 
 const DEFAULT_LIMIT: u32 = 20;
-/// The most results MusicBrainz returns for one search.
 const MAX_LIMIT: u32 = 100;
+
+/// How much being well known counts against how well the words match: the
+/// points given for each doubling of the number of releases. A perfect match
+/// of the words is worth 100, so ten doublings (about a thousand releases)
+/// would outweigh it, and the 87 editions of a famous album are worth 65.
+const POPULARITY_WEIGHT: f64 = 10.0;
 
 #[derive(Debug, Deserialize)]
 pub struct SearchParams {
@@ -29,9 +39,19 @@ impl SearchParams {
         Ok(text)
     }
 
-    fn limit(&self) -> u32 {
-        self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
+    fn limit(&self) -> usize {
+        self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize
     }
+}
+
+/// The best matches for a search, best first.
+#[derive(Debug, Serialize)]
+pub struct SearchResults<T> {
+    items: Vec<T>,
+    /// True when more matched than the server could look at, so the best
+    /// match may not be among `items`. A more specific search, such as a
+    /// title with the artist's name, is the way to reach it.
+    partial: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,35 +76,124 @@ pub struct AlbumResult {
     /// Album, Single, EP, ...
     kind: Option<String>,
     first_release_date: Option<String>,
-    score: Option<u8>,
+    /// The album's ID in the catalog, if it has been added already.
+    catalog_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct TrackResult {
-    /// MusicBrainz recording; pass it to `POST /catalog/tracks`.
+    /// MusicBrainz recording.
     musicbrainz_id: Uuid,
     title: String,
     artist: String,
     duration_ms: Option<u64>,
     first_release_date: Option<String>,
-    /// One album the track appears on, when MusicBrainz lists any.
+    /// The album to add in order to get this track, when MusicBrainz lists
+    /// one.
     album: Option<TrackResultAlbum>,
-    score: Option<u8>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct TrackResultAlbum {
+    /// MusicBrainz release group; pass it to `POST /catalog/albums`.
     musicbrainz_id: Uuid,
     title: String,
+    /// The album's ID in the catalog, if it has been added already.
+    catalog_id: Option<Uuid>,
+}
+
+/// What ranking needs to know about one result.
+struct Standing<'a> {
+    title: &'a str,
+    /// As credited, e.g. "A feat. B".
+    artist: String,
+    /// MusicBrainz's relevance, 0 to 100.
+    score: Option<u8>,
+    /// How many releases the thing has or appears on. A rough stand-in for
+    /// how well known it is: famous music is reissued and anthologised far
+    /// more than obscure music.
+    popularity: usize,
+}
+
+/// Puts what was found in order, best first.
+///
+/// MusicBrainz orders by how well the text matches and nothing else, which
+/// leaves a famous album and an obscure single of the same name tied. Here
+/// each result gets up to 100 points for how well the words match, plus
+/// [`POPULARITY_WEIGHT`] for each doubling of its popularity, so that among
+/// equal matches the well-known one comes first, and a very well-known near
+/// match can pass an obscure exact one.
+///
+/// How well the words match is judged in one of two ways:
+///
+/// - When every word was required to be in the title or the artist, it is
+///   the share of the title's words that were searched for, or of the
+///   artist's if that is higher. Searching "thriller" then makes a full match
+///   of the album "Thriller", and half of one of "Thriller (remix)";
+///   searching "radiohead" makes a full match of everything by Radiohead.
+///   MusicBrainz's score is no use here: it counts a word twice when it is in
+///   both title and artist, which favours a band called Thriller over the
+///   album.
+/// - When MusicBrainz matched loosely, its score is the only measure there
+///   is.
+///
+/// MusicBrainz's order breaks any remaining tie.
+fn rank<T>(found: Found<T>, text: &str, standing: impl Fn(&T) -> Standing<'_>) -> Vec<T> {
+    let searched: HashSet<String> = words(text).collect();
+    let mut ranked: Vec<(f64, T)> = found
+        .items
+        .into_iter()
+        .map(|item| {
+            let standing = standing(&item);
+            let match_points = match found.matching {
+                Matching::EveryWord => {
+                    let title = coverage(&searched, standing.title);
+                    let artist = coverage(&searched, &standing.artist);
+                    100.0 * title.max(artist)
+                }
+                Matching::Loose => f64::from(standing.score.unwrap_or(0)),
+            };
+            let popularity_points = POPULARITY_WEIGHT * (1.0 + standing.popularity as f64).log2();
+            (match_points + popularity_points, item)
+        })
+        .collect();
+    // Stable, so equal points keep MusicBrainz's order.
+    ranked.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    ranked.into_iter().map(|(_, item)| item).collect()
+}
+
+/// The words of a name or a search, lower-cased, without punctuation.
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// The share of a name's words that were searched for, from 0 to 1.
+fn coverage(searched: &HashSet<String>, name: &str) -> f64 {
+    let (mut all, mut wanted) = (0u32, 0u32);
+    for word in words(name) {
+        all += 1;
+        if searched.contains(&word) {
+            wanted += 1;
+        }
+    }
+    if all == 0 {
+        0.0
+    } else {
+        f64::from(wanted) / f64::from(all)
+    }
 }
 
 pub async fn search_artists(
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<Items<ArtistResult>>, ApiError> {
+    // Artists come with nothing to judge fame by, so MusicBrainz's order
+    // stands.
     let artists = state
         .musicbrainz
-        .search_artists(params.text()?, params.limit())
+        .search_artists(params.text()?, params.limit() as u32)
         .await?;
     let items = artists
         .into_iter()
@@ -104,11 +213,20 @@ pub async fn search_artists(
 pub async fn search_albums(
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
-) -> Result<Json<Items<AlbumResult>>, ApiError> {
-    let groups = state
-        .musicbrainz
-        .search_albums(params.text()?, params.limit())
-        .await?;
+) -> Result<Json<SearchResults<AlbumResult>>, ApiError> {
+    let text = params.text()?;
+    let found = state.musicbrainz.search_albums(text).await?;
+    let partial = !found.complete;
+    let mut groups = rank(found, text, |group| Standing {
+        title: &group.title,
+        artist: display_credit(&group.artist_credit),
+        score: group.score,
+        popularity: group.release_count.unwrap_or(0) as usize,
+    });
+    groups.truncate(params.limit());
+
+    let ids: Vec<Uuid> = groups.iter().map(|group| group.id).collect();
+    let in_catalog = store::albums_by_musicbrainz_id(&state.db, &ids).await?;
     let items = groups
         .into_iter()
         .map(|group| AlbumResult {
@@ -117,38 +235,298 @@ pub async fn search_albums(
             title: group.title,
             kind: group.primary_type,
             first_release_date: group.first_release_date,
-            score: group.score,
+            catalog_id: in_catalog.get(&group.id).copied(),
         })
         .collect();
-    Ok(Json(Items { items }))
+    Ok(Json(SearchResults { items, partial }))
 }
 
 pub async fn search_tracks(
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
-) -> Result<Json<Items<TrackResult>>, ApiError> {
-    let recordings = state
-        .musicbrainz
-        .search_tracks(params.text()?, params.limit())
-        .await?;
-    let items = recordings.into_iter().map(track_result).collect();
-    Ok(Json(Items { items }))
+) -> Result<Json<SearchResults<TrackResult>>, ApiError> {
+    let text = params.text()?;
+    let found = state.musicbrainz.search_tracks(text).await?;
+    let partial = !found.complete;
+    let recordings = rank(found, text, |recording| Standing {
+        title: &recording.title,
+        artist: display_credit(&recording.artist_credit),
+        score: recording.score,
+        popularity: recording.releases.len(),
+    });
+
+    // MusicBrainz keeps every take of a song as a recording of its own, and
+    // several can come from the same album: the album version and the demo
+    // on its anniversary edition, say. Adding either adds that album, so
+    // only the best ranked is offered.
+    let mut offered = HashSet::new();
+    let mut tracks = Vec::new();
+    for recording in recordings {
+        let album = best_album(&recording.releases);
+        let artist = display_credit(&recording.artist_credit);
+        if let Some((album_id, _)) = &album {
+            let same = (*album_id, recording.title.to_lowercase(), artist.clone());
+            if !offered.insert(same) {
+                continue;
+            }
+        }
+        tracks.push((recording, artist, album));
+        if tracks.len() == params.limit() {
+            break;
+        }
+    }
+
+    let ids: Vec<Uuid> = tracks
+        .iter()
+        .filter_map(|(_, _, album)| Some(album.as_ref()?.0))
+        .collect();
+    let in_catalog = store::albums_by_musicbrainz_id(&state.db, &ids).await?;
+    let items = tracks
+        .into_iter()
+        .map(|(recording, artist, album)| TrackResult {
+            musicbrainz_id: recording.id,
+            title: recording.title,
+            artist,
+            duration_ms: recording.length,
+            first_release_date: recording.first_release_date,
+            album: album.map(|(musicbrainz_id, title)| TrackResultAlbum {
+                musicbrainz_id,
+                title,
+                catalog_id: in_catalog.get(&musicbrainz_id).copied(),
+            }),
+        })
+        .collect();
+    Ok(Json(SearchResults { items, partial }))
 }
 
-fn track_result(recording: model::Recording) -> TrackResult {
-    let album = recording.releases.into_iter().find_map(|release| {
-        Some(TrackResultAlbum {
-            musicbrainz_id: release.release_group?.id,
-            title: release.title,
+/// Of the releases a recording appears on, picks the album a listener would
+/// expect it to come from, as a release group's ID and title.
+///
+/// Official releases come before bootlegs and promos. Then a plain studio
+/// album is preferred to an EP, an EP to a single, and all of those to
+/// anything with a secondary type (compilation, live, soundtrack). Among
+/// equals the earliest wins, which favours the original album over reissues.
+fn best_album(releases: &[RecordingRelease]) -> Option<(Uuid, String)> {
+    releases
+        .iter()
+        .filter_map(|release| Some((release, release.release_group.as_ref()?)))
+        .min_by_key(|(release, group)| {
+            let unofficial = release.status.as_deref() != Some("Official");
+            let plain = group.secondary_types.as_ref().is_none_or(Vec::is_empty);
+            let kind = match (group.primary_type.as_deref(), plain) {
+                (Some("Album"), true) => 0,
+                (Some("EP"), true) => 1,
+                (Some("Single"), true) => 2,
+                (Some("Album"), false) => 3,
+                _ => 4,
+            };
+            (unofficial, kind, date_sort_key(release.date.as_deref()))
         })
-    });
-    TrackResult {
-        musicbrainz_id: recording.id,
-        artist: display_credit(&recording.artist_credit),
-        title: recording.title,
-        duration_ms: recording.length,
-        first_release_date: recording.first_release_date,
-        album,
-        score: recording.score,
+        .map(|(release, group)| {
+            let title = group.title.clone().unwrap_or_else(|| release.title.clone());
+            (group.id, title)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::musicbrainz::model::RecordingReleaseGroup;
+
+    /// (title, artist, MusicBrainz score, popularity)
+    type Result = (&'static str, &'static str, Option<u8>, usize);
+
+    fn rank_results(matching: Matching, text: &str, items: Vec<Result>) -> Vec<Result> {
+        let found = Found {
+            items,
+            matching,
+            complete: true,
+        };
+        rank(found, text, |item| Standing {
+            title: item.0,
+            artist: item.1.to_owned(),
+            score: item.2,
+            popularity: item.3,
+        })
+    }
+
+    /// The artists of the results in ranked order, for tests that keep them
+    /// distinct.
+    fn ranked(matching: Matching, text: &str, items: Vec<Result>) -> Vec<&'static str> {
+        let results = rank_results(matching, text, items);
+        results.into_iter().map(|item| item.1).collect()
+    }
+
+    #[test]
+    fn names_are_compared_by_their_words() {
+        let searched: HashSet<String> = words("Thriller, MICHAEL jackson").collect();
+
+        assert_eq!(coverage(&searched, "Thriller"), 1.0);
+        assert_eq!(coverage(&searched, "Michael Jackson: Thriller!"), 1.0);
+        assert_eq!(coverage(&searched, "Thriller (remix)"), 0.5);
+        assert_eq!(coverage(&searched, "Bad"), 0.0);
+        assert_eq!(coverage(&searched, "( )"), 0.0);
+    }
+
+    #[test]
+    fn the_better_known_of_equal_matches_comes_first() {
+        let order = ranked(
+            Matching::EveryWord,
+            "thriller",
+            vec![
+                // MusicBrainz scores a band named like its record highest.
+                ("Thriller", "Thriller", Some(100), 1),
+                ("Techno Thriller", "Techno Thriller", Some(83), 1),
+                ("Thriller", "Michael Jackson", Some(46), 87),
+                ("Thriller", "Augustus Pablo", Some(46), 7),
+            ],
+        );
+
+        assert_eq!(
+            order,
+            [
+                "Michael Jackson",
+                "Augustus Pablo",
+                "Thriller",
+                "Techno Thriller"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_well_known_near_match_passes_an_obscure_exact_one() {
+        let order = ranked(
+            Matching::EveryWord,
+            "karma police",
+            vec![
+                ("Karma Police", "A Cover Band", None, 1),
+                ("Karma Police (live)", "Radiohead", None, 150),
+                ("Karma Police", "Another Cover Band", None, 2),
+            ],
+        );
+
+        assert_eq!(order, ["Radiohead", "Another Cover Band", "A Cover Band"]);
+    }
+
+    #[test]
+    fn searching_for_an_artist_puts_their_best_known_work_first() {
+        let order = rank_results(
+            Matching::EveryWord,
+            "radiohead",
+            vec![
+                ("Radiohead", "Somebody Else", None, 1),
+                ("A Tribute to Radiohead", "Various Artists", None, 30),
+                ("Pablo Honey", "Radiohead", None, 20),
+                ("OK Computer", "Radiohead", None, 39),
+            ],
+        );
+
+        let titles: Vec<&str> = order.into_iter().map(|item| item.0).collect();
+        assert_eq!(
+            titles,
+            [
+                "OK Computer",
+                "Pablo Honey",
+                "Radiohead",
+                "A Tribute to Radiohead"
+            ]
+        );
+    }
+
+    #[test]
+    fn loose_matches_are_ranked_by_musicbrainz_score_and_popularity() {
+        let order = ranked(
+            Matching::Loose,
+            "karma polise",
+            vec![
+                ("Karma Police", "obscure", Some(70), 1),
+                ("Karma Police", "famous", Some(70), 150),
+                ("Karma", "closer", Some(90), 1),
+                ("Unscored", "unscored", None, 3),
+            ],
+        );
+
+        assert_eq!(order, ["famous", "closer", "obscure", "unscored"]);
+    }
+
+    #[test]
+    fn true_equals_keep_the_order_they_came_in() {
+        let order = ranked(
+            Matching::EveryWord,
+            "x",
+            vec![("a", "first", None, 2), ("a", "second", None, 2)],
+        );
+
+        assert_eq!(order, ["first", "second"]);
+    }
+
+    fn release(id: u128, kind: &str, secondary: &[&str], date: Option<&str>) -> RecordingRelease {
+        RecordingRelease {
+            title: format!("release {id}"),
+            status: Some("Official".to_owned()),
+            date: date.map(str::to_owned),
+            release_group: Some(RecordingReleaseGroup {
+                id: Uuid::from_u128(id),
+                title: Some(format!("group {id}")),
+                primary_type: Some(kind.to_owned()),
+                secondary_types: Some(secondary.iter().map(|s| (*s).to_owned()).collect()),
+            }),
+        }
+    }
+
+    fn chosen(releases: &[RecordingRelease]) -> Option<u128> {
+        best_album(releases).map(|(id, _)| id.as_u128())
+    }
+
+    #[test]
+    fn a_track_is_offered_on_its_original_studio_album() {
+        let releases = [
+            release(1, "Album", &["Compilation"], Some("1990")),
+            release(2, "Single", &[], Some("1996-05-01")),
+            release(3, "Album", &[], Some("2009-03-24")),
+            release(4, "Album", &[], Some("1997-05-21")),
+            release(5, "Album", &["Live"], Some("1995")),
+        ];
+
+        assert_eq!(chosen(&releases), Some(4));
+    }
+
+    #[test]
+    fn an_official_release_is_preferred_to_a_bootleg() {
+        let mut bootleg = release(1, "Album", &[], Some("1990"));
+        bootleg.status = Some("Bootleg".to_owned());
+        let mut unknown = release(2, "Album", &[], Some("1991"));
+        unknown.status = None;
+        let single = release(3, "Single", &[], Some("1996"));
+
+        assert_eq!(chosen(&[bootleg.clone(), unknown, single]), Some(3));
+        assert_eq!(chosen(&[bootleg]), Some(1));
+    }
+
+    #[test]
+    fn a_track_never_on_a_studio_album_falls_back_in_order() {
+        let ep_and_single = [
+            release(1, "Single", &[], Some("2001")),
+            release(2, "EP", &[], Some("2002")),
+        ];
+        assert_eq!(chosen(&ep_and_single), Some(2));
+
+        let compilation_only = [
+            release(1, "Other", &[], Some("2001")),
+            release(2, "Album", &["Compilation"], Some("2005")),
+        ];
+        assert_eq!(chosen(&compilation_only), Some(2));
+    }
+
+    #[test]
+    fn a_track_with_no_usable_release_has_no_album() {
+        assert_eq!(chosen(&[]), None);
+        let no_group = RecordingRelease {
+            title: "promo".to_owned(),
+            status: None,
+            date: None,
+            release_group: None,
+        };
+        assert_eq!(chosen(&[no_group]), None);
     }
 }

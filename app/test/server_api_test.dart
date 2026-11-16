@@ -1,16 +1,29 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 
 import 'support/fakes.dart';
 
 final _base = Uri.parse('http://server.test:4650');
 
-ServerApi _apiWith(http.Client client, {Uri? baseUrl}) =>
-    ServerApi(baseUrl: baseUrl ?? _base, client: client);
+/// A client signed in as the fake server's administrator, unless [token]
+/// says otherwise.
+ServerApi _apiWith(
+  http.Client client, {
+  Uri? baseUrl,
+  String? token = FakeServer.adminToken,
+  void Function()? onSignedOut,
+}) => ServerApi(
+  baseUrl: baseUrl ?? _base,
+  client: client,
+  token: token,
+  onSignedOut: onSignedOut,
+);
 
 Matcher _serverError(Object message) =>
     isA<ServerException>().having((e) => e.message, 'message', message);
@@ -71,7 +84,141 @@ void main() {
     test('turns a refusal into the message the server gave', () async {
       await expectLater(
         api.album('missing'),
-        throwsA(_serverError('The server refused the request: no such thing')),
+        throwsA(_serverError('No such album.')),
+      );
+    });
+  });
+
+  group('signing in', () {
+    test('a new server asks to be set up, and setup signs in', () async {
+      final server = FakeServer.fresh();
+      final api = _apiWith(server.client, token: null);
+      expect(await api.needsSetup(), isTrue);
+
+      final signedIn = await api.setUp(
+        username: 'Sam',
+        password: 'a good password',
+        deviceName: 'test device',
+      );
+
+      expect(signedIn.user.username, 'Sam');
+      expect(signedIn.user.isAdmin, isTrue);
+      expect(server.deviceNames, ['test device']);
+      expect(await api.needsSetup(), isFalse);
+      // The token it was given is accepted from then on.
+      final me = await _apiWith(server.client, token: signedIn.token).me();
+      expect(me.username, 'Sam');
+    });
+
+    test('signs in with the right password only', () async {
+      final server = FakeServer();
+      final api = _apiWith(server.client, token: null);
+
+      final signedIn = await api.signIn(
+        username: 'admin',
+        password: FakeServer.adminPassword,
+        deviceName: 'test device',
+      );
+      expect(signedIn.user.isAdmin, isTrue);
+      expect(server.sessions, contains(signedIn.token));
+
+      await expectLater(
+        api.signIn(username: 'admin', password: 'wrong', deviceName: 'x'),
+        throwsA(
+          isA<ServerException>()
+              .having((e) => e, 'type', isNot(isA<SignedOutException>()))
+              .having(
+                (e) => e.message,
+                'message',
+                'The username or password is wrong.',
+              ),
+        ),
+      );
+    });
+
+    test('sends its token with every request', () async {
+      final headers = <String?>[];
+      final api = _apiWith(
+        MockClient((request) async {
+          headers.add(request.headers['Authorization']);
+          return http.Response('{"items":[]}', 200);
+        }),
+        token: 'abc123',
+      );
+
+      await api.albums();
+      await api.users();
+
+      expect(headers, ['Bearer abc123', 'Bearer abc123']);
+      expect(api.authHeaders, {'Authorization': 'Bearer abc123'});
+      expect(_apiWith(FakeServer().client, token: null).authHeaders, isEmpty);
+    });
+
+    test('never puts the token in an address', () {
+      final api = _apiWith(FakeServer().client, token: 'abc123');
+
+      expect(api.streamUrl('track').toString(), isNot(contains('abc123')));
+    });
+
+    test('reports being signed out when the token is refused', () async {
+      final server = FakeServer();
+      var signedOut = 0;
+      final api = _apiWith(
+        server.client,
+        token: 'revoked-token',
+        onSignedOut: () => signedOut++,
+      );
+
+      await expectLater(api.albums(), throwsA(isA<SignedOutException>()));
+
+      expect(signedOut, 1);
+    });
+
+    test('signing out makes the server forget the token', () async {
+      final server = FakeServer();
+      final api = _apiWith(server.client);
+
+      await api.signOut();
+
+      expect(server.sessions, isEmpty);
+      await expectLater(api.me(), throwsA(isA<SignedOutException>()));
+    });
+  });
+
+  group('managing accounts', () {
+    test('an administrator can list, add and delete accounts', () async {
+      final server = FakeServer();
+      final api = _apiWith(server.client);
+
+      final sam = await api.createUser(
+        username: 'sam',
+        password: 'a good password',
+        isAdmin: false,
+      );
+      expect(sam.isAdmin, isFalse);
+      expect((await api.users()).map((user) => user.username), [
+        'admin',
+        'sam',
+      ]);
+
+      await api.deleteUser(sam.id);
+      expect((await api.users()).map((user) => user.username), ['admin']);
+    });
+
+    test('explains why an account could not be added', () async {
+      final api = _apiWith(FakeServer().client);
+
+      await expectLater(
+        api.createUser(
+          username: 'ADMIN',
+          password: 'long enough',
+          isAdmin: false,
+        ),
+        throwsA(_serverError('That username is already taken.')),
+      );
+      await expectLater(
+        api.createUser(username: 'sam', password: 'short', isAdmin: false),
+        throwsA(_serverError('The password must be at least 8 characters.')),
       );
     });
   });
@@ -133,6 +280,206 @@ void main() {
         _serverError('Could not reach the server at http://server.test:4650.'),
       ),
     );
+  });
+
+  group('finding music to add', () {
+    late FakeServer server;
+    late ServerApi api;
+
+    setUp(() {
+      server = FakeServer();
+      api = _apiWith(server.client);
+    });
+
+    test('finds albums and says which are in the library', () async {
+      final found = await api.searchAlbums('radio head');
+
+      expect(server.searches, ['albums: radio head']);
+      expect(found.isPartial, isFalse);
+      expect(found.items.map((album) => album.title), [
+        'OK Computer',
+        'Pablo Honey',
+        'The Bends',
+        'Kid A',
+      ]);
+      final inLibrary = found.items[0];
+      expect(inLibrary.artist, 'Radiohead');
+      expect(inLibrary.year, '1997');
+      expect(inLibrary.kind, 'Album');
+      expect(inLibrary.catalogId, okComputerAlbumId);
+      expect(found.items[1].musicbrainzId, pabloHoneyMusicbrainzId);
+      expect(found.items[1].catalogId, isNull);
+    });
+
+    test('finds songs with the album to add for each', () async {
+      final found = await api.searchTracks('karma police');
+
+      expect(server.searches, ['tracks: karma police']);
+      final song = found.items[0];
+      expect(song.title, 'Karma Police');
+      expect(song.artist, 'Radiohead');
+      expect(song.duration, const Duration(milliseconds: 262426));
+      expect(song.album!.title, 'OK Computer');
+      expect(song.album!.catalogId, okComputerAlbumId);
+      expect(found.items[1].album!.title, 'The Jaws of Life');
+      expect(found.items[1].album!.catalogId, isNull);
+    });
+
+    test('passes on that a search could not look at everything', () async {
+      server.searchesArePartial = true;
+
+      expect((await api.searchAlbums('love')).isPartial, isTrue);
+      expect((await api.searchTracks('love')).isPartial, isTrue);
+    });
+
+    test('adds an album and returns it as the library has it', () async {
+      final album = await api.importAlbum(pabloHoneyMusicbrainzId);
+
+      expect(server.imports, [pabloHoneyMusicbrainzId]);
+      expect(album.id, pabloHoneyAlbumId);
+      expect(album.title, 'Pablo Honey');
+      expect(album.artist, 'Radiohead');
+      // From then on a search shows it as in the library.
+      final found = await api.searchAlbums('radiohead');
+      expect(found.items[1].catalogId, pabloHoneyAlbumId);
+    });
+
+    test('says so when MusicBrainz turns the server away', () async {
+      server.musicBrainzBusy = true;
+      final busy = throwsA(
+        _serverError('MusicBrainz is busy or rate-limiting requests.'),
+      );
+
+      await expectLater(api.searchAlbums('radiohead'), busy);
+      await expectLater(api.importAlbum(pabloHoneyMusicbrainzId), busy);
+    });
+  });
+
+  group('getting audio', () {
+    late FakeServer server;
+    late ServerApi api;
+
+    setUp(() {
+      server = FakeServer()..fetchAvailable = true;
+      api = _apiWith(server.client);
+    });
+
+    test('reports nothing under way for an album nobody asked about', () async {
+      final fetch = await api.albumFetch(okComputerAlbumId);
+
+      expect(fetch.isAvailable, isTrue);
+      expect(fetch.tracks, isEmpty);
+      expect(fetch.waiting, 0);
+    });
+
+    test('says when the server has nowhere to fetch from', () async {
+      server.fetchAvailable = false;
+
+      expect((await api.albumFetch(okComputerAlbumId)).isAvailable, isFalse);
+      await expectLater(
+        api.requestAlbumFetch(okComputerAlbumId),
+        throwsA(
+          _serverError('No source of audio is configured (set MODULO_YTDLP).'),
+        ),
+      );
+    });
+
+    test('asking queues the tracks without audio and reports each', () async {
+      final asked = await api.requestAlbumFetch(okComputerAlbumId);
+
+      expect(server.fetchRequests, [okComputerAlbumId]);
+      expect(asked.waiting, 11);
+      expect(asked.tracks[airbagTrackId]!.state, FetchState.queued);
+      // The one track with audio is not part of it.
+      expect(asked.tracks.containsKey(paranoidAndroidTrackId), isFalse);
+
+      server
+        ..fetchStarts(airbagTrackId)
+        ..fetchFails(karmaPoliceTrackId, 'Nothing matches this track.');
+      final later = await api.albumFetch(okComputerAlbumId);
+
+      expect(later.tracks[airbagTrackId]!.state, FetchState.running);
+      expect(later.tracks[airbagTrackId]!.isWaiting, isTrue);
+      final failed = later.tracks[karmaPoliceTrackId]!;
+      expect(failed.state, FetchState.failed);
+      expect(failed.error, 'Nothing matches this track.');
+      expect(failed.isWaiting, isFalse);
+      expect(later.waiting, 10);
+    });
+
+    test('a track that got its audio drops out and becomes playable', () async {
+      await api.requestAlbumFetch(okComputerAlbumId);
+
+      server.fetchSucceeds(airbagTrackId);
+
+      final fetch = await api.albumFetch(okComputerAlbumId);
+      expect(fetch.tracks.containsKey(airbagTrackId), isFalse);
+      expect(fetch.waiting, 10);
+      final album = await api.album(okComputerAlbumId);
+      expect(album.tracks[0].track.isPlayable, isTrue);
+      expect(album.tracks[0].track.renditions.single.codec, 'opus');
+    });
+
+    test('a state this version does not know is left out', () {
+      final fetch = AlbumFetch.fromJson({
+        'available': true,
+        'tracks': [
+          {'track_id': 'a', 'state': 'queued', 'error': null},
+          {'track_id': 'b', 'state': 'paused', 'error': null},
+        ],
+      });
+
+      expect(fetch.tracks.keys, ['a']);
+    });
+  });
+
+  group('a server that takes a request and then says nothing', () {
+    /// What became of a request: nothing yet, or the failure it ended in.
+    Object? outcome;
+    late ServerApi api;
+
+    setUp(() {
+      outcome = null;
+      api = _apiWith(MockClient((_) => Completer<http.Response>().future));
+    });
+
+    void watch(Future<Object?> request) {
+      unawaited(
+        request.then<void>(
+          (_) => fail('the server never answered'),
+          onError: (Object error) => outcome = error,
+        ),
+      );
+    }
+
+    final gaveUp = isA<ServerUnreachableException>().having(
+      (error) => error.message,
+      'message',
+      'The server at http://server.test:4650 did not answer in time.',
+    );
+
+    // testWidgets for its clock, which only moves when told to.
+    testWidgets('is given up on after ten seconds', (tester) async {
+      watch(api.albums());
+
+      await tester.pump(const Duration(seconds: 9));
+      expect(outcome, isNull);
+      await tester.pump(const Duration(seconds: 2));
+      expect(outcome, gaveUp);
+    });
+
+    testWidgets('is given longer when it has MusicBrainz to ask', (
+      tester,
+    ) async {
+      watch(api.searchAlbums('radiohead'));
+
+      // MusicBrainz allows one question a second and often needs asking
+      // again, so half a minute of silence is not yet a failure.
+      await tester.pump(const Duration(seconds: 30));
+      expect(outcome, isNull);
+      await tester.pump(const Duration(seconds: 16));
+      expect(outcome, gaveUp);
+    });
   });
 
   test('explains an address that is not a Modulo server', () async {

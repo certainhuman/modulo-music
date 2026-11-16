@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/core/core_info.dart';
-import 'package:modulo/server/server_api.dart';
+import 'package:modulo/features/settings/users_section.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 
 class SettingsPage extends ConsumerWidget {
@@ -9,10 +12,16 @@ class SettingsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(sessionProvider).value?.user;
     return ListView(
       children: [
-        const _ServerAddress(),
-        const _ServerStatus(),
+        const _AccountTile(),
+        const _ServerTile(),
+        const _DownloadsTile(),
+        if (user != null && user.isAdmin) ...[
+          const Divider(),
+          const UsersSection(),
+        ],
         const Divider(),
         ListTile(
           leading: const Icon(Icons.memory),
@@ -24,98 +33,92 @@ class SettingsPage extends ConsumerWidget {
   }
 }
 
-class _ServerAddress extends ConsumerStatefulWidget {
-  const _ServerAddress();
+class _AccountTile extends ConsumerWidget {
+  const _AccountTile();
 
   @override
-  ConsumerState<_ServerAddress> createState() => _ServerAddressState();
-}
-
-class _ServerAddressState extends ConsumerState<_ServerAddress> {
-  late final _controller = TextEditingController(
-    text: ref.read(serverUrlProvider).toString(),
-  );
-  String? _problem;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final url = ServerApi.parseBaseUrl(_controller.text);
-    setState(() {
-      _problem = url == null
-          ? 'Enter an address such as http://192.168.1.10:4650'
-          : null;
-    });
-    if (url != null) await ref.read(serverUrlProvider.notifier).set(url);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _controller,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              decoration: InputDecoration(
-                labelText: 'Server address',
-                border: const OutlineInputBorder(),
-                errorText: _problem,
-              ),
-              onSubmitted: (_) => _save(),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: FilledButton(onPressed: _save, child: const Text('Save')),
-          ),
-        ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(sessionProvider).value?.user;
+    if (user == null) return const SizedBox.shrink();
+    return ListTile(
+      leading: const Icon(Icons.account_circle),
+      title: Text(user.username),
+      subtitle: Text(user.isAdmin ? 'Administrator' : 'Signed in'),
+      trailing: OutlinedButton(
+        onPressed: () async {
+          // Stop the music first: it belongs to the account being left.
+          await ref.read(playbackProvider.notifier).stop();
+          await ref.read(sessionProvider.notifier).signOut();
+        },
+        child: const Text('Sign out'),
       ),
     );
   }
 }
 
-class _ServerStatus extends ConsumerWidget {
-  const _ServerStatus();
+/// How much audio is saved on this device, with a way to free the space.
+class _DownloadsTile extends ConsumerWidget {
+  const _DownloadsTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final count = ref.watch(
+      downloadsProvider.select((downloads) => downloads.saved.length),
+    );
+    return ListTile(
+      leading: const Icon(Icons.download_done),
+      title: const Text('Saved on this device'),
+      subtitle: Text(switch (count) {
+        0 => 'Nothing yet. Download an album to play it without the server.',
+        1 => '1 track',
+        _ => '$count tracks',
+      }),
+      trailing: count == 0
+          ? null
+          : TextButton(
+              onPressed: () => ref.read(downloadsProvider.notifier).removeAll(),
+              child: const Text('Remove all'),
+            ),
+    );
+  }
+}
+
+/// Which server the app is signed in to. Changing it means signing out.
+class _ServerTile extends ConsumerWidget {
+  const _ServerTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final health = ref.watch(serverHealthProvider);
+    final address = ref.watch(serverUrlProvider).toString();
     final retry = IconButton(
       tooltip: 'Check again',
       icon: const Icon(Icons.refresh),
       onPressed: () => ref.invalidate(serverHealthProvider),
     );
-    return health.when(
-      loading: () => const ListTile(
-        leading: SizedBox.square(
-          dimension: 24,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-        title: Text('Checking the server'),
-      ),
-      error: (error, _) => ListTile(
-        leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
-        title: const Text('Not connected'),
-        subtitle: Text('$error'),
-        trailing: retry,
-      ),
-      data: (health) => ListTile(
-        leading: Icon(Icons.check_circle, color: theme.colorScheme.primary),
-        title: const Text('Connected'),
-        subtitle: Text('Server version ${health.serverVersion}'),
-        trailing: retry,
-      ),
-    );
+    return ref
+        .watch(serverHealthProvider)
+        .when(
+          loading: () => ListTile(
+            leading: const SizedBox.square(
+              dimension: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            title: Text(address),
+            subtitle: const Text('Checking the server'),
+          ),
+          error: (error, _) => ListTile(
+            leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
+            title: Text(address),
+            subtitle: Text('Not connected. $error'),
+            trailing: retry,
+          ),
+          data: (health) => ListTile(
+            leading: Icon(Icons.dns, color: theme.colorScheme.primary),
+            title: Text(address),
+            subtitle: Text('Connected, server version ${health.serverVersion}'),
+            trailing: retry,
+          ),
+        );
   }
 }

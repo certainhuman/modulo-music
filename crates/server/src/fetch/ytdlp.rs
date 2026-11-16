@@ -1,0 +1,660 @@
+//! YouTube Music as a source of audio, by way of the yt-dlp program
+//! (<https://github.com/yt-dlp/yt-dlp>).
+//!
+//! yt-dlp is run as a separate program, once to search and once to fetch. It
+//! needs ffmpeg beside it to turn what YouTube sends into a plain audio file,
+//! and YouTube changes often enough that it needs keeping up to date.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use reqwest::Url;
+use serde::Deserialize;
+
+use super::{BoxFuture, Candidate, Source, SourceError, Wanted};
+
+/// The provider key of audio fetched from YouTube Music.
+pub const PROVIDER: &str = "youtube";
+
+/// How many search results are looked at for one track. Each costs a request
+/// to YouTube, and the right one is nearly always among the first few.
+const CANDIDATES: u32 = 4;
+const SEARCH_LIMIT: Duration = Duration::from_secs(120);
+const FETCH_LIMIT: Duration = Duration::from_secs(600);
+/// How much of yt-dlp's complaint is passed on to people.
+const LONGEST_REASON: usize = 300;
+
+/// What a run of the program produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Output {
+    /// Whether it reported success.
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    #[error("the program was not found")]
+    NotFound,
+    #[error("it took too long and was stopped")]
+    TimedOut,
+    #[error("it could not be run: {0}")]
+    Io(#[source] io::Error),
+}
+
+/// Something that runs yt-dlp with the given arguments. A trait so that
+/// tests can stand in for the program.
+pub trait Runner: Send + Sync {
+    fn run<'a>(
+        &'a self,
+        arguments: &'a [String],
+        limit: Duration,
+    ) -> BoxFuture<'a, Result<Output, RunError>>;
+}
+
+/// The real program, at a path or a name to be found on `PATH`.
+pub struct Program(pub PathBuf);
+
+impl Runner for Program {
+    fn run<'a>(
+        &'a self,
+        arguments: &'a [String],
+        limit: Duration,
+    ) -> BoxFuture<'a, Result<Output, RunError>> {
+        Box::pin(async move {
+            // Arguments go to the program as they are, never through a
+            // shell, so nothing in a track's title can be taken as a command.
+            let child = tokio::process::Command::new(&self.0)
+                .args(arguments)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                // If the wait below is given up, the program goes with it.
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|error| match error.kind() {
+                    io::ErrorKind::NotFound => RunError::NotFound,
+                    _ => RunError::Io(error),
+                })?;
+            let output = tokio::time::timeout(limit, child.wait_with_output())
+                .await
+                .map_err(|_| RunError::TimedOut)?
+                .map_err(RunError::Io)?;
+            Ok(Output {
+                success: output.status.success(),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            })
+        })
+    }
+}
+
+pub struct YtDlp {
+    runner: Box<dyn Runner>,
+}
+
+impl YtDlp {
+    /// `program` is the path of yt-dlp, or its name if it is on `PATH`.
+    pub fn new(program: PathBuf) -> Self {
+        Self::with_runner(Box::new(Program(program)))
+    }
+
+    pub fn with_runner(runner: Box<dyn Runner>) -> Self {
+        Self { runner }
+    }
+
+    async fn run(&self, arguments: &[String], limit: Duration) -> Result<Output, SourceError> {
+        self.runner.run(arguments, limit).await.map_err(|error| {
+            SourceError(match error {
+                RunError::NotFound => {
+                    "yt-dlp is not installed where the server looks for it.".to_owned()
+                }
+                RunError::TimedOut => "yt-dlp took too long and was stopped.".to_owned(),
+                RunError::Io(error) => format!("yt-dlp could not be run: {error}."),
+            })
+        })
+    }
+}
+
+/// The arguments every run starts with.
+fn common_arguments() -> Vec<String> {
+    [
+        // The server's behaviour must not depend on a configuration file
+        // that happens to be lying around.
+        "--ignore-config",
+        "--no-warnings",
+        "--no-progress",
+        "--socket-timeout",
+        "20",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// The page of YouTube Music's search that lists songs for these words.
+///
+/// The "songs" section holds the album recordings as the labels supplied
+/// them, which is what a track in the catalog is. A plain YouTube search
+/// would mostly find music videos, with their intros and different lengths.
+fn search_url(wanted: &Wanted) -> String {
+    let words = format!("{} {}", wanted.artist, wanted.title);
+    let mut url = Url::parse_with_params("https://music.youtube.com/search", [("q", words)])
+        .expect("the address is fixed and the words are encoded");
+    url.set_fragment(Some("songs"));
+    url.into()
+}
+
+fn watch_url(id: &str) -> String {
+    format!("https://music.youtube.com/watch?v={id}")
+}
+
+/// A video's ID as YouTube writes them. Checked before an ID goes back to
+/// yt-dlp inside an address.
+fn is_video_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The parts of yt-dlp's description of a video that are read here.
+#[derive(Debug, Deserialize)]
+struct Video {
+    id: String,
+    #[serde(default)]
+    title: Option<String>,
+    /// The song's title, when YouTube knows the video as a song.
+    #[serde(default)]
+    track: Option<String>,
+    /// Seconds.
+    #[serde(default)]
+    duration: Option<f64>,
+}
+
+/// Reads the videos yt-dlp described, one JSON object to a line. Lines that
+/// are something else are passed over.
+fn parse_candidates(stdout: &str) -> Vec<Candidate> {
+    stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Video>(line.trim()).ok())
+        .filter(|video| is_video_id(&video.id))
+        .map(|video| Candidate {
+            title: video.track.or(video.title).unwrap_or_default(),
+            duration_ms: video
+                .duration
+                .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                .map(|seconds| (seconds * 1000.0).round() as i64),
+            id: video.id,
+        })
+        .collect()
+}
+
+/// What yt-dlp said went wrong: its last error line, without the label, or
+/// failing that something to say instead.
+fn reason(stderr: &str) -> String {
+    let said = stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix("ERROR:"))
+        .map(str::trim)
+        .filter(|said| !said.is_empty());
+    match said {
+        Some(said) => {
+            let short: String = said.chars().take(LONGEST_REASON).collect();
+            format!("yt-dlp said: {short}")
+        }
+        None => "yt-dlp failed without saying why.".to_owned(),
+    }
+}
+
+impl Source for YtDlp {
+    fn key(&self) -> &'static str {
+        PROVIDER
+    }
+
+    fn name(&self) -> &'static str {
+        "YouTube Music"
+    }
+
+    fn find<'a>(
+        &'a self,
+        wanted: &'a Wanted,
+    ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
+        Box::pin(async move {
+            let mut arguments = common_arguments();
+            arguments.extend([
+                // Describe each result instead of fetching it.
+                "--dump-json".to_owned(),
+                "--playlist-end".to_owned(),
+                CANDIDATES.to_string(),
+                "--".to_owned(),
+                search_url(wanted),
+            ]);
+            let output = self.run(&arguments, SEARCH_LIMIT).await?;
+            let candidates = parse_candidates(&output.stdout);
+            // yt-dlp reports failure if any one result could not be read,
+            // which is no reason to throw away the ones that could.
+            if candidates.is_empty() && !output.success {
+                return Err(SourceError(reason(&output.stderr)));
+            }
+            Ok(candidates)
+        })
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+        into: &'a Path,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        Box::pin(async move {
+            if !is_video_id(&candidate.id) {
+                return Err(SourceError("That is not a YouTube video.".to_owned()));
+            }
+            let mut arguments = common_arguments();
+            arguments.extend([
+                "--no-playlist".to_owned(),
+                // The best audio YouTube has, taken out of its video
+                // wrapping into an audio file of the same encoding.
+                // Nothing is re-encoded, so nothing is lost.
+                "--format".to_owned(),
+                "bestaudio".to_owned(),
+                "--extract-audio".to_owned(),
+                "--paths".to_owned(),
+                into.to_string_lossy().into_owned(),
+                // Named by us, not by the video's title.
+                "--output".to_owned(),
+                "audio.%(ext)s".to_owned(),
+                "--".to_owned(),
+                watch_url(&candidate.id),
+            ]);
+            let output = self.run(&arguments, FETCH_LIMIT).await?;
+            if !output.success {
+                return Err(SourceError(reason(&output.stderr)));
+            }
+            // Whatever it is called, the one file in the folder is the audio.
+            fetched_file(into)
+                .ok_or_else(|| SourceError("yt-dlp finished but left no audio file.".to_owned()))
+        })
+    }
+}
+
+/// The file yt-dlp left in `folder`, ignoring anything half-written.
+fn fetched_file(folder: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .find(|path| {
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            !matches!(extension, None | Some("part" | "ytdl" | "tmp"))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// Stands in for the program: records what it was asked and answers
+    /// with what the test prepared.
+    struct FakeProgram {
+        runs: Mutex<Vec<Vec<String>>>,
+        answer: Result<Output, &'static str>,
+        /// A file to leave in the folder named after `--paths`.
+        leaves: Option<&'static str>,
+    }
+
+    impl FakeProgram {
+        fn answering(answer: Output) -> Self {
+            Self {
+                runs: Mutex::new(Vec::new()),
+                answer: Ok(answer),
+                leaves: None,
+            }
+        }
+    }
+
+    impl Runner for &'static FakeProgram {
+        fn run<'a>(
+            &'a self,
+            arguments: &'a [String],
+            _limit: Duration,
+        ) -> BoxFuture<'a, Result<Output, RunError>> {
+            Box::pin(async move {
+                self.runs.lock().unwrap().push(arguments.to_vec());
+                if let Some(name) = self.leaves {
+                    let folder = arguments
+                        .iter()
+                        .position(|argument| argument == "--paths")
+                        .map(|at| PathBuf::from(&arguments[at + 1]))
+                        .unwrap();
+                    std::fs::write(folder.join(name), b"sound").unwrap();
+                }
+                match &self.answer {
+                    Ok(output) => Ok(output.clone()),
+                    Err("missing") => Err(RunError::NotFound),
+                    Err(_) => Err(RunError::TimedOut),
+                }
+            })
+        }
+    }
+
+    /// A yt-dlp backed by `program`, which is leaked so the test can look at
+    /// it afterwards.
+    fn ytdlp(program: FakeProgram) -> (YtDlp, &'static FakeProgram) {
+        let program: &'static FakeProgram = Box::leak(Box::new(program));
+        (YtDlp::with_runner(Box::new(program)), program)
+    }
+
+    fn karma_police() -> Wanted {
+        Wanted {
+            title: "Karma Police".to_owned(),
+            artist: "Radiohead".to_owned(),
+            duration_ms: Some(262_000),
+        }
+    }
+
+    fn ok(stdout: &str) -> Output {
+        Output {
+            success: true,
+            stdout: stdout.to_owned(),
+            stderr: String::new(),
+        }
+    }
+
+    fn failed(stderr: &str) -> Output {
+        Output {
+            success: false,
+            stdout: String::new(),
+            stderr: stderr.to_owned(),
+        }
+    }
+
+    #[test]
+    fn searches_are_for_songs_and_encode_what_is_searched_for() {
+        let wanted = Wanted {
+            title: "Either/Or & #1 Crush?".to_owned(),
+            artist: "AC/DC".to_owned(),
+            duration_ms: None,
+        };
+
+        assert_eq!(
+            search_url(&wanted),
+            "https://music.youtube.com/search?q=AC%2FDC+Either%2FOr+%26+%231+Crush%3F#songs"
+        );
+    }
+
+    #[tokio::test]
+    async fn finding_asks_for_descriptions_of_the_first_few_songs() {
+        let (source, program) = ytdlp(FakeProgram::answering(ok(concat!(
+            r#"{"id": "1uYWYWPc9HU", "title": "Karma Police", "track": "Karma Police", "duration": 264, "formats": []}"#,
+            "\n",
+            r#"{"id": "IBH97ma9YiI", "title": "Radiohead - Karma Police (Live)", "duration": 301.5}"#,
+            "\n",
+        ))));
+
+        let candidates = source.find(&karma_police()).await.unwrap();
+
+        assert_eq!(
+            candidates,
+            [
+                Candidate {
+                    id: "1uYWYWPc9HU".to_owned(),
+                    title: "Karma Police".to_owned(),
+                    duration_ms: Some(264_000),
+                },
+                Candidate {
+                    id: "IBH97ma9YiI".to_owned(),
+                    title: "Radiohead - Karma Police (Live)".to_owned(),
+                    duration_ms: Some(301_500),
+                },
+            ]
+        );
+        let runs = program.runs.lock().unwrap();
+        assert_eq!(
+            runs[0],
+            [
+                "--ignore-config",
+                "--no-warnings",
+                "--no-progress",
+                "--socket-timeout",
+                "20",
+                "--dump-json",
+                "--playlist-end",
+                "4",
+                "--",
+                "https://music.youtube.com/search?q=Radiohead+Karma+Police#songs",
+            ]
+        );
+    }
+
+    /// What yt-dlp really answered when asked for songs matching "Nine Inch
+    /// Nails Discipline", cut down to a few of each video's many fields.
+    const RECORDED_SEARCH: &str = include_str!("../../tests/fixtures/ytdlp/search_songs.jsonl");
+
+    #[test]
+    fn a_recorded_search_holds_the_song_among_others_by_the_artist() {
+        let candidates = parse_candidates(RECORDED_SEARCH);
+
+        assert_eq!(
+            candidates[0],
+            Candidate {
+                id: "wHxOiAz4NF8".to_owned(),
+                title: "Discipline".to_owned(),
+                duration_ms: Some(259_000),
+            }
+        );
+        // YouTube Music's search is loose: the rest are other songs.
+        let titles: Vec<&str> = candidates.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Discipline",
+                "Closer",
+                "All Time Low",
+                "Happiness In Slavery"
+            ]
+        );
+
+        let wanted = |title: &str, duration_ms| Wanted {
+            title: title.to_owned(),
+            artist: "Nine Inch Nails".to_owned(),
+            duration_ms: Some(duration_ms),
+        };
+        let chosen = crate::fetch::choose(&wanted("Discipline", 259_400), &candidates);
+        assert_eq!(chosen.map(|c| c.id.as_str()), Some("wHxOiAz4NF8"));
+        // A song the search did not turn up is not mistaken for another.
+        assert_eq!(
+            crate::fetch::choose(&wanted("Echoplex", 285_000), &candidates),
+            None
+        );
+    }
+
+    #[test]
+    fn descriptions_that_are_not_videos_are_passed_over() {
+        let candidates = parse_candidates(concat!(
+            "WARNING: something to do with cookies\n",
+            r#"{"id": "good_ID-123", "title": "A", "duration": null}"#,
+            "\n",
+            r#"{"id": "../../etc", "title": "not an ID"}"#,
+            "\n",
+            r#"{"title": "no ID at all"}"#,
+            "\n\n",
+            r#"{"id": "untitled000", "duration": -1}"#,
+            "\n",
+        ));
+
+        assert_eq!(
+            candidates,
+            [
+                Candidate {
+                    id: "good_ID-123".to_owned(),
+                    title: "A".to_owned(),
+                    duration_ms: None,
+                },
+                Candidate {
+                    id: "untitled000".to_owned(),
+                    title: String::new(),
+                    duration_ms: None,
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn results_that_could_be_read_are_kept_when_another_could_not() {
+        let (source, _) = ytdlp(FakeProgram::answering(Output {
+            success: false,
+            stdout: r#"{"id": "1uYWYWPc9HU", "title": "Karma Police", "duration": 264}"#.to_owned(),
+            stderr: "ERROR: [youtube] xxxxxxxxxxx: Video unavailable".to_owned(),
+        }));
+
+        assert_eq!(source.find(&karma_police()).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_search_that_fails_passes_on_what_yt_dlp_said() {
+        let (source, _) = ytdlp(FakeProgram::answering(failed(concat!(
+            "WARNING: unrelated\n",
+            "ERROR: [youtube:music:search_url] Unable to download API page: timed out\n",
+        ))));
+
+        let error = source.find(&karma_police()).await.unwrap_err();
+
+        assert_eq!(
+            error.0,
+            "yt-dlp said: [youtube:music:search_url] Unable to download API page: timed out"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_search_that_finds_nothing_is_not_a_failure() {
+        let (source, _) = ytdlp(FakeProgram::answering(ok("")));
+
+        assert_eq!(source.find(&karma_police()).await.unwrap(), []);
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_stuck_program_is_explained() {
+        let mut missing = FakeProgram::answering(ok(""));
+        missing.answer = Err("missing");
+        let (source, _) = ytdlp(missing);
+        assert_eq!(
+            source.find(&karma_police()).await.unwrap_err().0,
+            "yt-dlp is not installed where the server looks for it."
+        );
+
+        let mut stuck = FakeProgram::answering(ok(""));
+        stuck.answer = Err("stuck");
+        let (source, _) = ytdlp(stuck);
+        assert_eq!(
+            source.find(&karma_police()).await.unwrap_err().0,
+            "yt-dlp took too long and was stopped."
+        );
+    }
+
+    fn candidate(id: &str) -> Candidate {
+        Candidate {
+            id: id.to_owned(),
+            title: "Karma Police".to_owned(),
+            duration_ms: Some(264_000),
+        }
+    }
+
+    #[tokio::test]
+    async fn fetching_asks_for_the_best_audio_as_an_audio_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut program = FakeProgram::answering(ok(""));
+        program.leaves = Some("audio.opus");
+        let (source, program) = ytdlp(program);
+
+        let file = source
+            .fetch(&candidate("1uYWYWPc9HU"), folder.path())
+            .await
+            .unwrap();
+
+        assert_eq!(file, folder.path().join("audio.opus"));
+        let runs = program.runs.lock().unwrap();
+        assert_eq!(
+            runs[0][5..],
+            [
+                "--no-playlist",
+                "--format",
+                "bestaudio",
+                "--extract-audio",
+                "--paths",
+                &folder.path().to_string_lossy(),
+                "--output",
+                "audio.%(ext)s",
+                "--",
+                "https://music.youtube.com/watch?v=1uYWYWPc9HU",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fetch_that_fails_passes_on_what_yt_dlp_said() {
+        let folder = tempfile::tempdir().unwrap();
+        let (source, _) = ytdlp(FakeProgram::answering(failed(
+            "ERROR: [youtube] 1uYWYWPc9HU: Sign in to confirm your age\n",
+        )));
+
+        let error = source
+            .fetch(&candidate("1uYWYWPc9HU"), folder.path())
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error.0,
+            "yt-dlp said: [youtube] 1uYWYWPc9HU: Sign in to confirm your age"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fetch_that_leaves_nothing_usable_is_a_failure() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut program = FakeProgram::answering(ok(""));
+        program.leaves = Some("audio.webm.part");
+        let (source, _) = ytdlp(program);
+
+        let error = source
+            .fetch(&candidate("1uYWYWPc9HU"), folder.path())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.0, "yt-dlp finished but left no audio file.");
+    }
+
+    #[tokio::test]
+    async fn an_id_that_is_not_a_video_id_never_reaches_the_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let (source, program) = ytdlp(FakeProgram::answering(ok("")));
+
+        let error = source
+            .fetch(&candidate("x&list=PL123"), folder.path())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.0, "That is not a YouTube video.");
+        assert!(program.runs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_yt_dlp_said_is_kept_short() {
+        let long = format!("ERROR: {}", "x".repeat(1000));
+
+        assert_eq!(reason(&long).len(), "yt-dlp said: ".len() + LONGEST_REASON);
+        assert_eq!(
+            reason("nothing useful"),
+            "yt-dlp failed without saying why."
+        );
+        assert_eq!(reason("ERROR:   "), "yt-dlp failed without saying why.");
+    }
+}

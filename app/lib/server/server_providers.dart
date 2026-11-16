@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,21 +38,32 @@ final httpClientProvider = Provider<http.Client>((ref) {
   return client;
 });
 
-final serverApiProvider = Provider<ServerApi>(
+/// The server as seen before signing in: only what needs no account.
+final anonymousApiProvider = Provider<ServerApi>(
   (ref) => ServerApi(
     baseUrl: ref.watch(serverUrlProvider),
     client: ref.watch(httpClientProvider),
   ),
 );
 
+/// The server as seen by whoever is signed in. If the server stops accepting
+/// the sign-in, the app is signed out and returns to the sign-in page.
+final serverApiProvider = Provider<ServerApi>(
+  (ref) => ServerApi(
+    baseUrl: ref.watch(serverUrlProvider),
+    client: ref.watch(httpClientProvider),
+    // Only the token matters here; watching the whole session would rebuild
+    // this, and everything that depends on it, on every refresh.
+    token: ref.watch(sessionProvider.select((session) => session.value?.token)),
+    onSignedOut: () => ref.read(sessionProvider.notifier).expire(),
+  ),
+);
+
 final serverHealthProvider = FutureProvider<ServerHealth>(
-  (ref) => ref.watch(serverApiProvider).health(),
+  (ref) => ref.watch(anonymousApiProvider).health(),
 );
 
-final albumsProvider = FutureProvider<List<Album>>(
-  (ref) => ref.watch(serverApiProvider).albums(),
-);
-
-final albumProvider = FutureProvider.family<AlbumDetail, String>(
-  (ref, id) => ref.watch(serverApiProvider).album(id),
+/// Every account on the server. Only administrators may ask.
+final usersProvider = FutureProvider<List<User>>(
+  (ref) => ref.watch(serverApiProvider).users(),
 );

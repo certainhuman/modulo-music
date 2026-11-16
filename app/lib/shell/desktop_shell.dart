@@ -20,48 +20,46 @@ class DesktopShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      body: Column(
+      body: Row(
         children: [
-          Expanded(
-            child: Row(
-              children: [
-                NavigationRail(
-                  extended: true,
-                  minExtendedWidth: 220,
-                  selectedIndex: selected.index,
-                  onDestinationSelected: (index) =>
-                      onSelected(Destination.values[index]),
-                  destinations: [
-                    for (final destination in Destination.values)
-                      NavigationRailDestination(
-                        icon: Icon(destination.icon),
-                        selectedIcon: Icon(destination.selectedIcon),
-                        label: Text(destination.label),
-                      ),
-                  ],
+          NavigationRail(
+            extended: true,
+            minExtendedWidth: 220,
+            selectedIndex: selected.index,
+            onDestinationSelected: (index) =>
+                onSelected(Destination.values[index]),
+            destinations: [
+              for (final destination in Destination.values)
+                NavigationRailDestination(
+                  icon: Icon(destination.icon),
+                  selectedIcon: Icon(destination.selectedIcon),
+                  label: Text(destination.label),
                 ),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-                        child: Text(
-                          selected.label,
-                          style: theme.textTheme.headlineSmall,
-                        ),
-                      ),
-                      Expanded(child: child),
-                    ],
+            ],
+          ),
+          const VerticalDivider(width: 1),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+                  child: Text(
+                    selected.label,
+                    style: theme.textTheme.headlineSmall,
                   ),
                 ),
+                Expanded(child: child),
               ],
             ),
           ),
-          const Divider(height: 1),
-          const NowPlayingBar(),
         ],
+      ),
+      // In this slot rather than in the body so that passing messages
+      // appear above the player, not over its controls.
+      bottomNavigationBar: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [Divider(height: 1), NowPlayingBar()],
       ),
     );
   }

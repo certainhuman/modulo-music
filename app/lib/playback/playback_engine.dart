@@ -17,8 +17,13 @@ abstract interface class PlaybackEngine {
   /// Messages for failures such as an unreachable or undecodable stream.
   Stream<String> get errors;
 
-  /// Replaces the queue and starts playing at [startAt].
-  Future<void> open(List<Uri> queue, {required int startAt});
+  /// Replaces the queue and starts playing at [startAt]. Every item is
+  /// fetched with [headers], which is how the server learns who is asking.
+  Future<void> open(
+    List<Uri> queue, {
+    required int startAt,
+    Map<String, String> headers,
+  });
 
   Future<void> play();
 
@@ -29,6 +34,9 @@ abstract interface class PlaybackEngine {
   Future<void> next();
 
   Future<void> previous();
+
+  /// Stops playing and forgets the queue.
+  Future<void> stop();
 
   Future<void> dispose();
 }

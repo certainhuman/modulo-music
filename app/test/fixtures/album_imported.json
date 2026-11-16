@@ -1,0 +1,209 @@
+{
+  "id": "01a1e5dd-f659-7075-8751-477d42a53b66",
+  "musicbrainz_id": "cd76f76b-ff15-3784-a71d-4da3078a6851",
+  "title": "Pablo Honey",
+  "kind": "Album",
+  "first_release_date": "1993-02-22",
+  "artists": [
+    {
+      "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+      "name": "Radiohead",
+      "join_phrase": ""
+    }
+  ],
+  "musicbrainz_release_id": "07aab296-9a40-42a9-8d1f-6b06aa032e8a",
+  "tracks": [
+    {
+      "disc": 1,
+      "position": 1,
+      "id": "01a1e5dd-f65a-739d-b7ae-820fd88beb24",
+      "musicbrainz_id": "abb8911f-ad4d-493c-9f56-a34f67f4eeac",
+      "title": "You",
+      "duration_ms": 208666,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 2,
+      "id": "01a1e5dd-f65a-739d-b7ae-8211ce05c987",
+      "musicbrainz_id": "70595637-9310-45f2-a266-58f8de4874a7",
+      "title": "Creep",
+      "duration_ms": 237000,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 3,
+      "id": "01a1e5dd-f65a-739d-b7ae-8213ac0d7a4f",
+      "musicbrainz_id": "174e57b1-0a79-4103-92c2-ec3d109347c1",
+      "title": "How Do You?",
+      "duration_ms": 132173,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 4,
+      "id": "01a1e5dd-f65a-739d-b7ae-8215d16f77e2",
+      "musicbrainz_id": "e4e67aad-31f7-49cd-a3d4-65c4f7fbe66e",
+      "title": "Stop Whispering",
+      "duration_ms": 325626,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 5,
+      "id": "01a1e5dd-f65b-764b-99c1-9220c97c7f1e",
+      "musicbrainz_id": "2f795d53-4034-4704-bf4b-aa54a12ba187",
+      "title": "Thinking About You",
+      "duration_ms": 161533,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 6,
+      "id": "01a1e5dd-f65b-764b-99c1-922264e7630c",
+      "musicbrainz_id": "4e934b0e-4e35-418a-a620-109ba80c4476",
+      "title": "Anyone Can Play Guitar",
+      "duration_ms": 217800,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 7,
+      "id": "01a1e5dd-f65b-764b-99c1-922447a9ce8a",
+      "musicbrainz_id": "b20fd3d0-1ec5-40ed-93cd-5f82fd3727a6",
+      "title": "Ripcord",
+      "duration_ms": 189733,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 8,
+      "id": "01a1e5dd-f65b-764b-99c1-9226e651198d",
+      "musicbrainz_id": "6afeef75-2c2b-48c0-905b-af1ca5c3f23a",
+      "title": "Vegetable",
+      "duration_ms": 192666,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 9,
+      "id": "01a1e5dd-f65b-764b-99c1-92283b107adf",
+      "musicbrainz_id": "3b53ea59-7270-4339-88df-8f2cc7a2fb44",
+      "title": "Prove Yourself",
+      "duration_ms": 145373,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 10,
+      "id": "01a1e5dd-f65b-764b-99c1-922a1fc10ebf",
+      "musicbrainz_id": "1a9cf8b6-8edf-44b4-bdf8-17dcd8459ee1",
+      "title": "I Can’t",
+      "duration_ms": 253093,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 11,
+      "id": "01a1e5dd-f65b-764b-99c1-922c19031056",
+      "musicbrainz_id": "c17a2b44-8b59-4575-a557-b0bfa03df868",
+      "title": "Lurgee",
+      "duration_ms": 187866,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 12,
+      "id": "01a1e5dd-f65b-764b-99c1-922ef44ca640",
+      "musicbrainz_id": "64cc6006-e1f4-4528-9789-5162c0c82e50",
+      "title": "Blow Out",
+      "duration_ms": 280066,
+      "artists": [
+        {
+          "artist_id": "01a1e5dd-de5a-7686-936f-18e8d89da9e8",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    }
+  ]
+}

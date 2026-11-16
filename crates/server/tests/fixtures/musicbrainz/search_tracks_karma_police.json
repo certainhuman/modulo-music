@@ -1,0 +1,1037 @@
+{
+ "created": "2026-11-16T19:12:58.303Z",
+ "count": 34411,
+ "offset": 0,
+ "recordings": [
+  {
+   "id": "bc1fb887-cb50-4fad-b513-b3001e815f94",
+   "score": 100,
+   "artist-credit-id": "bb82ed71-c98e-3794-a654-fa5108c09a39",
+   "title": "Karma Police",
+   "length": 226000,
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Rivera",
+     "artist": {
+      "id": "d9fae43b-e247-4446-a495-2a7412b4288e",
+      "name": "Pete Rivera",
+      "sort-name": "Rivera, Pete",
+      "disambiguation": "90s German DJ and remixer",
+      "aliases": [
+       {
+        "sort-name": "Rivera, P.",
+        "name": "P. Rivera",
+        "locale": "en",
+        "type": null,
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Rivera",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Rivera",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "first-release-date": "2004-03",
+   "releases": [
+    {
+     "id": "8471377b-b2bb-4870-9883-555cbd65db2e",
+     "status-id": "1156806e-d06a-38bd-83f0-cf2284a808b9",
+     "artist-credit-id": "949a7fd5-fe73-3e8f-922e-01ff4ca958f7",
+     "count": 1,
+     "title": "Fond but Not in Love: The Atease Tribute to Radiohead, Volume 1",
+     "status": "Bootleg",
+     "artist-credit": [
+      {
+       "name": "Various Artists",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "787b85e4-f956-3194-8f05-ace9d08c48b2",
+      "type-id": "4fc3be2b-de1e-396b-a933-beb8f1607a22",
+      "primary-type-id": "4fc3be2b-de1e-396b-a933-beb8f1607a22",
+      "title": "Fond but Not in Love: The Atease Tribute to Radiohead, Volume 1",
+      "primary-type": "Other"
+     },
+     "date": "2004-03",
+     "country": "XW",
+     "release-events": [
+      {
+       "date": "2004-03",
+       "area": {
+        "id": "525d4e18-3d00-31b9-a58b-a146a916de8f",
+        "name": "[Worldwide]",
+        "sort-name": "[Worldwide]",
+        "iso-3166-1-codes": [
+         "XW"
+        ]
+       }
+      }
+     ],
+     "track-count": 14,
+     "media": [
+      {
+       "id": "1b4bdea5-3b79-3f6c-80fe-676985224b2b",
+       "position": 1,
+       "track": [
+        {
+         "id": "b626fe8f-5781-3e1b-8fb3-d7e31b44e2f4",
+         "number": "10",
+         "title": "Karma Police",
+         "length": 226000
+        }
+       ],
+       "track-count": 14,
+       "track-offset": 9
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "0186c03c-56de-4ced-9d7f-c646bc71d6e5",
+   "score": 100,
+   "artist-credit-id": "36263f8c-19a5-39f2-80ed-e44571254c72",
+   "title": "Karma Police",
+   "length": 245000,
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Enrico Cacace",
+     "artist": {
+      "id": "eb99baef-327f-49d1-bc02-a30207fd87b8",
+      "name": "Enrico Cacace",
+      "sort-name": "Cacace, Enrico",
+      "disambiguation": "production music"
+     }
+    }
+   ],
+   "first-release-date": "2006-02-21",
+   "releases": [
+    {
+     "id": "40c71cf9-6e11-4b13-8d42-3ab32c047b2f",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "count": 1,
+     "title": "Dub Tribute to Radiohead: I’m Not the Only Record for You",
+     "status": "Official",
+     "release-group": {
+      "id": "97c3e7b0-f417-37c8-88f7-75fd41601d13",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Dub Tribute to Radiohead: I’m Not the Only Record for You",
+      "primary-type": "Album"
+     },
+     "date": "2006-02-21",
+     "country": "US",
+     "release-events": [
+      {
+       "date": "2006-02-21",
+       "area": {
+        "id": "489ce91b-6658-3307-9877-795b68554c98",
+        "name": "United States",
+        "sort-name": "United States",
+        "iso-3166-1-codes": [
+         "US"
+        ]
+       }
+      }
+     ],
+     "track-count": 11,
+     "media": [
+      {
+       "id": "b731be3c-9ffa-32ad-b24c-72909dfd8ec7",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "9e337657-b087-38f8-b232-7f7838a8f5f1",
+         "number": "6",
+         "title": "Karma Police",
+         "length": 245000
+        }
+       ],
+       "track-count": 11,
+       "track-offset": 5
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "9e2ad5bc-c6f9-40d2-a36f-3122ee2072a3",
+   "score": 100,
+   "artist-credit-id": "021661c1-84c5-30d7-9bb2-f0766affb734",
+   "title": "Karma Police",
+   "length": 262426,
+   "video": null,
+   "artist-credit": [
+    {
+     "name": "Radiohead",
+     "artist": {
+      "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead",
+      "sort-name": "Radiohead",
+      "aliases": [
+       {
+        "sort-name": "Radiohead",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "Radiohead",
+        "locale": "en",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "r/head",
+        "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+        "name": "r/head",
+        "locale": null,
+        "type": "Search hint",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "电台司令",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "电台司令",
+        "locale": "zh",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "れでぃおへっど",
+        "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+        "name": "レディオヘッド",
+        "locale": "ja",
+        "type": "Artist name",
+        "primary": true,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Radiohead & Thom Yorke",
+        "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+        "name": "Radiohead & Thom Yorke",
+        "locale": null,
+        "type": "Search hint",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "Radio Head",
+        "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+        "name": "Radio Head",
+        "locale": null,
+        "type": "Search hint",
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "first-release-date": "1997-05-21",
+   "releases": [
+    {
+     "id": "bb2c157f-d945-41b9-8160-b51f1ebc7f20",
+     "status-id": "518ffc83-5cde-34df-8627-81bff5093d92",
+     "artist-credit-id": "949a7fd5-fe73-3e8f-922e-01ff4ca958f7",
+     "count": 1,
+     "title": "Promo Only: Modern Rock Radio, November 1997",
+     "status": "Promotion",
+     "artist-credit": [
+      {
+       "name": "Various Artists",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "44403721-3eb7-47fb-8c1e-19247f57e9bb",
+      "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Promo Only: Modern Rock Radio, November 1997",
+      "primary-type": "Album",
+      "secondary-types": [
+       "Compilation"
+      ],
+      "secondary-type-ids": [
+       "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+      ]
+     },
+     "date": "1997",
+     "country": "US",
+     "release-events": [
+      {
+       "date": "1997",
+       "area": {
+        "id": "489ce91b-6658-3307-9877-795b68554c98",
+        "name": "United States",
+        "sort-name": "United States",
+        "iso-3166-1-codes": [
+         "US"
+        ]
+       }
+      }
+     ],
+     "track-count": 19,
+     "media": [
+      {
+       "id": "307f0999-0ddb-3d49-8e95-55335bc6c45f",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "29428a0e-068d-400c-8d2f-d9cb7f21a97f",
+         "number": "8",
+         "title": "Karma Police",
+         "length": 261906
+        }
+       ],
+       "track-count": 19,
+       "track-offset": 7
+      }
+     ]
+    },
+    {
+     "id": "24e31042-2e93-4ab8-86e7-68c84661e9af",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "949a7fd5-fe73-3e8f-922e-01ff4ca958f7",
+     "count": 1,
+     "title": "Mr Music Hits 11. 1997",
+     "status": "Official",
+     "artist-credit": [
+      {
+       "name": "Various Artists",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "035848e3-a486-4066-a18b-97a8b57bdb98",
+      "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Mr Music Hits 11. 1997",
+      "primary-type": "Album",
+      "secondary-types": [
+       "Compilation"
+      ],
+      "secondary-type-ids": [
+       "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+      ]
+     },
+     "date": "1997",
+     "country": "SE",
+     "release-events": [
+      {
+       "date": "1997",
+       "area": {
+        "id": "23d10872-f5ae-3f0c-bf55-332788a16ecb",
+        "name": "Sweden",
+        "sort-name": "Sweden",
+        "iso-3166-1-codes": [
+         "SE"
+        ]
+       }
+      }
+     ],
+     "track-count": 14,
+     "media": [
+      {
+       "id": "ab8dafeb-ff59-307c-82fb-9d9c83990967",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "76a575cb-34e3-485e-a53d-594c86d544aa",
+         "number": "12",
+         "title": "Karma Police",
+         "length": 259533
+        }
+       ],
+       "track-count": 14,
+       "track-offset": 11
+      }
+     ]
+    },
+    {
+     "id": "f1429171-cf32-415f-97c5-23dfc8d2d37d",
+     "status-id": "518ffc83-5cde-34df-8627-81bff5093d92",
+     "artist-credit-id": "021661c1-84c5-30d7-9bb2-f0766affb734",
+     "count": 1,
+     "title": "Karma Police",
+     "status": "Promotion",
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "artist": {
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "name": "Radiohead",
+        "sort-name": "Radiohead"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "d8758f15-65c9-3f34-baf9-475b30755e2b",
+      "type-id": "d6038452-8ee0-3f68-affc-2de9a1ede0b9",
+      "primary-type-id": "d6038452-8ee0-3f68-affc-2de9a1ede0b9",
+      "title": "Karma Police",
+      "primary-type": "Single"
+     },
+     "date": "1997",
+     "country": "XE",
+     "release-events": [
+      {
+       "date": "1997",
+       "area": {
+        "id": "89a675c2-3e37-3518-b83c-418bad59a85a",
+        "name": "Europe",
+        "sort-name": "Europe",
+        "iso-3166-1-codes": [
+         "XE"
+        ]
+       }
+      }
+     ],
+     "track-count": 1,
+     "media": [
+      {
+       "id": "f5707f32-acd8-37fc-ab97-253c9997fa9f",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "3ccc689a-5c04-4253-8023-c35c7475c1e6",
+         "number": "1",
+         "title": "Karma Police",
+         "length": 261000
+        }
+       ],
+       "track-count": 1,
+       "track-offset": 0
+      }
+     ]
+    },
+    {
+     "id": "a53d05f6-7ee2-4719-8ed0-82dd2a94c24a",
+     "status-id": "518ffc83-5cde-34df-8627-81bff5093d92",
+     "artist-credit-id": "021661c1-84c5-30d7-9bb2-f0766affb734",
+     "count": 1,
+     "title": "Karma Police",
+     "status": "Promotion",
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "artist": {
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "name": "Radiohead",
+        "sort-name": "Radiohead"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "d8758f15-65c9-3f34-baf9-475b30755e2b",
+      "type-id": "d6038452-8ee0-3f68-affc-2de9a1ede0b9",
+      "primary-type-id": "d6038452-8ee0-3f68-affc-2de9a1ede0b9",
+      "title": "Karma Police",
+      "primary-type": "Single"
+     },
+     "date": "1997",
+     "country": "US",
+     "release-events": [
+      {
+       "date": "1997",
+       "area": {
+        "id": "489ce91b-6658-3307-9877-795b68554c98",
+        "name": "United States",
+        "sort-name": "United States",
+        "iso-3166-1-codes": [
+         "US"
+        ]
+       }
+      }
+     ],
+     "track-count": 1,
+     "media": [
+      {
+       "id": "c995d721-710a-3790-8627-c7dc98458518",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "fc0798a1-6b5e-4219-b857-03bbd6f48b70",
+         "number": "1",
+         "title": "Karma Police",
+         "length": 262000
+        }
+       ],
+       "track-count": 1,
+       "track-offset": 0
+      }
+     ]
+    },
+    {
+     "id": "15ebb9ac-0bd8-4f4d-a8cc-6b7f2686932e",
+     "status-id": "518ffc83-5cde-34df-8627-81bff5093d92",
+     "artist-credit-id": "021661c1-84c5-30d7-9bb2-f0766affb734",
+     "count": 1,
+     "title": "College Karma EP",
+     "status": "Promotion",
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "artist": {
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "name": "Radiohead",
+        "sort-name": "Radiohead"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "e418e013-c2a4-3d77-af37-2e92cd48ba5a",
+      "type-id": "6d0c5bf6-7a33-3420-a519-44fc63eedebf",
+      "primary-type-id": "6d0c5bf6-7a33-3420-a519-44fc63eedebf",
+      "title": "College Karma EP",
+      "primary-type": "EP"
+     },
+     "date": "1998-01",
+     "country": "US",
+     "release-events": [
+      {
+       "date": "1998-01",
+       "area": {
+        "id": "489ce91b-6658-3307-9877-795b68554c98",
+        "name": "United States",
+        "sort-name": "United States",
+        "iso-3166-1-codes": [
+         "US"
+        ]
+       }
+      }
+     ],
+     "track-count": 6,
+     "media": [
+      {
+       "id": "61493be7-1911-3d81-b6a0-d1d681bf3cb4",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "413abf41-a4ec-3086-8116-c7e0fed42e62",
+         "number": "1",
+         "title": "Karma Police",
+         "length": 263466
+        }
+       ],
+       "track-count": 6,
+       "track-offset": 0
+      }
+     ]
+    },
+    {
+     "id": "c388e976-d998-46fa-9121-580aa0502861",
+     "status-id": "1156806e-d06a-38bd-83f0-cf2284a808b9",
+     "artist-credit-id": "949a7fd5-fe73-3e8f-922e-01ff4ca958f7",
+     "count": 1,
+     "title": "Triple J: Hottest 100 of the Past 20 Years",
+     "status": "Bootleg",
+     "artist-credit": [
+      {
+       "name": "Various Artists",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "dc0cf2cd-2d30-4a01-bc3e-019ee32339c9",
+      "type-id": "4fc3be2b-de1e-396b-a933-beb8f1607a22",
+      "primary-type-id": "4fc3be2b-de1e-396b-a933-beb8f1607a22",
+      "title": "Triple J: Hottest 100 of the Past 20 Years",
+      "primary-type": "Other",
+      "secondary-types": [
+       "Compilation"
+      ],
+      "secondary-type-ids": [
+       "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+      ]
+     },
+     "date": "2013",
+     "country": "AU",
+     "release-events": [
+      {
+       "date": "2013",
+       "area": {
+        "id": "106e0bec-b638-3b37-b731-f53d507dc00e",
+        "name": "Australia",
+        "sort-name": "Australia",
+        "iso-3166-1-codes": [
+         "AU"
+        ]
+       }
+      }
+     ],
+     "track-count": 100,
+     "media": [
+      {
+       "id": "b3a38666-60c0-3569-8d46-90dad5543755",
+       "position": 1,
+       "format": "Digital Media",
+       "track": [
+        {
+         "id": "c319bfad-fec3-4455-bc71-51c747b04e78",
+         "number": "35",
+         "title": "Karma Police",
+         "length": 261741
+        }
+       ],
+       "track-count": 100,
+       "track-offset": 34
+      }
+     ]
+    },
+    {
+     "id": "0aeb200a-4499-4717-bd23-68c943d83123",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "949a7fd5-fe73-3e8f-922e-01ff4ca958f7",
+     "count": 1,
+     "title": "Kill Your Friends",
+     "status": "Official",
+     "artist-credit": [
+      {
+       "name": "Various Artists",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "a7e6f85a-db84-4c7b-9225-8cc50ab3f7b7",
+      "type-id": "22a628ad-c082-3c4f-b1b6-d41665107b88",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Kill Your Friends",
+      "primary-type": "Album",
+      "secondary-types": [
+       "Soundtrack"
+      ],
+      "secondary-type-ids": [
+       "22a628ad-c082-3c4f-b1b6-d41665107b88"
+      ]
+     },
+     "date": "2015-12-04",
+     "country": "XE",
+     "release-events": [
+      {
+       "date": "2015-12-04",
+       "area": {
+        "id": "89a675c2-3e37-3518-b83c-418bad59a85a",
+        "name": "Europe",
+        "sort-name": "Europe",
+        "iso-3166-1-codes": [
+         "XE"
+        ]
+       }
+      }
+     ],
+     "track-count": 18,
+     "media": [
+      {
+       "id": "aed5d651-7d56-306c-afd5-58e3b0e642c2",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "d01e97bc-bda2-4f23-95f0-782d954feac8",
+         "number": "7",
+         "title": "Karma Police",
+         "length": 263453
+        }
+       ],
+       "track-count": 18,
+       "track-offset": 6
+      }
+     ]
+    },
+    {
+     "id": "edb4d0c5-8708-4bee-820d-76d70f79189a",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "949a7fd5-fe73-3e8f-922e-01ff4ca958f7",
+     "count": 2,
+     "title": "The Coolest Rock Album Ever 2",
+     "status": "Official",
+     "artist-credit": [
+      {
+       "name": "Various Artists",
+       "artist": {
+        "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+        "name": "Various Artists",
+        "sort-name": "Various Artists",
+        "disambiguation": "add compilations to this artist"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "f666aa6c-d4fc-4194-8b23-d1d31329e6f9",
+      "title": "The Coolest Rock Album Ever 2",
+      "secondary-types": [
+       "Compilation"
+      ],
+      "secondary-type-ids": [
+       "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+      ]
+     },
+     "date": "",
+     "country": "AU",
+     "release-events": [
+      {
+       "date": "",
+       "area": {
+        "id": "106e0bec-b638-3b37-b731-f53d507dc00e",
+        "name": "Australia",
+        "sort-name": "Australia",
+        "iso-3166-1-codes": [
+         "AU"
+        ]
+       }
+      }
+     ],
+     "track-count": 38,
+     "media": [
+      {
+       "id": "63f5b026-d3c3-331c-82da-30ad2ef93973",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "682ba061-8267-4ab6-a13d-b7fd40c2e626",
+         "number": "2",
+         "title": "Karma Police",
+         "length": 264106
+        }
+       ],
+       "track-count": 19,
+       "track-offset": 1
+      }
+     ]
+    },
+    {
+     "id": "c5c6d967-fdb1-48bf-b283-06b5860e6f35",
+     "status-id": "1156806e-d06a-38bd-83f0-cf2284a808b9",
+     "artist-credit-id": "021661c1-84c5-30d7-9bb2-f0766affb734",
+     "count": 1,
+     "title": "Computer K.O.",
+     "status": "Bootleg",
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "artist": {
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "name": "Radiohead",
+        "sort-name": "Radiohead"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "53f59e5b-adc9-4c36-a724-cf3aeab69b38",
+      "type-id": "6fd474e2-6b58-3102-9d17-d6f7eb7da0a0",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "Computer K.O.",
+      "primary-type": "Album",
+      "secondary-types": [
+       "Live"
+      ],
+      "secondary-type-ids": [
+       "6fd474e2-6b58-3102-9d17-d6f7eb7da0a0"
+      ]
+     },
+     "track-count": 17,
+     "media": [
+      {
+       "id": "df05579f-1d46-303d-bd81-2c48ebb54542",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "c05112d4-2eda-3186-a049-0c163e35c029",
+         "number": "9",
+         "title": "Karma Police",
+         "length": 264000
+        }
+       ],
+       "track-count": 17,
+       "track-offset": 8
+      }
+     ]
+    },
+    {
+     "id": "ab2c2726-a2c4-4f4d-a207-c1985c3f9a1b",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "021661c1-84c5-30d7-9bb2-f0766affb734",
+     "count": 1,
+     "title": "OK Computer",
+     "status": "Official",
+     "disambiguation": "BMG club version",
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "artist": {
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "name": "Radiohead",
+        "sort-name": "Radiohead"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "b1392450-e666-3926-a536-22c65f834433",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "OK Computer",
+      "primary-type": "Album"
+     },
+     "date": "1997",
+     "country": "CA",
+     "release-events": [
+      {
+       "date": "1997",
+       "area": {
+        "id": "71bbafaa-e825-3e15-8ca9-017dcad1748b",
+        "name": "Canada",
+        "sort-name": "Canada",
+        "iso-3166-1-codes": [
+         "CA"
+        ]
+       }
+      }
+     ],
+     "track-count": 12,
+     "media": [
+      {
+       "id": "76478a1d-895c-34f8-bf5b-50ad58f3f7fb",
+       "position": 1,
+       "format": "CD",
+       "track": [
+        {
+         "id": "5fb160a0-249e-4c9d-b45b-0272f78a47ef",
+         "number": "6",
+         "title": "Karma Police",
+         "length": 261626
+        }
+       ],
+       "track-count": 12,
+       "track-offset": 5
+      }
+     ]
+    },
+    {
+     "id": "9c1e5e9e-9f40-4cd8-94a4-785fa5d0b613",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "artist-credit-id": "021661c1-84c5-30d7-9bb2-f0766affb734",
+     "count": 1,
+     "title": "OK Computer",
+     "status": "Official",
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "artist": {
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "name": "Radiohead",
+        "sort-name": "Radiohead"
+       }
+      }
+     ],
+     "release-group": {
+      "id": "b1392450-e666-3926-a536-22c65f834433",
+      "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+      "title": "OK Computer",
+      "primary-type": "Album"
+     },
+     "date": "1997",
+     "country": "PL",
+     "release-events": [
+      {
+       "date": "1997",
+       "area": {
+        "id": "dd7f80c8-f017-3d01-8608-2a8c9c32b954",
+        "name": "Poland",
+        "sort-name": "Poland",
+        "iso-3166-1-codes": [
+         "PL"
+        ]
+       }
+      }
+     ],
+     "track-count": 12,
+     "media": [
+      {
+       "id": "d6101d08-eb00-388e-a181-8b009b687b53",
+       "position": 1,
+       "format": "Cassette",
+       "track": [
+        {
+         "id": "1671f33c-f297-414c-8547-fd0de119b0d9",
+         "number": "A6",
+         "title": "Karma Police",
+         "length": 261626
+        }
+       ],
+       "track-count": 12,
+       "track-offset": 5
+      }
+     ]
+    }
+   ],
+   "isrcs": [
+    "GBAYE9701424",
+    "GBBKS1700112",
+    "GBAYE9701368"
+   ],
+   "tags": [
+    {
+     "count": 3,
+     "name": "rock"
+    },
+    {
+     "count": 0,
+     "name": "electronic"
+    },
+    {
+     "count": 0,
+     "name": "downtempo"
+    },
+    {
+     "count": 1,
+     "name": "pop"
+    },
+    {
+     "count": 13,
+     "name": "alternative rock"
+    },
+    {
+     "count": 0,
+     "name": "punk"
+    },
+    {
+     "count": 0,
+     "name": "experimental"
+    },
+    {
+     "count": 0,
+     "name": "britannique"
+    },
+    {
+     "count": 1,
+     "name": "indie rock"
+    },
+    {
+     "count": 1,
+     "name": "alternative"
+    },
+    {
+     "count": -1,
+     "name": "covered by 3"
+    },
+    {
+     "count": 0,
+     "name": "britpop"
+    },
+    {
+     "count": 2,
+     "name": "art rock"
+    },
+    {
+     "count": 1,
+     "name": "arena rock"
+    },
+    {
+     "count": 2,
+     "name": "piano rock"
+    },
+    {
+     "count": 1,
+     "name": "dark"
+    },
+    {
+     "count": 2,
+     "name": "alternative and punk"
+    },
+    {
+     "count": 0,
+     "name": "indie electronic"
+    },
+    {
+     "count": 0,
+     "name": "brit rock"
+    },
+    {
+     "count": 1,
+     "name": "poetic"
+    },
+    {
+     "count": 1,
+     "name": "cold"
+    },
+    {
+     "count": 0,
+     "name": "pop/rock"
+    },
+    {
+     "count": 0,
+     "name": "alternative/indie rock"
+    },
+    {
+     "count": 1,
+     "name": "alternative pop/rock"
+    },
+    {
+     "count": 1,
+     "name": "alternative & punk"
+    },
+    {
+     "count": 1,
+     "name": "lush"
+    },
+    {
+     "count": 2,
+     "name": "post-britpop"
+    }
+   ]
+  }
+ ]
+}

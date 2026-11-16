@@ -14,16 +14,46 @@ class ServerException implements Exception {
   String toString() => message;
 }
 
+/// The server no longer accepts this app's sign-in, for instance because the
+/// account was deleted or its password changed on another device.
+class SignedOutException extends ServerException {
+  const SignedOutException()
+    : super('You have been signed out. Sign in again to continue.');
+}
+
+/// The server could not be reached at all, as opposed to answering with an
+/// error. This is what being offline looks like, and the one failure the
+/// app can work around with what it has saved.
+class ServerUnreachableException extends ServerException {
+  const ServerUnreachableException(super.message);
+}
+
 /// Client for the Modulo server's HTTP API.
 class ServerApi {
-  ServerApi({required this.baseUrl, required this._client});
+  ServerApi({
+    required this.baseUrl,
+    required this._client,
+    this._token,
+    this._onSignedOut,
+  });
 
   /// The server's address, e.g. `http://192.168.1.10:4650`. It may include a
   /// path when the server sits behind a reverse proxy.
   final Uri baseUrl;
   final http.Client _client;
 
+  /// Proof of being signed in. `null` for the few calls made before that.
+  final String? _token;
+
+  /// Called when the server rejects [_token].
+  final void Function()? _onSignedOut;
+
   static const _timeout = Duration(seconds: 10);
+
+  /// For requests the server answers only after asking MusicBrainz, which
+  /// allows one question a second and on a busy day has to be asked several
+  /// times.
+  static const _musicBrainzTimeout = Duration(seconds: 45);
 
   /// The most albums the server returns for one request.
   static const _pageSize = 500;
@@ -44,29 +74,171 @@ class ServerApi {
     );
   }
 
+  /// Headers that prove the app is signed in, for requests made outside this
+  /// class, such as the audio player fetching a stream.
+  Map<String, String> get authHeaders => {
+    if (_token case final token?) 'Authorization': 'Bearer $token',
+  };
+
   Future<ServerHealth> health() async =>
       ServerHealth.fromJson(await _get(['health']));
 
+  // --- Signing in ----------------------------------------------------------
+
+  /// Whether the server still has no accounts and wants its first one made.
+  Future<bool> needsSetup() async =>
+      (await _get(['api', 'v1', 'setup']))['needs_setup'] as bool;
+
+  /// Creates the server's first account, an administrator, and signs in.
+  Future<SignedIn> setUp({
+    required String username,
+    required String password,
+    required String deviceName,
+  }) async => SignedIn.fromJson(
+    await _post(
+      ['api', 'v1', 'setup'],
+      {'username': username, 'password': password, 'device_name': deviceName},
+    ),
+  );
+
+  Future<SignedIn> signIn({
+    required String username,
+    required String password,
+    required String deviceName,
+  }) async => SignedIn.fromJson(
+    await _post(
+      ['api', 'v1', 'auth', 'sign-in'],
+      {'username': username, 'password': password, 'device_name': deviceName},
+    ),
+  );
+
+  /// The account this app is signed in as.
+  Future<User> me() async =>
+      User.fromJson(await _get(['api', 'v1', 'auth', 'me']));
+
+  Future<void> signOut() => _post(['api', 'v1', 'auth', 'sign-out'], null);
+
+  // --- Accounts (administrators only) --------------------------------------
+
+  Future<List<User>> users() async {
+    final body = await _get(['api', 'v1', 'users']);
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        User.fromJson(item as Json),
+    ];
+  }
+
+  Future<User> createUser({
+    required String username,
+    required String password,
+    required bool isAdmin,
+  }) async => User.fromJson(
+    await _post(
+      ['api', 'v1', 'users'],
+      {'username': username, 'password': password, 'is_admin': isAdmin},
+    ),
+  );
+
+  Future<void> deleteUser(String id) =>
+      _send('DELETE', ['api', 'v1', 'users', id]);
+
+  // --- Catalog -------------------------------------------------------------
+
   /// Every album in the catalog, ordered by title.
-  Future<List<Album>> albums() async {
-    final albums = <Album>[];
+  Future<List<Album>> albums() async => parseAlbums(await albumsDocument());
+
+  Future<AlbumDetail> album(String id) async =>
+      AlbumDetail.fromJson(await albumDocument(id));
+
+  /// The album list as the server sent it, with every page merged into one
+  /// `{"items": [...]}` document. Kept in this form so it can be saved for
+  /// offline use and read back with [parseAlbums].
+  Future<Json> albumsDocument() async {
+    final items = <dynamic>[];
     while (true) {
       final page = await _get(
         ['api', 'v1', 'catalog', 'albums'],
-        query: {'limit': '$_pageSize', 'offset': '${albums.length}'},
+        query: {'limit': '$_pageSize', 'offset': '${items.length}'},
       );
-      final items = page['items'] as List<dynamic>;
-      albums.addAll(items.map((item) => Album.fromJson(item as Json)));
-      if (items.length < _pageSize) return albums;
+      final pageItems = page['items'] as List<dynamic>;
+      items.addAll(pageItems);
+      if (pageItems.length < _pageSize) return {'items': items};
     }
   }
 
-  Future<AlbumDetail> album(String id) async =>
-      AlbumDetail.fromJson(await _get(['api', 'v1', 'catalog', 'albums', id]));
+  /// One album with its tracks, as the server sent it.
+  Future<Json> albumDocument(String id) =>
+      _get(['api', 'v1', 'catalog', 'albums', id]);
 
-  /// Where the audio of a track's best rendition can be streamed from.
+  static List<Album> parseAlbums(Json document) => [
+    for (final item in document['items'] as List<dynamic>)
+      Album.fromJson(item as Json),
+  ];
+
+  /// Where the audio of a track's best rendition can be streamed from. The
+  /// request must carry [authHeaders].
   Uri streamUrl(String trackId) =>
       _url(['api', 'v1', 'catalog', 'tracks', trackId, 'stream']);
+
+  // --- Finding music to add ------------------------------------------------
+
+  /// Searches MusicBrainz for albums. [text] can be a title, an artist, or
+  /// both in any order.
+  Future<SearchResults<AlbumSearchResult>> searchAlbums(String text) async =>
+      SearchResults.fromJson(
+        await _get(
+          ['api', 'v1', 'metadata', 'albums'],
+          query: {'q': text},
+          timeout: _musicBrainzTimeout,
+        ),
+        AlbumSearchResult.fromJson,
+      );
+
+  /// Searches MusicBrainz for songs. [text] is as for [searchAlbums].
+  Future<SearchResults<TrackSearchResult>> searchTracks(String text) async =>
+      SearchResults.fromJson(
+        await _get(
+          ['api', 'v1', 'metadata', 'tracks'],
+          query: {'q': text},
+          timeout: _musicBrainzTimeout,
+        ),
+        TrackSearchResult.fromJson,
+      );
+
+  /// Adds an album to the library, with its artists and tracks, from a
+  /// search result's `musicbrainzId`. Adding one that is already there
+  /// refreshes it. This adds what the album is, not its audio.
+  Future<Album> importAlbum(String musicbrainzId) async => Album.fromJson(
+    await _send(
+      'POST',
+      ['api', 'v1', 'catalog', 'albums'],
+      body: {'musicbrainz_id': musicbrainzId},
+      timeout: _musicBrainzTimeout,
+    ),
+  );
+
+  // --- Getting audio -------------------------------------------------------
+
+  static List<String> _fetchPath(String albumId) => [
+    'api',
+    'v1',
+    'catalog',
+    'albums',
+    albumId,
+    'fetch',
+  ];
+
+  /// How the server's fetching of audio stands for an album.
+  Future<AlbumFetch> albumFetch(String albumId) async =>
+      AlbumFetch.fromJson(await _get(_fetchPath(albumId)));
+
+  /// Asks the server to fetch audio for every track of the album that has
+  /// none. It does so in the background; [albumFetch] says how it is going.
+  /// Asking again while it is at it changes nothing.
+  Future<AlbumFetch> requestAlbumFetch(String albumId) async =>
+      AlbumFetch.fromJson(await _post(_fetchPath(albumId), null));
+
+  // --- Plumbing ------------------------------------------------------------
 
   Uri _url(List<String> path, {Map<String, String>? query}) => baseUrl.replace(
     pathSegments: [
@@ -76,19 +248,55 @@ class ServerApi {
     queryParameters: query,
   );
 
-  Future<Json> _get(List<String> path, {Map<String, String>? query}) async {
-    final http.Response response;
-    try {
-      response = await _client.get(_url(path, query: query)).timeout(_timeout);
-    } on TimeoutException {
-      throw ServerException('The server at $baseUrl did not answer in time.');
-    } on http.ClientException {
-      throw ServerException('Could not reach the server at $baseUrl.');
+  Future<Json> _get(
+    List<String> path, {
+    Map<String, String>? query,
+    Duration timeout = _timeout,
+  }) => _send('GET', path, query: query, timeout: timeout);
+
+  Future<Json> _post(List<String> path, Json? body) =>
+      _send('POST', path, body: body);
+
+  /// Sends a request and returns the JSON object in the answer, or an empty
+  /// one when the server answers with no content.
+  Future<Json> _send(
+    String method,
+    List<String> path, {
+    Map<String, String>? query,
+    Json? body,
+    Duration timeout = _timeout,
+  }) async {
+    final request = http.Request(method, _url(path, query: query))
+      ..headers.addAll(authHeaders);
+    if (body != null) {
+      request
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode(body);
     }
 
-    final Object? body;
+    final http.Response response;
     try {
-      body = jsonDecode(utf8.decode(response.bodyBytes));
+      // The limit covers waiting for the answer to start as well as reading
+      // it: a server that accepts the request and then says nothing must
+      // not hang the app.
+      response = await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout);
+    } on TimeoutException {
+      throw ServerUnreachableException(
+        'The server at $baseUrl did not answer in time.',
+      );
+    } on http.ClientException {
+      throw ServerUnreachableException(
+        'Could not reach the server at $baseUrl.',
+      );
+    }
+    if (response.statusCode == 204) return const {};
+
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(response.bodyBytes));
     } on FormatException {
       throw ServerException(
         '$baseUrl answered, but not like a Modulo server '
@@ -96,17 +304,30 @@ class ServerApi {
       );
     }
     if (response.statusCode != 200) {
-      final error = body is Json ? body['error'] : null;
+      final error = decoded is Json ? decoded['error'] : null;
+      final code = error is Json ? error['code'] : null;
       final message = error is Json ? error['message'] : null;
+      if (response.statusCode == 401 && code == 'unauthorized') {
+        _onSignedOut?.call();
+        throw const SignedOutException();
+      }
       throw ServerException(
         message is String
-            ? 'The server refused the request: $message'
+            ? _sentence(message)
             : 'The server answered with HTTP ${response.statusCode}.',
       );
     }
-    if (body is! Json) {
+    if (decoded is! Json) {
       throw ServerException('$baseUrl answered, but not like a Modulo server.');
     }
-    return body;
+    return decoded;
+  }
+
+  /// The server words its messages as lower-case fragments; shown on their
+  /// own in the app they read better as sentences.
+  static String _sentence(String message) {
+    if (message.isEmpty) return message;
+    final capitalised = message[0].toUpperCase() + message.substring(1);
+    return capitalised.endsWith('.') ? capitalised : '$capitalised.';
   }
 }

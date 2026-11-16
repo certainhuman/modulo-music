@@ -1,60 +1,16 @@
 // Drives the real app widgets against a fake server (recorded responses) and
 // a fake audio engine, at desktop and phone sizes.
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/app.dart';
-import 'package:modulo/core/core_info.dart';
-import 'package:modulo/playback/playback_controller.dart';
-import 'package:modulo/server/server_providers.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/app_harness.dart';
 import 'support/fakes.dart';
-
-const _desktop = Size(1280, 800);
-const _phone = Size(400, 800);
 
 /// The stream address of "Paranoid Android" on the default server.
 const _paranoidAndroidStream =
     'http://127.0.0.1:4650/api/v1/catalog/tracks/'
     '01a1e33e-1a88-7148-9dac-88ec77e87e56/stream';
-
-void _resize(WidgetTester tester, Size size) {
-  tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = size;
-}
-
-class _App {
-  final server = FakeServer();
-  final engine = FakeEngine();
-  late final SharedPreferences preferences;
-}
-
-Future<_App> _pumpApp(WidgetTester tester, Size size) async {
-  _resize(tester, size);
-  addTearDown(tester.view.reset);
-
-  final app = _App();
-  SharedPreferences.setMockInitialValues({});
-  app.preferences = await SharedPreferences.getInstance();
-  await tester.pumpWidget(
-    ProviderScope(
-      retry: (_, _) => null,
-      overrides: [
-        // The real provider calls into the native library, which is not
-        // loaded in widget tests.
-        coreVersionProvider.overrideWithValue('9.9.9-test'),
-        sharedPreferencesProvider.overrideWithValue(app.preferences),
-        httpClientProvider.overrideWithValue(app.server.client),
-        playbackEngineProvider.overrideWithValue(app.engine),
-      ],
-      child: const ModuloApp(),
-    ),
-  );
-  await tester.pumpAndSettle();
-  return app;
-}
 
 Future<void> _openOkComputer(WidgetTester tester) async {
   await tester.tap(find.text('OK Computer'));
@@ -67,14 +23,9 @@ Future<void> _playParanoidAndroid(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Finder _inRail(String label) => find.descendant(
-  of: find.byType(NavigationRail),
-  matching: find.text(label),
-);
-
 void main() {
   testWidgets('a wide window gets the desktop shell', (tester) async {
-    await _pumpApp(tester, _desktop);
+    await pumpApp(tester, desktop);
 
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
@@ -83,7 +34,7 @@ void main() {
   });
 
   testWidgets('a narrow window gets the mobile shell', (tester) async {
-    await _pumpApp(tester, _phone);
+    await pumpApp(tester, phone);
 
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
@@ -92,7 +43,7 @@ void main() {
   });
 
   testWidgets('the library lists the albums on the server', (tester) async {
-    await _pumpApp(tester, _desktop);
+    await pumpApp(tester, desktop);
 
     expect(find.text('Fixtures'), findsOneWidget);
     expect(find.text('The Placeholders'), findsOneWidget);
@@ -102,7 +53,7 @@ void main() {
   });
 
   testWidgets('an album shows its tracks and which have audio', (tester) async {
-    await _pumpApp(tester, _desktop);
+    await pumpApp(tester, desktop);
 
     await _openOkComputer(tester);
 
@@ -123,7 +74,7 @@ void main() {
   });
 
   testWidgets('back returns from an album to the album list', (tester) async {
-    await _pumpApp(tester, _desktop);
+    await pumpApp(tester, desktop);
     await _openOkComputer(tester);
 
     await tester.tap(find.byTooltip('Back to albums'));
@@ -136,13 +87,17 @@ void main() {
   testWidgets('tapping a track plays it and shows it in the player', (
     tester,
   ) async {
-    final app = await _pumpApp(tester, _desktop);
+    final app = await pumpApp(tester, desktop);
 
     await _playParanoidAndroid(tester);
 
     expect(app.engine.queue.map((url) => url.toString()), [
       _paranoidAndroidStream,
     ]);
+    // The audio is fetched as whoever is signed in.
+    expect(app.engine.headers, {
+      'Authorization': 'Bearer ${FakeServer.adminToken}',
+    });
     expect(find.text('Nothing playing'), findsNothing);
     // Once in the track list, once in the player.
     expect(find.text('Paranoid Android'), findsNWidgets(2));
@@ -151,7 +106,7 @@ void main() {
   });
 
   testWidgets('the player pauses, resumes and seeks', (tester) async {
-    final app = await _pumpApp(tester, _desktop);
+    final app = await pumpApp(tester, desktop);
     await _playParanoidAndroid(tester);
 
     await tester.tap(find.byTooltip('Pause'));
@@ -175,7 +130,7 @@ void main() {
   testWidgets('the player shows the position the engine reports', (
     tester,
   ) async {
-    final app = await _pumpApp(tester, _desktop);
+    final app = await pumpApp(tester, desktop);
     await _playParanoidAndroid(tester);
 
     app.engine.reportPosition(const Duration(minutes: 1, seconds: 5));
@@ -186,7 +141,7 @@ void main() {
   });
 
   testWidgets('a playback failure is shown in the player', (tester) async {
-    final app = await _pumpApp(tester, _desktop);
+    final app = await pumpApp(tester, desktop);
     await _playParanoidAndroid(tester);
 
     app.engine.reportError('stream unavailable');
@@ -195,73 +150,10 @@ void main() {
     expect(find.text('Could not play: stream unavailable'), findsOneWidget);
   });
 
-  testWidgets('an unreachable server is explained and can be retried', (
-    tester,
-  ) async {
-    _resize(tester, _desktop);
-    addTearDown(tester.view.reset);
-    final app = _App()..server.unreachable = true;
-    SharedPreferences.setMockInitialValues({});
-    app.preferences = await SharedPreferences.getInstance();
-    await tester.pumpWidget(
-      ProviderScope(
-        retry: (_, _) => null,
-        overrides: [
-          coreVersionProvider.overrideWithValue('9.9.9-test'),
-          sharedPreferencesProvider.overrideWithValue(app.preferences),
-          httpClientProvider.overrideWithValue(app.server.client),
-          playbackEngineProvider.overrideWithValue(app.engine),
-        ],
-        child: const ModuloApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(
-      find.text('Could not reach the server at http://127.0.0.1:4650.'),
-      findsOneWidget,
-    );
-
-    app.server.unreachable = false;
-    await tester.tap(find.text('Try again'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('OK Computer'), findsOneWidget);
-  });
-
-  testWidgets('settings show the connection and remember a new address', (
-    tester,
-  ) async {
-    final app = await _pumpApp(tester, _desktop);
-    await tester.tap(_inRail('Settings'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Connected'), findsOneWidget);
-    expect(find.text('Server version 0.1.0'), findsOneWidget);
-    expect(find.text('9.9.9-test'), findsOneWidget);
-
-    await tester.enterText(find.byType(TextField), 'not an address');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Enter an address such as http://192.168.1.10:4650'),
-      findsOneWidget,
-    );
-    expect(app.preferences.getString('server_url'), isNull);
-
-    await tester.enterText(find.byType(TextField), 'http://nas.test:9000');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-
-    expect(app.preferences.getString('server_url'), 'http://nas.test:9000');
-    expect(app.server.requests.last.toString(), 'http://nas.test:9000/health');
-    expect(find.text('Connected'), findsOneWidget);
-  });
-
   testWidgets('on a phone the mini player opens the full controls', (
     tester,
   ) async {
-    final app = await _pumpApp(tester, _phone);
+    final app = await pumpApp(tester, phone);
     await _playParanoidAndroid(tester);
     expect(find.byTooltip('Previous'), findsNothing);
 
@@ -282,7 +174,7 @@ void main() {
       find.byTooltip('Next').last,
     ];
     for (final control in controls) {
-      expect(tester.getTopLeft(control).dy, greaterThan(_phone.height / 2));
+      expect(tester.getTopLeft(control).dy, greaterThan(phone.height / 2));
     }
 
     await tester.tap(find.byTooltip('Pause').last);
@@ -293,10 +185,10 @@ void main() {
   testWidgets('the open album survives a resize across the breakpoint', (
     tester,
   ) async {
-    await _pumpApp(tester, _desktop);
+    await pumpApp(tester, desktop);
     await _playParanoidAndroid(tester);
 
-    _resize(tester, _phone);
+    resize(tester, phone);
     await tester.pumpAndSettle();
 
     expect(find.byType(NavigationBar), findsOneWidget);

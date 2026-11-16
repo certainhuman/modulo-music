@@ -1,0 +1,168 @@
+import 'dart:io';
+import 'dart:ui' show ImageByteFormat;
+
+import 'package:flutter/rendering.dart' show OffsetLayer;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// The account the end-to-end tests use on their test server. It is created
+/// through the app's first-time setup if the server is new, so these tests
+/// need a server that is either fresh or was set up by an earlier run.
+///
+/// These are throwaway values for a throwaway server. Never use them, or
+/// run these tests, against a server that holds real accounts.
+const testUsername = 'tester';
+const testPassword = 'end-to-end-test-password';
+
+/// Pumps frames until [condition] holds, failing after [timeout].
+Future<void> waitFor(
+  WidgetTester tester,
+  String what,
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 20),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) fail('Timed out waiting for $what');
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+bool shown(Finder finder) => finder.evaluate().isNotEmpty;
+
+/// A section's entry in whichever navigation the window's size gives.
+Finder section(String label) => find.descendant(
+  of: find.byWidgetPredicate(
+    (widget) => widget is NavigationRail || widget is NavigationBar,
+  ),
+  matching: find.text(label),
+);
+
+/// Waits for [wanted] to show, pressing "Try again" (or [pressAgain])
+/// whenever it is offered in the meantime.
+///
+/// For anything that goes through MusicBrainz, which turns away a share of
+/// all requests when it is busy. The test does what a person would.
+Future<void> waitThroughBusyAnswers(
+  WidgetTester tester,
+  String what,
+  Finder wanted, {
+  Finder? pressAgain,
+}) async {
+  final retry = pressAgain ?? find.text('Try again');
+  final deadline = DateTime.now().add(const Duration(minutes: 3));
+  while (!shown(wanted)) {
+    if (DateTime.now().isAfter(deadline)) fail('Timed out waiting for $what');
+    if (shown(retry)) {
+      await tester.tap(retry.first);
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 250));
+  }
+}
+
+/// Finds an album by searching MusicBrainz for [words], adds it to the
+/// library unless it is there already, and opens it. [title] is the album's
+/// title, which must be the first result.
+Future<void> addAndOpenAlbum(
+  WidgetTester tester, {
+  required String words,
+  required String title,
+}) async {
+  await tester.tap(section('Search'));
+  await waitFor(tester, 'the search page', () => shown(find.byType(TextField)));
+  await tester.enterText(find.byType(TextField), words);
+  await tester.testTextInput.receiveAction(TextInputAction.search);
+  await tester.pump();
+  await waitThroughBusyAnswers(
+    tester,
+    'the album results',
+    find.widgetWithText(ListTile, title),
+  );
+
+  final row = find.byType(ListTile).first;
+  expect((tester.widget<ListTile>(row).title! as Text).data, title);
+  Finder inRow(String label) =>
+      find.descendant(of: row, matching: find.text(label));
+  if (!shown(inRow('Open'))) {
+    await tester.tap(inRow('Add'));
+    await tester.pump();
+    await waitThroughBusyAnswers(
+      tester,
+      'the album to be added',
+      inRow('Open'),
+      pressAgain: inRow('Add'),
+    );
+  }
+  await tester.tap(inRow('Open'));
+  await waitFor(
+    tester,
+    'the album in the library',
+    () =>
+        shown(find.byTooltip('Back to albums')) && shown(find.byType(ListTile)),
+  );
+}
+
+/// Where to put pictures of the app, if the tests were started with
+/// `--dart-define=MODULO_TEST_SHOTS=<folder>`.
+const _shots = String.fromEnvironment('MODULO_TEST_SHOTS');
+
+/// Saves a picture of the app as it is drawn at this moment, as
+/// `<name>.png` in the folder the tests were given. Does nothing if they
+/// were given none.
+Future<void> saveScreenshot(WidgetTester tester, String name) async {
+  if (_shots.isEmpty) return;
+  final view = tester.binding.renderViews.first;
+  final layer = view.debugLayer! as OffsetLayer;
+  final image = await layer.toImage(
+    Offset.zero & view.flutterView.physicalSize,
+  );
+  final png = await image.toByteData(format: ImageByteFormat.png);
+  image.dispose();
+  await File('$_shots/$name.png').writeAsBytes(png!.buffer.asUint8List());
+}
+
+/// Gets from the sign-in page into the app, creating the test account first
+/// if the server has none. Unless [libraryHasAlbums] is false, also waits
+/// for the library to list them.
+Future<void> signInThroughTheApp(
+  WidgetTester tester, {
+  bool libraryHasAlbums = true,
+}) async {
+  final signIn = find.widgetWithText(FilledButton, 'Sign in');
+  final createAccount = find.widgetWithText(FilledButton, 'Create account');
+  await waitFor(
+    tester,
+    'the sign-in page',
+    () => shown(signIn) || shown(createAccount),
+  );
+  final firstAccount = shown(createAccount);
+
+  await tester.enterText(
+    find.widgetWithText(TextField, 'Username'),
+    testUsername,
+  );
+  await tester.enterText(
+    find.widgetWithText(TextField, 'Password'),
+    testPassword,
+  );
+  if (firstAccount) {
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Password again'),
+      testPassword,
+    );
+  }
+  await tester.pump();
+  await tester.tap(firstAccount ? createAccount : signIn);
+
+  await waitFor(
+    tester,
+    'the library after signing in',
+    () =>
+        shown(find.byType(NavigationRail)) || shown(find.byType(NavigationBar)),
+  );
+  // Let the keyboard go and the library load.
+  if (libraryHasAlbums) {
+    await waitFor(tester, 'the album list', () => shown(find.byType(ListTile)));
+  }
+}

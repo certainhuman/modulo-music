@@ -1,0 +1,133 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_providers.dart';
+
+/// What a search looks for.
+enum SearchKind {
+  albums('Albums'),
+  tracks('Songs');
+
+  const SearchKind(this.label);
+
+  final String label;
+}
+
+/// The search on screen: the words last searched for, and what kind of thing
+/// is being looked for.
+class SearchRequest {
+  const SearchRequest({this.text = '', this.kind = SearchKind.albums});
+
+  /// Empty until something has been searched for.
+  final String text;
+  final SearchKind kind;
+}
+
+/// Holds the search on screen.
+///
+/// Held in a provider rather than in the page so that a search and its
+/// results are still there after a visit to another section.
+class Search extends Notifier<SearchRequest> {
+  @override
+  SearchRequest build() {
+    // A search belongs to whoever made it.
+    ref.watch(serverApiProvider);
+    return const SearchRequest();
+  }
+
+  /// Searches for [text]. Searching for the same words again asks afresh.
+  void submit(String text) {
+    final words = text.trim();
+    if (words.isEmpty) return;
+    if (words == state.text) {
+      ref.invalidate(albumSearchProvider(words));
+      ref.invalidate(trackSearchProvider(words));
+    }
+    state = SearchRequest(text: words, kind: state.kind);
+  }
+
+  void show(SearchKind kind) =>
+      state = SearchRequest(text: state.text, kind: kind);
+}
+
+final searchProvider = NotifierProvider<Search, SearchRequest>(Search.new);
+
+// Results are kept for as long as the sign-in lasts, so that switching
+// between albums and songs, or leaving the section and coming back, does not
+// ask MusicBrainz for the same thing twice. It answers slowly, and the server
+// may ask it only one question a second.
+
+final albumSearchProvider =
+    FutureProvider.family<SearchResults<AlbumSearchResult>, String>(
+      (ref, text) => ref.watch(serverApiProvider).searchAlbums(text),
+    );
+
+final trackSearchProvider =
+    FutureProvider.family<SearchResults<TrackSearchResult>, String>(
+      (ref, text) => ref.watch(serverApiProvider).searchTracks(text),
+    );
+
+/// Where adding an album to the library has got to.
+sealed class AlbumImport {
+  const AlbumImport();
+}
+
+class ImportRunning extends AlbumImport {
+  const ImportRunning();
+}
+
+class ImportDone extends AlbumImport {
+  const ImportDone(this.albumId);
+
+  /// The album's ID in the library.
+  final String albumId;
+}
+
+/// Adds albums found by searching to the library, and remembers which have
+/// been added, by MusicBrainz ID, so that search results fetched earlier can
+/// show it.
+class AlbumImports extends Notifier<Map<String, AlbumImport>> {
+  @override
+  Map<String, AlbumImport> build() {
+    ref.watch(serverApiProvider);
+    return const {};
+  }
+
+  /// Adds the album to the library and returns it. Throws a
+  /// `ServerException` if the server could not.
+  Future<Album> add(String musicbrainzId) async {
+    final api = ref.read(serverApiProvider);
+    _set(musicbrainzId, const ImportRunning());
+    final Album album;
+    try {
+      album = await api.importAlbum(musicbrainzId);
+    } catch (_) {
+      if (_stillSignedInTo(api)) _set(musicbrainzId, null);
+      rethrow;
+    }
+    if (_stillSignedInTo(api)) {
+      _set(musicbrainzId, ImportDone(album.id));
+      // The library has an album it did not have before.
+      ref.invalidate(albumsProvider);
+    }
+    return album;
+  }
+
+  /// Whether the sign-in that started an import is still the current one.
+  /// If not, its outcome is no business of whoever is signed in now.
+  bool _stillSignedInTo(Object api) =>
+      ref.mounted && identical(ref.read(serverApiProvider), api);
+
+  void _set(String musicbrainzId, AlbumImport? import) {
+    final imports = {...state};
+    if (import == null) {
+      imports.remove(musicbrainzId);
+    } else {
+      imports[musicbrainzId] = import;
+    }
+    state = imports;
+  }
+}
+
+final albumImportsProvider =
+    NotifierProvider<AlbumImports, Map<String, AlbumImport>>(AlbumImports.new);

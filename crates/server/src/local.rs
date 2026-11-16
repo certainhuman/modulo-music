@@ -7,7 +7,7 @@
 //! MusicBrainz IDs found in tags are used and kept.
 
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,6 +19,7 @@ use walkdir::WalkDir;
 
 use crate::catalog::resolve::{AlbumDescription, TrackDescription, resolve_track};
 use crate::catalog::store::{self, RenditionInput};
+use crate::storage::path_under;
 
 /// Provider key of renditions that are files in the music folder.
 pub const PROVIDER: &str = "local";
@@ -294,6 +295,7 @@ impl LocalLibrary {
                 track_id,
                 provider: PROVIDER,
                 provider_ref: &file.provider_ref,
+                origin: None,
                 codec: format.codec.as_str(),
                 lossless: format.codec.is_lossless(),
                 bitrate_kbps: format.bitrate_kbps,
@@ -312,11 +314,7 @@ impl LocalLibrary {
     /// The file a `local` provider reference points at, or `None` if the
     /// reference would lead outside the music folder.
     pub fn path_of(&self, provider_ref: &str) -> Option<PathBuf> {
-        let relative = Path::new(provider_ref);
-        let stays_inside = relative
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)));
-        (stays_inside && !provider_ref.is_empty()).then(|| self.root.join(relative))
+        path_under(&self.root, provider_ref)
     }
 }
 

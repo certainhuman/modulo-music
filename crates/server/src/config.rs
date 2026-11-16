@@ -23,6 +23,9 @@ pub struct Config {
     /// `MODULO_CONTACT`: a URL or email address sent to MusicBrainz in the
     /// User-Agent, as its API guidelines ask of every client.
     pub contact: Option<String>,
+    /// `MODULO_YTDLP`: the yt-dlp program, as a path or as a name to find on
+    /// `PATH`. Audio is fetched from YouTube Music only when it is set.
+    pub ytdlp: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -63,11 +66,17 @@ impl Config {
             musicbrainz_url: get("MODULO_MUSICBRAINZ_URL")
                 .unwrap_or_else(|| DEFAULT_MUSICBRAINZ_URL.to_owned()),
             contact: get("MODULO_CONTACT"),
+            ytdlp: get("MODULO_YTDLP").map(PathBuf::from),
         })
     }
 
     pub fn database_path(&self) -> PathBuf {
         self.data_dir.join("modulo.db")
+    }
+
+    /// Where audio the server fetches for itself is kept.
+    pub fn audio_dir(&self) -> PathBuf {
+        self.data_dir.join("audio")
     }
 
     /// The User-Agent sent to metadata services.
@@ -103,6 +112,16 @@ mod tests {
         assert_eq!(config.musicbrainz_url, "https://musicbrainz.org");
         assert_eq!(config.contact, None);
         assert_eq!(config.music_dir, None);
+        assert_eq!(config.ytdlp, None);
+        assert_eq!(config.audio_dir(), PathBuf::from("data").join("audio"));
+    }
+
+    #[test]
+    fn yt_dlp_can_be_named_or_given_as_a_path() {
+        let named = config(&[("MODULO_YTDLP", "yt-dlp")]).unwrap();
+        assert_eq!(named.ytdlp, Some(PathBuf::from("yt-dlp")));
+        let path = config(&[("MODULO_YTDLP", "/opt/yt-dlp/yt-dlp")]).unwrap();
+        assert_eq!(path.ytdlp, Some(PathBuf::from("/opt/yt-dlp/yt-dlp")));
     }
 
     #[test]

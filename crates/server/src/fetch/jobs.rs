@@ -1,0 +1,130 @@
+//! SQL for the queue of requests to fetch audio.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use sqlx::SqlitePool;
+use uuid::Uuid;
+
+/// A request the worker has taken on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct Job {
+    pub id: Uuid,
+    pub track_id: Uuid,
+}
+
+/// Where the latest request for a track's audio has got to, for the tracks
+/// that are still without audio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct TrackFetch {
+    pub track_id: Uuid,
+    /// `queued`, `running` or `failed`.
+    pub state: String,
+    /// Why it failed, in words fit to show a person.
+    pub error: Option<String>,
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Queues a request for every track of the album that has no audio and is
+/// not already waiting for some, in album order. Returns how many were
+/// queued.
+pub async fn enqueue_album(
+    db: &SqlitePool,
+    album_id: Uuid,
+    requested_by: Option<Uuid>,
+) -> sqlx::Result<u32> {
+    let mut tx = db.begin().await?;
+    let tracks: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT at.track_id
+         FROM album_track at
+         WHERE at.album_id = ?
+           AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = at.track_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM fetch_job j
+               WHERE j.track_id = at.track_id AND j.state IN ('queued', 'running')
+           )
+         ORDER BY at.disc, at.position",
+    )
+    .bind(album_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let now = unix_now();
+    let mut queued = 0;
+    for track_id in tracks {
+        // The same track can be on an album twice; the index on waiting
+        // requests turns the second one away.
+        let inserted = sqlx::query(
+            "INSERT OR IGNORE INTO fetch_job (id, track_id, state, requested_by, created_at)
+             VALUES (?, ?, 'queued', ?, ?)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(track_id)
+        .bind(requested_by)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        queued += inserted.rows_affected() as u32;
+    }
+    tx.commit().await?;
+    Ok(queued)
+}
+
+/// Takes the request that has waited longest, marking it as being worked on.
+pub async fn claim_next(db: &SqlitePool) -> sqlx::Result<Option<Job>> {
+    sqlx::query_as(
+        "UPDATE fetch_job SET state = 'running'
+         WHERE rowid = (
+             SELECT rowid FROM fetch_job WHERE state = 'queued' ORDER BY rowid LIMIT 1
+         )
+         RETURNING id, track_id",
+    )
+    .fetch_optional(db)
+    .await
+}
+
+/// Records how a request ended: with `error` it failed, without it is done.
+pub async fn finish(db: &SqlitePool, job: Uuid, error: Option<&str>) -> sqlx::Result<()> {
+    sqlx::query("UPDATE fetch_job SET state = ?, error = ?, finished_at = ? WHERE id = ?")
+        .bind(if error.is_some() { "failed" } else { "done" })
+        .bind(error)
+        .bind(unix_now())
+        .bind(job)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Puts back in the queue whatever was being worked on when the server last
+/// stopped. Returns how many requests that was.
+pub async fn requeue_interrupted(db: &SqlitePool) -> sqlx::Result<u64> {
+    let requeued = sqlx::query("UPDATE fetch_job SET state = 'queued' WHERE state = 'running'")
+        .execute(db)
+        .await?;
+    Ok(requeued.rows_affected())
+}
+
+/// The latest request for each track of the album that is waiting, being
+/// worked on, or failed and left the track without audio. In album order.
+pub async fn album_status(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Vec<TrackFetch>> {
+    sqlx::query_as(
+        "SELECT j.track_id, j.state, j.error
+         FROM fetch_job j
+         JOIN album_track at ON at.track_id = j.track_id AND at.album_id = ?
+         WHERE j.rowid = (SELECT MAX(rowid) FROM fetch_job WHERE track_id = j.track_id)
+           AND (j.state IN ('queued', 'running')
+                OR (j.state = 'failed'
+                    AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = j.track_id)))
+         GROUP BY j.track_id
+         ORDER BY MIN(at.disc), MIN(at.position)",
+    )
+    .bind(album_id)
+    .fetch_all(db)
+    .await
+}

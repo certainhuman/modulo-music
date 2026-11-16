@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use modulo_server::config::Config;
+use modulo_server::fetch::ytdlp::YtDlp;
+use modulo_server::fetch::{Fetcher, Source};
 use modulo_server::local::LocalLibrary;
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
+use modulo_server::storage::AudioStore;
 use modulo_server::{AppState, api, db};
 
 #[tokio::main]
@@ -42,10 +45,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
+
+    let audio = Arc::new(AudioStore::new(config.audio_dir()));
+    let mut sources: Vec<Arc<dyn Source>> = Vec::new();
+    match &config.ytdlp {
+        Some(program) => {
+            tracing::info!(program = %program.display(), "fetching audio from YouTube Music with yt-dlp");
+            sources.push(Arc::new(YtDlp::new(program.clone())));
+        }
+        None => tracing::info!("MODULO_YTDLP is not set, so no audio is fetched"),
+    }
+    let fetcher = (!sources.is_empty()).then(|| {
+        let fetcher = Arc::new(Fetcher::new(db.clone(), Arc::clone(&audio), sources));
+        fetcher.start();
+        fetcher
+    });
+
     let state = AppState {
         db,
         musicbrainz: Arc::new(musicbrainz),
         local,
+        audio,
+        fetcher,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;

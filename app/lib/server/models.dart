@@ -151,6 +151,171 @@ class AlbumDetail {
   final List<AlbumTrack> tracks;
 }
 
+/// What a search of MusicBrainz found, best match first.
+class SearchResults<T> {
+  const SearchResults({required this.items, required this.isPartial});
+
+  factory SearchResults.fromJson(Json json, T Function(Json) parse) =>
+      SearchResults(
+        items: _list(json['items'], parse),
+        isPartial: json['partial'] as bool? ?? false,
+      );
+
+  final List<T> items;
+
+  /// Whether more matched than the server could look at, so that the best
+  /// match may be missing. Searching for a title together with its artist is
+  /// the way to reach it.
+  final bool isPartial;
+}
+
+/// An album MusicBrainz knows, which may or may not be in the library yet.
+class AlbumSearchResult {
+  const AlbumSearchResult({
+    required this.musicbrainzId,
+    required this.title,
+    required this.artist,
+    this.kind,
+    this.firstReleaseDate,
+    this.catalogId,
+  });
+
+  factory AlbumSearchResult.fromJson(Json json) => AlbumSearchResult(
+    musicbrainzId: json['musicbrainz_id'] as String,
+    title: json['title'] as String,
+    artist: json['artist'] as String,
+    kind: json['kind'] as String?,
+    firstReleaseDate: json['first_release_date'] as String?,
+    catalogId: json['catalog_id'] as String?,
+  );
+
+  /// What to give [ServerApi.importAlbum] to add this album.
+  final String musicbrainzId;
+  final String title;
+  final String artist;
+
+  /// Album, Single, EP, ... when known.
+  final String? kind;
+
+  /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, when known.
+  final String? firstReleaseDate;
+
+  /// The album's ID in the library, if it was there when the search ran.
+  final String? catalogId;
+
+  String? get year {
+    final date = firstReleaseDate;
+    return date == null || date.length < 4 ? null : date.substring(0, 4);
+  }
+}
+
+/// A song MusicBrainz knows, and the album to add in order to get it.
+class TrackSearchResult {
+  const TrackSearchResult({
+    required this.musicbrainzId,
+    required this.title,
+    required this.artist,
+    this.duration,
+    this.album,
+  });
+
+  factory TrackSearchResult.fromJson(Json json) {
+    final durationMs = json['duration_ms'] as int?;
+    final album = json['album'] as Json?;
+    return TrackSearchResult(
+      musicbrainzId: json['musicbrainz_id'] as String,
+      title: json['title'] as String,
+      artist: json['artist'] as String,
+      duration: durationMs == null ? null : Duration(milliseconds: durationMs),
+      album: album == null ? null : TrackSearchAlbum.fromJson(album),
+    );
+  }
+
+  final String musicbrainzId;
+  final String title;
+  final String artist;
+  final Duration? duration;
+
+  /// `null` when MusicBrainz lists the song on no album.
+  final TrackSearchAlbum? album;
+}
+
+class TrackSearchAlbum {
+  const TrackSearchAlbum({
+    required this.musicbrainzId,
+    required this.title,
+    this.catalogId,
+  });
+
+  factory TrackSearchAlbum.fromJson(Json json) => TrackSearchAlbum(
+    musicbrainzId: json['musicbrainz_id'] as String,
+    title: json['title'] as String,
+    catalogId: json['catalog_id'] as String?,
+  );
+
+  /// What to give [ServerApi.importAlbum] to add this album.
+  final String musicbrainzId;
+  final String title;
+
+  /// The album's ID in the library, if it was there when the search ran.
+  final String? catalogId;
+}
+
+/// Where the server has got to in fetching audio for a track that has none.
+enum FetchState {
+  /// Waiting its turn.
+  queued,
+
+  /// Being looked for and fetched right now.
+  running,
+
+  /// Tried, without success.
+  failed,
+}
+
+class TrackFetch {
+  const TrackFetch({required this.state, this.error});
+
+  final FetchState state;
+
+  /// Why it failed, in the server's words.
+  final String? error;
+
+  /// Whether audio may yet arrive without anyone asking again.
+  bool get isWaiting => state != FetchState.failed;
+}
+
+/// How the server's fetching of audio stands for one album.
+class AlbumFetch {
+  const AlbumFetch({required this.isAvailable, required this.tracks});
+
+  factory AlbumFetch.fromJson(Json json) {
+    final tracks = <String, TrackFetch>{};
+    for (final item in json['tracks'] as List<dynamic>) {
+      final track = item as Json;
+      // A state this version of the app does not know is not shown.
+      final state = FetchState.values.asNameMap()[track['state']];
+      if (state == null) continue;
+      tracks[track['track_id'] as String] = TrackFetch(
+        state: state,
+        error: track['error'] as String?,
+      );
+    }
+    return AlbumFetch(isAvailable: json['available'] as bool, tracks: tracks);
+  }
+
+  /// Whether the server has anywhere to fetch audio from.
+  final bool isAvailable;
+
+  /// By track ID: the tracks that are waiting for audio, or were last tried
+  /// without success. Tracks that have audio, and tracks nobody has asked
+  /// for, are not in it.
+  final Map<String, TrackFetch> tracks;
+
+  /// How many tracks audio may yet arrive for.
+  int get waiting => tracks.values.where((track) => track.isWaiting).length;
+}
+
 class ServerHealth {
   const ServerHealth({required this.serverVersion});
 
@@ -158,4 +323,34 @@ class ServerHealth {
       ServerHealth(serverVersion: json['server_version'] as String);
 
   final String serverVersion;
+}
+
+/// An account on the server.
+class User {
+  const User({required this.id, required this.username, required this.isAdmin});
+
+  factory User.fromJson(Json json) => User(
+    id: json['id'] as String,
+    username: json['username'] as String,
+    isAdmin: json['is_admin'] as bool,
+  );
+
+  final String id;
+  final String username;
+  final bool isAdmin;
+
+  Json toJson() => {'id': id, 'username': username, 'is_admin': isAdmin};
+}
+
+/// The result of signing in: who as, and the token that proves it.
+class SignedIn {
+  const SignedIn({required this.token, required this.user});
+
+  factory SignedIn.fromJson(Json json) => SignedIn(
+    token: json['token'] as String,
+    user: User.fromJson(json['user'] as Json),
+  );
+
+  final String token;
+  final User user;
 }

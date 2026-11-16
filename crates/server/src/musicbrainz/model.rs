@@ -61,6 +61,10 @@ pub struct ReleaseGroup {
     pub artist_credit: Vec<ArtistCredit>,
     #[serde(default)]
     pub score: Option<u8>,
+    /// How many editions the release group has. Only present in search
+    /// results, where it serves as a rough measure of how well known it is.
+    #[serde(default, rename = "count")]
+    pub release_count: Option<u32>,
 }
 
 /// One edition of a release group, as listed when browsing: enough to choose
@@ -143,13 +147,27 @@ pub struct Recording {
 #[serde(rename_all = "kebab-case")]
 pub struct RecordingRelease {
     pub title: String,
+    /// Official, Promotion, Bootleg, ...
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub date: Option<String>,
     #[serde(default)]
     pub release_group: Option<RecordingReleaseGroup>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub struct RecordingReleaseGroup {
     pub id: Uuid,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Album, Single, EP, ...
+    #[serde(default)]
+    pub primary_type: Option<String>,
+    /// Compilation, Live, Soundtrack, ... Empty for a plain studio release.
+    #[serde(default)]
+    pub secondary_types: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,11 +178,17 @@ pub(super) struct ArtistSearch {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) struct ReleaseGroupSearch {
+    /// How many matched in all, of which this answer holds one page.
+    #[serde(default)]
+    pub count: u32,
     pub release_groups: Vec<ReleaseGroup>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct RecordingSearch {
+    /// How many matched in all, of which this answer holds one page.
+    #[serde(default)]
+    pub count: u32,
     pub recordings: Vec<Recording>,
 }
 

@@ -1,0 +1,279 @@
+// The library's fallback to saved data, and downloading audio, without the
+// screens: providers wired to the fake server and an in-memory store.
+
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:modulo/auth/session.dart';
+import 'package:modulo/auth/token_store.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
+import 'package:modulo/server/server_providers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fakes.dart';
+
+final _server = Uri.parse('http://server.test:4650');
+
+/// The one track of the "Fixtures" album, and the one playable track of
+/// "OK Computer", in the recorded responses.
+const _nightDrive = '01a1e33e-1a8a-70e4-b070-701d3eb10a97';
+const _paranoidAndroid = '01a1e33e-1a88-7148-9dac-88ec77e87e56';
+
+void main() {
+  late FakeServer server;
+  late MemoryOfflineStore store;
+  late ProviderContainer container;
+
+  /// A fresh run of the app over the same server and the same saved data.
+  Future<ProviderContainer> startApp() async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(preferences),
+        serverUrlProvider.overrideWithBuild((ref, notifier) => _server),
+        httpClientProvider.overrideWithValue(server.client),
+        offlineStoreProvider.overrideWithValue(store),
+        tokenStoreProvider.overrideWithValue(
+          MemoryTokenStore({_server: FakeServer.adminToken}),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    // As in the app, nothing else happens until the sign-in is restored.
+    container.listen(sessionProvider, (_, _) {});
+    await container.read(sessionProvider.future);
+    return container;
+  }
+
+  setUp(() async {
+    server = FakeServer();
+    store = MemoryOfflineStore();
+    container = await startApp();
+  });
+
+  /// Lets queued work, such as a download, run to completion.
+  Future<void> settle() async {
+    for (var round = 0; round < 50; round++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  DownloadsState downloads() => container.read(downloadsProvider);
+  Downloads downloader() => container.read(downloadsProvider.notifier);
+  bool online() => container.read(onlineProvider);
+  LibraryRepository library() => container.read(libraryRepositoryProvider);
+
+  group('the library', () {
+    test('saves what the server says as it goes', () async {
+      final albums = await library().albums();
+      await library().album(okComputerAlbumId);
+
+      expect(albums.map((album) => album.title), ['Fixtures', 'OK Computer']);
+      expect(store.documents.keys, {'albums', 'album-$okComputerAlbumId'});
+      expect(online(), isTrue);
+    });
+
+    test(
+      'falls back to what is saved when the server is unreachable',
+      () async {
+        await library().albums();
+        await library().album(okComputerAlbumId);
+        server.unreachable = true;
+
+        final albums = await library().albums();
+        final album = await library().album(okComputerAlbumId);
+
+        expect(albums.map((album) => album.title), ['Fixtures', 'OK Computer']);
+        expect(album.tracks, hasLength(12));
+        expect(online(), isFalse);
+      },
+    );
+
+    test('has nothing to fall back to for what was never looked at', () async {
+      await library().albums();
+      server.unreachable = true;
+
+      await expectLater(
+        library().album(okComputerAlbumId),
+        throwsA(isA<ServerUnreachableException>()),
+      );
+      expect(online(), isFalse);
+    });
+
+    test('goes back online as soon as the server answers again', () async {
+      await library().albums();
+      server.unreachable = true;
+      await library().albums();
+      expect(online(), isFalse);
+
+      server.unreachable = false;
+      await library().albums();
+
+      expect(online(), isTrue);
+    });
+
+    test('does not paper over failures other than being unreachable', () async {
+      await library().albums();
+      // Signed out elsewhere: the saved copy must not hide that.
+      server.sessions.clear();
+
+      await expectLater(library().albums(), throwsA(isA<SignedOutException>()));
+    });
+
+    test('treats a real refused connection as unreachable', () async {
+      // Bind a port and close it again, so nothing is listening there.
+      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = socket.port;
+      await socket.close();
+      final client = http.Client();
+      addTearDown(client.close);
+      final api = ServerApi(
+        baseUrl: Uri.parse('http://127.0.0.1:$port'),
+        client: client,
+      );
+
+      await expectLater(
+        api.health(),
+        throwsA(isA<ServerUnreachableException>()),
+      );
+    });
+  });
+
+  group('downloads', () {
+    late AlbumDetail fixtures;
+    late AlbumDetail okComputer;
+
+    setUp(() async {
+      fixtures = await library().album(fixturesAlbumId);
+      okComputer = await library().album(okComputerAlbumId);
+      // Create the downloads and let them read the (empty) store.
+      downloads();
+      await settle();
+    });
+
+    test('save the audio of an album, asking as the signed-in user', () async {
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      expect(store.audio[_nightDrive], FakeServer.audioOf(_nightDrive));
+      expect(downloads().saved[_nightDrive].toString(), endsWith('.flac'));
+      expect(downloads().active, isNull);
+      final status = downloads().album(fixturesAlbumId);
+      expect((status.wanted, status.saved), (1, 1));
+      expect(status.isComplete, isTrue);
+      expect(status.inProgress, isFalse);
+      // Refused without a token, so the download must have carried one.
+      expect(server.audioRequests, [_nightDrive]);
+    });
+
+    test('only fetch the tracks the server has audio for', () async {
+      await downloader().keepAlbum(okComputer);
+      await settle();
+
+      // Twelve tracks, one with audio.
+      expect(server.audioRequests, [_paranoidAndroid]);
+      expect(downloads().album(okComputerAlbumId).isComplete, isTrue);
+    });
+
+    test('are remembered by the next run of the app', () async {
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      final nextRun = await startApp();
+      nextRun.read(downloadsProvider);
+      await settle();
+
+      final status = nextRun.read(downloadsProvider).album(fixturesAlbumId);
+      expect(status.isComplete, isTrue);
+      expect(nextRun.read(downloadsProvider).isSaved(_nightDrive), isTrue);
+    });
+
+    test('are not fetched twice', () async {
+      await downloader().keepAlbum(fixtures);
+      await settle();
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      expect(server.audioRequests, hasLength(1));
+    });
+
+    test('that the server refuses are reported, and can be retried', () async {
+      server.audioFailure = 500;
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      var status = downloads().album(fixturesAlbumId);
+      expect(
+        (status.saved, status.failed, status.inProgress),
+        (0, true, false),
+      );
+      expect(status.isWanted, isTrue);
+      expect(store.audio, isEmpty);
+
+      server.audioFailure = null;
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      status = downloads().album(fixturesAlbumId);
+      expect((status.isComplete, status.failed), (true, false));
+    });
+
+    test('stop when the server becomes unreachable', () async {
+      server.unreachable = true;
+      await downloader().keepAlbum(fixtures);
+      await downloader().keepAlbum(okComputer);
+      await settle();
+
+      // The first failure is enough; the rest are not attempted.
+      expect(downloads().failed.keys, {_nightDrive, _paranoidAndroid});
+      expect(downloads().waiting, isEmpty);
+      expect(downloads().active, isNull);
+      expect(store.audio, isEmpty);
+    });
+
+    test('can be removed, freeing the audio', () async {
+      await downloader().keepAlbum(fixtures);
+      await downloader().keepAlbum(okComputer);
+      await settle();
+
+      await downloader().removeAlbum(fixturesAlbumId);
+
+      expect(store.audio.keys, [_paranoidAndroid]);
+      expect(downloads().album(fixturesAlbumId).isWanted, isFalse);
+      expect(downloads().album(okComputerAlbumId).isComplete, isTrue);
+
+      await downloader().removeAll();
+      expect(store.audio, isEmpty);
+      expect(downloads().wanted, isEmpty);
+    });
+
+    test('keep a track that another saved album also has', () async {
+      // The same recording on a second album.
+      final compilation = AlbumDetail(
+        album: const Album(id: 'compilation', title: 'Best Of', artists: []),
+        tracks: fixtures.tracks,
+      );
+      await downloader().keepAlbum(fixtures);
+      await downloader().keepAlbum(compilation);
+      await settle();
+      expect(server.audioRequests, hasLength(1));
+
+      await downloader().removeAlbum(fixturesAlbumId);
+
+      expect(store.audio.keys, [_nightDrive]);
+      expect(downloads().album('compilation').isComplete, isTrue);
+
+      await downloader().removeAlbum('compilation');
+      expect(store.audio, isEmpty);
+    });
+  });
+}

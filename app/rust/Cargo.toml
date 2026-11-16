@@ -1,0 +1,20 @@
+[package]
+name = "modulo_bridge"
+description = "Exposes modulo-core to the Flutter app through flutter_rust_bridge."
+version.workspace = true
+# The generated bridge code targets the 2021 edition; keep this in step with
+# what flutter_rust_bridge_codegen emits rather than with the workspace.
+edition = "2021"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+anyhow = "1"
+# Must match the flutter_rust_bridge version in app/pubspec.yaml exactly.
+flutter_rust_bridge = "=2.13.0"
+modulo-core = { path = "../../crates/core" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

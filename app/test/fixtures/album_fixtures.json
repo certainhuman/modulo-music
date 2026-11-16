@@ -1,0 +1,58 @@
+{
+  "id": "01a1e33e-1a8a-70e4-b070-701cf85b665c",
+  "musicbrainz_id": null,
+  "title": "Fixtures",
+  "kind": null,
+  "first_release_date": null,
+  "artists": [
+    {
+      "artist_id": "01a1e33e-1a8a-70e4-b070-701bc08324a5",
+      "name": "The Placeholders",
+      "join_phrase": ""
+    }
+  ],
+  "musicbrainz_release_id": null,
+  "tracks": [
+    {
+      "disc": 1,
+      "position": 3,
+      "id": "01a1e33e-1a8a-70e4-b070-701d3eb10a97",
+      "musicbrainz_id": null,
+      "title": "Night Drive",
+      "duration_ms": 1000,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a8a-70e4-b070-701bc08324a5",
+          "name": "The Placeholders",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": [
+        {
+          "id": "01a1e33e-1a8a-70e4-b070-701ebf944919",
+          "provider": "local",
+          "codec": "alac",
+          "lossless": true,
+          "bitrate_kbps": 2,
+          "sample_rate_hz": 44100,
+          "bit_depth": 16,
+          "channels": 2,
+          "duration_ms": 1000,
+          "size_bytes": 1273
+        },
+        {
+          "id": "01a1e33e-1a8c-706e-865b-2193bb41f9d1",
+          "provider": "local",
+          "codec": "mp3",
+          "lossless": false,
+          "bitrate_kbps": 131,
+          "sample_rate_hz": 44100,
+          "bit_depth": null,
+          "channels": 2,
+          "duration_ms": 1045,
+          "size_bytes": 17263
+        }
+      ]
+    }
+  ]
+}

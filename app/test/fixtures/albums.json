@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "id": "01a1e33e-1a8a-70e4-b070-701cf85b665c",
+      "musicbrainz_id": null,
+      "title": "Fixtures",
+      "kind": null,
+      "first_release_date": null,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a8a-70e4-b070-701bc08324a5",
+          "name": "The Placeholders",
+          "join_phrase": ""
+        }
+      ]
+    },
+    {
+      "id": "01a1e33e-1a88-7148-9dac-88eb92c7c10a",
+      "musicbrainz_id": "b1392450-e666-3926-a536-22c65f834433",
+      "title": "OK Computer",
+      "kind": "Album",
+      "first_release_date": "1997-05-21",
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ]
+    }
+  ]
+}

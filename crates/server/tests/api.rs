@@ -1,0 +1,379 @@
+//! The HTTP API end to end: router, handlers, importer and database, with
+//! only MusicBrainz itself replaced by recorded responses.
+
+mod common;
+
+use axum::Router;
+use axum::http::StatusCode;
+use common::{
+    ALBUM, ALBUM_EDITION, RECORDING, UNKNOWN, get, mount_album, mount_recording, not_found, post,
+    recorded,
+};
+use modulo_server::api;
+use serde_json::{Value, json};
+use wiremock::matchers::{path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+async fn app(server: &MockServer) -> Router {
+    api::router(common::state(server).await)
+}
+
+async fn import_album(app: &Router) -> Value {
+    let (status, album) = post(
+        app,
+        "/api/v1/catalog/albums",
+        json!({ "musicbrainz_id": ALBUM }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{album}");
+    album
+}
+
+#[tokio::test]
+async fn health_reports_ok_and_versions() {
+    let server = MockServer::start().await;
+    let app = app(&server).await;
+
+    let (status, body) = get(&app, "/health").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["core_version"], modulo_core::version());
+}
+
+#[tokio::test]
+async fn album_search_returns_importable_results() {
+    let server = MockServer::start().await;
+    Mock::given(path("/ws/2/release-group"))
+        .and(query_param("query", "ok computer"))
+        .and(query_param("limit", "20"))
+        .respond_with(recorded("search_albums.json"))
+        .mount(&server)
+        .await;
+    let app = app(&server).await;
+
+    let (status, body) = get(&app, "/api/v1/metadata/albums?q=OK%20Computer").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["items"][1],
+        json!({
+            "musicbrainz_id": ALBUM,
+            "title": "OK Computer",
+            "artist": "Radiohead",
+            "kind": "Album",
+            "first_release_date": "1997-05-21",
+            "score": 100,
+        })
+    );
+}
+
+#[tokio::test]
+async fn track_search_names_an_album_the_track_is_on() {
+    let server = MockServer::start().await;
+    Mock::given(path("/ws/2/recording"))
+        .respond_with(recorded("search_tracks.json"))
+        .mount(&server)
+        .await;
+    let app = app(&server).await;
+
+    let (status, body) = get(&app, "/api/v1/metadata/tracks?q=paranoid%20android&limit=2").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["items"][0],
+        json!({
+            "musicbrainz_id": RECORDING,
+            "title": "Paranoid Android",
+            "artist": "Valcke, Van Laethem & Wampers",
+            "duration_ms": null,
+            "first_release_date": "2001",
+            "album": {
+                "musicbrainz_id": "c04a6717-c069-3a51-bb98-2c11c166b17f",
+                "title": "Psychoasis",
+            },
+            "score": 100,
+        })
+    );
+    assert_eq!(body["items"][1]["duration_ms"], 364_720);
+}
+
+#[tokio::test]
+async fn artist_search_returns_results() {
+    let server = MockServer::start().await;
+    Mock::given(path("/ws/2/artist"))
+        .respond_with(recorded("search_artists.json"))
+        .mount(&server)
+        .await;
+    let app = app(&server).await;
+
+    let (status, body) = get(&app, "/api/v1/metadata/artists?q=radiohead").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["name"], "Radiohead");
+    assert_eq!(body["items"][0]["kind"], "Group");
+    assert_eq!(body["items"][0]["disambiguation"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_empty_search_is_rejected_without_calling_musicbrainz() {
+    let server = MockServer::start().await;
+    let app = app(&server).await;
+
+    let (status, body) = get(&app, "/api/v1/metadata/albums?q=%20%20").await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "bad_request");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn importing_an_album_stores_its_standard_edition() {
+    let server = MockServer::start().await;
+    mount_album(&server).await;
+    let app = app(&server).await;
+
+    let album = import_album(&app).await;
+
+    assert_eq!(album["title"], "OK Computer");
+    assert_eq!(album["kind"], "Album");
+    assert_eq!(album["first_release_date"], "1997-05-21");
+    assert_eq!(album["musicbrainz_id"], ALBUM);
+    assert_eq!(album["musicbrainz_release_id"], ALBUM_EDITION);
+    assert_eq!(album["artists"][0]["name"], "Radiohead");
+    assert_eq!(album["artists"].as_array().unwrap().len(), 1);
+
+    let tracks = album["tracks"].as_array().unwrap();
+    let titles: Vec<&str> = tracks
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Airbag",
+            "Paranoid Android",
+            "Subterranean Homesick Alien",
+            "Exit Music (for a Film)",
+            "Let Down",
+            "Karma Police",
+            "Fitter Happier",
+            "Electioneering",
+            "Climbing Up the Walls",
+            "No Surprises",
+            "Lucky",
+            "The Tourist",
+        ]
+    );
+    assert_eq!(tracks[1]["disc"], 1);
+    assert_eq!(tracks[1]["position"], 2);
+    // The recording's own length, not this edition's slightly different one.
+    assert_eq!(tracks[1]["duration_ms"], 384_000);
+    assert_eq!(tracks[1]["artists"][0]["name"], "Radiohead");
+    assert_eq!(
+        tracks[1]["artists"][0]["artist_id"],
+        album["artists"][0]["artist_id"]
+    );
+}
+
+#[tokio::test]
+async fn an_imported_album_can_be_browsed() {
+    let server = MockServer::start().await;
+    mount_album(&server).await;
+    let app = app(&server).await;
+    let album = import_album(&app).await;
+    let album_id = album["id"].as_str().unwrap();
+    let artist_id = album["artists"][0]["artist_id"].as_str().unwrap();
+    let track_id = album["tracks"][5]["id"].as_str().unwrap();
+
+    let (_, albums) = get(&app, "/api/v1/catalog/albums").await;
+    assert_eq!(albums["items"].as_array().unwrap().len(), 1);
+    assert_eq!(albums["items"][0]["id"], album_id);
+    assert_eq!(albums["items"][0]["artists"][0]["name"], "Radiohead");
+    assert!(albums["items"][0].get("tracks").is_none());
+
+    let (status, fetched) = get(&app, &format!("/api/v1/catalog/albums/{album_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched, album);
+
+    let (_, artists) = get(&app, "/api/v1/catalog/artists").await;
+    assert_eq!(artists["items"].as_array().unwrap().len(), 1);
+    assert_eq!(artists["items"][0]["id"], artist_id);
+    assert_eq!(
+        artists["items"][0]["musicbrainz_id"],
+        "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+    );
+
+    let (status, artist) = get(&app, &format!("/api/v1/catalog/artists/{artist_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(artist["name"], "Radiohead");
+    assert_eq!(artist["albums"][0]["id"], album_id);
+
+    let (status, track) = get(&app, &format!("/api/v1/catalog/tracks/{track_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(track["title"], "Karma Police");
+    assert_eq!(track["duration_ms"], 262_426);
+    assert!(track.get("disc").is_none());
+}
+
+#[tokio::test]
+async fn importing_the_same_album_twice_changes_nothing() {
+    let server = MockServer::start().await;
+    mount_album(&server).await;
+    let app = app(&server).await;
+
+    let first = import_album(&app).await;
+    let second = import_album(&app).await;
+
+    assert_eq!(first, second);
+    let (_, albums) = get(&app, "/api/v1/catalog/albums").await;
+    assert_eq!(albums["items"].as_array().unwrap().len(), 1);
+    let (_, artists) = get(&app, "/api/v1/catalog/artists").await;
+    assert_eq!(artists["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn importing_a_track_keeps_its_full_artist_credit() {
+    let server = MockServer::start().await;
+    mount_recording(&server).await;
+    let app = app(&server).await;
+
+    let (status, track) = post(
+        &app,
+        "/api/v1/catalog/tracks",
+        json!({ "musicbrainz_id": RECORDING }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{track}");
+    assert_eq!(track["title"], "Paranoid Android");
+    assert_eq!(track["musicbrainz_id"], RECORDING);
+    assert_eq!(track["duration_ms"], Value::Null);
+    let credits: Vec<(&str, &str)> = track["artists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap(),
+                c["join_phrase"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        credits,
+        [("Valcke", ", "), ("Van Laethem", " & "), ("Wampers", "")]
+    );
+
+    // The artists are stored under their own names, not as credited.
+    let (_, artists) = get(&app, "/api/v1/catalog/artists").await;
+    let names: Vec<&str> = artists["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Els Van Laethem", "Martin Valcke", "Marleen Wampers"]
+    );
+}
+
+#[tokio::test]
+async fn lists_are_paged() {
+    let server = MockServer::start().await;
+    mount_recording(&server).await;
+    let app = app(&server).await;
+    post(
+        &app,
+        "/api/v1/catalog/tracks",
+        json!({ "musicbrainz_id": RECORDING }),
+    )
+    .await;
+
+    let (_, page) = get(&app, "/api/v1/catalog/artists?limit=1&offset=1").await;
+
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["name"], "Martin Valcke");
+}
+
+#[tokio::test]
+async fn importing_something_musicbrainz_does_not_have_is_a_404() {
+    let server = MockServer::start().await;
+    Mock::given(path("/ws/2/release"))
+        .respond_with(not_found())
+        .mount(&server)
+        .await;
+    let app = app(&server).await;
+
+    let (status, body) = post(
+        &app,
+        "/api/v1/catalog/albums",
+        json!({ "musicbrainz_id": UNKNOWN }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "musicbrainz_not_found");
+}
+
+#[tokio::test]
+async fn an_album_with_no_editions_cannot_be_imported() {
+    let server = MockServer::start().await;
+    Mock::given(path("/ws/2/release"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "release-count": 0,
+            "release-offset": 0,
+            "releases": [],
+        })))
+        .mount(&server)
+        .await;
+    let app = app(&server).await;
+
+    let (status, body) = post(
+        &app,
+        "/api/v1/catalog/albums",
+        json!({ "musicbrainz_id": UNKNOWN }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "no_track_list");
+    let (_, albums) = get(&app, "/api/v1/catalog/albums").await;
+    assert_eq!(albums["items"], json!([]));
+}
+
+#[tokio::test]
+async fn a_failing_musicbrainz_is_reported_as_a_gateway_error() {
+    let server = MockServer::start().await;
+    Mock::given(path("/ws/2/artist"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    Mock::given(path("/ws/2/recording"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let app = app(&server).await;
+
+    let (status, body) = get(&app, "/api/v1/metadata/artists?q=x").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body["error"]["code"], "musicbrainz_unavailable");
+
+    let (status, body) = get(&app, "/api/v1/metadata/tracks?q=x").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "musicbrainz_busy");
+}
+
+#[tokio::test]
+async fn unknown_catalog_ids_are_404s() {
+    let server = MockServer::start().await;
+    let app = app(&server).await;
+
+    for kind in ["artists", "albums", "tracks"] {
+        let (status, body) = get(&app, &format!("/api/v1/catalog/{kind}/{UNKNOWN}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{kind}");
+        assert_eq!(body["error"]["code"], "not_found", "{kind}");
+    }
+}

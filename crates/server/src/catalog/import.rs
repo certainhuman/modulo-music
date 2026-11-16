@@ -1,0 +1,292 @@
+//! Bringing MusicBrainz entities into the catalog.
+
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+use sqlx::{SqliteConnection, SqlitePool};
+use uuid::Uuid;
+
+use super::store::{self, AlbumInput, AlbumTrackInput, ArtistInput, CreditInput, TrackInput};
+use crate::musicbrainz::model::{ArtistCredit, Recording, Release, ReleaseSummary};
+use crate::musicbrainz::{self, MusicBrainz};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error(transparent)]
+    MusicBrainz(#[from] musicbrainz::Error),
+    #[error("MusicBrainz lists no edition of this album with a track list")]
+    NoTrackList,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Imports an album (a MusicBrainz release group) with its artists and
+/// tracks, and returns its catalog ID. Importing it again refreshes it.
+///
+/// A release group has many editions with different track lists; see
+/// [`choose_release`] for which one is used.
+pub async fn import_album(
+    db: &SqlitePool,
+    musicbrainz: &MusicBrainz,
+    release_group_id: Uuid,
+) -> Result<Uuid, ImportError> {
+    let editions = musicbrainz
+        .releases_of_release_group(release_group_id)
+        .await?;
+    let chosen = choose_release(&editions).ok_or(ImportError::NoTrackList)?;
+    let release = musicbrainz.release(chosen.id).await?;
+
+    let mut tx = db.begin().await?;
+    let album_id = store_release(&mut tx, &release).await?;
+    tx.commit().await?;
+    Ok(album_id)
+}
+
+/// Imports a single track (a MusicBrainz recording) with its artists, without
+/// attaching it to an album, and returns its catalog ID.
+pub async fn import_track(
+    db: &SqlitePool,
+    musicbrainz: &MusicBrainz,
+    recording_id: Uuid,
+) -> Result<Uuid, ImportError> {
+    let recording = musicbrainz.recording(recording_id).await?;
+
+    let mut tx = db.begin().await?;
+    let track_id = store_recording(&mut tx, &recording, None).await?;
+    tx.commit().await?;
+    Ok(track_id)
+}
+
+/// Picks the edition that best stands for the album as most people know it.
+///
+/// Official editions are preferred. Among those, the most common track count
+/// identifies the standard edition (rather than a deluxe reissue or a box
+/// set), with ties going to the shorter one. Of the editions with that track
+/// count, the earliest wins, and an exact date beats a vaguer one.
+fn choose_release(editions: &[ReleaseSummary]) -> Option<&ReleaseSummary> {
+    let with_tracks = || editions.iter().filter(|edition| edition.track_count() > 0);
+    let official = || with_tracks().filter(|edition| edition.status.as_deref() == Some("Official"));
+    let candidates: Vec<&ReleaseSummary> = if official().next().is_some() {
+        official().collect()
+    } else {
+        with_tracks().collect()
+    };
+
+    let mut editions_by_track_count: BTreeMap<u32, usize> = BTreeMap::new();
+    for edition in &candidates {
+        *editions_by_track_count
+            .entry(edition.track_count())
+            .or_default() += 1;
+    }
+    let (&typical_track_count, _) = editions_by_track_count
+        .iter()
+        .max_by_key(|&(&track_count, &editions)| (editions, Reverse(track_count)))?;
+
+    candidates
+        .into_iter()
+        .filter(|edition| edition.track_count() == typical_track_count)
+        .min_by_key(|edition| date_sort_key(edition.date.as_deref()))
+}
+
+/// Orders MusicBrainz dates (`YYYY`, `YYYY-MM`, `YYYY-MM-DD` or none) so that
+/// earlier sorts first, a partial date sorts after every exact date it could
+/// stand for, and a missing date sorts last.
+fn date_sort_key(date: Option<&str>) -> String {
+    const LATEST: &str = "9999-99-99";
+    match date {
+        Some(date) if date.len() < LATEST.len() => format!("{date}{}", &LATEST[date.len()..]),
+        Some(date) => date.to_owned(),
+        None => LATEST.to_owned(),
+    }
+}
+
+async fn store_release(conn: &mut SqliteConnection, release: &Release) -> sqlx::Result<Uuid> {
+    let group = &release.release_group;
+    let album_id = store::upsert_album(
+        conn,
+        &AlbumInput {
+            musicbrainz_release_group_id: group.id,
+            musicbrainz_release_id: release.id,
+            title: &group.title,
+            kind: group.primary_type.as_deref(),
+            first_release_date: group.first_release_date.as_deref(),
+        },
+    )
+    .await?;
+
+    // The credit on the release group is the album's; an edition can be
+    // credited differently, so it is only the fallback.
+    let credits = if group.artist_credit.is_empty() {
+        &release.artist_credit
+    } else {
+        &group.artist_credit
+    };
+    let credits = store_credits(conn, credits).await?;
+    store::replace_album_artists(conn, album_id, &credits).await?;
+
+    let mut tracks = Vec::new();
+    for medium in &release.media {
+        for track in &medium.tracks {
+            let track_id = store_recording(conn, &track.recording, track.length).await?;
+            tracks.push(AlbumTrackInput {
+                disc: medium.position,
+                position: track.position,
+                track_id,
+            });
+        }
+    }
+    store::replace_album_tracks(conn, album_id, &tracks).await?;
+    Ok(album_id)
+}
+
+/// `fallback_length` is the track's length on the edition being imported,
+/// used when MusicBrainz has no length for the recording itself.
+async fn store_recording(
+    conn: &mut SqliteConnection,
+    recording: &Recording,
+    fallback_length: Option<u64>,
+) -> sqlx::Result<Uuid> {
+    let duration_ms = recording
+        .length
+        .or(fallback_length)
+        .and_then(|length| i64::try_from(length).ok());
+    let track_id = store::upsert_track(
+        conn,
+        &TrackInput {
+            musicbrainz_id: recording.id,
+            title: &recording.title,
+            duration_ms,
+        },
+    )
+    .await?;
+
+    let credits = store_credits(conn, &recording.artist_credit).await?;
+    store::replace_track_artists(conn, track_id, &credits).await?;
+    Ok(track_id)
+}
+
+/// Upserts every credited artist and returns the credit list in catalog terms.
+async fn store_credits<'a>(
+    conn: &mut SqliteConnection,
+    credits: &'a [ArtistCredit],
+) -> sqlx::Result<Vec<CreditInput<'a>>> {
+    let mut stored = Vec::with_capacity(credits.len());
+    for credit in credits {
+        let artist = &credit.artist;
+        let artist_id = store::upsert_artist(
+            conn,
+            &ArtistInput {
+                musicbrainz_id: artist.id,
+                name: &artist.name,
+                sort_name: &artist.sort_name,
+                disambiguation: artist.disambiguation.as_deref(),
+            },
+        )
+        .await?;
+        stored.push(CreditInput {
+            artist_id,
+            credited_name: &credit.name,
+            join_phrase: &credit.joinphrase,
+        });
+    }
+    Ok(stored)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::musicbrainz::model::MediumSummary;
+
+    fn edition(id: u128, status: Option<&str>, date: Option<&str>, tracks: u32) -> ReleaseSummary {
+        ReleaseSummary {
+            id: Uuid::from_u128(id),
+            status: status.map(str::to_owned),
+            date: date.map(str::to_owned),
+            media: vec![MediumSummary {
+                track_count: tracks,
+            }],
+        }
+    }
+
+    fn chosen(editions: &[ReleaseSummary]) -> Option<u128> {
+        choose_release(editions).map(|edition| edition.id.as_u128())
+    }
+
+    #[test]
+    fn prefers_the_most_common_track_count_over_the_earliest_edition() {
+        let editions = [
+            edition(1, Some("Official"), Some("1990-01-01"), 15),
+            edition(2, Some("Official"), Some("1997-06-16"), 12),
+            edition(3, Some("Official"), Some("1997-05-21"), 12),
+            edition(4, Some("Official"), Some("2017-06-23"), 23),
+        ];
+        assert_eq!(chosen(&editions), Some(3));
+    }
+
+    #[test]
+    fn an_exact_date_beats_a_vaguer_one_from_the_same_period() {
+        let editions = [
+            edition(1, Some("Official"), Some("1997"), 12),
+            edition(2, Some("Official"), None, 12),
+            edition(3, Some("Official"), Some("1997-05"), 12),
+            edition(4, Some("Official"), Some("1997-05-21"), 12),
+        ];
+        assert_eq!(chosen(&editions), Some(4));
+    }
+
+    #[test]
+    fn a_tie_in_track_counts_goes_to_the_shorter_edition() {
+        let editions = [
+            edition(1, Some("Official"), Some("2001-01-01"), 14),
+            edition(2, Some("Official"), Some("2002-01-01"), 10),
+        ];
+        assert_eq!(chosen(&editions), Some(2));
+    }
+
+    #[test]
+    fn unofficial_editions_are_only_used_when_nothing_else_exists() {
+        let mixed = [
+            edition(1, Some("Bootleg"), Some("1990-01-01"), 9),
+            edition(2, Some("Bootleg"), Some("1991-01-01"), 9),
+            edition(3, Some("Official"), Some("1995-01-01"), 11),
+        ];
+        assert_eq!(chosen(&mixed), Some(3));
+
+        let bootlegs_only = [
+            edition(1, Some("Bootleg"), Some("1991-01-01"), 9),
+            edition(2, None, Some("1990-01-01"), 9),
+        ];
+        assert_eq!(chosen(&bootlegs_only), Some(2));
+    }
+
+    #[test]
+    fn editions_without_tracks_cannot_be_chosen() {
+        assert_eq!(chosen(&[]), None);
+        assert_eq!(
+            chosen(&[edition(1, Some("Official"), Some("2000"), 0)]),
+            None
+        );
+    }
+
+    #[test]
+    fn date_keys_sort_partial_dates_after_exact_ones() {
+        let mut dates = [
+            None,
+            Some("1997"),
+            Some("1997-05-21"),
+            Some("1997-05"),
+            Some("1996"),
+        ];
+        dates.sort_by_key(|date| date_sort_key(*date));
+        assert_eq!(
+            dates,
+            [
+                Some("1996"),
+                Some("1997-05-21"),
+                Some("1997-05"),
+                Some("1997"),
+                None
+            ]
+        );
+    }
+}

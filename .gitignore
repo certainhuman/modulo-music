@@ -1,0 +1,14 @@
+# Rust
+/target/
+
+# Editors
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Server data (database, later: audio files)
+/data/

@@ -1,0 +1,141 @@
+//! Server configuration, read from `MODULO_*` environment variables.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+/// Loopback only, so a fresh install is never exposed to the network by
+/// accident.
+const DEFAULT_BIND: &str = "127.0.0.1:4650";
+const DEFAULT_DATA_DIR: &str = "data";
+const DEFAULT_MUSICBRAINZ_URL: &str = "https://musicbrainz.org";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    /// `MODULO_BIND`: address the HTTP server listens on.
+    pub bind: SocketAddr,
+    /// `MODULO_DATA_DIR`: where the database lives.
+    pub data_dir: PathBuf,
+    /// `MODULO_MUSIC_DIR`: folder of audio files to serve. Local files are
+    /// disabled when it is not set.
+    pub music_dir: Option<PathBuf>,
+    /// `MODULO_MUSICBRAINZ_URL`: MusicBrainz or a mirror of it.
+    pub musicbrainz_url: String,
+    /// `MODULO_CONTACT`: a URL or email address sent to MusicBrainz in the
+    /// User-Agent, as its API guidelines ask of every client.
+    pub contact: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{name} is not valid ({value:?}): {reason}")]
+pub struct ConfigError {
+    name: &'static str,
+    value: String,
+    reason: String,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let get = |name: &str| {
+            lookup(name)
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+
+        let bind = get("MODULO_BIND").unwrap_or_else(|| DEFAULT_BIND.to_owned());
+        let bind = bind
+            .parse()
+            .map_err(|error: std::net::AddrParseError| ConfigError {
+                name: "MODULO_BIND",
+                value: bind.clone(),
+                reason: error.to_string(),
+            })?;
+
+        Ok(Self {
+            bind,
+            data_dir: get("MODULO_DATA_DIR")
+                .unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned())
+                .into(),
+            music_dir: get("MODULO_MUSIC_DIR").map(PathBuf::from),
+            musicbrainz_url: get("MODULO_MUSICBRAINZ_URL")
+                .unwrap_or_else(|| DEFAULT_MUSICBRAINZ_URL.to_owned()),
+            contact: get("MODULO_CONTACT"),
+        })
+    }
+
+    pub fn database_path(&self) -> PathBuf {
+        self.data_dir.join("modulo.db")
+    }
+
+    /// The User-Agent sent to metadata services.
+    pub fn user_agent(&self) -> String {
+        let name = concat!("modulo-server/", env!("CARGO_PKG_VERSION"));
+        match &self.contact {
+            Some(contact) => format!("{name} ( {contact} )"),
+            None => name.to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        Config::from_lookup(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    }
+
+    #[test]
+    fn defaults_are_loopback_and_public_musicbrainz() {
+        let config = config(&[]).unwrap();
+        assert_eq!(config.bind, "127.0.0.1:4650".parse().unwrap());
+        assert_eq!(
+            config.database_path(),
+            PathBuf::from("data").join("modulo.db")
+        );
+        assert_eq!(config.musicbrainz_url, "https://musicbrainz.org");
+        assert_eq!(config.contact, None);
+        assert_eq!(config.music_dir, None);
+    }
+
+    #[test]
+    fn a_music_folder_can_be_set() {
+        let config = config(&[("MODULO_MUSIC_DIR", "/srv/music")]).unwrap();
+        assert_eq!(config.music_dir, Some(PathBuf::from("/srv/music")));
+    }
+
+    #[test]
+    fn blank_values_fall_back_to_defaults() {
+        let config = config(&[("MODULO_BIND", "  "), ("MODULO_CONTACT", "")]).unwrap();
+        assert_eq!(config.bind, "127.0.0.1:4650".parse().unwrap());
+        assert_eq!(config.contact, None);
+    }
+
+    #[test]
+    fn invalid_bind_names_the_variable() {
+        let error = config(&[("MODULO_BIND", "nonsense")]).unwrap_err();
+        assert!(error.to_string().starts_with("MODULO_BIND is not valid"));
+    }
+
+    #[test]
+    fn user_agent_includes_contact_when_set() {
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(
+            config(&[]).unwrap().user_agent(),
+            format!("modulo-server/{version}")
+        );
+        assert_eq!(
+            config(&[("MODULO_CONTACT", "https://example.org/modulo")])
+                .unwrap()
+                .user_agent(),
+            format!("modulo-server/{version} ( https://example.org/modulo )"),
+        );
+    }
+}

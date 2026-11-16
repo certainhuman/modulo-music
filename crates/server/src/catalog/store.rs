@@ -1,0 +1,819 @@
+//! SQL for reading and writing the catalog.
+//!
+//! Writes take a connection so callers can group them in a transaction.
+//! Every write keyed by a MusicBrainz ID is an upsert.
+
+use std::collections::HashMap;
+
+use sqlx::{SqliteConnection, SqlitePool};
+use uuid::Uuid;
+
+use super::{
+    Album, AlbumDetail, AlbumTrack, Artist, ArtistCredit, ArtistDetail, Page, Rendition, Track,
+};
+
+pub struct ArtistInput<'a> {
+    pub musicbrainz_id: Uuid,
+    pub name: &'a str,
+    pub sort_name: &'a str,
+    pub disambiguation: Option<&'a str>,
+}
+
+pub struct AlbumInput<'a> {
+    pub musicbrainz_release_group_id: Uuid,
+    pub musicbrainz_release_id: Uuid,
+    pub title: &'a str,
+    pub kind: Option<&'a str>,
+    pub first_release_date: Option<&'a str>,
+}
+
+pub struct TrackInput<'a> {
+    pub musicbrainz_id: Uuid,
+    pub title: &'a str,
+    pub duration_ms: Option<i64>,
+}
+
+pub struct CreditInput<'a> {
+    pub artist_id: Uuid,
+    pub credited_name: &'a str,
+    pub join_phrase: &'a str,
+}
+
+pub struct AlbumTrackInput {
+    pub disc: u32,
+    pub position: u32,
+    pub track_id: Uuid,
+}
+
+/// Inserts the artist, or updates it if its MusicBrainz ID is already known.
+/// Returns the catalog ID either way.
+pub async fn upsert_artist(
+    conn: &mut SqliteConnection,
+    artist: &ArtistInput<'_>,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO artist (id, mb_artist_id, name, sort_name, disambiguation)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (mb_artist_id) DO UPDATE SET
+             name = excluded.name,
+             sort_name = excluded.sort_name,
+             disambiguation = excluded.disambiguation
+         RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(artist.musicbrainz_id)
+    .bind(artist.name)
+    .bind(artist.sort_name)
+    .bind(artist.disambiguation)
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn upsert_album(
+    conn: &mut SqliteConnection,
+    album: &AlbumInput<'_>,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO album
+             (id, mb_release_group_id, mb_release_id, title, kind, first_release_date)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (mb_release_group_id) DO UPDATE SET
+             mb_release_id = excluded.mb_release_id,
+             title = excluded.title,
+             kind = excluded.kind,
+             first_release_date = excluded.first_release_date
+         RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(album.musicbrainz_release_group_id)
+    .bind(album.musicbrainz_release_id)
+    .bind(album.title)
+    .bind(album.kind)
+    .bind(album.first_release_date)
+    .fetch_one(conn)
+    .await
+}
+
+/// A missing duration never overwrites a known one: the same recording can
+/// arrive with a length from one source and without it from another.
+pub async fn upsert_track(
+    conn: &mut SqliteConnection,
+    track: &TrackInput<'_>,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO track (id, mb_recording_id, title, duration_ms)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (mb_recording_id) DO UPDATE SET
+             title = excluded.title,
+             duration_ms = coalesce(excluded.duration_ms, track.duration_ms)
+         RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(track.musicbrainz_id)
+    .bind(track.title)
+    .bind(track.duration_ms)
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn replace_album_artists(
+    conn: &mut SqliteConnection,
+    album_id: Uuid,
+    credits: &[CreditInput<'_>],
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM album_artist WHERE album_id = ?")
+        .bind(album_id)
+        .execute(&mut *conn)
+        .await?;
+    for (position, credit) in credits.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO album_artist
+                 (album_id, position, artist_id, credited_name, join_phrase)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(album_id)
+        .bind(position as u32)
+        .bind(credit.artist_id)
+        .bind(credit.credited_name)
+        .bind(credit.join_phrase)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn replace_track_artists(
+    conn: &mut SqliteConnection,
+    track_id: Uuid,
+    credits: &[CreditInput<'_>],
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM track_artist WHERE track_id = ?")
+        .bind(track_id)
+        .execute(&mut *conn)
+        .await?;
+    for (position, credit) in credits.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO track_artist
+                 (track_id, position, artist_id, credited_name, join_phrase)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(track_id)
+        .bind(position as u32)
+        .bind(credit.artist_id)
+        .bind(credit.credited_name)
+        .bind(credit.join_phrase)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn replace_album_tracks(
+    conn: &mut SqliteConnection,
+    album_id: Uuid,
+    tracks: &[AlbumTrackInput],
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM album_track WHERE album_id = ?")
+        .bind(album_id)
+        .execute(&mut *conn)
+        .await?;
+    for entry in tracks {
+        sqlx::query(
+            "INSERT INTO album_track (album_id, disc, position, track_id)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(album_id)
+        .bind(entry.disc)
+        .bind(entry.position)
+        .bind(entry.track_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct ArtistRow {
+    id: Uuid,
+    mb_artist_id: Option<Uuid>,
+    name: String,
+    sort_name: String,
+    disambiguation: Option<String>,
+}
+
+impl From<ArtistRow> for Artist {
+    fn from(row: ArtistRow) -> Self {
+        Self {
+            id: row.id,
+            musicbrainz_id: row.mb_artist_id,
+            name: row.name,
+            sort_name: row.sort_name,
+            disambiguation: row.disambiguation,
+        }
+    }
+}
+
+pub async fn list_artists(db: &SqlitePool, page: Page) -> sqlx::Result<Vec<Artist>> {
+    let rows: Vec<ArtistRow> = sqlx::query_as(
+        "SELECT id, mb_artist_id, name, sort_name, disambiguation
+         FROM artist
+         ORDER BY sort_name COLLATE NOCASE, id
+         LIMIT ? OFFSET ?",
+    )
+    .bind(page.limit)
+    .bind(page.offset)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(Artist::from).collect())
+}
+
+/// The artist and every album they are credited on, oldest first.
+pub async fn get_artist(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<ArtistDetail>> {
+    let row: Option<ArtistRow> = sqlx::query_as(
+        "SELECT id, mb_artist_id, name, sort_name, disambiguation FROM artist WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+
+    let albums: Vec<AlbumRow> = sqlx::query_as(
+        "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,
+                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase
+         FROM album a
+         LEFT JOIN album_artist c ON c.album_id = a.id
+         WHERE a.id IN (SELECT album_id FROM album_artist WHERE artist_id = ?)
+         ORDER BY a.first_release_date, a.title COLLATE NOCASE, a.id, c.position",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+
+    Ok(Some(ArtistDetail {
+        artist: row.into(),
+        albums: fold_albums(albums)
+            .into_iter()
+            .map(|(album, _)| album)
+            .collect(),
+    }))
+}
+
+/// One row per album credit; albums without credits still produce one row.
+#[derive(sqlx::FromRow)]
+struct AlbumRow {
+    id: Uuid,
+    mb_release_group_id: Option<Uuid>,
+    mb_release_id: Option<Uuid>,
+    title: String,
+    kind: Option<String>,
+    first_release_date: Option<String>,
+    artist_id: Option<Uuid>,
+    credited_name: Option<String>,
+    join_phrase: Option<String>,
+}
+
+/// Groups credit rows back into albums, paired with each album's release ID.
+/// Rows for the same album must be adjacent and in credit order.
+fn fold_albums(rows: Vec<AlbumRow>) -> Vec<(Album, Option<Uuid>)> {
+    let mut albums: Vec<(Album, Option<Uuid>)> = Vec::new();
+    for row in rows {
+        if albums.last().map(|(album, _)| album.id) != Some(row.id) {
+            albums.push((
+                Album {
+                    id: row.id,
+                    musicbrainz_id: row.mb_release_group_id,
+                    title: row.title,
+                    kind: row.kind,
+                    first_release_date: row.first_release_date,
+                    artists: Vec::new(),
+                },
+                row.mb_release_id,
+            ));
+        }
+        let credit = credit_from_parts(row.artist_id, row.credited_name, row.join_phrase);
+        if let (Some(credit), Some((album, _))) = (credit, albums.last_mut()) {
+            album.artists.push(credit);
+        }
+    }
+    albums
+}
+
+fn credit_from_parts(
+    artist_id: Option<Uuid>,
+    credited_name: Option<String>,
+    join_phrase: Option<String>,
+) -> Option<ArtistCredit> {
+    Some(ArtistCredit {
+        artist_id: artist_id?,
+        name: credited_name?,
+        join_phrase: join_phrase.unwrap_or_default(),
+    })
+}
+
+pub async fn list_albums(db: &SqlitePool, page: Page) -> sqlx::Result<Vec<Album>> {
+    let rows: Vec<AlbumRow> = sqlx::query_as(
+        "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,
+                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase
+         FROM (SELECT * FROM album ORDER BY title COLLATE NOCASE, id LIMIT ? OFFSET ?) a
+         LEFT JOIN album_artist c ON c.album_id = a.id
+         ORDER BY a.title COLLATE NOCASE, a.id, c.position",
+    )
+    .bind(page.limit)
+    .bind(page.offset)
+    .fetch_all(db)
+    .await?;
+    Ok(fold_albums(rows)
+        .into_iter()
+        .map(|(album, _)| album)
+        .collect())
+}
+
+pub async fn get_album(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<AlbumDetail>> {
+    let rows: Vec<AlbumRow> = sqlx::query_as(
+        "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,
+                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase
+         FROM album a
+         LEFT JOIN album_artist c ON c.album_id = a.id
+         WHERE a.id = ?
+         ORDER BY c.position",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let Some((album, musicbrainz_release_id)) = fold_albums(rows).into_iter().next() else {
+        return Ok(None);
+    };
+
+    let rows: Vec<TrackRow> = sqlx::query_as(
+        "SELECT at.disc, at.position, t.id, t.mb_recording_id, t.title, t.duration_ms,
+                c.artist_id, c.credited_name, c.join_phrase
+         FROM album_track at
+         JOIN track t ON t.id = at.track_id
+         LEFT JOIN track_artist c ON c.track_id = t.id
+         WHERE at.album_id = ?
+         ORDER BY at.disc, at.position, c.position",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+
+    let mut tracks = fold_tracks(rows);
+
+    let renditions: Vec<RenditionRow> = sqlx::query_as(
+        "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
+                sample_rate_hz, bit_depth, channels, duration_ms, size_bytes
+         FROM rendition
+         WHERE track_id IN (SELECT track_id FROM album_track WHERE album_id = ?)",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let by_track = group_renditions(renditions);
+    for entry in &mut tracks {
+        if let Some(renditions) = by_track.get(&entry.track.id) {
+            entry.track.renditions = renditions.iter().map(|(r, _)| r.clone()).collect();
+        }
+    }
+
+    Ok(Some(AlbumDetail {
+        album,
+        musicbrainz_release_id,
+        tracks,
+    }))
+}
+
+/// One row per track credit. `disc` and `position` are the track's place on
+/// an album, and zero when the track was not selected through one.
+#[derive(sqlx::FromRow)]
+struct TrackRow {
+    disc: u32,
+    position: u32,
+    id: Uuid,
+    mb_recording_id: Option<Uuid>,
+    title: String,
+    duration_ms: Option<i64>,
+    artist_id: Option<Uuid>,
+    credited_name: Option<String>,
+    join_phrase: Option<String>,
+}
+
+/// Groups credit rows back into tracks. Rows for the same album position
+/// must be adjacent and in credit order.
+fn fold_tracks(rows: Vec<TrackRow>) -> Vec<AlbumTrack> {
+    let mut tracks: Vec<AlbumTrack> = Vec::new();
+    for row in rows {
+        let same_entry = tracks
+            .last()
+            .is_some_and(|last| (last.disc, last.position) == (row.disc, row.position));
+        if !same_entry {
+            tracks.push(AlbumTrack {
+                disc: row.disc,
+                position: row.position,
+                track: Track {
+                    id: row.id,
+                    musicbrainz_id: row.mb_recording_id,
+                    title: row.title,
+                    duration_ms: row.duration_ms,
+                    artists: Vec::new(),
+                    renditions: Vec::new(),
+                },
+            });
+        }
+        let credit = credit_from_parts(row.artist_id, row.credited_name, row.join_phrase);
+        if let (Some(credit), Some(entry)) = (credit, tracks.last_mut()) {
+            entry.track.artists.push(credit);
+        }
+    }
+    tracks
+}
+
+pub async fn get_track(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<Track>> {
+    let rows: Vec<TrackRow> = sqlx::query_as(
+        "SELECT 0 AS disc, 0 AS position, t.id, t.mb_recording_id, t.title, t.duration_ms,
+                c.artist_id, c.credited_name, c.join_phrase
+         FROM track t
+         LEFT JOIN track_artist c ON c.track_id = t.id
+         WHERE t.id = ?
+         ORDER BY c.position",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let Some(mut track) = fold_tracks(rows)
+        .into_iter()
+        .next()
+        .map(|entry| entry.track)
+    else {
+        return Ok(None);
+    };
+    track.renditions = renditions_of_track(db, id)
+        .await?
+        .into_iter()
+        .map(|(rendition, _)| rendition)
+        .collect();
+    Ok(Some(track))
+}
+
+pub struct RenditionInput<'a> {
+    pub track_id: Uuid,
+    pub provider: &'a str,
+    pub provider_ref: &'a str,
+    pub codec: &'a str,
+    pub lossless: bool,
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub bit_depth: Option<u32>,
+    pub channels: Option<u32>,
+    pub duration_ms: Option<i64>,
+    pub size_bytes: Option<i64>,
+    pub modified_at: Option<i64>,
+}
+
+/// Records the rendition, or replaces what is known about it if the provider
+/// already supplied something under the same reference. Returns `true` when
+/// it is new.
+pub async fn upsert_rendition(
+    conn: &mut SqliteConnection,
+    rendition: &RenditionInput<'_>,
+) -> sqlx::Result<bool> {
+    let id = Uuid::now_v7();
+    let stored: Uuid = sqlx::query_scalar(
+        "INSERT INTO rendition
+             (id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
+              sample_rate_hz, bit_depth, channels, duration_ms, size_bytes, modified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (provider, provider_ref) DO UPDATE SET
+             track_id = excluded.track_id,
+             codec = excluded.codec,
+             lossless = excluded.lossless,
+             bitrate_kbps = excluded.bitrate_kbps,
+             sample_rate_hz = excluded.sample_rate_hz,
+             bit_depth = excluded.bit_depth,
+             channels = excluded.channels,
+             duration_ms = excluded.duration_ms,
+             size_bytes = excluded.size_bytes,
+             modified_at = excluded.modified_at
+         RETURNING id",
+    )
+    .bind(id)
+    .bind(rendition.track_id)
+    .bind(rendition.provider)
+    .bind(rendition.provider_ref)
+    .bind(rendition.codec)
+    .bind(rendition.lossless)
+    .bind(rendition.bitrate_kbps)
+    .bind(rendition.sample_rate_hz)
+    .bind(rendition.bit_depth)
+    .bind(rendition.channels)
+    .bind(rendition.duration_ms)
+    .bind(rendition.size_bytes)
+    .bind(rendition.modified_at)
+    .fetch_one(conn)
+    .await?;
+    Ok(stored == id)
+}
+
+/// Removes the rendition and returns the track it belonged to, if it existed.
+pub async fn delete_rendition(
+    conn: &mut SqliteConnection,
+    provider: &str,
+    provider_ref: &str,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar(
+        "DELETE FROM rendition WHERE provider = ? AND provider_ref = ? RETURNING track_id",
+    )
+    .bind(provider)
+    .bind(provider_ref)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Removes one track, and its places on albums, if it has neither a
+/// rendition nor a MusicBrainz ID left. See [`prune_unanchored`].
+pub async fn prune_track(conn: &mut SqliteConnection, track_id: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM album_track
+         WHERE track_id = ?1 AND EXISTS (
+             SELECT 1 FROM track
+             WHERE id = ?1 AND mb_recording_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = ?1)
+         )",
+    )
+    .bind(track_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "DELETE FROM track
+         WHERE id = ?1 AND mb_recording_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = ?1)",
+    )
+    .bind(track_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// The size and modification time recorded for each of a provider's stored
+/// files, keyed by provider reference.
+pub async fn stored_files(
+    db: &SqlitePool,
+    provider: &str,
+) -> sqlx::Result<HashMap<String, (Option<i64>, Option<i64>)>> {
+    let rows: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT provider_ref, size_bytes, modified_at FROM rendition WHERE provider = ?",
+    )
+    .bind(provider)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(provider_ref, size, modified)| (provider_ref, (size, modified)))
+        .collect())
+}
+
+/// Where a rendition's audio comes from. Kept out of [`Rendition`] because
+/// provider references, such as server file paths, are not for clients.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub provider: String,
+    pub provider_ref: String,
+}
+
+/// The source of the track's best rendition, if it has any.
+pub async fn best_source(db: &SqlitePool, track_id: Uuid) -> sqlx::Result<Option<Source>> {
+    let renditions = renditions_of_track(db, track_id).await?;
+    Ok(renditions.into_iter().next().map(|(_, source)| source))
+}
+
+pub async fn track_exists(db: &SqlitePool, id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM track WHERE id = ?)")
+        .bind(id)
+        .fetch_one(db)
+        .await
+}
+
+#[derive(sqlx::FromRow)]
+struct RenditionRow {
+    id: Uuid,
+    track_id: Uuid,
+    provider: String,
+    provider_ref: String,
+    codec: String,
+    lossless: bool,
+    bitrate_kbps: Option<u32>,
+    sample_rate_hz: Option<u32>,
+    bit_depth: Option<u32>,
+    channels: Option<u32>,
+    duration_ms: Option<i64>,
+    size_bytes: Option<i64>,
+}
+
+/// Groups renditions by track, each group best first. Renditions of equal
+/// quality stay in the order they were added, oldest first.
+fn group_renditions(mut rows: Vec<RenditionRow>) -> HashMap<Uuid, Vec<(Rendition, Source)>> {
+    rows.sort_by_key(|row| row.id);
+    let mut by_track: HashMap<Uuid, Vec<(Rendition, Source)>> = HashMap::new();
+    for row in rows {
+        let source = Source {
+            provider: row.provider.clone(),
+            provider_ref: row.provider_ref,
+        };
+        let rendition = Rendition {
+            id: row.id,
+            provider: row.provider,
+            codec: row.codec,
+            lossless: row.lossless,
+            bitrate_kbps: row.bitrate_kbps,
+            sample_rate_hz: row.sample_rate_hz,
+            bit_depth: row.bit_depth,
+            channels: row.channels,
+            duration_ms: row.duration_ms,
+            size_bytes: row.size_bytes,
+        };
+        by_track
+            .entry(row.track_id)
+            .or_default()
+            .push((rendition, source));
+    }
+    for renditions in by_track.values_mut() {
+        renditions.sort_by_key(|(rendition, _)| rendition.quality_order());
+    }
+    by_track
+}
+
+async fn renditions_of_track(
+    db: &SqlitePool,
+    track_id: Uuid,
+) -> sqlx::Result<Vec<(Rendition, Source)>> {
+    let rows: Vec<RenditionRow> = sqlx::query_as(
+        "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
+                sample_rate_hz, bit_depth, channels, duration_ms, size_bytes
+         FROM rendition
+         WHERE track_id = ?",
+    )
+    .bind(track_id)
+    .fetch_all(db)
+    .await?;
+    Ok(group_renditions(rows).remove(&track_id).unwrap_or_default())
+}
+
+/// What [`prune_unanchored`] removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pruned {
+    pub tracks: u64,
+    pub albums: u64,
+    pub artists: u64,
+}
+
+/// Removes catalog entries that existed only because of audio that is now
+/// gone: tracks with neither a rendition nor a MusicBrainz ID, then albums
+/// and artists left empty the same way.
+///
+/// Entries with a MusicBrainz ID are kept. They are real catalog items for
+/// which audio can be found again.
+pub async fn prune_unanchored(conn: &mut SqliteConnection) -> sqlx::Result<Pruned> {
+    sqlx::query(
+        "DELETE FROM album_track WHERE track_id IN (
+             SELECT id FROM track
+             WHERE mb_recording_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = track.id)
+         )",
+    )
+    .execute(&mut *conn)
+    .await?;
+    let tracks = sqlx::query(
+        "DELETE FROM track
+         WHERE mb_recording_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = track.id)",
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+
+    let albums = sqlx::query(
+        "DELETE FROM album
+         WHERE mb_release_group_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM album_track at WHERE at.album_id = album.id)",
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+
+    let artists = sqlx::query(
+        "DELETE FROM artist
+         WHERE mb_artist_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM album_artist c WHERE c.artist_id = artist.id)
+           AND NOT EXISTS (SELECT 1 FROM track_artist c WHERE c.artist_id = artist.id)",
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+
+    Ok(Pruned {
+        tracks,
+        albums,
+        artists,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    #[tokio::test]
+    async fn upserting_an_artist_again_updates_it_in_place() {
+        let pool = db::open_in_memory().await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        let musicbrainz_id = Uuid::from_u128(1);
+        let input = |name| ArtistInput {
+            musicbrainz_id,
+            name,
+            sort_name: name,
+            disambiguation: None,
+        };
+
+        let first = upsert_artist(&mut conn, &input("Old Name")).await.unwrap();
+        let second = upsert_artist(&mut conn, &input("New Name")).await.unwrap();
+        drop(conn);
+
+        assert_eq!(first, second);
+        let page = Page {
+            limit: 10,
+            offset: 0,
+        };
+        let artists = list_artists(&pool, page).await.unwrap();
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].name, "New Name");
+    }
+
+    #[tokio::test]
+    async fn a_missing_duration_does_not_erase_a_known_one() {
+        let pool = db::open_in_memory().await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        let input = |duration_ms| TrackInput {
+            musicbrainz_id: Uuid::from_u128(1),
+            title: "Song",
+            duration_ms,
+        };
+
+        let id = upsert_track(&mut conn, &input(Some(1_000))).await.unwrap();
+        upsert_track(&mut conn, &input(None)).await.unwrap();
+        drop(conn);
+        assert_eq!(
+            get_track(&pool, id).await.unwrap().unwrap().duration_ms,
+            Some(1_000)
+        );
+
+        let mut conn = pool.acquire().await.unwrap();
+        upsert_track(&mut conn, &input(Some(2_000))).await.unwrap();
+        drop(conn);
+        assert_eq!(
+            get_track(&pool, id).await.unwrap().unwrap().duration_ms,
+            Some(2_000)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_same_track_can_appear_twice_on_an_album() {
+        let pool = db::open_in_memory().await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        let album_id = upsert_album(
+            &mut conn,
+            &AlbumInput {
+                musicbrainz_release_group_id: Uuid::from_u128(1),
+                musicbrainz_release_id: Uuid::from_u128(2),
+                title: "Album",
+                kind: None,
+                first_release_date: None,
+            },
+        )
+        .await
+        .unwrap();
+        let track = TrackInput {
+            musicbrainz_id: Uuid::from_u128(3),
+            title: "Intro",
+            duration_ms: None,
+        };
+        let track_id = upsert_track(&mut conn, &track).await.unwrap();
+        let entries = [(1, 1), (2, 1)].map(|(disc, position)| AlbumTrackInput {
+            disc,
+            position,
+            track_id,
+        });
+        replace_album_tracks(&mut conn, album_id, &entries)
+            .await
+            .unwrap();
+        drop(conn);
+
+        let album = get_album(&pool, album_id).await.unwrap().unwrap();
+
+        assert_eq!(album.album.artists, []);
+        let places: Vec<(u32, u32, Uuid)> = album
+            .tracks
+            .iter()
+            .map(|entry| (entry.disc, entry.position, entry.track.id))
+            .collect();
+        assert_eq!(places, [(1, 1, track_id), (2, 1, track_id)]);
+    }
+}

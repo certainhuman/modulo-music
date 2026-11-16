@@ -1,0 +1,253 @@
+//! Shared helpers: a fake MusicBrainz that serves responses recorded from the
+//! real one, and an app wired to it with an in-memory database.
+
+#![allow(dead_code)] // Each test binary uses a different subset.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use modulo_server::musicbrainz::{MusicBrainz, Pacing};
+use modulo_server::{AppState, db};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// Radiohead's "OK Computer" (release group), as recorded in the fixtures.
+pub const ALBUM: &str = "b1392450-e666-3926-a536-22c65f834433";
+/// The edition the importer should pick out of `releases_of_release_group.json`.
+pub const ALBUM_EDITION: &str = "1834eae1-741b-3c03-9ca5-0df3decb43ea";
+/// A cover of "Paranoid Android" credited to three artists.
+pub const RECORDING: &str = "86f9b2ba-a847-4af2-9f72-9bb785b8fa62";
+/// A well-formed ID that the fake MusicBrainz knows nothing about.
+pub const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
+
+pub fn fixture(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/musicbrainz")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+pub fn recorded(name: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_raw(fixture(name), "application/json")
+}
+
+pub fn not_found() -> ResponseTemplate {
+    ResponseTemplate::new(404).set_body_raw(fixture("not_found.json"), "application/json")
+}
+
+/// A client for the fake server that does not slow tests down.
+pub fn client(server: &MockServer) -> MusicBrainz {
+    let pacing = Pacing {
+        min_interval: Duration::ZERO,
+        busy_backoff: Duration::from_millis(1),
+    };
+    MusicBrainz::new(&server.uri(), "modulo-tests", pacing).unwrap()
+}
+
+pub async fn state(server: &MockServer) -> AppState {
+    AppState {
+        db: db::open_in_memory().await.unwrap(),
+        musicbrainz: Arc::new(client(server)),
+        local: None,
+    }
+}
+
+/// Serves the album's editions and the track list of [`ALBUM_EDITION`] only,
+/// so an import that picks any other edition fails.
+pub async fn mount_album(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/ws/2/release"))
+        .and(query_param("release-group", ALBUM))
+        .and(query_param("inc", "media"))
+        .respond_with(recorded("releases_of_release_group.json"))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/ws/2/release/{ALBUM_EDITION}")))
+        .and(query_param(
+            "inc",
+            "recordings artist-credits release-groups",
+        ))
+        .respond_with(recorded("release.json"))
+        .mount(server)
+        .await;
+}
+
+pub async fn mount_recording(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("/ws/2/recording/{RECORDING}")))
+        .and(query_param("inc", "artist-credits"))
+        .respond_with(recorded("recording.json"))
+        .mount(server)
+        .await;
+}
+
+// --- HTTP helpers -----------------------------------------------------------
+
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use serde_json::Value;
+use tower::ServiceExt;
+
+pub async fn send_raw(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Bytes) {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, bytes)
+}
+
+pub async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    let (status, _, bytes) = send_raw(app, request).await;
+    let body = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, body)
+}
+
+pub async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
+    send(app, Request::get(uri).body(Body::empty()).unwrap()).await
+}
+
+pub async fn post(app: &Router, uri: &str, body: Value) -> (StatusCode, Value) {
+    let request = Request::post(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    send(app, request).await
+}
+
+// --- Music folders ----------------------------------------------------------
+
+use std::path::PathBuf;
+
+use lofty::config::WriteOptions;
+use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};
+use modulo_server::local::LocalLibrary;
+
+/// A real audio file from `fixtures/audio` at the workspace root.
+pub fn audio_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/audio")
+        .join(name)
+}
+
+/// The tags to write into a generated test file. Unset fields are left out.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Song<'a> {
+    pub title: Option<&'a str>,
+    pub artist: Option<&'a str>,
+    pub album: Option<&'a str>,
+    pub album_artist: Option<&'a str>,
+    pub track: Option<u32>,
+    pub disc: Option<u32>,
+    pub recording_mbid: Option<&'a str>,
+    pub release_group_mbid: Option<&'a str>,
+    pub artist_mbid: Option<&'a str>,
+}
+
+/// A temporary music folder.
+pub struct MusicFolder {
+    dir: tempfile::TempDir,
+}
+
+impl MusicFolder {
+    pub fn new() -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub fn path(&self, relative: &str) -> PathBuf {
+        self.dir.path().join(relative)
+    }
+
+    pub fn write(&self, relative: &str, bytes: &[u8]) {
+        let path = self.path(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    pub fn copy_fixture(&self, fixture: &str, relative: &str) {
+        self.write(relative, &std::fs::read(audio_fixture(fixture)).unwrap());
+    }
+
+    /// Writes a tenth of a second of silence as a WAV file carrying `song`'s
+    /// tags. With no tags set, the file is left untagged.
+    pub fn write_song(&self, relative: &str, song: Song<'_>) {
+        self.write(relative, &silent_wav());
+
+        let mut tag = Tag::new(TagType::Id3v2);
+        if let Some(title) = song.title {
+            tag.set_title(title.to_owned());
+        }
+        if let Some(artist) = song.artist {
+            tag.set_artist(artist.to_owned());
+        }
+        if let Some(album) = song.album {
+            tag.set_album(album.to_owned());
+        }
+        if let Some(track) = song.track {
+            tag.set_track(track);
+        }
+        if let Some(disc) = song.disc {
+            tag.set_disk(disc);
+        }
+        let extra = [
+            (ItemKey::AlbumArtist, song.album_artist),
+            (ItemKey::MusicBrainzRecordingId, song.recording_mbid),
+            (ItemKey::MusicBrainzReleaseGroupId, song.release_group_mbid),
+            (ItemKey::MusicBrainzArtistId, song.artist_mbid),
+        ];
+        for (key, value) in extra {
+            if let Some(value) = value {
+                tag.insert_text(key, value.to_owned());
+            }
+        }
+        if !tag.is_empty() {
+            tag.save_to_path(self.path(relative), WriteOptions::default())
+                .unwrap();
+        }
+    }
+
+    pub fn remove(&self, relative: &str) {
+        std::fs::remove_file(self.path(relative)).unwrap();
+    }
+}
+
+/// A tenth of a second of 8 kHz, 8-bit, mono PCM silence in a WAV container.
+fn silent_wav() -> Vec<u8> {
+    const SAMPLE_RATE: u32 = 8_000;
+    let data = vec![0x80u8; SAMPLE_RATE as usize / 10];
+
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // channels
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes()); // byte rate
+    wav.extend_from_slice(&1u16.to_le_bytes()); // block align
+    wav.extend_from_slice(&8u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&data);
+    wav
+}
+
+/// An app whose local-files provider scans `folder`.
+pub async fn state_with_music(server: &MockServer, folder: &MusicFolder) -> AppState {
+    let mut state = state(server).await;
+    let library = LocalLibrary::new(folder.root().to_owned(), state.db.clone());
+    state.local = Some(Arc::new(library));
+    state
+}

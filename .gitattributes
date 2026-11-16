@@ -1,0 +1,4 @@
+# The server records a checksum of every database migration it applies. If a
+# migration were checked out with different line endings on another machine,
+# its checksum would change and existing databases would refuse to open.
+*.sql text eol=lf

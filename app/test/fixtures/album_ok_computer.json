@@ -1,0 +1,222 @@
+{
+  "id": "01a1e33e-1a88-7148-9dac-88eb92c7c10a",
+  "musicbrainz_id": "b1392450-e666-3926-a536-22c65f834433",
+  "title": "OK Computer",
+  "kind": "Album",
+  "first_release_date": "1997-05-21",
+  "artists": [
+    {
+      "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+      "name": "Radiohead",
+      "join_phrase": ""
+    }
+  ],
+  "musicbrainz_release_id": "1834eae1-741b-3c03-9ca5-0df3decb43ea",
+  "tracks": [
+    {
+      "disc": 1,
+      "position": 1,
+      "id": "01a1e33e-2c28-7561-8f7f-b91484930982",
+      "musicbrainz_id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+      "title": "Airbag",
+      "duration_ms": 284400,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 2,
+      "id": "01a1e33e-1a88-7148-9dac-88ec77e87e56",
+      "musicbrainz_id": "9f9cf187-d6f9-437f-9d98-d59cdbd52757",
+      "title": "Paranoid Android",
+      "duration_ms": 384000,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": [
+        {
+          "id": "01a1e33e-1a88-7148-9dac-88ed33a5a603",
+          "provider": "local",
+          "codec": "flac",
+          "lossless": true,
+          "bitrate_kbps": 4,
+          "sample_rate_hz": 44100,
+          "bit_depth": 16,
+          "channels": 2,
+          "duration_ms": 1000,
+          "size_bytes": 9282
+        }
+      ]
+    },
+    {
+      "disc": 1,
+      "position": 3,
+      "id": "01a1e33e-2c28-7561-8f7f-b91848eeedc8",
+      "musicbrainz_id": "bd82738d-163c-4b1a-bfaf-7acffe30e68a",
+      "title": "Subterranean Homesick Alien",
+      "duration_ms": 267706,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 4,
+      "id": "01a1e33e-2c29-73f1-82f4-2b44e84a412c",
+      "musicbrainz_id": "23c3c36b-9449-4484-9040-6ef2125999aa",
+      "title": "Exit Music (for a Film)",
+      "duration_ms": 264800,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 5,
+      "id": "01a1e33e-2c29-73f1-82f4-2b462a5506a7",
+      "musicbrainz_id": "47b02a82-c3bf-4647-b894-dd1c8f608e7f",
+      "title": "Let Down",
+      "duration_ms": 299266,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 6,
+      "id": "01a1e33e-2c29-73f1-82f4-2b48087cbd57",
+      "musicbrainz_id": "9e2ad5bc-c6f9-40d2-a36f-3122ee2072a3",
+      "title": "Karma Police",
+      "duration_ms": 262426,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 7,
+      "id": "01a1e33e-2c29-73f1-82f4-2b4a964c87dc",
+      "musicbrainz_id": "5838f978-0822-4e28-874f-e1511324ec3a",
+      "title": "Fitter Happier",
+      "duration_ms": 117333,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 8,
+      "id": "01a1e33e-2c29-73f1-82f4-2b4c4a3646c4",
+      "musicbrainz_id": "ba0a796c-bd1f-4d4b-85a8-918f217a204a",
+      "title": "Electioneering",
+      "duration_ms": 230640,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 9,
+      "id": "01a1e33e-2c29-73f1-82f4-2b4e3b67a793",
+      "musicbrainz_id": "c7225576-001e-423c-adc1-58f0985dcb27",
+      "title": "Climbing Up the Walls",
+      "duration_ms": 285200,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 10,
+      "id": "01a1e33e-2c2a-71f8-911f-6a592dd7fccd",
+      "musicbrainz_id": "980a426e-623e-4ea5-98c7-008d037a0508",
+      "title": "No Surprises",
+      "duration_ms": 228533,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 11,
+      "id": "01a1e33e-2c2a-71f8-911f-6a5b8bc42fa9",
+      "musicbrainz_id": "79047824-f821-4b1a-9893-e0cea1c947dd",
+      "title": "Lucky",
+      "duration_ms": 259626,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    },
+    {
+      "disc": 1,
+      "position": 12,
+      "id": "01a1e33e-2c2a-71f8-911f-6a5dae170334",
+      "musicbrainz_id": "610c0012-6eb4-42a0-b759-3a2532ce0f15",
+      "title": "The Tourist",
+      "duration_ms": 324533,
+      "artists": [
+        {
+          "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
+      "renditions": []
+    }
+  ]
+}

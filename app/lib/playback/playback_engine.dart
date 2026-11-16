@@ -1,0 +1,34 @@
+/// What the app needs from an audio backend.
+///
+/// The rest of the app only talks to this interface, so the backend
+/// (media_kit today) can be replaced without touching the UI, and tests can
+/// run without native audio.
+abstract interface class PlaybackEngine {
+  Stream<bool> get playing;
+
+  Stream<Duration> get position;
+
+  /// Length of the current item, once the backend knows it.
+  Stream<Duration> get duration;
+
+  /// Index of the current item in the queue passed to [open].
+  Stream<int> get index;
+
+  /// Messages for failures such as an unreachable or undecodable stream.
+  Stream<String> get errors;
+
+  /// Replaces the queue and starts playing at [startAt].
+  Future<void> open(List<Uri> queue, {required int startAt});
+
+  Future<void> play();
+
+  Future<void> pause();
+
+  Future<void> seek(Duration position);
+
+  Future<void> next();
+
+  Future<void> previous();
+
+  Future<void> dispose();
+}

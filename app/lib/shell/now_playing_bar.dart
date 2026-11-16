@@ -1,0 +1,138 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/now_playing_sheet.dart';
+import 'package:modulo/shell/seek_bar.dart';
+import 'package:modulo/shell/transport_controls.dart';
+
+/// What is playing, with controls.
+///
+/// The default is the desktop bar: track, transport and seek bar side by
+/// side. [compact] is the mobile mini player, which shows the essentials and
+/// opens the full player when tapped.
+class NowPlayingBar extends ConsumerWidget {
+  const NowPlayingBar({super.key, this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final hasTrack = ref.watch(
+      playbackProvider.select((state) => state.current != null),
+    );
+
+    final content = SizedBox(
+      height: compact ? 56 : 80,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: compact
+            ? const Row(
+                children: [
+                  Expanded(child: _TrackSummary(artSize: 40)),
+                  TransportControls(showPrevious: false),
+                ],
+              )
+            : const Row(
+                children: [
+                  Expanded(flex: 3, child: _TrackSummary(artSize: 56)),
+                  TransportControls(),
+                  SizedBox(width: 16),
+                  Expanded(flex: 4, child: SeekBar()),
+                ],
+              ),
+      ),
+    );
+
+    return Material(
+      color: theme.colorScheme.surfaceContainer,
+      child: compact
+          ? InkWell(
+              onTap: hasTrack ? () => showNowPlayingSheet(context) : null,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [const _ProgressLine(), content],
+              ),
+            )
+          : content,
+    );
+  }
+}
+
+/// Cover placeholder, title and artist of the current track.
+class _TrackSummary extends ConsumerWidget {
+  const _TrackSummary({required this.artSize});
+
+  final double artSize;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final current = ref.watch(
+      playbackProvider.select((state) => state.current),
+    );
+    final error = ref.watch(playbackProvider.select((state) => state.error));
+    final muted = theme.colorScheme.onSurfaceVariant;
+
+    return Row(
+      children: [
+        Container(
+          width: artSize,
+          height: artSize,
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Icon(Icons.music_note, color: muted),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: current == null
+              ? Text(
+                  'Nothing playing',
+                  style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                )
+              : Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      current.track.title,
+                      style: theme.textTheme.titleSmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      error == null
+                          ? current.track.artist
+                          : 'Could not play: $error',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: error == null ? muted : theme.colorScheme.error,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A hairline of progress across the top of the mini player.
+class _ProgressLine extends ConsumerWidget {
+  const _ProgressLine();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final duration = ref.watch(
+      playbackProvider.select((state) => state.duration),
+    );
+    final position = ref.watch(playbackPositionProvider).value ?? Duration.zero;
+    final progress = duration > Duration.zero
+        ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+    return LinearProgressIndicator(value: progress, minHeight: 2);
+  }
+}

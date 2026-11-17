@@ -3,11 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/system/system_media_session.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
 
@@ -36,6 +38,8 @@ void main() {
   late FakeSystemMediaSession system;
   late MemoryOfflineStore offline;
   late ProviderContainer container;
+  late FakeServer server;
+  var now = DateTime.utc(2026, 11, 17, 20);
 
   PlaybackState state() => container.read(playbackProvider);
   PlaybackController controller() => container.read(playbackProvider.notifier);
@@ -43,12 +47,18 @@ void main() {
   /// Lets stream events from the engine reach the controller.
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
-  setUp(() {
+  setUp(() async {
     engine = FakeEngine();
+    // Signed in with the token the requests below carry.
+    server = FakeServer()..sessions['abc123'] = 'admin';
     system = FakeSystemMediaSession();
     offline = MemoryOfflineStore();
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
     container = ProviderContainer(
       overrides: [
+        sharedPreferencesProvider.overrideWithValue(preferences),
+        clockProvider.overrideWithValue(() => now),
         playbackEngineProvider.overrideWithValue(engine),
         systemMediaSessionProvider.overrideWithValue(system),
         offlineStoreProvider.overrideWithValue(offline),
@@ -59,7 +69,7 @@ void main() {
         serverApiProvider.overrideWithValue(
           ServerApi(
             baseUrl: Uri.parse('http://server.test:4650'),
-            client: FakeServer().client,
+            client: server.client,
             token: 'abc123',
           ),
         ),
@@ -407,5 +417,104 @@ void main() {
 
     await controller().playAlbum(_album, startTrackId: 'b');
     expect(state().error, isNull);
+  });
+
+  group('recording plays', () {
+    /// Plays [seconds] of the current track, a second at a time, from
+    /// [from] seconds in.
+    Future<void> listen(int seconds, {int from = 0}) async {
+      for (var second = from + 1; second <= from + seconds; second++) {
+        engine.reportPosition(Duration(seconds: second));
+        await settle();
+      }
+    }
+
+    Future<void> startThreeMinuteTrack() async {
+      await controller().playAlbum(_album, startTrackId: 'a');
+      engine.reportDuration(const Duration(minutes: 3));
+      await settle();
+    }
+
+    test('a track heard halfway is recorded once', () async {
+      await startThreeMinuteTrack();
+
+      await listen(89);
+      await settle();
+      expect(server.plays, isEmpty);
+
+      await listen(60, from: 89);
+      await settle();
+      expect(server.plays, [
+        {
+          'track_id': 'a',
+          'played_at': now.millisecondsSinceEpoch,
+          'listened_ms': 90000,
+        },
+      ]);
+    });
+
+    test('seeking ahead is not listening', () async {
+      await startThreeMinuteTrack();
+
+      await controller().seek(const Duration(seconds: 170));
+      await listen(5, from: 170);
+      await settle();
+
+      expect(server.plays, isEmpty);
+    });
+
+    test('short tracks are not recorded', () async {
+      await controller().playAlbum(_album, startTrackId: 'a');
+      engine.reportDuration(const Duration(seconds: 25));
+      await settle();
+
+      await listen(25);
+      await settle();
+
+      expect(server.plays, isEmpty);
+    });
+
+    test('each track in the queue counts by itself', () async {
+      await startThreeMinuteTrack();
+      await listen(90);
+      now = now.add(const Duration(minutes: 3));
+      await controller().next();
+      engine.reportDuration(const Duration(minutes: 3));
+      await settle();
+      await listen(90);
+      await settle();
+
+      expect([for (final play in server.plays) play['track_id']], ['a', 'b']);
+      expect(server.plays.last['played_at'], now.millisecondsSinceEpoch);
+    });
+
+    test(
+      'offline, plays wait on the device until the server is back',
+      () async {
+        container.read(onlineProvider.notifier).set(online: false);
+        await offline.saveAudio('a', Stream.value([1]), extension: 'flac');
+        await offline.writeDocument('downloads', {
+          'albums': {
+            'album': ['a'],
+          },
+        });
+        container.invalidate(downloadsProvider);
+        container.read(downloadsProvider);
+        await settle();
+        await startThreeMinuteTrack();
+
+        await listen(90);
+        await settle();
+        expect(server.plays, isEmpty);
+        final waiting = await container.read(outboxProvider.future);
+        expect(waiting.single, isA<PlayReport>());
+
+        container.read(onlineProvider.notifier).set(online: true);
+        await container.read(outboxProvider.notifier).send();
+
+        expect(server.plays.single['track_id'], 'a');
+        expect(await container.read(outboxProvider.future), isEmpty);
+      },
+    );
   });
 }

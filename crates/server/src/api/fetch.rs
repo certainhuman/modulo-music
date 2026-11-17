@@ -26,7 +26,10 @@ pub struct AlbumFetch {
 
 async fn status(state: &AppState, album_id: Uuid) -> Result<Json<AlbumFetch>, ApiError> {
     Ok(Json(AlbumFetch {
-        available: state.fetcher.is_some(),
+        available: state
+            .fetcher
+            .as_ref()
+            .is_some_and(|fetcher| fetcher.can_fill()),
         tracks: jobs::album_status(&state.db, album_id).await?,
     }))
 }
@@ -54,7 +57,11 @@ pub async fn request_album(
     Extension(session): Extension<CurrentSession>,
     Path(album_id): Path<Uuid>,
 ) -> Result<Json<AlbumFetch>, ApiError> {
-    let fetcher = state.fetcher.as_ref().ok_or(ApiError::FetchDisabled)?;
+    let fetcher = state
+        .fetcher
+        .as_ref()
+        .filter(|fetcher| fetcher.can_fill())
+        .ok_or(ApiError::FetchDisabled)?;
     require_album(&state, album_id).await?;
     fetcher
         .request_album(album_id, Some(session.user.id))

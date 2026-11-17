@@ -169,7 +169,9 @@ class _PlaylistPicker extends ConsumerWidget {
                 ),
                 ...switch (playlists) {
                   AsyncValue(value: final playlists?) => [
-                    for (final playlist in playlists)
+                    for (final playlist in playlists.where(
+                      (playlist) => playlist.canEdit,
+                    ))
                       ListTile(
                         leading: const Icon(Icons.queue_music),
                         title: Text(

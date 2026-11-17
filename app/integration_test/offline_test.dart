@@ -77,6 +77,8 @@ class _WatchedEngine implements PlaybackEngine {
   @override
   Future<void> previous() => _real.previous();
   @override
+  Future<void> setGain(double decibels) => _real.setGain(decibels);
+  @override
   Future<void> stop() => _real.stop();
   @override
   Future<void> dispose() => _real.dispose();

@@ -543,6 +543,44 @@ async fn streaming_serves_the_best_rendition() {
 }
 
 #[tokio::test]
+async fn a_particular_rendition_can_be_streamed_and_each_stream_says_which() {
+    let h = Harness::new().await;
+    h.folder.copy_fixture("plain.mp3", "night drive.mp3");
+    h.folder.copy_fixture("alac.m4a", "night drive.m4a");
+    h.scan().await;
+    let album = h.only_album().await;
+    let track = &album["tracks"][0];
+    let track_id = track["id"].as_str().unwrap();
+    let best = track["renditions"][0]["id"].as_str().unwrap();
+    let mp3 = track["renditions"][1]["id"].as_str().unwrap();
+    let mp3_file = std::fs::read(common::audio_fixture("plain.mp3")).unwrap();
+
+    let (_, headers, _) = h.stream(track_id, None).await;
+    assert_eq!(headers["x-modulo-rendition"], best);
+
+    // Resuming a download of the lesser one, from where it stopped.
+    let uri = format!("/api/v1/catalog/tracks/{track_id}/stream?rendition={mp3}");
+    let request = Request::get(&uri)
+        .header(header::RANGE, "bytes=1000-")
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, body) = send_raw(&h.app, request).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(headers["x-modulo-rendition"], mp3);
+    assert_eq!(body, mp3_file[1000..]);
+
+    let gone = format!(
+        "/api/v1/catalog/tracks/{track_id}/stream?rendition={}",
+        common::UNKNOWN
+    );
+    let (status, _, body) =
+        send_raw(&h.app, Request::get(&gone).body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["message"], "no such rendition");
+}
+
+#[tokio::test]
 async fn tracks_without_audio_cannot_be_streamed() {
     let h = Harness::new().await;
     let imported = h.import_ok_computer().await;

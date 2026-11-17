@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/features/library/playlist_sharing.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
@@ -69,18 +71,19 @@ class PlaylistsView extends ConsumerWidget {
               title: const Text('New playlist'),
               onTap: () => _create(context, ref),
             ),
-          for (final playlist in playlists)
-            ListTile(
-              leading: const ArtPlaceholder(icon: Icons.queue_music),
-              title: Text(
-                playlist.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+          for (final playlist in playlists.where((p) => p.isOwner))
+            _PlaylistTile(playlist: playlist),
+          if (playlists.any((playlist) => !playlist.isOwner)) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text(
+                'Shared with you',
+                style: Theme.of(context).textTheme.titleSmall,
               ),
-              subtitle: Text(trackCount(playlist.trackCount)),
-              onTap: () =>
-                  ref.read(openPlaylistProvider.notifier).open(playlist.id),
             ),
+            for (final playlist in playlists.where((p) => !p.isOwner))
+              _PlaylistTile(playlist: playlist),
+          ],
           if (playlists.isEmpty)
             Padding(
               padding: const EdgeInsets.all(24),
@@ -95,6 +98,29 @@ class PlaylistsView extends ConsumerWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _PlaylistTile extends ConsumerWidget {
+  const _PlaylistTile({required this.playlist});
+
+  final Playlist playlist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ListTile(
+      leading: ArtPlaceholder(
+        icon: playlist.isOwner ? Icons.queue_music : Icons.folder_shared,
+      ),
+      title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [
+          if (!playlist.isOwner) 'From ${playlist.owner}',
+          trackCount(playlist.trackCount),
+        ].join(' · '),
+      ),
+      onTap: () => ref.read(openPlaylistProvider.notifier).open(playlist.id),
     );
   }
 }
@@ -194,6 +220,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
               onReorderItem: (from, to) => _move(entries, from, to),
               itemBuilder: (context, index) {
                 final entry = entries[index];
+                final canEdit = detail?.playlist.canEdit ?? false;
                 return ListedTrackTile(
                   key: ValueKey(entry.entryId),
                   listed: entry.listed,
@@ -201,18 +228,20 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                     for (final entry in entries) QueueItem.listed(entry.listed),
                   ], startAt: index),
                   more: [
-                    TrackAction(
-                      'Remove from this playlist',
-                      () => _attempt(
-                        context,
-                        () => ref
-                            .read(playlistEditorProvider)
-                            .remove(_id, entry.entryId),
+                    if (canEdit)
+                      TrackAction(
+                        'Remove from this playlist',
+                        () => _attempt(
+                          context,
+                          () => ref
+                              .read(playlistEditorProvider)
+                              .remove(_id, entry.entryId),
+                        ),
                       ),
-                    ),
                   ],
-                  // Reordering is a change on the server.
-                  handle: online
+                  // Reordering is a change on the server, and not for those
+                  // it is shared with to listen to.
+                  handle: online && canEdit
                       ? ReorderableDragStartListener(
                           index: index,
                           child: const Tooltip(
@@ -234,7 +263,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
   }
 }
 
-enum _PlaylistAction { rename, delete }
+enum _PlaylistAction { rename, share, delete, copy, leave }
 
 class _Header extends ConsumerWidget {
   const _Header({required this.playlist, required this.playlistId});
@@ -284,6 +313,32 @@ class _Header extends ConsumerWidget {
     });
   }
 
+  Future<void> _copy(BuildContext context, WidgetRef ref, String now) async {
+    final name = await askPlaylistName(
+      context,
+      title: 'Save a copy',
+      action: 'Save',
+      initial: now,
+    );
+    if (name == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    await _attempt(context, () async {
+      await ref.read(playlistEditorProvider).copy(playlistId, name: name);
+      messenger.showSnackBar(
+        SnackBar(content: Text('Saved "$name" among your playlists.')),
+      );
+    });
+  }
+
+  Future<void> _leave(BuildContext context, WidgetRef ref) async {
+    final me = ref.read(sessionProvider).value?.user.id;
+    if (me == null) return;
+    await _attempt(context, () async {
+      await ref.read(playlistEditorProvider).leave(playlistId, me);
+      ref.read(openPlaylistProvider.notifier).close();
+    });
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -310,7 +365,10 @@ class _Header extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    trackCount(playlist.trackCount),
+                    [
+                      if (!playlist.isOwner) 'From ${playlist.owner}',
+                      trackCount(playlist.trackCount),
+                    ].join(' · '),
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -320,21 +378,39 @@ class _Header extends ConsumerWidget {
             ),
             PopupMenuButton<_PlaylistAction>(
               tooltip: 'Playlist options',
-              // Both are changes on the server.
+              // All of these are changes on the server.
               enabled: ref.watch(onlineProvider),
               onSelected: (action) => switch (action) {
                 _PlaylistAction.rename => _rename(context, ref, playlist.name),
+                _PlaylistAction.share => showShareDialog(context, playlist),
                 _PlaylistAction.delete => _delete(context, ref, playlist.name),
+                _PlaylistAction.copy => _copy(context, ref, playlist.name),
+                _PlaylistAction.leave => _leave(context, ref),
               },
-              itemBuilder: (context) => const [
-                PopupMenuItem(
-                  value: _PlaylistAction.rename,
-                  child: Text('Rename'),
-                ),
-                PopupMenuItem(
-                  value: _PlaylistAction.delete,
-                  child: Text('Delete'),
-                ),
+              itemBuilder: (context) => [
+                if (playlist.isOwner) ...const [
+                  PopupMenuItem(
+                    value: _PlaylistAction.rename,
+                    child: Text('Rename'),
+                  ),
+                  PopupMenuItem(
+                    value: _PlaylistAction.share,
+                    child: Text('Share…'),
+                  ),
+                  PopupMenuItem(
+                    value: _PlaylistAction.delete,
+                    child: Text('Delete'),
+                  ),
+                ] else ...const [
+                  PopupMenuItem(
+                    value: _PlaylistAction.copy,
+                    child: Text('Save a copy'),
+                  ),
+                  PopupMenuItem(
+                    value: _PlaylistAction.leave,
+                    child: Text('Stop seeing it'),
+                  ),
+                ],
               ],
             ),
           ],

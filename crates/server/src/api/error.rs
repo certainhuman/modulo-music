@@ -1,5 +1,7 @@
 use axum::Json;
-use axum::http::header::WWW_AUTHENTICATE;
+use std::time::Duration;
+
+use axum::http::header::{RETRY_AFTER, WWW_AUTHENTICATE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
@@ -21,14 +23,26 @@ pub enum ApiError {
     InvalidCredentials,
     #[error("only an administrator can do this")]
     Forbidden,
+    /// Not for this account to do, for a reason given.
+    #[error("{0}")]
+    NotAllowed(&'static str),
+    /// Too many wrong passwords from here lately. Holds how long to wait.
+    #[error("too many attempts; try again in {}", in_words(*.0))]
+    TooManyAttempts(Duration),
     #[error("no such {0}")]
     NotFound(&'static str),
     #[error("no audio is available for this track")]
     NoAudio,
     #[error("no music folder is configured (set MODULO_MUSIC_DIR)")]
     LocalFilesDisabled,
-    #[error("no source of audio is configured (set MODULO_YTDLP)")]
+    #[error(
+        "no source of audio is set up on the server; an administrator can turn one on in Settings"
+    )]
     FetchDisabled,
+    #[error(
+        "no source of better audio is set up on the server; an administrator can turn one on in Settings"
+    )]
+    UpgradesDisabled,
     /// The request is fine in itself but clashes with the server's state.
     #[error("{message}")]
     Conflict {
@@ -59,10 +73,13 @@ impl ApiError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::NotAllowed(_) => (StatusCode::FORBIDDEN, "not_allowed"),
+            Self::TooManyAttempts(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             Self::NoAudio => (StatusCode::NOT_FOUND, "no_audio"),
             Self::LocalFilesDisabled => (StatusCode::CONFLICT, "local_files_disabled"),
             Self::FetchDisabled => (StatusCode::CONFLICT, "fetch_disabled"),
+            Self::UpgradesDisabled => (StatusCode::CONFLICT, "upgrades_disabled"),
             Self::Conflict { code, .. } => (StatusCode::CONFLICT, code),
             Self::Import(ImportError::NoTrackList) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "no_track_list")
@@ -106,6 +123,11 @@ impl IntoResponse for ApiError {
         };
         let body = json!({ "error": { "code": code, "message": message } });
         let mut response = (status, Json(body)).into_response();
+        if let Self::TooManyAttempts(wait) = self {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(whole_seconds(wait)));
+        }
         if matches!(self, Self::Unauthorized) {
             // Tells clients which kind of credentials this server expects.
             response
@@ -113,5 +135,33 @@ impl IntoResponse for ApiError {
                 .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         response
+    }
+}
+
+/// A wait in whole seconds, rounded up, and at least one.
+fn whole_seconds(wait: Duration) -> u64 {
+    (wait.as_secs() + u64::from(wait.subsec_nanos() > 0)).max(1)
+}
+
+/// A wait as a person would say it: "1 second", "40 seconds", "4 minutes".
+fn in_words(wait: Duration) -> String {
+    let seconds = whole_seconds(wait);
+    match seconds {
+        1 => "1 second".to_owned(),
+        2..120 => format!("{seconds} seconds"),
+        _ => format!("{} minutes", seconds.div_ceil(60)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_are_put_in_words() {
+        assert_eq!(in_words(Duration::from_millis(300)), "1 second");
+        assert_eq!(in_words(Duration::from_secs(64)), "64 seconds");
+        assert_eq!(in_words(Duration::from_secs(900)), "15 minutes");
+        assert_eq!(in_words(Duration::from_secs(181)), "4 minutes");
     }
 }

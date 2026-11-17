@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -24,6 +27,7 @@ class LibraryRepository {
   static const _albums = 'albums';
   static String _album(String id) => 'album-$id';
   static const _favourites = 'favourites';
+  static const _recommendations = 'recommendations';
   static const _playlists = 'playlists';
   static String _playlist(String id) => 'playlist-$id';
 
@@ -38,6 +42,11 @@ class LibraryRepository {
   Future<List<ListedTrack>> favourites() async => ServerApi.parseFavourites(
     await _document(_favourites, _api.favouritesDocument),
   );
+
+  Future<List<RecommendationSection>> recommendations() async =>
+      ServerApi.parseRecommendations(
+        await _document(_recommendations, _api.recommendationsDocument),
+      );
 
   Future<List<Playlist>> playlists() async => ServerApi.parsePlaylists(
     await _document(_playlists, _api.playlistsDocument),
@@ -85,6 +94,12 @@ final albumsProvider = FutureProvider<List<Album>>(
   (ref) => ref.watch(libraryRepositoryProvider).albums(),
 );
 
-final albumProvider = FutureProvider.family<AlbumDetail, String>(
-  (ref, id) => ref.watch(libraryRepositoryProvider).album(id),
-);
+final albumProvider = FutureProvider.family<AlbumDetail, String>((
+  ref,
+  id,
+) async {
+  final album = await ref.watch(libraryRepositoryProvider).album(id);
+  // If the server has better audio now than what is saved, fetch it.
+  unawaited(ref.read(downloadsProvider.notifier).checkForNewer(album));
+  return album;
+});

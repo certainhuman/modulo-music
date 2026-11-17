@@ -1,5 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/features/library/playlist_sharing.dart';
+import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -7,22 +10,38 @@ import 'package:modulo/server/server_providers.dart';
 /// The signed-in person's favourite tracks, newest first.
 ///
 /// From the server when it can be reached, and otherwise from the copy saved
-/// on this device.
+/// on this device. Either way, changes the server has not heard of yet are
+/// shown as made.
 class Favourites extends AsyncNotifier<List<ListedTrack>> {
   /// Changes sent to the server and not yet answered.
   int _pending = 0;
 
   @override
-  Future<List<ListedTrack>> build() =>
-      ref.watch(libraryRepositoryProvider).favourites();
+  Future<List<ListedTrack>> build() async {
+    final listed = await ref.watch(libraryRepositoryProvider).favourites();
+    // Read, not watched: the outbox changes with every play, and that is no
+    // reason to ask the server for the favourites again.
+    await ref.read(outboxProvider.future);
+    final waiting = ref.read(outboxProvider.notifier).favouriteChanges;
+    if (waiting.isEmpty) return listed;
+    return [
+      for (final change in waiting.values.toList().reversed)
+        if (change.favourite) change.listed,
+      for (final other in listed)
+        if (!waiting.containsKey(other.track.id)) other,
+    ];
+  }
 
   /// Makes [listed] a favourite if it is not one, and no longer one if it
   /// is.
   ///
-  /// It shows at once, without waiting for the server. If the server then
-  /// refuses, it is put back as it was and the `ServerException` is thrown.
+  /// It shows at once, without waiting for the server. If the server cannot
+  /// be reached, the change is kept on the device and sent when it can be.
+  /// If the server refuses it, it is put back as it was and the
+  /// `ServerException` is thrown.
   Future<void> toggle(ListedTrack listed) async {
     final api = ref.read(serverApiProvider);
+    final outbox = ref.read(outboxProvider.notifier);
     final id = listed.track.id;
     final before = state.value ?? const <ListedTrack>[];
     final wasFavourite = before.any((other) => other.track.id == id);
@@ -31,10 +50,19 @@ class Favourites extends AsyncNotifier<List<ListedTrack>> {
       for (final other in before)
         if (other.track.id != id) other,
     ]);
+    final change = FavouriteChange(listed: listed, favourite: !wasFavourite);
 
+    if (!ref.read(onlineProvider)) {
+      await outbox.add(change);
+      return;
+    }
     _pending++;
     try {
       wasFavourite ? await api.removeFavourite(id) : await api.addFavourite(id);
+      // Whatever was waiting for this track is out of date now.
+      await outbox.forgetFavourite(id);
+    } on ServerUnreachableException {
+      await outbox.add(change);
     } on ServerException {
       if (ref.mounted) {
         // Undo this one change, leaving any made since as they are.
@@ -50,7 +78,9 @@ class Favourites extends AsyncNotifier<List<ListedTrack>> {
       _pending--;
       // Once the server has heard everything, ask it for the list as it
       // has it. That is also what refreshes the copy saved for offline use.
-      if (_pending == 0 && ref.mounted) ref.invalidateSelf();
+      if (_pending == 0 && ref.mounted && ref.read(onlineProvider)) {
+        ref.invalidateSelf();
+      }
     }
   }
 }
@@ -115,6 +145,33 @@ class PlaylistEditor {
   Future<void> remove(String id, String entryId) async {
     await _api.removeFromPlaylist(id, entryId);
     _changed(id);
+  }
+
+  /// Shares the playlist with someone, or stops sharing it.
+  Future<void> share(String id, String accountId, ShareLevel level) async {
+    switch (level) {
+      case ShareLevel.none:
+        await _api.unsharePlaylist(id, accountId);
+      case ShareLevel.listen || ShareLevel.change:
+        await _api.sharePlaylist(
+          id,
+          accountId,
+          canEdit: level == ShareLevel.change,
+        );
+    }
+  }
+
+  /// Stops seeing a playlist someone shared.
+  Future<void> leave(String id, String myAccountId) async {
+    await _api.unsharePlaylist(id, myAccountId);
+    _ref.invalidate(playlistsProvider);
+  }
+
+  /// Makes the signed-in person's own copy of a playlist.
+  Future<Playlist> copy(String id, {String? name}) async {
+    final copy = await _api.copyPlaylist(id, name: name);
+    _changed();
+    return copy;
   }
 
   /// Moves one entry to [position], counted from zero.

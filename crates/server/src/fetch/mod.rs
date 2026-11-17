@@ -1,21 +1,35 @@
 //! Fetching audio for tracks the catalog knows but the server cannot play.
 //!
 //! A request is queued per track and worked through one at a time in the
-//! background. For each, every configured [`Source`] is asked in turn what it
+//! background. For each, every enabled [`Source`] is asked in turn what it
 //! has that might be the track; the best match is fetched into the server's
 //! audio folder and recorded as a rendition, after which the track plays
 //! like any other.
+//!
+//! Sources come in two kinds, each with a queue of its own (a [`Lane`]):
+//! ones that answer at once, which fill in audio for tracks that have none,
+//! and ones that may take hours, which find better audio. A slow download in
+//! one queue does not hold up the other. Which sources are enabled, and in
+//! what order, is up to the administrator and can change while the server
+//! runs.
 
+pub mod downloaded;
 pub mod jobs;
+pub mod prowlarr;
+pub mod qbittorrent;
+pub mod slskd;
+pub mod torrent;
+pub mod upgrade;
 pub mod ytdlp;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use modulo_core::file::read_audio_file;
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -44,15 +58,53 @@ pub struct Wanted {
     /// As credited, e.g. "A feat. B".
     pub artist: String,
     pub duration_ms: Option<i64>,
+    /// The album the track is best known from, if it is on one. Sources
+    /// that deal in whole albums, such as torrents, search for this.
+    pub album: Option<String>,
+}
+
+/// Which queue a source works in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lane {
+    /// Audio for tracks that have none, from sources that answer at once.
+    Fill,
+    /// Better audio, from sources that may take a long time.
+    Upgrade,
+}
+
+impl Lane {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fill => "fill",
+            Self::Upgrade => "upgrade",
+        }
+    }
+}
+
+/// How a candidate's audio is encoded, as far as its source says.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Quality {
+    /// flac, mp3, opus, ... as `modulo-core` names them.
+    pub codec: String,
+    pub lossless: bool,
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub bit_depth: Option<u32>,
 }
 
 /// Something a source has that might be the wanted track.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Candidate {
     /// The source's own ID for it.
     pub id: String,
     pub title: String,
     pub duration_ms: Option<i64>,
+    /// What the source says about the audio, if anything.
+    pub quality: Option<Quality>,
+    pub size_bytes: Option<u64>,
+    /// Who or what offers it, for people: a Soulseek user, a torrent's name.
+    pub detail: Option<String>,
 }
 
 /// Why a source could not help, in words fit to show a person.
@@ -68,6 +120,16 @@ pub trait Source: Send + Sync {
 
     /// What to call it when talking to people.
     fn name(&self) -> &'static str;
+
+    /// Which queue it works in.
+    fn lane(&self) -> Lane {
+        Lane::Fill
+    }
+
+    /// Whether it can be used as set up, in words fit to show a person.
+    fn check(&self) -> BoxFuture<'_, Result<String, SourceError>> {
+        Box::pin(async { Ok("Ready.".to_owned()) })
+    }
 
     /// What the source has that might be the wanted track, most likely
     /// first.
@@ -103,12 +165,10 @@ pub fn choose<'a>(wanted: &Wanted, candidates: &'a [Candidate]) -> Option<&'a Ca
     let Some(wanted_ms) = wanted.duration_ms else {
         return candidates.iter().find(title_fits);
     };
-    let tolerance_ms = (DURATION_TOLERANCE.as_millis() as f64)
-        .max(wanted_ms as f64 * DURATION_TOLERANCE_SHARE) as i64;
     let as_long = |candidate: &&Candidate| {
         candidate
             .duration_ms
-            .is_some_and(|theirs| (theirs - wanted_ms).abs() <= tolerance_ms)
+            .is_some_and(|theirs| lengths_match(wanted_ms, theirs))
     };
     candidates
         .iter()
@@ -117,8 +177,17 @@ pub fn choose<'a>(wanted: &Wanted, candidates: &'a [Candidate]) -> Option<&'a Ca
         .or_else(|| candidates.iter().find(as_long))
 }
 
+/// Whether something `theirs` milliseconds long can be a track of `wanted`
+/// milliseconds: within [`DURATION_TOLERANCE`], or
+/// [`DURATION_TOLERANCE_SHARE`] of the track's length if that is more.
+pub fn lengths_match(wanted: i64, theirs: i64) -> bool {
+    let tolerance = (DURATION_TOLERANCE.as_millis() as f64)
+        .max(wanted as f64 * DURATION_TOLERANCE_SHARE) as i64;
+    (theirs - wanted).abs() <= tolerance
+}
+
 /// The words of a title, lower-cased, without punctuation.
-fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
@@ -128,9 +197,14 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 pub struct Fetcher {
     db: SqlitePool,
     store: Arc<AudioStore>,
-    sources: Vec<Arc<dyn Source>>,
-    /// Signalled when something is queued.
+    /// The enabled sources, in the order they are asked.
+    sources: RwLock<Vec<Arc<dyn Source>>>,
+    /// Signalled when something is queued, or sources change.
     wake: Notify,
+    /// The same, for the upgrade queue.
+    wake_upgrade: Notify,
+    /// Signalled when audio has been fetched.
+    fetched: OnceLock<Arc<Notify>>,
 }
 
 impl Fetcher {
@@ -139,13 +213,50 @@ impl Fetcher {
         Self {
             db,
             store,
-            sources,
+            sources: RwLock::new(sources),
             wake: Notify::new(),
+            wake_upgrade: Notify::new(),
+            fetched: OnceLock::new(),
         }
     }
 
-    /// Starts working through the queue in the background, beginning with
-    /// whatever was left unfinished when the server last stopped.
+    /// Replaces the sources, as when the administrator changes them. A
+    /// request already being worked on finishes with the sources it began
+    /// with.
+    pub fn set_sources(&self, sources: Vec<Arc<dyn Source>>) {
+        *self
+            .sources
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = sources;
+        self.wake.notify_one();
+        self.wake_upgrade.notify_one();
+    }
+
+    /// The enabled sources that work in `lane`, in order.
+    pub fn sources_in(&self, lane: Lane) -> Vec<Arc<dyn Source>> {
+        self.sources
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|source| source.lane() == lane)
+            .cloned()
+            .collect()
+    }
+
+    /// Whether anything can fetch audio for tracks that have none.
+    pub fn can_fill(&self) -> bool {
+        !self.sources_in(Lane::Fill).is_empty()
+    }
+
+    /// Has `notify` signalled each time audio has been fetched and recorded.
+    /// Only the first call counts.
+    pub fn notify_fetched(&self, notify: Arc<Notify>) {
+        let _ = self.fetched.set(notify);
+    }
+
+    /// Starts working through both queues in the background, beginning
+    /// with whatever was left unfinished when the server last stopped, after
+    /// clearing away files no rendition refers to any more.
     pub fn start(self: &Arc<Self>) {
         let fetcher = Arc::clone(self);
         tokio::spawn(async move {
@@ -154,6 +265,28 @@ impl Fetcher {
                 Ok(requeued) => tracing::info!(requeued, "resuming interrupted fetches"),
                 Err(error) => tracing::error!(%error, "could not resume interrupted fetches"),
             }
+            match store::fetched_references(&fetcher.db).await {
+                Ok(kept) => {
+                    let deleted = fetcher.store.sweep(&kept).await;
+                    if deleted > 0 {
+                        tracing::info!(deleted, "deleted fetched audio that nothing refers to");
+                    }
+                }
+                Err(error) => tracing::error!(%error, "could not look for stray audio files"),
+            }
+            let upgrades = Arc::clone(&fetcher);
+            tokio::spawn(async move {
+                loop {
+                    match upgrades.run_next_upgrade().await {
+                        Ok(true) => {}
+                        Ok(false) => upgrades.wake_upgrade.notified().await,
+                        Err(error) => {
+                            tracing::error!(%error, "could not read the upgrade queue");
+                            tokio::time::sleep(PAUSE_AFTER_TROUBLE).await;
+                        }
+                    }
+                }
+            });
             loop {
                 match fetcher.run_next().await {
                     Ok(true) => {}
@@ -187,13 +320,22 @@ impl Fetcher {
     /// [`Self::start`] calls this in a loop. It is public so that tests can
     /// work through a queue step by step.
     pub async fn run_next(&self) -> sqlx::Result<bool> {
-        let Some(job) = jobs::claim_next(&self.db).await? else {
+        if !self.can_fill() {
+            // Waits until a source is enabled.
+            return Ok(false);
+        }
+        let Some(job) = jobs::claim_next(&self.db, Lane::Fill).await? else {
             return Ok(false);
         };
         let outcome = self.fetch(job).await;
         self.store.discard_work_folder(job.id).await;
         match &outcome {
-            Ok(()) => tracing::info!(track = %job.track_id, "fetched audio for a track"),
+            Ok(()) => {
+                tracing::info!(track = %job.track_id, "fetched audio for a track");
+                if let Some(fetched) = self.fetched.get() {
+                    fetched.notify_one();
+                }
+            }
             Err(reason) => {
                 tracing::warn!(track = %job.track_id, %reason, "could not fetch audio for a track");
             }
@@ -217,20 +359,12 @@ impl Fetcher {
             // Audio turned up some other way while the request waited.
             return Ok(());
         }
-        let wanted = Wanted {
-            artist: track
-                .artists
-                .iter()
-                .flat_map(|credit| [credit.name.as_str(), credit.join_phrase.as_str()])
-                .collect(),
-            title: track.title,
-            duration_ms: track.duration_ms,
-        };
+        let wanted = self.wanted(track).await.map_err(|error| internal(&error))?;
 
         // The reason given is the last source's: with several, the one tried
         // last is the one of last resort.
         let mut reason = "No source of audio is set up on the server.".to_owned();
-        for source in &self.sources {
+        for source in &self.sources_in(Lane::Fill) {
             let candidates = match source.find(&wanted).await {
                 Ok(candidates) => candidates,
                 Err(error) => {
@@ -263,6 +397,24 @@ impl Fetcher {
         Err(reason)
     }
 
+    /// What to look for to find audio for `track`.
+    async fn wanted(&self, track: crate::catalog::Track) -> sqlx::Result<Wanted> {
+        let album = store::albums_of_tracks(&self.db, &[track.id])
+            .await?
+            .remove(&track.id)
+            .map(|(_, title)| title);
+        Ok(Wanted {
+            artist: track
+                .artists
+                .iter()
+                .flat_map(|credit| [credit.name.as_str(), credit.join_phrase.as_str()])
+                .collect(),
+            title: track.title,
+            duration_ms: track.duration_ms,
+            album,
+        })
+    }
+
     /// Moves a fetched file into the audio store and records it as a
     /// rendition of the track.
     async fn keep(
@@ -276,6 +428,21 @@ impl Fetcher {
         // left in the work folder, to be thrown away with it.
         let reading = file.clone();
         let audio = tokio::task::spawn_blocking(move || read_audio_file(reading)).await??;
+        self.keep_read(track_id, provider, candidate, file, &audio)
+            .await?;
+        Ok(())
+    }
+
+    /// Moves a fetched file that has been read into the audio store, records
+    /// it as a rendition of the track, and returns its reference.
+    async fn keep_read(
+        &self,
+        track_id: Uuid,
+        provider: &str,
+        candidate: &Candidate,
+        file: PathBuf,
+        audio: &modulo_core::file::AudioFile,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
         let size_bytes = tokio::fs::metadata(&file)
             .await
             .ok()
@@ -306,7 +473,7 @@ impl Fetcher {
             },
         )
         .await?;
-        Ok(())
+        Ok(reference)
     }
 }
 
@@ -319,6 +486,7 @@ mod tests {
             title: title.to_owned(),
             artist: "Radiohead".to_owned(),
             duration_ms: seconds.map(|seconds| seconds * 1000),
+            album: None,
         }
     }
 
@@ -327,6 +495,7 @@ mod tests {
             id: id.to_owned(),
             title: title.to_owned(),
             duration_ms: seconds.map(|seconds| seconds * 1000),
+            ..Candidate::default()
         }
     }
 

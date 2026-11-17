@@ -46,6 +46,7 @@ dependencies:
   audio_session: ^0.2.4
   audio_service_mpris: ^0.2.1
   path_provider: ^2.1.6
+  background_downloader: 9.6.5
 dev_dependencies:
   flutter_test:
     sdk: flutter

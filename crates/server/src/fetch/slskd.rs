@@ -1,0 +1,509 @@
+//! Soulseek as a source of audio, by way of slskd
+//! (<https://github.com/slskd/slskd>), a Soulseek client with an HTTP API.
+//!
+//! slskd runs separately, signed in to Soulseek with its own account and
+//! sharing its own files. The server asks it to search, picks a file, asks
+//! it to download that, and takes the finished file from slskd's downloads
+//! folder, which must be visible to the server too. slskd keeps its copy.
+//!
+//! Soulseek is people sharing their own files, which can take minutes or
+//! hours to arrive, so it works in the upgrade queue.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use reqwest::{StatusCode, Url};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::time::Instant;
+
+use super::downloaded::{copy_into, find_finished, last_part, quality_of};
+use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted};
+
+/// The provider key of audio fetched from Soulseek.
+pub const PROVIDER: &str = "soulseek";
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long Soulseek is searched. Peers answer over this time.
+const SEARCH_TIME: Duration = Duration::from_secs(15);
+/// Responses kept from one search, and files looked at.
+const MOST_RESPONSES: u32 = 100;
+const MOST_FILES: u32 = 1000;
+/// How long a download may take unless the administrator says otherwise.
+pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
+
+/// How often slskd is asked how things are going.
+#[derive(Debug, Clone, Copy)]
+pub struct Polling {
+    pub search: Duration,
+    pub download: Duration,
+}
+
+impl Default for Polling {
+    fn default() -> Self {
+        Self {
+            search: Duration::from_secs(1),
+            download: Duration::from_secs(3),
+        }
+    }
+}
+
+/// slskd, and where its finished downloads can be found.
+pub struct Slskd {
+    http: reqwest::Client,
+    base: Url,
+    api_key: String,
+    downloads: PathBuf,
+    time_limit: Duration,
+    polling: Polling,
+}
+
+/// What identifies a file on Soulseek: who shares it, and its path there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct FileRef {
+    user: String,
+    file: String,
+    size: u64,
+}
+
+impl Slskd {
+    pub fn new(
+        base: &str,
+        api_key: &str,
+        downloads: PathBuf,
+        time_limit: Option<Duration>,
+    ) -> Result<Self, String> {
+        let base = Url::parse(&format!("{}/", base.trim_end_matches('/')))
+            .map_err(|_| "The address of slskd is not valid.".to_owned())?;
+        let http = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            http,
+            base,
+            api_key: api_key.to_owned(),
+            downloads,
+            time_limit: time_limit.unwrap_or(DEFAULT_TIME_LIMIT),
+            polling: Polling::default(),
+        })
+    }
+
+    /// For tests, which cannot wait seconds between questions.
+    pub fn with_polling(mut self, polling: Polling) -> Self {
+        self.polling = polling;
+        self
+    }
+
+    fn url(&self, path: &str) -> Result<Url, SourceError> {
+        self.base
+            .join(path)
+            .map_err(|_| SourceError("The address of slskd is not valid.".into()))
+    }
+
+    fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::RequestBuilder, SourceError> {
+        Ok(self
+            .http
+            .request(method, self.url(path)?)
+            .header("X-API-Key", &self.api_key))
+    }
+
+    /// Sends a request and reads the JSON answer.
+    async fn call<T: serde::de::DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<T, SourceError> {
+        let response = request.send().await.map_err(unreachable)?;
+        let response = check_status(response)?;
+        response.json().await.map_err(|_| {
+            SourceError("slskd answered in a way the server did not understand.".into())
+        })
+    }
+
+    async fn search(&self, text: &str) -> Result<Vec<Response>, SourceError> {
+        let search: Search = self
+            .call(
+                self.request(reqwest::Method::POST, "api/v0/searches")?
+                    .json(&json!({
+                        "searchText": text,
+                        "searchTimeout": SEARCH_TIME.as_millis() as u64,
+                        "filterResponses": true,
+                        "minimumResponseFileCount": 1,
+                        "responseLimit": MOST_RESPONSES,
+                        "fileLimit": MOST_FILES,
+                    })),
+            )
+            .await?;
+
+        // Peers answer for as long as the search runs; give it a little
+        // longer than that to say it is done.
+        let deadline = Instant::now() + SEARCH_TIME + Duration::from_secs(10);
+        let mut state = search.clone();
+        while !state.is_complete && Instant::now() < deadline {
+            tokio::time::sleep(self.polling.search).await;
+            state = self
+                .call(self.request(
+                    reqwest::Method::GET,
+                    &format!("api/v0/searches/{}", search.id),
+                )?)
+                .await?;
+        }
+        let responses: Vec<Response> = self
+            .call(self.request(
+                reqwest::Method::GET,
+                &format!("api/v0/searches/{}/responses", search.id),
+            )?)
+            .await?;
+        // Searches pile up in slskd's list otherwise. Whether this works
+        // makes no difference to the answer.
+        if let Ok(request) = self.request(
+            reqwest::Method::DELETE,
+            &format!("api/v0/searches/{}", search.id),
+        ) {
+            let _ = request.send().await;
+        }
+        Ok(responses)
+    }
+
+    /// Where slskd says a download of `file` from `user` stands, if it has
+    /// one.
+    async fn transfer(&self, file: &FileRef) -> Result<Option<Transfer>, SourceError> {
+        let response = self
+            .request(
+                reqwest::Method::GET,
+                &format!("api/v0/transfers/downloads/{}", encode(&file.user)),
+            )?
+            .send()
+            .await
+            .map_err(unreachable)?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let user: UserTransfers = check_status(response)?.json().await.map_err(|_| {
+            SourceError("slskd answered in a way the server did not understand.".into())
+        })?;
+        Ok(user
+            .directories
+            .into_iter()
+            .flat_map(|directory| directory.files)
+            .filter(|transfer| transfer.filename == file.file)
+            .max_by(|a, b| a.requested_at.cmp(&b.requested_at)))
+    }
+
+    async fn cancel(&self, file: &FileRef, transfer: &Transfer) {
+        if let Ok(request) = self.request(
+            reqwest::Method::DELETE,
+            &format!(
+                "api/v0/transfers/downloads/{}/{}?remove=true",
+                encode(&file.user),
+                transfer.id
+            ),
+        ) {
+            let _ = request.send().await;
+        }
+    }
+
+    async fn download(&self, file: &FileRef, into: &Path) -> Result<PathBuf, SourceError> {
+        // A download slskd already has, as after the server restarted, is
+        // waited for rather than asked for again.
+        let existing = self.transfer(file).await?;
+        let still_useful = existing
+            .as_ref()
+            .is_some_and(|transfer| !transfer.state.contains("Completed") || transfer.succeeded());
+        if !still_useful {
+            let response = self
+                .request(
+                    reqwest::Method::POST,
+                    &format!("api/v0/transfers/downloads/{}", encode(&file.user)),
+                )?
+                .json(&json!([{ "filename": file.file, "size": file.size }]))
+                .send()
+                .await
+                .map_err(unreachable)?;
+            check_status(response)?;
+        }
+
+        let deadline = Instant::now() + self.time_limit;
+        loop {
+            match self.transfer(file).await? {
+                Some(transfer) if transfer.succeeded() => break,
+                Some(transfer) if transfer.state.contains("Completed") => {
+                    return Err(SourceError(format!(
+                        "The download from {} did not finish: {}.",
+                        file.user,
+                        transfer.state.to_lowercase()
+                    )));
+                }
+                transfer => {
+                    if Instant::now() >= deadline {
+                        if let Some(transfer) = transfer {
+                            self.cancel(file, &transfer).await;
+                        }
+                        return Err(SourceError(format!(
+                            "The download from {} took too long and was stopped.",
+                            file.user
+                        )));
+                    }
+                }
+            }
+            tokio::time::sleep(self.polling.download).await;
+        }
+
+        // slskd puts a file in a folder named after the one it was in.
+        let name = last_part(&file.file);
+        let parent = file
+            .file
+            .rsplit(['/', '\\'])
+            .nth(1)
+            .map(|parent| PathBuf::from(parent).join(name));
+        let expected: Vec<PathBuf> = parent.into_iter().chain([PathBuf::from(name)]).collect();
+        let downloads = self.downloads.clone();
+        let name = name.to_owned();
+        let size = file.size;
+        let found = tokio::task::spawn_blocking(move || {
+            find_finished(&downloads, &expected, &name, Some(size))
+        })
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| {
+            SourceError(
+                "slskd says the download finished, but the file is not in its downloads \
+                 folder as the server sees it."
+                    .into(),
+            )
+        })?;
+        copy_into(&found, into).await.map_err(|error| {
+            SourceError(format!("The downloaded file could not be copied: {error}."))
+        })
+    }
+}
+
+impl Source for Slskd {
+    fn key(&self) -> &'static str {
+        PROVIDER
+    }
+
+    fn name(&self) -> &'static str {
+        "Soulseek"
+    }
+
+    fn lane(&self) -> Lane {
+        Lane::Upgrade
+    }
+
+    fn check(&self) -> BoxFuture<'_, Result<String, SourceError>> {
+        Box::pin(async {
+            let server: ServerState = self
+                .call(self.request(reqwest::Method::GET, "api/v0/server")?)
+                .await?;
+            if !server.is_logged_in {
+                return Err(SourceError(
+                    "slskd answers, but is not signed in to Soulseek.".into(),
+                ));
+            }
+            if !self.downloads.is_dir() {
+                return Err(SourceError(format!(
+                    "slskd is signed in, but its downloads folder is not at {} as the server sees it.",
+                    self.downloads.display()
+                )));
+            }
+            Ok(match server.username {
+                Some(username) => format!("slskd is signed in to Soulseek as {username}."),
+                None => "slskd is signed in to Soulseek.".to_owned(),
+            })
+        })
+    }
+
+    fn find<'a>(
+        &'a self,
+        wanted: &'a Wanted,
+    ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
+        Box::pin(async move {
+            let responses = self
+                .search(&format!("{} {}", wanted.artist, wanted.title))
+                .await?;
+            let mut candidates: Vec<(Rank, Candidate)> = responses
+                .iter()
+                .flat_map(|response| {
+                    response
+                        .files
+                        .iter()
+                        .filter_map(move |file| candidate(response, file))
+                })
+                .collect();
+            candidates.sort_by(|(a, _), (b, _)| b.cmp(a));
+            Ok(candidates
+                .into_iter()
+                .map(|(_, candidate)| candidate)
+                .collect())
+        })
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+        into: &'a Path,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        Box::pin(async move {
+            let file: FileRef = serde_json::from_str(&candidate.id)
+                .map_err(|_| SourceError("That is not a file on Soulseek.".into()))?;
+            self.download(&file, into).await
+        })
+    }
+}
+
+/// How promising a file is before anything else is known, best highest:
+/// lossless first, then resolution and bitrate, then a free upload slot, a
+/// short queue and a fast connection.
+type Rank = (bool, u32, u32, u32, bool, std::cmp::Reverse<u32>, u64);
+
+fn candidate(response: &Response, file: &ResponseFile) -> Option<(Rank, Candidate)> {
+    let name = last_part(&file.filename);
+    let quality = quality_of(name, file.bit_rate, file.sample_rate, file.bit_depth)?;
+    let rank = (
+        quality.lossless,
+        quality.bit_depth.unwrap_or(0),
+        quality.sample_rate_hz.unwrap_or(0),
+        quality.bitrate_kbps.unwrap_or(0),
+        response.has_free_upload_slot,
+        std::cmp::Reverse(response.queue_length),
+        response.upload_speed,
+    );
+    let id = serde_json::to_string(&FileRef {
+        user: response.username.clone(),
+        file: file.filename.clone(),
+        size: file.size,
+    })
+    .ok()?;
+    let title = Path::new(name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(name)
+        .to_owned();
+    let slot = if response.has_free_upload_slot {
+        "a free slot".to_owned()
+    } else {
+        format!("{} waiting", response.queue_length)
+    };
+    Some((
+        rank,
+        Candidate {
+            id,
+            title,
+            duration_ms: file.length.map(|seconds| i64::from(seconds) * 1000),
+            quality: Some(quality),
+            size_bytes: Some(file.size),
+            detail: Some(format!("{}, {slot}", response.username)),
+        },
+    ))
+}
+
+/// A Soulseek username as one segment of a URL path.
+fn encode(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn unreachable(error: reqwest::Error) -> SourceError {
+    SourceError(if error.is_timeout() {
+        "slskd did not answer in time.".to_owned()
+    } else {
+        "slskd could not be reached.".to_owned()
+    })
+}
+
+fn check_status(response: reqwest::Response) -> Result<reqwest::Response, SourceError> {
+    match response.status() {
+        status if status.is_success() => Ok(response),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(SourceError(
+            "slskd turned the server away: check the API key.".into(),
+        )),
+        status => Err(SourceError(format!(
+            "slskd answered with HTTP {}.",
+            status.as_u16()
+        ))),
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Search {
+    id: String,
+    #[serde(default)]
+    is_complete: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Response {
+    username: String,
+    #[serde(default)]
+    has_free_upload_slot: bool,
+    #[serde(default)]
+    queue_length: u32,
+    #[serde(default)]
+    upload_speed: u64,
+    #[serde(default)]
+    files: Vec<ResponseFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResponseFile {
+    filename: String,
+    size: u64,
+    bit_rate: Option<u32>,
+    sample_rate: Option<u32>,
+    bit_depth: Option<u32>,
+    /// In seconds.
+    length: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct UserTransfers {
+    #[serde(default)]
+    directories: Vec<TransferDirectory>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TransferDirectory {
+    #[serde(default)]
+    files: Vec<Transfer>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Transfer {
+    id: String,
+    filename: String,
+    /// Such as "Queued, Remotely", "InProgress", "Completed, Succeeded".
+    state: String,
+    #[serde(default)]
+    requested_at: Option<String>,
+}
+
+impl Transfer {
+    fn succeeded(&self) -> bool {
+        self.state.contains("Succeeded")
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerState {
+    #[serde(default)]
+    is_logged_in: bool,
+    username: Option<String>,
+}

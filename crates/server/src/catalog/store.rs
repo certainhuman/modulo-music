@@ -3,7 +3,7 @@
 //! Writes take a connection so callers can group them in a transaction.
 //! Every write keyed by a MusicBrainz ID is an upsert.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
@@ -382,7 +382,8 @@ pub async fn get_album(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<AlbumDe
 
     let renditions: Vec<RenditionRow> = sqlx::query_as(
         "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
-                sample_rate_hz, bit_depth, channels, duration_ms, size_bytes
+                sample_rate_hz, bit_depth, channels, duration_ms, size_bytes,
+                loudness_lufs, true_peak_dbtp
          FROM rendition
          WHERE track_id IN (SELECT track_id FROM album_track WHERE album_id = ?)",
     )
@@ -516,7 +517,8 @@ pub async fn tracks_by_id(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<HashMap
 
         let mut query = sqlx::QueryBuilder::new(
             "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
-                    sample_rate_hz, bit_depth, channels, duration_ms, size_bytes
+                    sample_rate_hz, bit_depth, channels, duration_ms, size_bytes,
+                loudness_lufs, true_peak_dbtp
              FROM rendition
              WHERE track_id IN (",
         );
@@ -608,7 +610,11 @@ pub async fn upsert_rendition(
              channels = excluded.channels,
              duration_ms = excluded.duration_ms,
              size_bytes = excluded.size_bytes,
-             modified_at = excluded.modified_at
+             modified_at = excluded.modified_at,
+             -- The file may sound different now: measure it again.
+             loudness_lufs = NULL,
+             true_peak_dbtp = NULL,
+             loudness_error = NULL
          RETURNING id",
     )
     .bind(id)
@@ -688,6 +694,84 @@ pub async fn stored_files(
         .collect())
 }
 
+/// A rendition whose loudness has not been measured, with what is needed to
+/// find and decode its file.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Unmeasured {
+    pub id: Uuid,
+    pub provider: String,
+    pub provider_ref: String,
+    pub channels: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    size_bytes: Option<i64>,
+    modified_at: Option<i64>,
+}
+
+/// Up to `limit` renditions not measured yet, in ID order, after `after`.
+pub async fn unmeasured_renditions(
+    db: &SqlitePool,
+    after: Option<Uuid>,
+    limit: u32,
+) -> sqlx::Result<Vec<Unmeasured>> {
+    sqlx::query_as(
+        "SELECT id, provider, provider_ref, channels, sample_rate_hz, size_bytes, modified_at
+         FROM rendition
+         WHERE loudness_lufs IS NULL AND loudness_error IS NULL AND (?1 IS NULL OR id > ?1)
+         ORDER BY id
+         LIMIT ?2",
+    )
+    .bind(after)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+/// Records how loud a rendition is, or why it could not be measured.
+///
+/// Nothing is recorded if the rendition changed while it was being measured:
+/// its file was replaced, or it was measured already. Returns whether
+/// anything was.
+pub async fn record_loudness(
+    db: &SqlitePool,
+    rendition: &Unmeasured,
+    outcome: Result<modulo_core::loudness::Loudness, &str>,
+) -> sqlx::Result<bool> {
+    let (lufs, peak, error) = match outcome {
+        Ok(loudness) => (
+            Some(loudness.integrated_lufs),
+            Some(loudness.true_peak_dbtp),
+            None,
+        ),
+        Err(reason) => (None, None, Some(reason)),
+    };
+    let result = sqlx::query(
+        "UPDATE rendition SET loudness_lufs = ?, true_peak_dbtp = ?, loudness_error = ?
+         WHERE id = ? AND size_bytes IS ? AND modified_at IS ?
+           AND loudness_lufs IS NULL AND loudness_error IS NULL",
+    )
+    .bind(lufs)
+    .bind(peak)
+    .bind(error)
+    .bind(rendition.id)
+    .bind(rendition.size_bytes)
+    .bind(rendition.modified_at)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// How many renditions are measured, waiting to be, and unmeasurable.
+pub async fn loudness_counts(db: &SqlitePool) -> sqlx::Result<(u32, u32, u32)> {
+    sqlx::query_as(
+        "SELECT COUNT(loudness_lufs),
+                COUNT(*) - COUNT(loudness_lufs) - COUNT(loudness_error),
+                COUNT(loudness_error)
+         FROM rendition",
+    )
+    .fetch_one(db)
+    .await
+}
+
 /// Where a rendition's audio comes from. Kept out of [`Rendition`] because
 /// provider references, such as server file paths, are not for clients.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -698,8 +782,31 @@ pub struct Source {
 
 /// The source of the track's best rendition, if it has any.
 pub async fn best_source(db: &SqlitePool, track_id: Uuid) -> sqlx::Result<Option<Source>> {
+    Ok(best_rendition(db, track_id)
+        .await?
+        .map(|(_, source)| source))
+}
+
+/// The track's best rendition and where its audio is, if it has any.
+pub async fn best_rendition(
+    db: &SqlitePool,
+    track_id: Uuid,
+) -> sqlx::Result<Option<(Rendition, Source)>> {
     let renditions = renditions_of_track(db, track_id).await?;
-    Ok(renditions.into_iter().next().map(|(_, source)| source))
+    Ok(renditions.into_iter().next())
+}
+
+/// One of the track's renditions and where its audio is, if the track has
+/// one with that ID.
+pub async fn rendition_of_track(
+    db: &SqlitePool,
+    track_id: Uuid,
+    rendition_id: Uuid,
+) -> sqlx::Result<Option<(Rendition, Source)>> {
+    let renditions = renditions_of_track(db, track_id).await?;
+    Ok(renditions
+        .into_iter()
+        .find(|(rendition, _)| rendition.id == rendition_id))
 }
 
 pub async fn album_exists(db: &SqlitePool, id: Uuid) -> sqlx::Result<bool> {
@@ -730,6 +837,8 @@ struct RenditionRow {
     channels: Option<u32>,
     duration_ms: Option<i64>,
     size_bytes: Option<i64>,
+    loudness_lufs: Option<f64>,
+    true_peak_dbtp: Option<f64>,
 }
 
 /// Groups renditions by track, each group best first. Renditions of equal
@@ -753,6 +862,8 @@ fn group_renditions(mut rows: Vec<RenditionRow>) -> HashMap<Uuid, Vec<(Rendition
             channels: row.channels,
             duration_ms: row.duration_ms,
             size_bytes: row.size_bytes,
+            loudness_lufs: row.loudness_lufs,
+            true_peak_dbtp: row.true_peak_dbtp,
         };
         by_track
             .entry(row.track_id)
@@ -771,7 +882,8 @@ async fn renditions_of_track(
 ) -> sqlx::Result<Vec<(Rendition, Source)>> {
     let rows: Vec<RenditionRow> = sqlx::query_as(
         "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
-                sample_rate_hz, bit_depth, channels, duration_ms, size_bytes
+                sample_rate_hz, bit_depth, channels, duration_ms, size_bytes,
+                loudness_lufs, true_peak_dbtp
          FROM rendition
          WHERE track_id = ?",
     )
@@ -838,6 +950,42 @@ pub async fn prune_unanchored(conn: &mut SqliteConnection) -> sqlx::Result<Prune
         albums,
         artists,
     })
+}
+
+/// Removes the track's renditions that were fetched (not files in the music
+/// folder), other than the one with `keep` as its reference, and returns
+/// what they were, so their files can be deleted too.
+pub async fn remove_other_fetched(
+    db: &SqlitePool,
+    track_id: Uuid,
+    keep: &str,
+) -> sqlx::Result<Vec<Source>> {
+    let removed: Vec<(String, String)> = sqlx::query_as(
+        "DELETE FROM rendition
+         WHERE track_id = ? AND provider <> 'local' AND provider_ref <> ?
+         RETURNING provider, provider_ref",
+    )
+    .bind(track_id)
+    .bind(keep)
+    .fetch_all(db)
+    .await?;
+    Ok(removed
+        .into_iter()
+        .map(|(provider, provider_ref)| Source {
+            provider,
+            provider_ref,
+        })
+        .collect())
+}
+
+/// The references of every fetched rendition, which are paths in the
+/// server's own audio folder.
+pub async fn fetched_references(db: &SqlitePool) -> sqlx::Result<HashSet<String>> {
+    let references: Vec<String> =
+        sqlx::query_scalar("SELECT provider_ref FROM rendition WHERE provider <> 'local'")
+            .fetch_all(db)
+            .await?;
+    Ok(references.into_iter().collect())
 }
 
 #[cfg(test)]

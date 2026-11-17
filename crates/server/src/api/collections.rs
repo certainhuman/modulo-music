@@ -1,8 +1,9 @@
-//! Each person's own favourites and playlists.
+//! Each person's own favourites and playlists, and playlists shared with
+//! them.
 //!
-//! Every handler acts for whoever is signed in. There is no way to name
-//! another account here, and a playlist that belongs to someone else
-//! answers exactly as one that does not exist.
+//! Every handler acts for whoever is signed in. A playlist that belongs to
+//! someone else and is not shared with them answers exactly as one that
+//! does not exist.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -14,7 +15,9 @@ use super::Items;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
-use crate::collections::{self, Added, ListedTrack, NameError, Playlist, PlaylistDetail};
+use crate::collections::{
+    self, Added, ListedTrack, NameError, Person, Playlist, PlaylistDetail, PlaylistError, Share,
+};
 
 impl From<NameError> for ApiError {
     fn from(error: NameError) -> Self {
@@ -30,6 +33,17 @@ impl From<NameError> for ApiError {
 }
 
 const NO_PLAYLIST: ApiError = ApiError::NotFound("playlist");
+
+impl From<PlaylistError> for ApiError {
+    fn from(error: PlaylistError) -> Self {
+        match error {
+            PlaylistError::NotFound => NO_PLAYLIST,
+            PlaylistError::NotAllowed(why) => Self::NotAllowed(why),
+            PlaylistError::NoSuchAccount => Self::NotFound("account"),
+            PlaylistError::Name(error) => error.into(),
+        }
+    }
+}
 
 pub async fn favourites(
     State(state): State<AppState>,
@@ -101,7 +115,7 @@ pub async fn rename_playlist(
 ) -> Result<Json<Playlist>, ApiError> {
     let playlist =
         collections::rename_playlist(&state.db, session.user.id, id, &request.name).await?;
-    playlist.map(Json).ok_or(NO_PLAYLIST)
+    Ok(Json(playlist))
 }
 
 pub async fn delete_playlist(
@@ -109,11 +123,71 @@ pub async fn delete_playlist(
     Extension(session): Extension<CurrentSession>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if collections::delete_playlist(&state.db, session.user.id, id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(NO_PLAYLIST)
-    }
+    collections::delete_playlist(&state.db, session.user.id, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Everyone else on the server, to share playlists with.
+pub async fn people(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+) -> Result<Json<Items<Person>>, ApiError> {
+    let items = collections::others(&state.db, session.user.id).await?;
+    Ok(Json(Items { items }))
+}
+
+/// Whom one of your playlists is shared with.
+pub async fn shares(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Items<Share>>, ApiError> {
+    let items = collections::shares(&state.db, session.user.id, id).await?;
+    Ok(Json(Items { items }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HowShared {
+    #[serde(default)]
+    can_edit: bool,
+}
+
+pub async fn share(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path((id, with)): Path<(Uuid, Uuid)>,
+    Json(request): Json<HowShared>,
+) -> Result<StatusCode, ApiError> {
+    collections::share(&state.db, session.user.id, id, with, request.can_edit).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stops sharing a playlist with someone; for someone it is shared with,
+/// stops seeing it.
+pub async fn unshare(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path((id, with)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    collections::unshare(&state.db, session.user.id, id, with).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CopyAs {
+    name: Option<String>,
+}
+
+/// Makes your own copy of a playlist you can see.
+pub async fn copy_playlist(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<CopyAs>,
+) -> Result<Json<Playlist>, ApiError> {
+    let copy =
+        collections::copy_playlist(&state.db, session.user.id, id, request.name.as_deref()).await?;
+    Ok(Json(copy))
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +207,10 @@ pub async fn add_to_playlist(
         Added::Yes(playlist) => Ok(Json(playlist)),
         Added::NoSuchPlaylist => Err(NO_PLAYLIST),
         Added::NoSuchTrack => Err(ApiError::NotFound("track")),
+        Added::NotAllowed => Err(PlaylistError::NotAllowed(
+            "this playlist is shared with you to listen to, not to change",
+        )
+        .into()),
     }
 }
 

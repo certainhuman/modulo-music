@@ -1,8 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/auth/session.dart';
 import 'package:modulo/offline/connection.dart';
-import 'package:modulo/offline/library_repository.dart';
 
 /// A strip across the top of the page while the server cannot be reached,
 /// saying so and offering to try again. Takes no space otherwise.
@@ -23,18 +21,13 @@ class OfflineBanner extends ConsumerWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Offline. Showing what is saved on this device.',
+                'Offline. Showing what is saved on this device, and looking '
+                'for the server.',
                 style: TextStyle(color: colors.onTertiaryContainer),
               ),
             ),
             TextButton(
-              // Asks the server again for everything on screen. Whichever
-              // answer arrives first puts the app back online.
-              onPressed: () {
-                ref.invalidate(sessionProvider);
-                ref.invalidate(albumsProvider);
-                ref.invalidate(albumProvider);
-              },
+              onPressed: () => ref.read(connectionMonitorProvider).checkNow(),
               child: const Text('Try again'),
             ),
           ],

@@ -5,8 +5,15 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Measuring loudness decodes audio, which the server needs and the app does
+# not, so the decoders are only built when asked for.
+loudness = ["dep:symphonia", "dep:ebur128"]
+
 [dependencies]
+ebur128 = { version = "0.1.11", optional = true }
 lofty = "0.25.5"
+symphonia = { version = "0.6.1", features = ["all"], optional = true }
 thiserror = "2.0.21"
 uuid = "1.29.2"
 

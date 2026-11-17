@@ -5,6 +5,8 @@
 //! behave identically.
 
 pub mod file;
+#[cfg(feature = "loudness")]
+pub mod loudness;
 pub mod tags;
 
 /// Version of the core crate, reported by both the app and the server.

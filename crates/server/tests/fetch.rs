@@ -11,7 +11,9 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{ALBUM, audio_fixture, get, mount_album, post, send_raw, send_raw_as_is};
-use modulo_server::fetch::{BoxFuture, Candidate, Fetcher, Source, SourceError, Wanted, jobs};
+use modulo_server::fetch::{
+    BoxFuture, Candidate, Fetcher, Lane, Source, SourceError, Wanted, jobs,
+};
 use modulo_server::storage::AudioStore;
 use modulo_server::{AppState, api};
 use serde_json::{Value, json};
@@ -83,6 +85,7 @@ impl Source for FakeSource {
                 id: format!("id-of-{}", wanted.title),
                 title: wanted.title.clone(),
                 duration_ms: wanted.duration_ms.map(|wanted| wanted + offset),
+                ..Candidate::default()
             }])
         })
     }
@@ -132,6 +135,7 @@ async fn setup(sources: Vec<Arc<dyn Source>>) -> Setup {
         sources,
     ));
     state.fetcher = Some(Arc::clone(&fetcher));
+    common::remeasure_with(&mut state, "ffmpeg");
 
     let app = api::router(state.clone());
     let (status, album) = post(
@@ -278,6 +282,24 @@ async fn a_fetched_track_gets_a_rendition_and_plays() {
 }
 
 #[tokio::test]
+async fn fetched_audio_wakes_loudness_measuring() {
+    let setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let waker = setup.state.loudness.waker();
+    setup.fetcher.notify_fetched(Arc::clone(&waker));
+    setup.request().await;
+
+    setup.fetcher.run_next().await.unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), waker.notified())
+        .await
+        .expect("fetching should have woken measuring");
+    // The fake source's audio is silent, so it cannot be measured, but it
+    // is found and tried.
+    let report = setup.state.loudness.run_pass().await.unwrap();
+    assert_eq!(report.failed, 1, "{report:?}");
+}
+
+#[tokio::test]
 async fn the_whole_queue_is_worked_through_in_album_order() {
     let source = FakeSource::new(Behaviour::HasEverything);
     let setup = setup(vec![source.clone()]).await;
@@ -393,7 +415,10 @@ async fn fetches_cut_short_by_a_restart_are_taken_up_again() {
     let setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
     setup.request().await;
     // The server stops while working on the first track.
-    let interrupted = jobs::claim_next(&setup.state.db).await.unwrap().unwrap();
+    let interrupted = jobs::claim_next(&setup.state.db, Lane::Fill)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(states(&setup.status().await)[0], "running");
 
     let requeued = jobs::requeue_interrupted(&setup.state.db).await.unwrap();
@@ -401,7 +426,10 @@ async fn fetches_cut_short_by_a_restart_are_taken_up_again() {
     assert_eq!(requeued, 1);
     assert_eq!(states(&setup.status().await), ["queued"; 12]);
     // It is still first in line.
-    let next = jobs::claim_next(&setup.state.db).await.unwrap().unwrap();
+    let next = jobs::claim_next(&setup.state.db, Lane::Fill)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(next, interrupted);
 }
 

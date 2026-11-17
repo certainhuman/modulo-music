@@ -35,6 +35,10 @@ abstract interface class PlaybackEngine {
 
   Future<void> previous();
 
+  /// Plays everything [decibels] louder (or, below zero, quieter) than it
+  /// is, until changed. Used to even out loudness between tracks.
+  Future<void> setGain(double decibels);
+
   /// Stops playing and forgets the queue.
   Future<void> stop();
 

@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/discover/discover_page.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/features/settings/settings_page.dart';
+import 'package:modulo/offline/connection.dart';
 import 'package:modulo/shell/desktop_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/mobile_shell.dart';
@@ -28,6 +30,9 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
 
   @override
   Widget build(BuildContext context) {
+    // Looks for the server while it is lost, for as long as the app is
+    // signed in and showing the library.
+    ref.watch(connectionMonitorProvider);
     final selected = ref.watch(selectedDestinationProvider);
     final select = ref.read(selectedDestinationProvider.notifier).select;
 
@@ -39,6 +44,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
             key: _pageKey,
             child: switch (selected) {
               Destination.library => const LibraryPage(),
+              Destination.discover => const DiscoverPage(),
               Destination.search => const SearchPage(),
               Destination.settings => const SettingsPage(),
             },

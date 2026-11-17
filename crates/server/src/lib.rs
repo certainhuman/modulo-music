@@ -7,18 +7,28 @@ pub mod catalog;
 pub mod collections;
 pub mod config;
 pub mod db;
+pub mod discover;
 pub mod fetch;
+pub mod listenbrainz;
 pub mod local;
+pub mod loudness;
 pub mod musicbrainz;
+pub mod plays;
+pub mod proxy;
+pub mod sources;
 pub mod storage;
 
 use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use auth::limit::SignInLimiter;
 use fetch::Fetcher;
 use local::LocalLibrary;
+use loudness::LoudnessWorker;
 use musicbrainz::MusicBrainz;
+use proxy::TrustedProxies;
+use sources::SourceManager;
 use storage::AudioStore;
 
 /// Shared by every request handler.
@@ -30,6 +40,15 @@ pub struct AppState {
     pub local: Option<Arc<LocalLibrary>>,
     /// The server's own folder of fetched audio.
     pub audio: Arc<AudioStore>,
-    /// Fetches audio for tracks without any, when a source is configured.
+    /// Fetches audio. The server always has one, though it may have no
+    /// sources enabled; tests can leave it out.
     pub fetcher: Option<Arc<Fetcher>>,
+    /// Which sources are set up, and how.
+    pub sources: Arc<SourceManager>,
+    /// Measures how loud each rendition is.
+    pub loudness: Arc<LoudnessWorker>,
+    /// Slows down password guessing.
+    pub sign_in_limiter: Arc<SignInLimiter>,
+    /// Reverse proxies believed about who a request comes from.
+    pub trusted_proxies: Arc<TrustedProxies>,
 }

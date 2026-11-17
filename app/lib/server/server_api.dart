@@ -6,9 +6,13 @@ import 'package:modulo/server/models.dart';
 
 /// A failure talking to the server, with a message fit to show to a person.
 class ServerException implements Exception {
-  const ServerException(this.message);
+  const ServerException(this.message, {this.code});
 
   final String message;
+
+  /// The server's code for the failure, such as `invalid_credentials`, when
+  /// it gave one.
+  final String? code;
 
   @override
   String toString() => message;
@@ -35,6 +39,7 @@ class ServerApi {
     required this._client,
     this._token,
     this._onSignedOut,
+    this._onUnreachable,
   });
 
   /// The server's address, e.g. `http://192.168.1.10:4650`. It may include a
@@ -47,6 +52,9 @@ class ServerApi {
 
   /// Called when the server rejects [_token].
   final void Function()? _onSignedOut;
+
+  /// Called when the server cannot be reached.
+  final void Function()? _onUnreachable;
 
   static const _timeout = Duration(seconds: 10);
 
@@ -118,6 +126,21 @@ class ServerApi {
 
   Future<void> signOut() => _post(['api', 'v1', 'auth', 'sign-out'], null);
 
+  /// Tells the server about plays, possibly made a while ago. Sending the
+  /// same play again changes nothing.
+  Future<void> recordPlays(List<Json> plays) =>
+      _post(['api', 'v1', 'plays'], {'plays': plays});
+
+  /// Changes the signed-in account's password. The server signs it out on
+  /// every other device.
+  Future<void> changePassword({
+    required String current,
+    required String replacement,
+  }) => _post(
+    ['api', 'v1', 'auth', 'password'],
+    {'current_password': current, 'new_password': replacement},
+  );
+
   // --- Accounts (administrators only) --------------------------------------
 
   Future<List<User>> users() async {
@@ -141,6 +164,38 @@ class ServerApi {
 
   Future<void> deleteUser(String id) =>
       _send('DELETE', ['api', 'v1', 'users', id]);
+
+  // --- Sources of audio (administrators only) ------------------------------
+
+  Future<List<SourceInfo>> sources() async {
+    final body = await _get(['api', 'v1', 'admin', 'sources']);
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        SourceInfo.fromJson(item as Json),
+    ];
+  }
+
+  /// Turns a source on or off, or changes its settings: a string sets one,
+  /// `null` clears it, and settings left out stay as they are.
+  Future<void> updateSource(
+    String key, {
+    bool? enabled,
+    Map<String, Object?>? settings,
+  }) => _send(
+    'PUT',
+    ['api', 'v1', 'admin', 'sources', key],
+    body: {'enabled': ?enabled, 'settings': ?settings},
+  );
+
+  Future<void> reorderSources(List<String> keys) => _send(
+    'PUT',
+    ['api', 'v1', 'admin', 'sources', 'order'],
+    body: {'keys': keys},
+  );
+
+  Future<SourceCheck> checkSource(String key) async => SourceCheck.fromJson(
+    await _post(['api', 'v1', 'admin', 'sources', key, 'check'], null),
+  );
 
   // --- Catalog -------------------------------------------------------------
 
@@ -177,8 +232,17 @@ class ServerApi {
 
   /// Where the audio of a track's best rendition can be streamed from. The
   /// request must carry [authHeaders].
-  Uri streamUrl(String trackId) =>
-      _url(['api', 'v1', 'catalog', 'tracks', trackId, 'stream']);
+  /// Where a track's audio streams from: its best rendition, or the one
+  /// named.
+  Uri streamUrl(String trackId, {String? rendition}) => _url(
+    ['api', 'v1', 'catalog', 'tracks', trackId, 'stream'],
+    // No query at all without one: an empty one still adds a "?".
+    query: rendition == null ? null : {'rendition': rendition},
+  );
+
+  /// One track, with its renditions.
+  Future<Track> track(String id) async =>
+      Track.fromJson(await _get(['api', 'v1', 'catalog', 'tracks', id]));
 
   // --- Finding music to add ------------------------------------------------
 
@@ -238,12 +302,106 @@ class ServerApi {
   Future<AlbumFetch> requestAlbumFetch(String albumId) async =>
       AlbumFetch.fromJson(await _post(_fetchPath(albumId), null));
 
+  // --- Sharing playlists ----------------------------------------------------
+
+  /// Everyone else on the server, to share playlists with.
+  Future<List<Person>> people() async {
+    final body = await _get(['api', 'v1', 'accounts']);
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        Person.fromJson(item as Json),
+    ];
+  }
+
+  Future<List<PlaylistShare>> playlistShares(String playlistId) async {
+    final body = await _get(['api', 'v1', 'playlists', playlistId, 'shares']);
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        PlaylistShare.fromJson(item as Json),
+    ];
+  }
+
+  Future<void> sharePlaylist(
+    String playlistId,
+    String accountId, {
+    required bool canEdit,
+  }) => _send(
+    'PUT',
+    ['api', 'v1', 'playlists', playlistId, 'shares', accountId],
+    body: {'can_edit': canEdit},
+  );
+
+  /// Stops sharing a playlist with someone, or, for the signed-in person's
+  /// own account, stops seeing a playlist shared with them.
+  Future<void> unsharePlaylist(String playlistId, String accountId) => _send(
+    'DELETE',
+    ['api', 'v1', 'playlists', playlistId, 'shares', accountId],
+  );
+
+  /// Makes the signed-in person's own copy of a playlist.
+  Future<Playlist> copyPlaylist(String playlistId, {String? name}) async =>
+      Playlist.fromJson(
+        await _post(
+          ['api', 'v1', 'playlists', playlistId, 'copy'],
+          {'name': ?name},
+        ),
+      );
+
+  // --- Better audio ---------------------------------------------------------
+
+  List<String> _upgradePath(String kind, String id) => [
+    'api',
+    'v1',
+    'catalog',
+    kind,
+    id,
+    'upgrade',
+  ];
+
+  Future<TrackUpgrade> trackUpgrade(String trackId) async =>
+      TrackUpgrade.fromJson(await _get(_upgradePath('tracks', trackId)));
+
+  /// Asks the server to look for better audio for a track, in the
+  /// background. Asking while it is at it changes nothing.
+  Future<TrackUpgrade> requestTrackUpgrade(String trackId) async =>
+      TrackUpgrade.fromJson(await _post(_upgradePath('tracks', trackId), null));
+
+  /// Has the server fetch one of the offers it found, and keep it as the
+  /// track's audio whatever it thinks of it.
+  Future<TrackUpgrade> chooseUpgrade(
+    String trackId, {
+    required String source,
+    required String offerId,
+  }) async => TrackUpgrade.fromJson(
+    await _post(
+      [..._upgradePath('tracks', trackId), 'choose'],
+      {'source': source, 'id': offerId},
+    ),
+  );
+
+  /// Which of an album's tracks are waiting for better audio, being
+  /// upgraded, or were last tried without success.
+  Future<AlbumFetch> albumUpgrade(String albumId) async =>
+      AlbumFetch.fromJson(await _get(_upgradePath('albums', albumId)));
+
+  Future<AlbumFetch> requestAlbumUpgrade(String albumId) async =>
+      AlbumFetch.fromJson(await _post(_upgradePath('albums', albumId), null));
+
   // --- Favourites and playlists --------------------------------------------
 
   /// The signed-in person's favourite tracks, newest first, as the server
   /// sent them. Kept in this form so it can be saved for offline use and
   /// read back with [parseFavourites].
   Future<Json> favouritesDocument() => _get(['api', 'v1', 'favourites']);
+
+  /// Albums the signed-in person may like, as the server sent them.
+  Future<Json> recommendationsDocument() =>
+      _get(['api', 'v1', 'recommendations']);
+
+  static List<RecommendationSection> parseRecommendations(Json document) => [
+    for (final item in document['sections'] as List<dynamic>)
+      RecommendationSection.fromJson(item as Json),
+  ];
 
   static List<ListedTrack> parseFavourites(Json document) => [
     for (final item in document['items'] as List<dynamic>)
@@ -352,10 +510,12 @@ class ServerApi {
           .then(http.Response.fromStream)
           .timeout(timeout);
     } on TimeoutException {
+      _onUnreachable?.call();
       throw ServerUnreachableException(
         'The server at $baseUrl did not answer in time.',
       );
     } on http.ClientException {
+      _onUnreachable?.call();
       throw ServerUnreachableException(
         'Could not reach the server at $baseUrl.',
       );
@@ -383,6 +543,7 @@ class ServerApi {
         message is String
             ? _sentence(message)
             : 'The server answered with HTTP ${response.statusCode}.',
+        code: code is String ? code : null,
       );
     }
     if (decoded is! Json) {

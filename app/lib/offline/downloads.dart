@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -15,6 +17,7 @@ class AlbumDownload {
     required this.saved,
     required this.inProgress,
     required this.failed,
+    this.paused = false,
   });
 
   /// How many of the album's tracks the person asked to keep.
@@ -27,6 +30,9 @@ class AlbumDownload {
   /// Whether any of them could not be downloaded.
   final bool failed;
 
+  /// Whether downloading waits for the server to be back.
+  final bool paused;
+
   bool get isWanted => wanted > 0;
 
   bool get isComplete => wanted > 0 && saved == wanted;
@@ -35,66 +41,87 @@ class AlbumDownload {
 class DownloadsState {
   const DownloadsState({
     this.saved = const {},
+    this.renditions = const {},
     this.wanted = const {},
     this.active,
     this.progress,
     this.waiting = const [],
     this.failed = const {},
+    this.paused = false,
   });
 
   /// Where the audio of each saved track can be played from.
   final Map<String, Uri> saved;
 
+  /// Which rendition each saved track's audio is, where known.
+  final Map<String, String> renditions;
+
   /// The tracks the person asked to keep, by album.
   final Map<String, List<String>> wanted;
 
-  /// The track being downloaded right now, if any.
-  final String? active;
+  /// What is being downloaded right now, if anything.
+  final DownloadJob? active;
 
   /// How much of [active] has arrived, from 0 to 1, when the server said
   /// how much there is.
   final double? progress;
 
-  /// Tracks queued behind [active], in order.
-  final List<String> waiting;
+  /// Downloads queued behind [active], in order.
+  final List<DownloadJob> waiting;
 
   /// Tracks that could not be downloaded, and why.
   final Map<String, String> failed;
 
+  /// Whether downloading has stopped until the server is back.
+  final bool paused;
+
   bool isSaved(String trackId) => saved.containsKey(trackId);
+
+  /// Whether [trackId] is being downloaded or waits to be.
+  bool isQueued(String trackId) =>
+      active?.trackId == trackId ||
+      waiting.any((job) => job.trackId == trackId);
 
   AlbumDownload album(String albumId) {
     final tracks = wanted[albumId] ?? const <String>[];
+    final inProgress = tracks.any(isQueued);
     return AlbumDownload(
       wanted: tracks.length,
       saved: tracks.where(saved.containsKey).length,
-      inProgress: tracks.any((id) => id == active || waiting.contains(id)),
+      inProgress: inProgress,
       failed: tracks.any(failed.containsKey),
+      paused: inProgress && paused,
     );
   }
 
   DownloadsState copyWith({
     Map<String, Uri>? saved,
+    Map<String, String>? renditions,
     Map<String, List<String>>? wanted,
-    List<String>? waiting,
+    List<DownloadJob>? waiting,
     Map<String, String>? failed,
+    bool? paused,
   }) => DownloadsState(
     saved: saved ?? this.saved,
+    renditions: renditions ?? this.renditions,
     wanted: wanted ?? this.wanted,
     active: active,
     progress: progress,
     waiting: waiting ?? this.waiting,
     failed: failed ?? this.failed,
+    paused: paused ?? this.paused,
   );
 
-  DownloadsState withActive(String? active, [double? progress]) =>
+  DownloadsState withActive(DownloadJob? active, [double? progress]) =>
       DownloadsState(
         saved: saved,
+        renditions: renditions,
         wanted: wanted,
         active: active,
         progress: progress,
         waiting: waiting,
         failed: failed,
+        paused: paused,
       );
 }
 
@@ -104,16 +131,25 @@ final downloadsProvider = NotifierProvider<Downloads, DownloadsState>(
 
 /// Saves albums' audio to this device, one track at a time, and remembers
 /// which albums the person asked to keep.
+///
+/// Everything it is doing is saved as it goes, so a download interrupted by
+/// a lost connection or a closed app carries on, from where it stopped, as
+/// soon as the server can be reached again. When the server comes to have
+/// better audio for a saved track, the better audio is downloaded too, and
+/// replaces the old once it is complete.
 class Downloads extends Notifier<DownloadsState> {
-  /// The saved document that lists which tracks are wanted, by album.
-  static const _wantedDocument = 'downloads';
-  static const _connectTimeout = Duration(seconds: 15);
+  /// The saved document that lists what is wanted, saved and queued.
+  static const _document = 'downloads';
 
   late OfflineStore _store;
+  late DownloadTransport _transport;
 
   /// Bumped whenever the account changes. A download that began under an
   /// earlier account notices and abandons its work.
   int _era = 0;
+
+  /// The sign-in the downloads belong to.
+  String? _token;
   bool _working = false;
 
   /// Completes once what is already on the device has been read. Anything
@@ -126,57 +162,131 @@ class Downloads extends Notifier<DownloadsState> {
   @override
   DownloadsState build() {
     _store = ref.watch(offlineStoreProvider);
+    _transport = ref.watch(downloadTransportProvider);
     // Signing in or out replaces everything saved, so start again.
-    ref.watch(sessionProvider.select((session) => session.value?.token));
+    final token = ref.watch(
+      sessionProvider.select((session) => session.value?.token),
+    );
+    // Signed out, or in as someone else: whatever was left downloading is
+    // not for whoever comes next. (Signing in after starting up is not
+    // that, and must not stop what went on while the app was closed.)
+    if (_token != null && token != _token) unawaited(_transport.reset());
+    _token = token;
+    ref.listen(onlineProvider, (_, online) {
+      if (online && state.paused) {
+        state = state.copyWith(paused: false);
+        unawaited(_work());
+      }
+    });
     final era = ++_era;
+    // Work begun in this era stops when the provider goes, too.
+    ref.onDispose(() => _era++);
     _ready = _load(era);
     return const DownloadsState();
   }
 
   Future<void> _load(int era) async {
+    final finished = await _transport.collectFinished();
     final saved = await _store.savedTracks();
-    final document = await _store.readDocument(_wantedDocument);
+    final document = await _store.readDocument(_document);
     if (era != _era) return;
+
     final albums = document?['albums'];
+    final renditions = <String, String>{
+      if (document?['renditions'] case final Json known)
+        for (final MapEntry(:key, :value) in known.entries)
+          if (saved.containsKey(key)) key: value as String,
+    };
+    for (final done in finished) {
+      saved[done.job.trackId] = done.location;
+      renditions[done.job.trackId] = done.job.renditionId;
+    }
+    final finishedTracks = {for (final done in finished) done.job.trackId};
     state = state.copyWith(
       saved: saved,
+      renditions: renditions,
       wanted: {
         if (albums is Json)
           for (final MapEntry(key: albumId, value: tracks) in albums.entries)
             albumId: [...(tracks as List<dynamic>).cast<String>()],
       },
+      waiting: [
+        if (document?['queue'] case final List<dynamic> queue)
+          for (final item in queue)
+            if (DownloadJob.fromJson(item as Json) case final job
+                when !finishedTracks.contains(job.trackId) ||
+                    renditions[job.trackId] != job.renditionId)
+              job,
+      ],
+      failed: {
+        if (document?['failed'] case final Json failed)
+          for (final MapEntry(:key, :value) in failed.entries)
+            key: value as String,
+      },
     );
+    if (finished.isNotEmpty) await _save();
+    unawaited(_work());
   }
 
-  Future<void> _saveWanted() =>
-      _store.writeDocument(_wantedDocument, {'albums': state.wanted});
+  Future<void> _save() => _store.writeDocument(_document, {
+    'albums': state.wanted,
+    'renditions': state.renditions,
+    'queue': [
+      if (state.active case final active?) active.toJson(),
+      for (final job in state.waiting) job.toJson(),
+    ],
+    'failed': state.failed,
+  });
 
   /// Keeps an album on this device: every track of it that the server has
   /// audio for. Calling it again retries whatever is still missing.
   Future<void> keepAlbum(AlbumDetail album) async {
-    final tracks = [
-      for (final entry in album.tracks)
-        if (entry.track.isPlayable) entry.track.id,
+    final jobs = [
+      for (final entry in album.tracks) ?DownloadJob.best(entry.track),
     ];
-    if (tracks.isEmpty) return;
+    if (jobs.isEmpty) return;
     await _ready;
 
-    final missing = tracks.where(
-      (id) =>
-          !state.isSaved(id) &&
-          id != state.active &&
-          !state.waiting.contains(id),
-    );
+    final tracks = [for (final job in jobs) job.trackId];
     _cancelled.removeAll(tracks);
     state = state.copyWith(
       wanted: {...state.wanted, album.album.id: tracks},
-      waiting: [...state.waiting, ...missing],
+      waiting: [
+        ...state.waiting,
+        for (final job in jobs)
+          if (!state.isSaved(job.trackId) && !state.isQueued(job.trackId)) job,
+      ],
       failed: {
         for (final entry in state.failed.entries)
           if (!tracks.contains(entry.key)) entry.key: entry.value,
       },
     );
-    await _saveWanted();
+    await _save();
+    unawaited(_work());
+  }
+
+  /// Looks at what the server now says about an album, and if it has
+  /// better audio than what is saved for a track of it, downloads that. The
+  /// saved audio stays playable until the better audio has arrived.
+  Future<void> checkForNewer(AlbumDetail album) async {
+    await _ready;
+    if (!ref.mounted) return;
+    final kept = state.wanted[album.album.id];
+    if (kept == null) return;
+    final newer = [
+      for (final entry in album.tracks)
+        if (DownloadJob.best(entry.track) case final best?
+            when kept.contains(best.trackId) &&
+                state.isSaved(best.trackId) &&
+                !state.isQueued(best.trackId) &&
+                // Audio saved before renditions were noted is left alone.
+                state.renditions[best.trackId] != null &&
+                state.renditions[best.trackId] != best.renditionId)
+          best,
+    ];
+    if (newer.isEmpty) return;
+    state = state.copyWith(waiting: [...state.waiting, ...newer]);
+    await _save();
     unawaited(_work());
   }
 
@@ -193,11 +303,15 @@ class Downloads extends Notifier<DownloadsState> {
     state = state.copyWith(
       wanted: wanted,
       waiting: [
-        for (final id in state.waiting)
-          if (!unwanted.contains(id)) id,
+        for (final job in state.waiting)
+          if (!unwanted.contains(job.trackId)) job,
       ],
       saved: {
         for (final entry in state.saved.entries)
+          if (!unwanted.contains(entry.key)) entry.key: entry.value,
+      },
+      renditions: {
+        for (final entry in state.renditions.entries)
           if (!unwanted.contains(entry.key)) entry.key: entry.value,
       },
       failed: {
@@ -205,8 +319,9 @@ class Downloads extends Notifier<DownloadsState> {
           if (!unwanted.contains(entry.key)) entry.key: entry.value,
       },
     );
-    await _saveWanted();
+    await _save();
     for (final id in unwanted) {
+      await _transport.cancel(id);
       await _store.removeTrack(id);
     }
   }
@@ -219,51 +334,64 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
-  /// Downloads whatever is waiting, one track after another.
+  /// Downloads whatever is waiting, one track after another, until the
+  /// queue is empty or the server cannot be reached.
   Future<void> _work() async {
     if (_working) return;
     _working = true;
     final era = _era;
     try {
-      while (era == _era && state.waiting.isNotEmpty) {
-        final trackId = state.waiting.first;
+      while (era == _era && !state.paused && state.waiting.isNotEmpty) {
+        final job = state.waiting.first;
         state = state
             .copyWith(waiting: state.waiting.sublist(1))
-            .withActive(trackId);
+            .withActive(job);
+        await _transport.prepare(state.waiting);
 
         Uri? location;
         String? problem;
+        DownloadJob? retry;
         var serverGone = false;
         try {
-          location = await _download(trackId, era);
-        } on _Abandoned {
+          location = await _transport.fetch(
+            job,
+            onProgress: (progress) {
+              if (era == _era) state = state.withActive(job, progress);
+            },
+            isCancelled: () => era != _era || _cancelled.contains(job.trackId),
+          );
+        } on DownloadCancelled {
           // Removed while it was downloading: neither saved nor failed.
-        } on ServerUnreachableException catch (error) {
-          problem = error.message;
+        } on RenditionGoneException {
+          (retry, problem) = await _bestNow(job);
+        } on ServerUnreachableException {
           serverGone = true;
         } on ServerException catch (error) {
           problem = error.message;
         }
         if (era != _era) return;
+        if (_cancelled.contains(job.trackId)) {
+          // Whatever arrived for it is not wanted either.
+          if (location != null) await _store.removeTrack(job.trackId);
+          location = null;
+        }
 
         state = state
             .copyWith(
-              saved: {...state.saved, trackId: ?location},
-              failed: {...state.failed, trackId: ?problem},
+              saved: {...state.saved, job.trackId: ?location},
+              renditions: {
+                ...state.renditions,
+                if (location != null) job.trackId: job.renditionId,
+              },
+              failed: {...state.failed, job.trackId: ?problem},
+              waiting: [if (serverGone) job, ?retry, ...state.waiting],
+              paused: serverGone,
             )
             .withActive(null);
-
-        if (serverGone) {
-          // There is no point trying the rest; they fail the same way, and
-          // asking for the album again later picks them up.
-          final problemForRest = problem ?? '';
-          state = state.copyWith(
-            failed: {
-              ...state.failed,
-              for (final id in state.waiting) id: problemForRest,
-            },
-            waiting: const [],
-          );
+        await _save();
+        if (serverGone && era == _era) {
+          // Picked up again once the server is back.
+          ref.read(onlineProvider.notifier).set(online: false);
         }
       }
     } finally {
@@ -271,89 +399,25 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
-  Future<Uri> _download(String trackId, int era) async {
-    final api = ref.read(serverApiProvider);
-    final request = http.Request('GET', api.streamUrl(trackId))
-      ..headers.addAll(api.authHeaders);
-
-    final http.StreamedResponse response;
+  /// What to download for a track whose rendition went: its best now, or
+  /// why there is nothing.
+  Future<(DownloadJob?, String?)> _bestNow(DownloadJob gone) async {
+    const noAudio = 'The server no longer has audio for this track.';
     try {
-      response = await ref
-          .read(httpClientProvider)
-          .send(request)
-          .timeout(_connectTimeout);
-    } on TimeoutException {
-      throw const ServerUnreachableException(
-        'The server did not answer in time.',
-      );
-    } on http.ClientException {
-      throw const ServerUnreachableException('Could not reach the server.');
-    }
-    if (response.statusCode != 200) {
-      await response.stream.drain<void>();
-      throw ServerException(
-        'The server answered with HTTP ${response.statusCode}.',
-      );
-    }
-
-    final total = response.contentLength;
-    var received = 0;
-    var shownPercent = -1;
-    final counted = response.stream.map((chunk) {
-      if (era != _era || _cancelled.contains(trackId)) throw const _Abandoned();
-      received += chunk.length;
-      if (total != null && total > 0) {
-        // Only announce whole percentage points, or every chunk of a large
-        // file would redraw the screen.
-        final percent = received * 100 ~/ total;
-        if (percent != shownPercent) {
-          shownPercent = percent;
-          state = state.withActive(trackId, received / total);
-        }
-      }
-      return chunk;
-    });
-
-    final Uri location;
-    try {
-      location = await _store.saveAudio(
-        trackId,
-        counted,
-        extension: _extensionFor(response.headers['content-type']),
-      );
-    } on http.ClientException {
-      throw const ServerUnreachableException(
-        'The connection was lost during the download.',
-      );
-    }
-    if (total != null && received != total) {
-      await _store.removeTrack(trackId);
-      throw const ServerUnreachableException(
-        'The connection was lost during the download.',
-      );
-    }
-    if (_cancelled.contains(trackId)) {
-      await _store.removeTrack(trackId);
-      throw const _Abandoned();
-    }
-    return location;
-  }
-
-  /// The file extension for what the server says the audio is.
-  static String _extensionFor(String? contentType) =>
-      switch (contentType?.split(';').first.trim().toLowerCase()) {
-        'audio/flac' => 'flac',
-        'audio/mpeg' => 'mp3',
-        'audio/mp4' => 'm4a',
-        'audio/aac' => 'aac',
-        'audio/ogg' => 'ogg',
-        'audio/wav' => 'wav',
-        'audio/aiff' => 'aiff',
-        _ => 'audio',
+      final track = await ref.read(serverApiProvider).track(gone.trackId);
+      return switch (DownloadJob.best(track)) {
+        // Said to be there, but not served: nothing to gain by asking again.
+        final job? when job.renditionId == gone.renditionId => (null, noAudio),
+        final job? => (job, null),
+        null => (null, noAudio),
       };
-}
-
-/// Thrown inside a download to stop it because it is no longer wanted.
-class _Abandoned implements Exception {
-  const _Abandoned();
+    } on ServerException catch (error) {
+      developer.log(
+        'Could not look up a track whose audio went',
+        name: 'modulo.downloads',
+        error: error,
+      );
+      return (null, error.message);
+    }
+  }
 }

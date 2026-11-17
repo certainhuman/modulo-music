@@ -37,8 +37,11 @@ Configuration is by environment variable:
 | `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`). |
 | `MODULO_MUSIC_DIR` | none | Folder of audio files to serve. Without it, no local files are served. |
 | `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches no audio. See Fetching audio. |
+| `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
 | `MODULO_CONTACT` | none | A URL or email address sent to MusicBrainz in the User-Agent. MusicBrainz asks every client for one and may throttle clients without it. |
 | `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. |
+| `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See Recommendations. |
+| `MODULO_TRUSTED_PROXIES` | none | Reverse proxies in front of the server, as addresses or CIDR ranges separated by commas, such as `127.0.0.1`. Only these are believed when they say, in `X-Forwarded-For`, who a request comes from. See HTTPS. |
 
 ### Accounts
 
@@ -58,14 +61,73 @@ account.
 - **What is stored.** Passwords are stored only as Argon2id hashes, and
   tokens only as SHA-256 hashes.
 - **What is whose.** The catalog and its audio are shared by everyone on the
-  server. Favourites and playlists belong to one account: nobody else can
-  see or change them, administrators included, and they go when the account
-  is deleted. A playlist's name is unique within its account, whatever its
-  case.
+  server. Favourites, playlists and what you have played belong to one
+  account: nobody else can see or change them, administrators included,
+  unless you share a playlist with them, and they go when the account is
+  deleted. A playlist's name is unique within its
+  account, whatever its case.
+- **Sharing playlists.** A playlist's owner can share it with others on the
+  server, each either to listen to or also to change its tracks (add,
+  remove, move). Only the owner can rename or delete it, or change whom it
+  is shared with; administrators are no exception. Someone it is shared
+  with can stop seeing it, and can save a copy of their own. Anyone signed
+  in can list the other accounts' usernames, to share with them.
 
-Two things the server does not do yet: it does not limit repeated sign-in
-attempts, and it speaks plain HTTP. To use it beyond a network you trust, put
-it behind a reverse proxy that adds HTTPS.
+- **Wrong passwords.** After 5 wrong passwords for one username from one
+  address, or 20 for any usernames from one address, each further attempt
+  has to wait twice as long as the one before, up to 15 minutes. Until then
+  it is answered `429` with the code `too_many_attempts` and a `Retry-After`
+  header, without the password being checked, even if it is right. Checking
+  the current password when changing it counts the same way. Accounts are
+  never locked: guessing from one address does not stop the owner signing
+  in from another. The counts are forgotten an hour after the last wrong
+  password, and when the server restarts.
+
+### HTTPS
+
+The server speaks plain HTTP. That is fine on the machine it runs on and on
+a network you trust. To reach it from anywhere else, put a reverse proxy in
+front of it that adds HTTPS, keep the server itself on `127.0.0.1` (the
+default `MODULO_BIND`), and tell it to believe the proxy about who is
+connecting, or every wrong password will seem to come from the proxy:
+
+```bash
+MODULO_TRUSTED_PROXIES=127.0.0.1 cargo run -p modulo-server --release
+```
+
+[Caddy](https://caddyserver.com) gets and renews a certificate by itself.
+For a domain whose DNS points at the machine, with ports 80 and 443
+reachable, the whole `Caddyfile` is:
+
+```
+music.example.com {
+	reverse_proxy 127.0.0.1:4650
+}
+```
+
+With nginx and a certificate you already have:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name music.example.com;
+    ssl_certificate     /etc/ssl/music.example.com/fullchain.pem;
+    ssl_certificate_key /etc/ssl/music.example.com/privkey.pem;
+    # Albums can take a while to fetch.
+    proxy_read_timeout 120s;
+
+    location / {
+        proxy_pass http://127.0.0.1:4650;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Both pass `Range` requests through untouched, which seeking needs. The app
+then connects to `https://music.example.com`. It warns before signing in to
+a plain `http://` address that is not on the local network.
 
 ### API
 
@@ -80,6 +142,10 @@ it behind a reverse proxy that adds HTTPS.
 | `GET /auth/me`, `POST /auth/sign-out` | The signed-in account; end this session. |
 | `POST /auth/password` | Change your own password. Body: `{"current_password", "new_password"}`. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Administrators only. |
+| `GET /admin/sources` | Every source of audio: whether it is `enabled` and `available` (and if not, `unavailable_reason`), its `lane` (`fill` or `upgrade`) and its settings. Secret settings are only said to be set (`is_set`), never given. Administrators only. |
+| `PUT /admin/sources/{key}` | Turn a source on or off and change its settings. Body: `{"enabled", "settings": {"<setting>": "value" or null}}`; settings left out stay as they are. Administrators only. |
+| `PUT /admin/sources/order` | The order sources are asked in. Body: `{"keys": [...]}`, naming every source once. Administrators only. |
+| `POST /admin/sources/{key}/check` | Try a source as it is set up. Answers `{"ok", "message"}`. Administrators only. |
 | `GET /metadata/artists?q=` | Search MusicBrainz for artists. |
 | `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. |
 | `GET /metadata/tracks?q=` | Search MusicBrainz for tracks (recordings), best match first. Each names the `album` to import to get it. |
@@ -90,16 +156,28 @@ it behind a reverse proxy that adds HTTPS.
 | `GET /catalog/albums/{id}/fetch` | Whether the server can fetch at all (`available`), and which of the album's tracks are `queued`, `running` or `failed`, with the reason. |
 | `GET /catalog/artists`, `GET /catalog/artists/{id}` | List artists; one artist with their albums. |
 | `GET /catalog/tracks/{id}` | One track, with its renditions. |
-| `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition. Supports `Range`. |
+| `POST /catalog/tracks/{id}/upgrade` | Look for better audio for the track, in the background. 409 `upgrades_disabled` without an upgrade source. |
+| `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done` or `failed`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. |
+| `POST /catalog/tracks/{id}/upgrade/choose` | Fetch one of the offers and keep it whatever the server thinks of it. Body: `{"source", "id"}`. 409 `upgrade_in_progress` while the server is still busy with the track. |
+| `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting or failed to get better audio; ask for every track of it. |
+| `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. |
 | `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result. |
+| `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`). |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
+| `GET /recommendations` | Albums you may like, in `sections`, each with a `kind` (`your_artists`, `others_playing`, `similar_artists`), a `title` and `albums`. An album has a `catalog_id` if the library has it, and a `musicbrainz_id` to add it by if not. |
+| `POST /plays` | Record plays. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}]}`, with `played_at` in Unix milliseconds, at most 500 at a time. Plays of tracks that are gone are left out, and sending the same play twice records it once. Answers `{"recorded"}`. |
+| `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
 | `GET /favourites` | Your favourite tracks, newest first, each with the album it is from. |
 | `PUT /favourites/{track_id}`, `DELETE /favourites/{track_id}` | Make a track a favourite, or no longer one. Doing either twice changes nothing more. |
-| `GET /playlists`, `POST /playlists` | Your playlists, by name; make one. Body: `{"name"}`. |
+| `GET /playlists`, `POST /playlists` | Your playlists by name, then those shared with you; make one. Body: `{"name"}`. Each says its `owner`, whether it `is_owner` and whether you `can_edit` it. |
 | `GET /playlists/{id}` | One playlist with its tracks in order. Each has an `entry_id` for its place in the playlist. |
 | `PATCH /playlists/{id}`, `DELETE /playlists/{id}` | Rename a playlist (`{"name"}`); delete it. |
 | `POST /playlists/{id}/tracks` | Add a track at the end. Body: `{"track_id"}`. A track can be in a playlist more than once. |
 | `DELETE /playlists/{id}/tracks/{entry_id}` | Take one place out of a playlist. |
+| `GET /accounts` | Everyone else on the server, as `{"id", "username"}`, to share playlists with. |
+| `GET /playlists/{id}/shares` | Whom your playlist is shared with. Owner only. |
+| `PUT /playlists/{id}/shares/{account_id}`, `DELETE /playlists/{id}/shares/{account_id}` | Share your playlist with someone (`{"can_edit"}`), or stop. Someone it is shared with can delete their own share, to stop seeing it. Refusals answer 403 with the code `not_allowed`. |
+| `POST /playlists/{id}/copy` | Make your own copy of a playlist you can see. Body: `{"name"}`, optional. |
 | `POST /playlists/{id}/tracks/{entry_id}/move` | Move one entry. Body: `{"position"}`, counted from zero. |
 
 Searches take `limit` (default 20, at most 100). Lists take `limit` (default
@@ -159,6 +237,113 @@ MusicBrainz. Unchanged files are skipped on later scans, and when a file
 disappears, so do its rendition and any entries that only its tags vouched for.
 Hidden files and folders are ignored.
 
+### Sources of audio
+
+Administrators choose, in the app's Settings, which sources of audio are
+enabled and in what order they are asked, and set up each source's
+addresses and keys. The server starts using a change at once.
+
+Sources work in one of two queues, so a slow one never holds up a quick
+one:
+
+- **Fill** sources answer within seconds and fill in audio for tracks that
+  have none. YouTube Music is one.
+- **Upgrade** sources may take hours, and are asked for better audio than a
+  track has.
+
+What the server runs as a program is only ever set by environment variable
+(`MODULO_YTDLP`, `MODULO_FFMPEG`), never from the app, so a stolen
+administrator's token cannot make the server run something else. The YouTube
+Music source is enabled until an administrator turns it off, and can only
+be used with `MODULO_YTDLP` set.
+
+### Soulseek
+
+The Soulseek source works through [slskd](https://github.com/slskd/slskd),
+a Soulseek client that runs separately, signed in with its own Soulseek
+account and sharing its own files, as the Soulseek network expects of
+everyone. It is an upgrade source, off until an administrator sets it up
+with:
+
+- slskd's address, such as `http://localhost:5030`;
+- an API key from slskd's configuration (`web.authentication.api_keys`),
+  with read and write access;
+- slskd's downloads folder as the server sees it, which must be readable by
+  the server: on the same machine, or a shared or mounted folder;
+- optionally, how long one download may take before it is given up (an
+  hour by default).
+
+For a track, the server searches Soulseek for its artist and title for 15
+seconds and ranks the audio files offered: lossless first, then by bit
+depth, sample rate and bitrate, then people with a free upload slot, a short
+queue and a fast connection. It asks slskd to download its choice, waits
+for it, and copies the finished file out of slskd's folder; slskd keeps its
+copy and goes on sharing it. A download slskd already has, as after the
+server restarted, is waited for rather than asked for again. The file is
+only looked for inside slskd's folder, by its name and size, and is thrown
+away unless it is audio the server can read.
+
+The server's tests check this against a stand-in for slskd's API written
+from its documentation; it has not been run against a real slskd yet.
+
+### Prowlarr and qBittorrent
+
+The Prowlarr source finds torrents through
+[Prowlarr](https://prowlarr.com) and downloads them with
+[qBittorrent](https://www.qbittorrent.org). It is an upgrade source, off
+until an administrator sets it up with Prowlarr's address and API key,
+qBittorrent's Web UI address, username and password, qBittorrent's
+downloads folder as the server sees it, and optionally how long one download
+may take (three hours by default).
+
+A torrent is usually a whole album, so for a track the server asks Prowlarr
+for the artist and the album the track is best known from, in the Audio
+categories. It leaves out Usenet results, torrents nobody seeds, and titles
+that name no audio format, and ranks the rest by what their titles say:
+FLAC or ALAC first, then 24-bit and higher sample rates, then MP3 bitrate,
+then the number of seeders.
+
+The chosen torrent is added to qBittorrent under the category `modulo`,
+with every file turned off except the track's, which is the audio file whose
+name has every word of the track's title. Once that file is complete it is
+copied out of qBittorrent's folder. The torrent stays in qBittorrent and
+seeds under qBittorrent's own rules; give the `modulo` category a ratio or
+time limit there if it should not seed for ever. When another track of the
+same album is wanted later, that file of the same torrent is turned on. A
+download that takes too long is given up, but left in qBittorrent.
+
+Prowlarr's links may lead to a `.torrent` file or to a magnet link; either
+works. The server's tests check all this against stand-ins for both
+programs' APIs written from their documentation; it has not been run
+against real ones yet.
+
+### Recommendations
+
+Recommendations start from the artists you listen to most: your plays over
+the last 90 days, recent ones counting for more (a play a month ago counts
+half as much as one today), and your favourites, each counting as three
+plays. There are up to three kinds:
+
+- **More from artists you play:** albums of theirs in the library that you
+  have not played.
+- **Others here are playing:** albums other people on the server have played
+  in the last month and you have not. An album only shows once at least two
+  other people have played it, so it never gives away what one particular
+  person listens to.
+- **Artists like ...:** for your three most-played artists, artists like
+  them according to [ListenBrainz](https://listenbrainz.org), with albums of
+  theirs from the library, or their best-known studio albums from
+  MusicBrainz to add.
+
+The last kind needs things the server fetches in the background, when the
+server starts and then every ten minutes: artists like those played here,
+from ListenBrainz, and their albums, from MusicBrainz, at most 20 artists a
+round as MusicBrainz's pace allows. Both are kept for a week. Only artists'
+MusicBrainz IDs are sent to ListenBrainz, never anything about who listens.
+The similar-artists data comes from ListenBrainz Labs, which is not an
+officially documented API; if it stops answering, that kind of
+recommendation is simply left out.
+
 ### Fetching audio
 
 With `MODULO_YTDLP` set, the server can fetch audio for catalog tracks that
@@ -191,9 +376,50 @@ A track that nothing matches, or that could not be fetched, is marked failed
 with the reason, and is tried again the next time the album is asked for.
 Requests survive a restart of the server.
 
-Not there yet: other sources, choosing a different match by hand, replacing
-fetched audio with something better, and removing fetched files when their
-track leaves the catalog.
+Not there yet: choosing a different YouTube match by hand.
+
+### Upgrades
+
+Anyone can ask for better audio for a track, or a whole album. The upgrade
+sources (Soulseek, Prowlarr) are each asked what they have, and what they
+offer is kept with the request so the app can show it. The server picks the
+best offer that is better than the track's best audio (lossless before
+lossy, then resolution, then bitrate) and, when the source says how long it
+is, about as long as the track. It fetches that and checks the file itself:
+if it is not as long as the track, or not better after all, it is thrown
+away and the next offer is tried, up to three. If nothing is better, the
+request fails and says so.
+
+A person can also choose any of the offers themselves; that one is fetched
+and kept even if the server would not have ranked it best, or it is not as
+long as the track.
+
+Once better audio has arrived, audio fetched for the track before is deleted
+along with its file. Files in the music folder are never touched. When the
+server starts it also deletes fetched files that no rendition refers to any
+more, such as those of tracks that left the catalog. An upgrade cut short by
+a restart is taken up again with the copy it had chosen, which slskd or
+qBittorrent may have half done already.
+
+### Loudness
+
+Every rendition's loudness is measured in the background, as EBU R 128
+describes: its integrated loudness in LUFS and its true peak in dBTP. Each
+rendition in the API carries them as `loudness_lufs` and `true_peak_dbtp`,
+which are `null` until measured. The app uses them to play every track at
+about the same volume.
+
+- Measuring starts when the server starts, after each scan of the music
+  folder that finds something new or changed, after each fetch, and every
+  five minutes besides. It goes one file at a time and decodes all of it, so
+  a large music folder takes a while the first time.
+- The server decodes FLAC, ALAC, WAV, AIFF, MP3, AAC and Vorbis itself.
+  Anything else, Opus from YouTube Music among it, is decoded by ffmpeg. If
+  ffmpeg is missing, those renditions wait, and are measured once it is
+  there.
+- A file that is silent, or that nothing can decode, is not tried again
+  until it changes. A changed file is measured again.
+- A mono file is measured as heard from both speakers.
 
 ## App
 
@@ -210,6 +436,12 @@ It browses and plays what a Modulo server has. On first launch it asks for
 the server's address and a sign-in; the address defaults to
 `http://127.0.0.1:4650`, a server on the same machine. From an Android
 emulator, the host machine is `http://10.0.2.2:4650`.
+
+Settings can change the account's password, which signs the account out on
+every other device. If the server's address is plain `http://` and outside
+the local network (anything but loopback, private and link-local addresses,
+single-word and `.local` or `.lan` names, and Tailscale), the sign-in page
+warns that the password would cross the internet unencrypted.
 
 The app keeps the sign-in token, never the password. On Windows, macOS and
 Linux the token goes into the system's credential store (Credential Manager,
@@ -236,6 +468,23 @@ comes one of two ways:
 - A file in the server's music folder that matches the track (see Local
   files), after a scan.
 
+### Discover
+
+**Discover** shows the server's recommendations. An album in the library
+opens there; one that is not has an Add button, which adds it as the Search
+section does. Without the server, Discover shows what it last suggested.
+
+### Better audio
+
+The menu at the end of a track's row has **Find better audio**. It shows the
+audio the track has now (such as "Opus · 130 kbps"), asks the server to look
+for better, and follows it as the server works: what each source offered,
+which the server chose, and whether it was better. Once the server is done,
+any other offer can be chosen with **Use this one**. An album's own menu
+asks for better audio for all of its tracks, and its rows say "Upgrading"
+while they wait. A copy saved on the device is replaced too, the next time
+the album is opened.
+
 ### Favourites and playlists
 
 The Library has three lists: Albums, Favourites and Playlists.
@@ -249,7 +498,11 @@ The Library has three lists: Albums, Favourites and Playlists.
   or to a new one made on the spot; the full player on a phone has the same
   button. A playlist plays from the track tapped, can hold a track more than
   once, and is reordered by dragging a track by its handle. Its own menu
-  renames or deletes it.
+  renames, shares or deletes it. **Share…** lists everyone else on the server,
+  each "Not shared", "Can listen" or "Can change".
+- **Shared with you.** Playlists others share with you are listed apart,
+  with who they are from. One shared to listen to plays but cannot be
+  changed; its menu can save a copy of your own, or stop showing it.
 
 Both are kept on the server, so they are the same on every device you sign
 in on. Tracks without audio can be favourites and in playlists; they are
@@ -265,7 +518,19 @@ and offers to try again.
 
 - Saved audio is always played from the device, online or not.
 - Downloads are the server's best rendition as it is, so lossless albums take
-  lossless space.
+  lossless space. Each download remembers which rendition it is. When the
+  server later has a better one, as after an upgrade, opening the album
+  downloads that too, and it replaces the old file once it is complete.
+- A download cut short keeps what arrived, and continues from there with a
+  `Range` request. If the server cannot be reached, downloading pauses and
+  the album says so; it carries on by itself once the server is back. What
+  was queued is saved, so it also carries on after the app is closed and
+  opened again.
+- On Android, downloads are handed to the system (WorkManager, through the
+  background_downloader plugin), so an album keeps downloading with the app
+  in the background or closed, with a notification showing progress. The
+  system may fetch a few tracks at once. The files are moved into the app's
+  own folder when the app next runs. Signing out stops them.
 - Everything saved lives under the app's own data folder, in `offline/`:
   `documents/` holds the server's JSON and `audio/` one file per track.
 - Signing out removes all of it, so the next person to sign in on the device
@@ -273,12 +538,33 @@ and offers to try again.
 - The first sign-in on a device needs the server. After that the app
   remembers who was signed in and trusts that while offline.
 - Favourites and the playlists you have opened are shown from the saved
-  copy, and play as far as their audio is saved. Changing them needs the
-  server: hearts and playlist menus are switched off while offline.
+  copy, and play as far as their audio is saved. Hearts still work: a
+  change is shown at once, kept on the device, and sent when the server is
+  back. Changing playlists needs the server, so their menus are switched
+  off while offline.
+- The app looks for the server again 2 seconds after losing it, then after
+  5, 10 and 30 seconds, then every minute, and at once when it comes back
+  to the foreground or "Try again" is pressed. Once it finds the server it
+  refreshes what is on screen and sends whatever waited. If the server no
+  longer accepts this device's sign-in, as after a password change
+  elsewhere, the app signs out.
+- A track counts as played once half of it, or four minutes, has been
+  heard, not counting what was skipped by seeking; tracks under 30 seconds
+  never count. Plays are sent to the server for recommendations, and wait
+  on the device while it is out of reach.
 
 Playback goes through media_kit (libmpv). Windows, macOS and Android builds
 bundle it. On Linux, install it first, for example
 `sudo apt install libmpv-dev mpv`.
+
+Settings has **Even out volume**, on by default. It plays each track at a
+gain that brings it to one loudness: Standard is −18 LUFS, the ReplayGain 2.0
+reference, with Quieter (−23) and Louder (−14) to choose from. A quiet track
+is raised only as far as keeps its peaks below −1 dBTP, and no track is
+raised or lowered by more than 12 dB. A track the server has not measured
+yet is assumed to be a typical modern master and lowered by 6 dB. The gain
+changes as each track starts, so the first instant of a track can play at
+the previous one's level.
 
 The app also tells the operating system what is playing and obeys its media
 controls: media keys, the lock screen, headset buttons.
@@ -316,7 +602,8 @@ not fit the tree they hold, then refuse every update after it, printing
 in a few situations, a slider being one. A test fails if the app sent one;
 `app/test/support/semantics_contract.dart` has the rules.
 
-From `app/`, end-to-end tests that call the Rust core through the bridge:
+From `app/`, end-to-end tests that call the Rust core through the bridge, and
+check that the real audio engine plays at the volume it is given:
 
 ```bash
 flutter test integration_test -d windows
@@ -348,6 +635,11 @@ is, it is best given a server of its own:
 ```bash
 flutter test integration_test/search_test.dart -d windows --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4650 --dart-define=MODULO_TEST_MUSICBRAINZ=live
 ```
+
+On Android, `background_download_test.dart` also has the system download a
+track in the background and checks that it arrives in the app's store.
+[docs/platform-checks.md](docs/platform-checks.md) says how to check each
+platform by hand, and what has been checked so far.
 
 Another has the server fetch an album from YouTube Music and plays the first
 track to arrive. It needs a server started with `MODULO_YTDLP`, and it adds

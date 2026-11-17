@@ -208,7 +208,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('No source of audio is configured (set MODULO_YTDLP).'),
+      find.text(
+        'No source of audio is set up on the server; an administrator can turn one on in Settings.',
+      ),
       findsOneWidget,
     );
     expect(find.textContaining('to go'), findsNothing);

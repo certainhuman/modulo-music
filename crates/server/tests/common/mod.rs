@@ -7,7 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use modulo_server::auth::limit::SignInLimiter;
+use modulo_server::loudness::{Analyser, LoudnessWorker};
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
+use modulo_server::proxy::TrustedProxies;
+use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::storage::AudioStore;
 use modulo_server::{AppState, auth, db};
 use wiremock::matchers::{method, path, query_param};
@@ -73,13 +77,38 @@ pub async fn state(server: &MockServer) -> AppState {
 
 /// A server as it is when first started: no accounts at all.
 pub async fn state_without_accounts(server: &MockServer) -> AppState {
-    AppState {
-        db: db::open_in_memory().await.unwrap(),
+    let db = db::open_in_memory().await.unwrap();
+    let audio = Arc::new(AudioStore::new(PathBuf::from("no audio folder")));
+    let mut state = AppState {
+        sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
+        loudness: Arc::new(LoudnessWorker::new(
+            db.clone(),
+            None,
+            Arc::clone(&audio),
+            Analyser::new("ffmpeg".into()),
+        )),
+        db,
         musicbrainz: Arc::new(client(server)),
         local: None,
-        audio: Arc::new(AudioStore::new(PathBuf::from("no audio folder"))),
+        audio,
         fetcher: None,
-    }
+        sign_in_limiter: Arc::new(SignInLimiter::new()),
+        trusted_proxies: Arc::new(TrustedProxies::default()),
+    };
+    remeasure_with(&mut state, "ffmpeg");
+    state
+}
+
+/// Gives `state` a fresh loudness worker that reads from its current music
+/// and audio folders, decoding what the server cannot with `ffmpeg`. Call it
+/// after changing either folder.
+pub fn remeasure_with(state: &mut AppState, ffmpeg: &str) {
+    state.loudness = Arc::new(LoudnessWorker::new(
+        state.db.clone(),
+        state.local.clone(),
+        Arc::clone(&state.audio),
+        Analyser::new(ffmpeg.into()),
+    ));
 }
 
 /// Serves the album's editions and the track list of [`ALBUM_EDITION`] only,
@@ -257,10 +286,44 @@ impl MusicFolder {
         }
     }
 
+    /// Writes `seconds` of a 1 kHz stereo tone peaking at `amplitude` (1.0
+    /// is full scale) as an untagged 48 kHz, 16-bit WAV file. A peak of
+    /// [`REFERENCE_AMPLITUDE`] measures -23 LUFS.
+    pub fn write_tone(&self, relative: &str, amplitude: f64, seconds: f64) {
+        const RATE: u32 = 48_000;
+        let frames = (f64::from(RATE) * seconds) as usize;
+        let mut data = Vec::with_capacity(frames * 4);
+        for frame in 0..frames {
+            let value =
+                amplitude * (std::f64::consts::TAU * 1000.0 * frame as f64 / f64::from(RATE)).sin();
+            let sample = (value * f64::from(i16::MAX)) as i16;
+            data.extend_from_slice(&sample.to_le_bytes());
+            data.extend_from_slice(&sample.to_le_bytes());
+        }
+        let mut wav = Vec::with_capacity(44 + data.len());
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&2u16.to_le_bytes()); // channels
+        wav.extend_from_slice(&RATE.to_le_bytes());
+        wav.extend_from_slice(&(RATE * 4).to_le_bytes()); // byte rate
+        wav.extend_from_slice(&4u16.to_le_bytes()); // block align
+        wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&data);
+        self.write(relative, &wav);
+    }
+
     pub fn remove(&self, relative: &str) {
         std::fs::remove_file(self.path(relative)).unwrap();
     }
 }
+
+/// The peak level of a tone that measures -23 LUFS: -23 dBFS.
+pub const REFERENCE_AMPLITUDE: f64 = 0.070_794_578;
 
 /// A tenth of a second of 8 kHz, 8-bit, mono PCM silence in a WAV container.
 fn silent_wav() -> Vec<u8> {
@@ -290,5 +353,6 @@ pub async fn state_with_music(server: &MockServer, folder: &MusicFolder) -> AppS
     let mut state = state(server).await;
     let library = LocalLibrary::new(folder.root().to_owned(), state.db.clone());
     state.local = Some(Arc::new(library));
+    remeasure_with(&mut state, "ffmpeg");
     state
 }

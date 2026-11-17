@@ -128,7 +128,7 @@ void main() {
       await restartOffline(tester);
 
       expect(
-        find.text('Offline. Showing what is saved on this device.'),
+        find.textContaining('Offline. Showing what is saved on this device'),
         findsOneWidget,
       );
       expect(find.text('OK Computer'), findsOneWidget);

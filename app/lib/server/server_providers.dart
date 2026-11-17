@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/offline/connection.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -56,6 +57,7 @@ final serverApiProvider = Provider<ServerApi>(
     // this, and everything that depends on it, on every refresh.
     token: ref.watch(sessionProvider.select((session) => session.value?.token)),
     onSignedOut: () => ref.read(sessionProvider.notifier).expire(),
+    onUnreachable: () => ref.read(onlineProvider.notifier).set(online: false),
   ),
 );
 

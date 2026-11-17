@@ -201,7 +201,7 @@ void main() {
       // Straight into the app, not back to the sign-in page.
       expect(find.byType(NavigationRail), findsOneWidget);
       expect(
-        find.text('Offline. Showing what is saved on this device.'),
+        find.textContaining('Offline. Showing what is saved on this device'),
         findsOneWidget,
       );
       // Being offline is no reason to forget who was signed in.
@@ -274,6 +274,12 @@ void main() {
       expect(find.text('Administrator'), findsOneWidget);
       expect(find.text('http://127.0.0.1:4650'), findsOneWidget);
       expect(find.text('Connected, server version 0.1.0'), findsOneWidget);
+      // At the foot of the page, below what administrators can change.
+      await tester.scrollUntilVisible(
+        find.text('9.9.9-test'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('9.9.9-test'), findsOneWidget);
     });
 

@@ -699,7 +699,11 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
 
-      final server = FakeServer()..unreachable = true;
+      // The same server, out of reach for now.
+      final server = FakeServer()
+        ..favourites.addAll(online.favourites)
+        ..addPlaylist('Mix', [paranoidAndroidTrackId, nightDriveTrackId])
+        ..unreachable = true;
       return pumpApp(
         tester,
         desktop,
@@ -709,9 +713,7 @@ void main() {
       );
     }
 
-    testWidgets('favourites show from the saved copy and cannot be changed', (
-      tester,
-    ) async {
+    testWidgets('favourites show from the saved copy', (tester) async {
       await restartOffline(tester);
       expect(find.textContaining('Offline.'), findsOneWidget);
 
@@ -720,15 +722,32 @@ void main() {
       expect(_titles(tester), ['Night Drive', 'Paranoid Android']);
       // Nothing was downloaded, so nothing can be played.
       expect(find.text('Not saved'), findsNWidgets(2));
-      final heart = tester.widget<IconButton>(
-        _inRow(
-          'Night Drive',
-          find.byWidgetPredicate(
-            (widget) => widget is IconButton && widget.tooltip == _unfavourite,
-          ),
-        ),
-      );
-      expect(heart.onPressed, isNull);
+    });
+
+    testWidgets('a heart changed offline reaches the server when it is back', (
+      tester,
+    ) async {
+      final app = await restartOffline(tester);
+      await _show(tester, 'Favourites');
+
+      await tester.tap(_inRow('Night Drive', find.byTooltip(_unfavourite)));
+      await tester.pumpAndSettle();
+
+      // Shown at once, and kept on the device until the server has it.
+      expect(_titles(tester), ['Paranoid Android']);
+      expect(app.server.favourites, hasLength(2));
+      final waiting = app.offline.documents['outbox']!['items'] as List;
+      expect(waiting, hasLength(1));
+
+      // The app looks for the server again two seconds after losing it.
+      app.server.unreachable = false;
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Offline.'), findsNothing);
+      expect(app.server.favourites, [paranoidAndroidTrackId]);
+      expect(app.offline.documents['outbox']!['items'], isEmpty);
+      expect(_titles(tester), ['Paranoid Android']);
     });
 
     testWidgets('playlists show from the saved copy and cannot be changed', (

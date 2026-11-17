@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/auth/token_store.dart';
+import 'package:modulo/offline/background_transport.dart';
+import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/src/rust/frb_generated.dart';
@@ -35,6 +37,15 @@ Future<void> main() async {
         offlineStoreProvider.overrideWithValue(
           FileOfflineStore(Directory('${dataFolder.path}/offline')),
         ),
+        // On a phone the app is often in the background or closed, and the
+        // system can download for it meanwhile. On a computer it stays open.
+        if (Platform.isAndroid)
+          downloadTransportProvider.overrideWith(
+            (ref) => BackgroundTransport(
+              api: () => ref.read(serverApiProvider),
+              store: () => ref.read(offlineStoreProvider),
+            ),
+          ),
       ],
       child: const ModuloApp(),
     ),

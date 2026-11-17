@@ -189,6 +189,7 @@ fn parse_candidates(stdout: &str) -> Vec<Candidate> {
                 .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
                 .map(|seconds| (seconds * 1000.0).round() as i64),
             id: video.id,
+            ..Candidate::default()
         })
         .collect()
 }
@@ -219,6 +220,22 @@ impl Source for YtDlp {
 
     fn name(&self) -> &'static str {
         "YouTube Music"
+    }
+
+    fn check(&self) -> BoxFuture<'_, Result<String, SourceError>> {
+        Box::pin(async {
+            let output = self
+                .run(&["--version".to_owned()], Duration::from_secs(20))
+                .await?;
+            let version = output.stdout.trim();
+            if output.success && !version.is_empty() {
+                Ok(format!("yt-dlp {version} is ready."))
+            } else {
+                Err(SourceError(
+                    "yt-dlp did not say which version it is.".into(),
+                ))
+            }
+        })
     }
 
     fn find<'a>(
@@ -358,6 +375,7 @@ mod tests {
             title: "Karma Police".to_owned(),
             artist: "Radiohead".to_owned(),
             duration_ms: Some(262_000),
+            album: None,
         }
     }
 
@@ -383,6 +401,7 @@ mod tests {
             title: "Either/Or & #1 Crush?".to_owned(),
             artist: "AC/DC".to_owned(),
             duration_ms: None,
+            album: None,
         };
 
         assert_eq!(
@@ -409,11 +428,13 @@ mod tests {
                     id: "1uYWYWPc9HU".to_owned(),
                     title: "Karma Police".to_owned(),
                     duration_ms: Some(264_000),
+                    ..Candidate::default()
                 },
                 Candidate {
                     id: "IBH97ma9YiI".to_owned(),
                     title: "Radiohead - Karma Police (Live)".to_owned(),
                     duration_ms: Some(301_500),
+                    ..Candidate::default()
                 },
             ]
         );
@@ -449,6 +470,7 @@ mod tests {
                 id: "wHxOiAz4NF8".to_owned(),
                 title: "Discipline".to_owned(),
                 duration_ms: Some(259_000),
+                ..Candidate::default()
             }
         );
         // YouTube Music's search is loose: the rest are other songs.
@@ -467,6 +489,7 @@ mod tests {
             title: title.to_owned(),
             artist: "Nine Inch Nails".to_owned(),
             duration_ms: Some(duration_ms),
+            album: None,
         };
         let chosen = crate::fetch::choose(&wanted("Discipline", 259_400), &candidates);
         assert_eq!(chosen.map(|c| c.id.as_str()), Some("wHxOiAz4NF8"));
@@ -498,11 +521,13 @@ mod tests {
                     id: "good_ID-123".to_owned(),
                     title: "A".to_owned(),
                     duration_ms: None,
+                    ..Candidate::default()
                 },
                 Candidate {
                     id: "untitled000".to_owned(),
                     title: String::new(),
                     duration_ms: None,
+                    ..Candidate::default()
                 },
             ]
         );
@@ -565,6 +590,7 @@ mod tests {
             id: id.to_owned(),
             title: "Karma Police".to_owned(),
             duration_ms: Some(264_000),
+            ..Candidate::default()
         }
     }
 

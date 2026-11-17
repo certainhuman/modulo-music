@@ -5,6 +5,7 @@ import 'package:modulo/auth/session.dart';
 /// Top-level sections of the app, shared by the desktop and mobile shells.
 enum Destination {
   library('Library', Icons.library_music_outlined, Icons.library_music),
+  discover('Discover', Icons.explore_outlined, Icons.explore),
   search('Search', Icons.search_outlined, Icons.search),
   settings('Settings', Icons.settings_outlined, Icons.settings);
 

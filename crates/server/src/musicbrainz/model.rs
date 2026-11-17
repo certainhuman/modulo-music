@@ -65,6 +65,9 @@ pub struct ReleaseGroup {
     /// results, where it serves as a rough measure of how well known it is.
     #[serde(default, rename = "count")]
     pub release_count: Option<u32>,
+    /// Compilation, Live, Remix, ... Empty for a studio album.
+    #[serde(default)]
+    pub secondary_types: Vec<String>,
 }
 
 /// One edition of a release group, as listed when browsing: enough to choose

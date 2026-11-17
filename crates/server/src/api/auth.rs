@@ -1,7 +1,9 @@
 //! Signing in and out, first-time setup, and managing accounts.
 
-use axum::extract::{FromRequestParts, Path, Request, State};
-use axum::http::header::AUTHORIZATION;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Request, State};
+use axum::http::header::{AUTHORIZATION, HeaderName};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
@@ -55,6 +57,34 @@ impl<S: Send + Sync> FromRequestParts<S> for Admin {
             return Err(ApiError::Forbidden);
         }
         Ok(Self(session.clone()))
+    }
+}
+
+/// Who a request comes from, as far as can be told: the address that
+/// connected, or behind a trusted reverse proxy, the address it passed on.
+pub struct ClientAddress(pub IpAddr);
+
+const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
+
+impl FromRequestParts<AppState> for ClientAddress {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        // Requests handed to the router directly, as in tests, have no
+        // connection; they all count as one unknown address.
+        let peer = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map_or(IpAddr::V6(Ipv6Addr::UNSPECIFIED), |info| info.0.ip());
+        let forwarded = parts
+            .headers
+            .get_all(X_FORWARDED_FOR)
+            .iter()
+            .filter_map(|value| value.to_str().ok());
+        Ok(Self(state.trusted_proxies.client_address(peer, forwarded)))
     }
 }
 
@@ -140,18 +170,29 @@ pub async fn set_up(
 
 pub async fn sign_in(
     State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
     Json(request): Json<Credentials>,
 ) -> Result<Json<SignedIn>, ApiError> {
-    let found = store::find_for_sign_in(&state.db, request.username.trim()).await?;
+    let username = request.username.trim();
+    let limiter = &state.sign_in_limiter;
+    limiter
+        .check(address, username)
+        .map_err(ApiError::TooManyAttempts)?;
+    let found = store::find_for_sign_in(&state.db, username).await?;
     let Some((user, stored_hash)) = found else {
         // Take as long as a real check would, and answer the same way, so
         // the reply does not give away whether the username exists.
         password::verify_nothing(request.password).await;
+        limiter.failed(address, username);
+        tracing::info!(%address, "sign-in with a wrong username or password");
         return Err(ApiError::InvalidCredentials);
     };
     if !password::verify(request.password, stored_hash).await {
+        limiter.failed(address, username);
+        tracing::info!(%address, "sign-in with a wrong username or password");
         return Err(ApiError::InvalidCredentials);
     }
+    limiter.succeeded(address, username);
     start_session(&state, user, request.device_name.as_deref()).await
 }
 
@@ -171,16 +212,25 @@ pub async fn sign_out(
 /// device.
 pub async fn change_password(
     State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
     Extension(session): Extension<CurrentSession>,
     Json(request): Json<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
     auth::validate_password(&request.new_password).map_err(ApiError::BadRequest)?;
+    // A stolen token must not be a way to guess the password behind it.
+    let limiter = &state.sign_in_limiter;
+    let username = &session.user.username;
+    limiter
+        .check(address, username)
+        .map_err(ApiError::TooManyAttempts)?;
     let stored_hash = store::password_hash(&state.db, session.user.id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
     if !password::verify(request.current_password, stored_hash).await {
+        limiter.failed(address, username);
         return Err(ApiError::InvalidCredentials);
     }
+    limiter.succeeded(address, username);
     let new_hash = password::hash(request.new_password).await?;
     store::set_password(&state.db, session.user.id, &new_hash, session.id).await?;
     Ok(StatusCode::NO_CONTENT)

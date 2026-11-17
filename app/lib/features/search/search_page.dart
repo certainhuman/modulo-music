@@ -214,7 +214,7 @@ class _AlbumTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final albumId = _libraryId(ref, album.musicbrainzId, album.catalogId);
+    final albumId = libraryIdOf(ref, album.musicbrainzId, album.catalogId);
     return ListTile(
       leading: const ArtPlaceholder(icon: Icons.album),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -223,13 +223,13 @@ class _AlbumTile extends ConsumerWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: _AddOrOpen(
+      trailing: AddOrOpen(
         musicbrainzId: album.musicbrainzId,
         title: album.title,
         albumId: albumId,
         addLabel: 'Add',
       ),
-      onTap: albumId == null ? null : () => _openInLibrary(ref, albumId),
+      onTap: albumId == null ? null : () => openInLibrary(ref, albumId),
     );
   }
 }
@@ -245,7 +245,7 @@ class _TrackTile extends ConsumerWidget {
     final duration = track.duration;
     final albumId = album == null
         ? null
-        : _libraryId(ref, album.musicbrainzId, album.catalogId);
+        : libraryIdOf(ref, album.musicbrainzId, album.catalogId);
     return ListTile(
       leading: const ArtPlaceholder(icon: Icons.music_note),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -261,27 +261,27 @@ class _TrackTile extends ConsumerWidget {
       // A song comes with its album: that is what gets added.
       trailing: album == null
           ? null
-          : _AddOrOpen(
+          : AddOrOpen(
               musicbrainzId: album.musicbrainzId,
               title: album.title,
               albumId: albumId,
               addLabel: 'Add album',
             ),
-      onTap: albumId == null ? null : () => _openInLibrary(ref, albumId),
+      onTap: albumId == null ? null : () => openInLibrary(ref, albumId),
     );
   }
 }
 
 /// The ID in the library of an album from a search result, or `null` if it
 /// is not there. It may have been added since the search ran.
-String? _libraryId(WidgetRef ref, String musicbrainzId, String? catalogId) {
+String? libraryIdOf(WidgetRef ref, String musicbrainzId, String? catalogId) {
   final import = ref.watch(
     albumImportsProvider.select((imports) => imports[musicbrainzId]),
   );
   return import is ImportDone ? import.albumId : catalogId;
 }
 
-void _openInLibrary(WidgetRef ref, String albumId) {
+void openInLibrary(WidgetRef ref, String albumId) {
   // Among the albums, so that going back from it leads to them.
   ref.read(libraryViewProvider.notifier).show(LibraryView.albums);
   ref.read(openPlaylistProvider.notifier).close();
@@ -291,8 +291,9 @@ void _openInLibrary(WidgetRef ref, String albumId) {
 
 /// The button at the end of a result: adds its album to the library, shows
 /// that going on, and afterwards opens the album there.
-class _AddOrOpen extends ConsumerWidget {
-  const _AddOrOpen({
+class AddOrOpen extends ConsumerWidget {
+  const AddOrOpen({
+    super.key,
     required this.musicbrainzId,
     required this.title,
     required this.albumId,
@@ -348,7 +349,7 @@ class _AddOrOpen extends ConsumerWidget {
       return Tooltip(
         message: 'Open "$title" in the library',
         child: TextButton(
-          onPressed: () => _openInLibrary(ref, albumId),
+          onPressed: () => openInLibrary(ref, albumId),
           child: const Text('Open'),
         ),
       );

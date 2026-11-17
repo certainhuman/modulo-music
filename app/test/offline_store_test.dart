@@ -120,12 +120,79 @@ void main() {
       await store.removeTrack('track-1');
     });
 
-    test('left half-downloaded by a closed app is cleared away', () async {
-      await store.saveAudio('track-1', Stream.value([1]), extension: 'flac');
-      File('${root.path}/offline/audio/track-2.part').writeAsBytesSync([9]);
+    test(
+      'left half-downloaded is kept to finish, and is not yet saved',
+      () async {
+        await store.writePart(
+          'track-2',
+          'r1',
+          Stream.value([1, 2]),
+          append: false,
+        );
 
-      expect((await store.savedTracks()).keys, ['track-1']);
+        expect(await store.savedTracks(), isEmpty);
+        expect(await store.partSize('track-2', 'r1'), 2);
+        // Another rendition of it starts from nothing.
+        expect(await store.partSize('track-2', 'r2'), 0);
+      },
+    );
+
+    test('a part is continued, then becomes the saved audio', () async {
+      await store.writePart(
+        'track-1',
+        'r1',
+        Stream.value([1, 2]),
+        append: false,
+      );
+      await store.writePart('track-1', 'r1', Stream.value([3]), append: true);
+
+      final location = await store.completePart(
+        'track-1',
+        'r1',
+        extension: 'flac',
+      );
+
+      expect(File.fromUri(location).readAsBytesSync(), [1, 2, 3]);
       expect(audioFiles(), ['track-1.flac']);
+      expect(await store.partSize('track-1', 'r1'), 0);
+    });
+
+    test('what arrived before a broken connection is kept', () async {
+      Stream<List<int>> broken() async* {
+        yield [1, 2];
+        throw const SocketException('gone');
+      }
+
+      await expectLater(
+        store.writePart('track-1', 'r1', broken(), append: false),
+        throwsA(isA<SocketException>()),
+      );
+
+      expect(await store.partSize('track-1', 'r1'), 2);
+    });
+
+    test(
+      'better audio replaces what was saved only once it is whole',
+      () async {
+        await store.saveAudio('track-1', Stream.value([1]), extension: 'mp3');
+        await store.writePart(
+          'track-1',
+          'flac',
+          Stream.value([2]),
+          append: false,
+        );
+
+        // Still the old file, playable meanwhile.
+        expect(audioFiles(), ['track-1.mp3', 'track-1@flac.part']);
+        await store.completePart('track-1', 'flac', extension: 'flac');
+        expect(audioFiles(), ['track-1.flac']);
+      },
+    );
+
+    test('a part goes when its track is removed', () async {
+      await store.writePart('track-1', 'r1', Stream.value([1]), append: false);
+      await store.removeTrack('track-1');
+      expect(audioFiles(), isEmpty);
     });
 
     test('keeps IDs that are not safe as file names apart', () async {

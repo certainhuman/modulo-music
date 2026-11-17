@@ -354,7 +354,10 @@ async fn tracks_are_added_at_the_end_and_can_be_in_a_playlist_twice() {
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(
         after,
-        json!({ "id": playlist, "name": "Mix", "track_count": 1 })
+        json!({
+            "id": playlist, "name": "Mix", "track_count": 1,
+            "owner": "admin", "is_owner": true, "can_edit": true
+        })
     );
     setup.fill(&playlist, &[1, 6]).await;
 
@@ -497,7 +500,10 @@ async fn a_playlist_can_be_renamed_but_not_to_another_ones_name() {
     assert_eq!(status, StatusCode::OK, "{renamed}");
     assert_eq!(
         renamed,
-        json!({ "id": playlist, "name": "Morning", "track_count": 1 })
+        json!({
+            "id": playlist, "name": "Morning", "track_count": 1,
+            "owner": "admin", "is_owner": true, "can_edit": true
+        })
     );
 
     // Changing only the case of its own name is allowed.

@@ -25,6 +25,8 @@ final _server = Uri.parse('http://server.test:4650');
 /// "OK Computer", in the recorded responses.
 const _nightDrive = '01a1e33e-1a8a-70e4-b070-701d3eb10a97';
 const _paranoidAndroid = '01a1e33e-1a88-7148-9dac-88ec77e87e56';
+const _nightDriveAlac = '01a1e33e-1a8a-70e4-b070-701ebf944919';
+const _nightDriveMp3 = '01a1e33e-1a8c-706e-865b-2193bb41f9d1';
 
 /// Lets requests through to the network, as they go outside tests.
 class _RealNetwork extends HttpOverrides {}
@@ -173,7 +175,9 @@ void main() {
       await settle();
 
       expect(store.audio[_nightDrive], FakeServer.audioOf(_nightDrive));
-      expect(downloads().saved[_nightDrive].toString(), endsWith('.flac'));
+      // Named after what is in it: the best rendition, ALAC.
+      expect(downloads().saved[_nightDrive].toString(), endsWith('.m4a'));
+      expect(downloads().renditions[_nightDrive], _nightDriveAlac);
       expect(downloads().active, isNull);
       final status = downloads().album(fixturesAlbumId);
       expect((status.wanted, status.saved), (1, 1));
@@ -235,17 +239,102 @@ void main() {
       expect((status.isComplete, status.failed), (true, false));
     });
 
-    test('stop when the server becomes unreachable', () async {
+    test('wait while the server is unreachable, then carry on', () async {
       server.unreachable = true;
       await downloader().keepAlbum(fixtures);
       await downloader().keepAlbum(okComputer);
       await settle();
 
-      // The first failure is enough; the rest are not attempted.
-      expect(downloads().failed.keys, {_nightDrive, _paranoidAndroid});
-      expect(downloads().waiting, isEmpty);
-      expect(downloads().active, isNull);
-      expect(store.audio, isEmpty);
+      // The first attempt is enough to know; the rest wait their turn.
+      expect(server.audioRequests, isEmpty);
+      expect(downloads().paused, isTrue);
+      expect(online(), isFalse);
+      expect(downloads().failed, isEmpty);
+      expect(
+        [for (final job in downloads().waiting) job.trackId],
+        [_nightDrive, _paranoidAndroid],
+      );
+      expect(downloads().album(fixturesAlbumId).paused, isTrue);
+
+      server.unreachable = false;
+      container.read(onlineProvider.notifier).set(online: true);
+      await settle();
+
+      expect(downloads().paused, isFalse);
+      expect(downloads().album(fixturesAlbumId).isComplete, isTrue);
+      expect(downloads().album(okComputerAlbumId).isComplete, isTrue);
+    });
+
+    test('carry on from where a broken connection left them', () async {
+      // Half of the file arrived before the connection broke.
+      final audio = FakeServer.audioOf(_nightDrive);
+      await store.writePart(
+        _nightDrive,
+        _nightDriveAlac,
+        Stream.value(audio.sublist(0, 800)),
+        append: false,
+      );
+
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      expect(server.ranges, [800]);
+      expect(store.audio[_nightDrive], audio);
+    });
+
+    test('a queue left by a closed app is taken up by the next run', () async {
+      server.unreachable = true;
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      server.unreachable = false;
+      final nextRun = await startApp();
+      nextRun.read(downloadsProvider);
+      await settle();
+
+      expect(nextRun.read(downloadsProvider).isSaved(_nightDrive), isTrue);
+    });
+
+    test('a rendition that went is replaced by the best there is', () async {
+      server.goneRenditions.add(_nightDriveAlac);
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      // Looked the track up again, and took what is best now.
+      expect(downloads().renditions[_nightDrive], _nightDriveMp3);
+      expect(downloads().failed, isEmpty);
+      expect(server.audioRequests, [_nightDrive, _nightDrive]);
+    });
+
+    test('better audio is fetched to replace what was saved', () async {
+      // Saved when the MP3 was all the server had.
+      final mp3Only = AlbumDetail(
+        album: fixtures.album,
+        tracks: [
+          for (final entry in fixtures.tracks)
+            AlbumTrack(
+              disc: entry.disc,
+              position: entry.position,
+              track: Track(
+                id: entry.track.id,
+                title: entry.track.title,
+                artists: entry.track.artists,
+                renditions: entry.track.renditions.sublist(1),
+              ),
+            ),
+        ],
+      );
+      await downloader().keepAlbum(mp3Only);
+      await settle();
+      expect(downloads().renditions[_nightDrive], isNot(_nightDriveAlac));
+
+      await downloader().checkForNewer(fixtures);
+      await settle();
+
+      expect(downloads().renditions[_nightDrive], _nightDriveAlac);
+      expect(downloads().saved[_nightDrive].toString(), endsWith('.m4a'));
+      // Asked for twice in all: once for each rendition.
+      expect(server.audioRequests, [_nightDrive, _nightDrive]);
     });
 
     test('can be removed, freeing the audio', () async {

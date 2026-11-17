@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/collections.dart';
-import 'package:modulo/offline/connection.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 
@@ -26,7 +25,6 @@ class FavouriteButton extends ConsumerWidget {
     final isFavourite = ref.watch(
       favouriteIdsProvider.select((ids) => ids.contains(track.track.id)),
     );
-    final online = ref.watch(onlineProvider);
     return IconButton(
       tooltip: isFavourite ? 'Remove from favourites' : 'Add to favourites',
       iconSize: iconSize,
@@ -37,8 +35,9 @@ class FavouriteButton extends ConsumerWidget {
         Icons.favorite,
         color: Theme.of(context).colorScheme.primary,
       ),
-      // Favourites are kept on the server, so changing them needs it.
-      onPressed: online ? () => _toggle(context, ref) : null,
+      // Without the server, the change waits on the device until it can be
+      // sent.
+      onPressed: () => _toggle(context, ref),
     );
   }
 }

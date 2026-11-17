@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, Request, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use mime::Mime;
+use serde::Deserialize;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use uuid::Uuid;
@@ -17,7 +18,9 @@ use super::auth::Admin;
 use super::error::ApiError;
 use crate::AppState;
 use crate::catalog::store;
-use crate::local::{self, LocalLibrary, ScanStatus};
+use crate::local::{LocalLibrary, ScanStatus};
+use crate::loudness::LoudnessStatus;
+use crate::storage::rendition_file;
 
 fn local_library(state: &AppState) -> Result<&Arc<LocalLibrary>, ApiError> {
     state.local.as_ref().ok_or(ApiError::LocalFilesDisabled)
@@ -35,32 +38,55 @@ pub async fn start_scan(State(state): State<AppState>, _: Admin) -> Result<Respo
     Ok((StatusCode::ACCEPTED, Json(library.status())).into_response())
 }
 
-/// Streams the best available rendition of a track.
+/// How far measuring the loudness of the library's audio has got.
+pub async fn loudness_status(
+    State(state): State<AppState>,
+) -> Result<Json<LoudnessStatus>, ApiError> {
+    Ok(Json(state.loudness.status().await?))
+}
+
+/// Names the rendition a stream is of, so a client that saves it knows
+/// which it has.
+const RENDITION_HEADER: HeaderName = HeaderName::from_static("x-modulo-rendition");
+
+#[derive(Debug, Deserialize)]
+pub struct StreamQuery {
+    /// A particular rendition, rather than the best.
+    rendition: Option<Uuid>,
+}
+
+/// Streams the best available rendition of a track, or the one asked for.
 ///
-/// Supports `Range` requests, so players can seek and resume.
+/// Supports `Range` requests, so players can seek and downloads can resume.
+/// A download that resumes should ask for the rendition it began with: the
+/// best one can change in between, and a rendition can go, which then
+/// answers 404 with the message "no such rendition".
 pub async fn stream_track(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(query): Query<StreamQuery>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    let Some(source) = store::best_source(&state.db, id).await? else {
-        return Err(if store::track_exists(&state.db, id).await? {
-            ApiError::NoAudio
-        } else {
+    let chosen = match query.rendition {
+        Some(rendition) => store::rendition_of_track(&state.db, id, rendition).await?,
+        None => store::best_rendition(&state.db, id).await?,
+    };
+    let Some((rendition, source)) = chosen else {
+        return Err(if !store::track_exists(&state.db, id).await? {
             ApiError::NotFound("track")
+        } else if query.rendition.is_some() {
+            ApiError::NotFound("rendition")
+        } else {
+            ApiError::NoAudio
         });
     };
 
-    // Files in the music folder are the `local` provider's. Every other
-    // provider's audio was fetched into the server's own folder.
-    let path = if source.provider == local::PROVIDER {
-        state
-            .local
-            .as_ref()
-            .and_then(|library| library.path_of(&source.provider_ref))
-    } else {
-        state.audio.path_of(&source.provider_ref)
-    }
+    let path = rendition_file(
+        state.local.as_deref(),
+        &state.audio,
+        &source.provider,
+        &source.provider_ref,
+    )
     .ok_or(ApiError::NoAudio)?;
 
     let content_type = content_type(&path);
@@ -77,7 +103,11 @@ pub async fn stream_track(
         tracing::warn!(file = %path.display(), "file for a rendition is missing");
         return Err(ApiError::NoAudio);
     }
-    Ok(response.map(Body::new))
+    let mut response = response.map(Body::new);
+    if let Ok(value) = HeaderValue::from_str(&rendition.id.to_string()) {
+        response.headers_mut().insert(RENDITION_HEADER, value);
+    }
+    Ok(response)
 }
 
 /// The media type for an audio file, chosen by its extension.

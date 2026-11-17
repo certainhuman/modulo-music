@@ -7,6 +7,10 @@ mod error;
 mod fetch;
 mod library;
 mod metadata;
+mod plays;
+mod recommend;
+mod sources;
+mod upgrade;
 
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router, middleware};
@@ -52,6 +56,10 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/password", post(auth::change_password))
         .route("/users", get(auth::list_users).post(auth::create_user))
         .route("/users/{id}", delete(auth::delete_user))
+        .route("/admin/sources", get(sources::list))
+        .route("/admin/sources/order", put(sources::reorder))
+        .route("/admin/sources/{key}", put(sources::update))
+        .route("/admin/sources/{key}/check", post(sources::check))
         .route("/metadata/artists", get(metadata::search_artists))
         .route("/metadata/albums", get(metadata::search_albums))
         .route("/metadata/tracks", get(metadata::search_tracks))
@@ -66,13 +74,26 @@ pub fn router(state: AppState) -> Router {
             "/catalog/albums/{id}/fetch",
             get(fetch::album_status).post(fetch::request_album),
         )
+        .route(
+            "/catalog/albums/{id}/upgrade",
+            get(upgrade::album).post(upgrade::request_album),
+        )
         .route("/catalog/tracks", post(catalog::import_track))
+        .route(
+            "/catalog/tracks/{id}/upgrade",
+            get(upgrade::track).post(upgrade::request_track),
+        )
+        .route("/catalog/tracks/{id}/upgrade/choose", post(upgrade::choose))
         .route("/catalog/tracks/{id}", get(catalog::get_track))
         .route("/catalog/tracks/{id}/stream", get(library::stream_track))
         .route(
             "/library/scan",
             get(library::scan_status).post(library::start_scan),
         )
+        .route("/library/loudness", get(library::loudness_status))
+        .route("/recommendations", get(recommend::recommendations))
+        .route("/plays", post(plays::record))
+        .route("/plays/recent", get(plays::recent))
         .route("/favourites", get(collections::favourites))
         .route(
             "/favourites/{track_id}",
@@ -87,6 +108,13 @@ pub fn router(state: AppState) -> Router {
             get(collections::playlist)
                 .patch(collections::rename_playlist)
                 .delete(collections::delete_playlist),
+        )
+        .route("/accounts", get(collections::people))
+        .route("/playlists/{id}/copy", post(collections::copy_playlist))
+        .route("/playlists/{id}/shares", get(collections::shares))
+        .route(
+            "/playlists/{id}/shares/{account_id}",
+            put(collections::share).delete(collections::unshare),
         )
         .route("/playlists/{id}/tracks", post(collections::add_to_playlist))
         .route(

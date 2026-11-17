@@ -6,24 +6,62 @@ import 'package:modulo/server/models.dart' show Json;
 
 /// What the app keeps on the device so that it works without the server:
 /// copies of what the server said about the library, and audio.
+///
+/// Audio arrives in parts. A download writes into a part file for the track
+/// and the rendition it is fetching, possibly over several attempts, and the
+/// part only becomes the track's saved audio once it is complete. Until
+/// then, whatever was saved for the track before stays as it was.
 abstract interface class OfflineStore {
   Future<void> writeDocument(String name, Json document);
 
   /// The saved document, or `null` if there is none or it cannot be read.
   Future<Json?> readDocument(String name);
 
-  /// Saves a track's audio as it arrives and returns where it can be played
-  /// from. [extension] says what kind of file it is, e.g. `flac`. If [bytes]
-  /// ends in an error nothing is kept, and the error is passed on.
+  /// Saves a track's audio in one go and returns where it can be played
+  /// from. [extension] says what kind of file it is, e.g. `flac`. If
+  /// [bytes] ends in an error nothing is kept, and the error is passed on.
   Future<Uri> saveAudio(
     String trackId,
     Stream<List<int>> bytes, {
     required String extension,
   });
 
-  /// Every track with saved audio, and where it can be played from.
+  /// How many bytes of [renditionId]'s audio for [trackId] have been
+  /// written so far: 0 if none.
+  Future<int> partSize(String trackId, String renditionId);
+
+  /// Writes [bytes] into the part file for [trackId]'s [renditionId], after
+  /// what is there if [append], and otherwise from the start. Parts of the
+  /// track's other renditions are thrown away. If [bytes] ends in an error,
+  /// what arrived before it is kept, to be continued later.
+  Future<void> writePart(
+    String trackId,
+    String renditionId,
+    Stream<List<int>> bytes, {
+    required bool append,
+  });
+
+  /// Makes the finished part the track's saved audio, in place of anything
+  /// saved for it before, and returns where it can be played from.
+  Future<Uri> completePart(
+    String trackId,
+    String renditionId, {
+    required String extension,
+  });
+
+  /// Makes a finished file downloaded elsewhere the track's saved audio,
+  /// moving it in.
+  Future<Uri> adoptAudio(
+    String trackId,
+    String path, {
+    required String extension,
+  });
+
+  /// Every track with saved audio, and where it can be played from. Parts
+  /// do not count.
   Future<Map<String, Uri>> savedTracks();
 
+  /// Removes a track's saved audio and any parts of it.
   Future<void> removeTrack(String trackId);
 
   /// Removes everything: documents and audio alike.
@@ -34,7 +72,8 @@ abstract interface class OfflineStore {
 ///
 /// Documents are the server's own JSON, saved as received. Audio is one file
 /// per track, named after the track's ID. A download in progress is a
-/// `.part` file that only becomes a real one when it is complete.
+/// `.part` file, named after the track and the rendition, kept until it is
+/// complete even if the app closes in between.
 class FileOfflineStore implements OfflineStore {
   FileOfflineStore(this.root);
 
@@ -49,6 +88,10 @@ class FileOfflineStore implements OfflineStore {
 
   File _documentFile(String name) =>
       File('${_documents.path}/${_fileName(name)}.json');
+
+  File _part(String trackId, String renditionId) => File(
+    '${_audio.path}/${_fileName(trackId)}@${_fileName(renditionId)}.part',
+  );
 
   @override
   Future<void> writeDocument(String name, Json document) async {
@@ -79,25 +122,76 @@ class FileOfflineStore implements OfflineStore {
     Stream<List<int>> bytes, {
     required String extension,
   }) async {
+    const whole = 'whole';
+    try {
+      await writePart(trackId, whole, bytes, append: false);
+    } on Object {
+      await _delete(_part(trackId, whole));
+      rethrow;
+    }
+    return completePart(trackId, whole, extension: extension);
+  }
+
+  @override
+  Future<int> partSize(String trackId, String renditionId) async {
+    final part = _part(trackId, renditionId);
+    return await part.exists() ? part.length() : 0;
+  }
+
+  @override
+  Future<void> writePart(
+    String trackId,
+    String renditionId,
+    Stream<List<int>> bytes, {
+    required bool append,
+  }) async {
     await _audio.create(recursive: true);
-    final part = File('${_audio.path}/${_fileName(trackId)}.part');
-    final file = await part.open(mode: FileMode.write);
+    final part = _part(trackId, renditionId);
+    await _deleteParts(trackId, except: part);
+    final file = await part.open(
+      mode: append ? FileMode.append : FileMode.write,
+    );
     try {
       await for (final chunk in bytes) {
         await file.writeFrom(chunk);
       }
-    } on Object {
+    } finally {
       await file.close();
-      await _delete(part);
-      rethrow;
     }
-    await file.close();
+  }
 
-    await removeTrack(trackId);
+  @override
+  Future<Uri> completePart(
+    String trackId,
+    String renditionId, {
+    required String extension,
+  }) async {
+    final part = _part(trackId, renditionId);
+    await _removeSaved(trackId);
     final saved = await part.rename(
       '${_audio.path}/${_fileName(trackId)}.$extension',
     );
     return saved.uri;
+  }
+
+  @override
+  Future<Uri> adoptAudio(
+    String trackId,
+    String path, {
+    required String extension,
+  }) async {
+    await _audio.create(recursive: true);
+    await _removeSaved(trackId);
+    final target = '${_audio.path}/${_fileName(trackId)}.$extension';
+    final source = File(path);
+    try {
+      return (await source.rename(target)).uri;
+    } on FileSystemException {
+      // On another volume: copy instead.
+      final copied = await source.copy(target);
+      await _delete(source);
+      return copied.uri;
+    }
   }
 
   @override
@@ -108,12 +202,7 @@ class FileOfflineStore implements OfflineStore {
       if (entry is! File) continue;
       final name = entry.uri.pathSegments.last;
       final dot = name.lastIndexOf('.');
-      if (dot <= 0) continue;
-      if (name.endsWith('.part')) {
-        // Left behind by a download that was cut short by the app closing.
-        await _delete(entry);
-        continue;
-      }
+      if (dot <= 0 || name.endsWith('.part')) continue;
       saved[Uri.decodeComponent(name.substring(0, dot))] = entry.uri;
     }
     return saved;
@@ -121,13 +210,32 @@ class FileOfflineStore implements OfflineStore {
 
   @override
   Future<void> removeTrack(String trackId) async {
+    await _removeSaved(trackId);
+    await _deleteParts(trackId);
+  }
+
+  Future<void> _removeSaved(String trackId) async {
     if (!await _audio.exists()) return;
     final prefix = '${_fileName(trackId)}.';
     await for (final entry in _audio.list()) {
       if (entry is! File) continue;
       final name = entry.uri.pathSegments.last;
-      // A `.part` file is a download still under way, not saved audio.
       if (name.startsWith(prefix) && !name.endsWith('.part')) {
+        await _delete(entry);
+      }
+    }
+  }
+
+  Future<void> _deleteParts(String trackId, {File? except}) async {
+    if (!await _audio.exists()) return;
+    final prefix = '${_fileName(trackId)}@';
+    // By name: listed paths and built ones differ in their separators.
+    final kept = except?.uri.pathSegments.last;
+    await for (final entry in _audio.list()) {
+      if (entry is! File) continue;
+      final name = entry.uri.pathSegments.last;
+      if (name == kept) continue;
+      if (name.startsWith(prefix) && name.endsWith('.part')) {
         await _delete(entry);
       }
     }
@@ -158,6 +266,12 @@ class MemoryOfflineStore implements OfflineStore {
 
   /// Saved audio by track ID.
   final audio = <String, List<int>>{};
+
+  /// Parts by track ID, then rendition ID.
+  final parts = <String, Map<String, List<int>>>{};
+
+  /// Files "downloaded elsewhere", by path, for [adoptAudio].
+  final elsewhere = <String, List<int>>{};
   final _locations = <String, Uri>{};
 
   @override
@@ -179,8 +293,53 @@ class MemoryOfflineStore implements OfflineStore {
     await for (final chunk in bytes) {
       received.addAll(chunk);
     }
-    audio[trackId] = received;
+    return _keep(trackId, received, extension);
+  }
+
+  Uri _keep(String trackId, List<int> bytes, String extension) {
+    audio[trackId] = bytes;
     return _locations[trackId] = Uri.parse('file:///saved/$trackId.$extension');
+  }
+
+  @override
+  Future<int> partSize(String trackId, String renditionId) async =>
+      parts[trackId]?[renditionId]?.length ?? 0;
+
+  @override
+  Future<void> writePart(
+    String trackId,
+    String renditionId,
+    Stream<List<int>> bytes, {
+    required bool append,
+  }) async {
+    final List<int>? previous = append ? (parts[trackId]?[renditionId]) : null;
+    final part = [...?previous];
+    parts[trackId] = {renditionId: part};
+    await for (final chunk in bytes) {
+      part.addAll(chunk);
+    }
+  }
+
+  @override
+  Future<Uri> completePart(
+    String trackId,
+    String renditionId, {
+    required String extension,
+  }) async {
+    final part = parts[trackId]?.remove(renditionId);
+    if (part == null) throw StateError('no part of $trackId to complete');
+    return _keep(trackId, part, extension);
+  }
+
+  @override
+  Future<Uri> adoptAudio(
+    String trackId,
+    String path, {
+    required String extension,
+  }) async {
+    final bytes = elsewhere.remove(path);
+    if (bytes == null) throw StateError('nothing at $path');
+    return _keep(trackId, bytes, extension);
   }
 
   @override
@@ -189,6 +348,7 @@ class MemoryOfflineStore implements OfflineStore {
   @override
   Future<void> removeTrack(String trackId) async {
     audio.remove(trackId);
+    parts.remove(trackId);
     _locations.remove(trackId);
   }
 
@@ -196,6 +356,7 @@ class MemoryOfflineStore implements OfflineStore {
   Future<void> clear() async {
     documents.clear();
     audio.clear();
+    parts.clear();
     _locations.clear();
   }
 }

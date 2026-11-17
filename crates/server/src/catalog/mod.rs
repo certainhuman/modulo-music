@@ -44,7 +44,7 @@ pub struct Album {
     pub artists: Vec<ArtistCredit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Track {
     pub id: Uuid,
     /// MusicBrainz recording.
@@ -57,7 +57,7 @@ pub struct Track {
 }
 
 /// One playable version of a track.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Rendition {
     pub id: Uuid,
     /// Which provider supplies it; `local` is a file in the music folder.
@@ -71,6 +71,10 @@ pub struct Rendition {
     pub channels: Option<u32>,
     pub duration_ms: Option<i64>,
     pub size_bytes: Option<i64>,
+    /// Integrated loudness in LUFS (EBU R 128), once measured.
+    pub loudness_lufs: Option<f64>,
+    /// The highest true peak, in dBTP, once measured.
+    pub true_peak_dbtp: Option<f64>,
 }
 
 impl Rendition {
@@ -92,7 +96,7 @@ impl Rendition {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AlbumTrack {
     pub disc: u32,
     pub position: u32,
@@ -100,7 +104,7 @@ pub struct AlbumTrack {
     pub track: Track,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AlbumDetail {
     #[serde(flatten)]
     pub album: Album,

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/auth/address_safety.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -34,6 +35,7 @@ class SignInPage extends ConsumerWidget {
                   ),
                   const SizedBox(height: 24),
                   const _ServerAddress(),
+                  const _InTheClearWarning(),
                   const SizedBox(height: 24),
                   if (restoreError != null)
                     _Problem(
@@ -112,6 +114,38 @@ class _ServerAddressState extends ConsumerState<_ServerAddress> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Says so when the chosen address would send the password unencrypted
+/// across the internet.
+class _InTheClearWarning extends ConsumerWidget {
+  const _InTheClearWarning();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!sendsInTheClear(ref.watch(serverUrlProvider))) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.lock_open, size: 20, color: theme.colorScheme.error),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'This address is not encrypted, so your password and music '
+              'would cross the internet where others could read them. Use '
+              'an https:// address for a server outside your own network.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

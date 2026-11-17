@@ -40,10 +40,56 @@ class FakePlaylist {
 
   List<String> get trackIds => [for (final (_, trackId) in entries) trackId];
 
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> toJson({
+    String owner = 'admin',
+    bool isOwner = true,
+    bool canEdit = true,
+  }) => {
     'id': id,
     'name': name,
     'track_count': entries.length,
+    'owner': owner,
+    'is_owner': isOwner,
+    'can_edit': canEdit,
+  };
+}
+
+/// A source of audio as the fake server's administrator sees it: YouTube,
+/// ready, and Soulseek, which needs an address and a secret API key.
+class FakeSource {
+  FakeSource(this.key, this.name, {this.lane = 'fill', this.fields = const []});
+
+  final String key;
+  final String name;
+  final String lane;
+  final List<String> fields;
+  bool enabled = true;
+  final values = <String, String>{};
+
+  bool get available => fields.every(values.containsKey);
+
+  Map<String, Object?> toJson() => {
+    'key': key,
+    'name': name,
+    'about': 'About $name.',
+    'lane': lane,
+    'enabled': enabled,
+    'position': 0,
+    'available': available,
+    'unavailable_reason': available ? null : 'API key is not set.',
+    'fields': [
+      for (final field in fields)
+        {
+          'key': field,
+          'label': field == 'url' ? 'Address' : 'API key',
+          'help': '',
+          'kind': field == 'url' ? 'url' : 'text',
+          'secret': field == 'api_key',
+          'required': true,
+          'is_set': values.containsKey(field),
+          'value': field == 'api_key' ? null : values[field],
+        },
+    ],
   };
 }
 
@@ -57,7 +103,7 @@ class FakeAccount {
 
   final String id;
   final String username;
-  final String password;
+  String password;
   final bool isAdmin;
 
   Map<String, Object?> toJson() => {
@@ -99,11 +145,105 @@ class FakeServer {
   /// The device name given with each sign-in, in order.
   final deviceNames = <String?>[];
 
+  /// What the server suggests, as it would send it.
+  Map<String, dynamic> recommendations = {'sections': <Object>[]};
+
+  /// Whether the server has anywhere to look for better audio.
+  bool upgradesAvailable = true;
+
+  /// The latest upgrade request for each track: its `state`, `error` and
+  /// `offers`, as the server describes them.
+  final upgrades = <String, Map<String, dynamic>>{};
+
+  /// Every offer chosen by hand, as `track: offer`.
+  final upgradeChoices = <String>[];
+
+  /// Has the server found [offers] for [trackId], the first of them being
+  /// fetched.
+  void upgradeFinds(String trackId, List<Map<String, dynamic>> offers) {
+    upgrades[trackId] = {
+      'state': 'running',
+      'error': null,
+      'offers': [
+        for (final (index, offer) in offers.indexed)
+          {...offer, 'chosen': index == 0},
+      ],
+    };
+  }
+
+  Map<String, dynamic> _trackUpgrade(String trackId) {
+    final track = _trackById(trackId);
+    final upgrade = upgrades[trackId];
+    return {
+      'available': upgradesAvailable,
+      'current': (track?['renditions'] as List<dynamic>?)?.firstOrNull,
+      'state': upgrade?['state'],
+      'error': upgrade?['error'],
+      'offers': upgrade?['offers'] ?? const [],
+    };
+  }
+
+  Map<String, dynamic> _albumUpgrade(String albumId) {
+    final album = _album(albumId);
+    final ids = [
+      for (final track in album?['tracks'] as List<dynamic>? ?? const [])
+        (track as Map<String, dynamic>)['id'] as String,
+    ];
+    return {
+      'available': upgradesAvailable,
+      'tracks': [
+        for (final id in ids)
+          if (upgrades[id] case {'state': final String state}
+              when state != 'done')
+            {'track_id': id, 'state': state, 'error': upgrades[id]!['error']},
+      ],
+    };
+  }
+
+  http.Response get _noUpgrades => _error(
+    409,
+    'upgrades_disabled',
+    'no source of better audio is set up on the server',
+  );
+
+  /// The sources of audio, in order.
+  final sources = [
+    FakeSource('youtube', 'YouTube Music'),
+    FakeSource(
+      'soulseek',
+      'Soulseek',
+      lane: 'upgrade',
+      fields: ['url', 'api_key'],
+    )..enabled = false,
+  ];
+
+  /// Every change to a source's settings, as `key=value`.
+  final sourceChanges = <String>[];
+
+  /// Plays reported, as sent.
+  final plays = <Map<String, dynamic>>[];
+
+  /// When set, sign-ins and password changes are refused as too many
+  /// attempts, to be tried again after this many seconds.
+  int? tooManyAttempts;
+
+  http.Response get _slowDown => _error(
+    429,
+    'too_many_attempts',
+    'too many attempts; try again in $tooManyAttempts seconds',
+  );
+
   /// When set, asking for a track's audio fails with this HTTP status.
   int? audioFailure;
 
   /// The tracks whose audio was asked for, in order.
   final audioRequests = <String>[];
+
+  /// Where each request for part of a track's audio started, in order.
+  final ranges = <int>[];
+
+  /// Renditions that are no longer on the server.
+  final goneRenditions = <String>{};
 
   /// Every search made, in order, as `albums: words` or `tracks: words`.
   /// Whatever the words, the answer is the recorded one: Radiohead's albums,
@@ -165,6 +305,9 @@ class FakeServer {
     final album = jsonDecode(fixture(recording)) as Map<String, dynamic>;
     for (final item in album['tracks'] as List<dynamic>) {
       final track = item as Map<String, dynamic>;
+      (track['renditions'] as List<dynamic>).removeWhere(
+        (rendition) => goneRenditions.contains((rendition as Map)['id']),
+      );
       if (fetched.contains(track['id'])) {
         (track['renditions'] as List<dynamic>).add({
           'id': 'fetched-${track['id']}',
@@ -181,6 +324,17 @@ class FakeServer {
       }
     }
     return album;
+  }
+
+  /// A track from any of the albums, as the server describes it alone.
+  Map<String, dynamic>? _trackById(String id) {
+    for (final albumId in [fixturesAlbumId, okComputerAlbumId]) {
+      final tracks = _album(albumId)?['tracks'] as List<dynamic>? ?? const [];
+      for (final track in tracks.cast<Map<String, dynamic>>()) {
+        if (track['id'] == id) return track;
+      }
+    }
+    return null;
   }
 
   /// The tracks of an album that still have no audio, in album order.
@@ -220,6 +374,27 @@ class FakeServer {
       playlistsOf.putIfAbsent('admin', () => []);
 
   /// Makes a playlist for the administrator holding [trackIds] in order.
+  /// Who each playlist is shared with, by lower-cased username, and
+  /// whether they can change it.
+  final shares = <String, Map<String, bool>>{};
+
+  /// Has [owner] make a playlist and share it with the administrator.
+  FakePlaylist sharedWithAdmin(
+    String owner,
+    String name, {
+    List<String> trackIds = const [],
+    bool canEdit = false,
+  }) {
+    if (!accounts.containsKey(owner)) addAccount(owner, '$owner-password');
+    final playlist = FakePlaylist('playlist-${++_serial}', name);
+    for (final trackId in trackIds) {
+      playlist.entries.add(('entry-${++_serial}', trackId));
+    }
+    playlistsOf.putIfAbsent(owner, () => []).add(playlist);
+    shares[playlist.id] = {'admin': canEdit};
+    return playlist;
+  }
+
   FakePlaylist addPlaylist(String name, [List<String> trackIds = const []]) {
     final playlist = FakePlaylist('playlist-${++_serial}', name);
     for (final trackId in trackIds) {
@@ -261,6 +436,15 @@ class FakeServer {
     FakeAccount me,
   ) {
     final path = request.url.pathSegments;
+    if (path case ['api', 'v1', 'accounts'] when request.method == 'GET') {
+      return _json({
+        'items': [
+          for (final account in accounts.values)
+            if (account.id != me.id)
+              {'id': account.id, 'username': account.username},
+        ],
+      });
+    }
     if (path.length < 3 ||
         path[0] != 'api' ||
         path[1] != 'v1' ||
@@ -279,6 +463,31 @@ class FakeServer {
     final noEntry = _error(404, 'not_found', 'no such playlist entry');
     FakePlaylist? playlist(String id) =>
         playlists.where((playlist) => playlist.id == id).firstOrNull;
+    // Shared with me: its owner, and whether I can change it.
+    (FakePlaylist, String, bool)? shared(String id) {
+      final canEdit = shares[id]?[owner];
+      if (canEdit == null) return null;
+      for (final MapEntry(key: theirs, value: lists) in playlistsOf.entries) {
+        final found = lists.where((playlist) => playlist.id == id).firstOrNull;
+        if (found != null) return (found, theirs, canEdit);
+      }
+      return null;
+    }
+
+    final ownerOnly = _error(
+      403,
+      'not_allowed',
+      "only the playlist's owner can do that",
+    );
+    final listenOnly = _error(
+      403,
+      'not_allowed',
+      'this playlist is shared with you to listen to, not to change',
+    );
+    // Changes to its tracks: allowed on my own, and on those shared with
+    // me to change.
+    FakePlaylist? changeable(String id) =>
+        playlist(id) ?? ((shared(id)?.$3 ?? false) ? shared(id)!.$1 : null);
 
     /// A name as it would be stored, or the refusal to store it.
     Object named(Object? given, {FakePlaylist? renaming}) {
@@ -316,7 +525,12 @@ class FakeServer {
           ...playlists,
         ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
         return _json({
-          'items': [for (final playlist in sorted) playlist.toJson()],
+          'items': [
+            for (final playlist in sorted) playlist.toJson(owner: me.username),
+            for (final id in shares.keys)
+              if (shared(id) case (final theirs, final from, final canEdit))
+                theirs.toJson(owner: from, isOwner: false, canEdit: canEdit),
+          ],
         });
       case ('POST', ['playlists']):
         final name = named(body['name']);
@@ -324,11 +538,60 @@ class FakeServer {
         final made = FakePlaylist('playlist-${++_serial}', name);
         playlists.add(made);
         return _json(made.toJson());
+      case ('GET', ['playlists', final id, 'shares']):
+        if (playlist(id) == null) {
+          return shared(id) == null ? noPlaylist : ownerOnly;
+        }
+        return _json({
+          'items': [
+            for (final MapEntry(key: name, value: canEdit)
+                in (shares[id] ?? const <String, bool>{}).entries)
+              {
+                'account_id': accounts[name]!.id,
+                'username': accounts[name]!.username,
+                'can_edit': canEdit,
+              },
+          ],
+        });
+      case ('PUT', ['playlists', final id, 'shares', final accountId]):
+        if (playlist(id) == null) {
+          return shared(id) == null ? noPlaylist : ownerOnly;
+        }
+        final name = accounts.keys
+            .where((name) => accounts[name]!.id == accountId)
+            .firstOrNull;
+        if (name == null) return _error(404, 'not_found', 'no such account');
+        shares.putIfAbsent(id, () => {})[name] = body['can_edit'] as bool;
+        return noContent;
+      case ('DELETE', ['playlists', final id, 'shares', final accountId]):
+        final leaving = accountId == me.id && shared(id) != null;
+        if (playlist(id) == null && !leaving) {
+          return shared(id) == null ? noPlaylist : ownerOnly;
+        }
+        shares[id]?.removeWhere((name, _) => accounts[name]?.id == accountId);
+        return noContent;
+      case ('POST', ['playlists', final id, 'copy']):
+        final original = playlist(id) ?? shared(id)?.$1;
+        if (original == null) return noPlaylist;
+        final name = named(body['name'] ?? original.name);
+        if (name is! String) return name as http.Response;
+        final copy = FakePlaylist('playlist-${++_serial}', name)
+          ..entries.addAll(original.entries);
+        playlists.add(copy);
+        return _json(copy.toJson(owner: me.username));
       case ('GET', ['playlists', final id]):
-        final found = playlist(id);
+        final mine = playlist(id);
+        final theirs = shared(id);
+        final found = mine ?? theirs?.$1;
         if (found == null) return noPlaylist;
         return _json({
-          ...found.toJson(),
+          ...(mine != null
+              ? found.toJson(owner: me.username)
+              : found.toJson(
+                  owner: theirs!.$2,
+                  isOwner: false,
+                  canEdit: theirs.$3,
+                )),
           'tracks': [
             for (final (entryId, trackId) in found.entries)
               if (_listed(trackId) case final track?)
@@ -337,31 +600,31 @@ class FakeServer {
         });
       case ('PATCH', ['playlists', final id]):
         final found = playlist(id);
-        if (found == null) return noPlaylist;
+        if (found == null) return shared(id) == null ? noPlaylist : ownerOnly;
         final name = named(body['name'], renaming: found);
         if (name is! String) return name as http.Response;
         found.name = name;
         return _json(found.toJson());
       case ('DELETE', ['playlists', final id]):
         final found = playlist(id);
-        if (found == null) return noPlaylist;
+        if (found == null) return shared(id) == null ? noPlaylist : ownerOnly;
         playlists.remove(found);
         return noContent;
       case ('POST', ['playlists', final id, 'tracks']):
-        final found = playlist(id);
-        if (found == null) return noPlaylist;
+        final found = changeable(id);
+        if (found == null) return shared(id) == null ? noPlaylist : listenOnly;
         final trackId = body['track_id'] as String;
         if (_listed(trackId) == null) return noTrack;
         found.entries.add(('entry-${++_serial}', trackId));
         return _json(found.toJson());
       case ('DELETE', ['playlists', final id, 'tracks', final entryId]):
-        final found = playlist(id);
-        if (found == null) return noEntry;
+        final found = changeable(id);
+        if (found == null) return shared(id) == null ? noEntry : listenOnly;
         final before = found.entries.length;
         found.entries.removeWhere((entry) => entry.$1 == entryId);
         return found.entries.length < before ? noContent : noEntry;
       case ('POST', ['playlists', final id, 'tracks', final entryId, 'move']):
-        final found = playlist(id);
+        final found = changeable(id);
         final from = found?.entries.indexWhere((entry) => entry.$1 == entryId);
         if (found == null || from == null || from < 0) return noEntry;
         final entry = found.entries.removeAt(from);
@@ -492,6 +755,7 @@ class FakeServer {
         final username = (body['username'] as String).trim();
         return _signIn(addAccount(username, password, isAdmin: true), body);
       case ('POST', ['api', 'v1', 'auth', 'sign-in']):
+        if (tooManyAttempts != null) return _slowDown;
         final username = (body['username'] as String).trim().toLowerCase();
         final account = accounts[username];
         if (account == null || account.password != body['password']) {
@@ -528,6 +792,72 @@ class FakeServer {
       case ('POST', ['api', 'v1', 'auth', 'sign-out']):
         sessions.remove(token);
         return http.Response('', 204);
+      case ('POST', ['api', 'v1', 'plays']):
+        final sent = (body['plays'] as List<dynamic>)
+            .cast<Map<String, dynamic>>();
+        plays.addAll(sent);
+        return _json({'recorded': sent.length});
+      case ('POST', ['api', 'v1', 'auth', 'password']):
+        final replacement = body['new_password'] as String;
+        if (replacement.length < 8) {
+          return _error(
+            400,
+            'bad_request',
+            'the password must be at least 8 characters',
+          );
+        }
+        if (tooManyAttempts != null) return _slowDown;
+        if (body['current_password'] != me.password) {
+          return _error(
+            401,
+            'invalid_credentials',
+            'the username or password is wrong',
+          );
+        }
+        me.password = replacement;
+        // Signed out everywhere else.
+        sessions.removeWhere(
+          (other, username) =>
+              other != token && username == me.username.toLowerCase(),
+        );
+        return http.Response('', 204);
+      case ('GET', ['api', 'v1', 'admin', 'sources']):
+        if (!me.isAdmin) return forbidden;
+        return _json({
+          'items': [for (final source in sources) source.toJson()],
+        });
+      case ('PUT', ['api', 'v1', 'admin', 'sources', 'order']):
+        if (!me.isAdmin) return forbidden;
+        final keys = (body['keys'] as List<dynamic>).cast<String>();
+        sources.sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key));
+        return _json({
+          'items': [for (final source in sources) source.toJson()],
+        });
+      case ('PUT', ['api', 'v1', 'admin', 'sources', final key]):
+        if (!me.isAdmin) return forbidden;
+        final source = sources.where((source) => source.key == key).firstOrNull;
+        if (source == null) return _error(404, 'not_found', 'no such source');
+        if (body['enabled'] case final bool enabled) source.enabled = enabled;
+        if (body['settings'] case final Map<String, dynamic> changes) {
+          for (final MapEntry(:key, :value) in changes.entries) {
+            sourceChanges.add('$key=${value ?? 'null'}');
+            if (value == null) {
+              source.values.remove(key);
+            } else {
+              source.values[key] = value as String;
+            }
+          }
+        }
+        return _json(source.toJson());
+      case ('POST', ['api', 'v1', 'admin', 'sources', final key, 'check']):
+        if (!me.isAdmin) return forbidden;
+        final source = sources.where((source) => source.key == key).firstOrNull;
+        if (source == null) return _error(404, 'not_found', 'no such source');
+        return _json(
+          source.available
+              ? {'ok': true, 'message': '${source.name} answered.'}
+              : {'ok': false, 'message': 'API key is not set.'},
+        );
       case ('GET', ['api', 'v1', 'users']):
         if (!me.isAdmin) return forbidden;
         final users = accounts.values.toList()
@@ -578,11 +908,84 @@ class FakeServer {
         audioRequests.add(trackId);
         final failure = audioFailure;
         if (failure != null) return _error(failure, 'internal', 'broken');
-        return http.Response.bytes(
-          audioOf(trackId),
-          200,
-          headers: {'content-type': 'audio/flac'},
-        );
+        final rendition = request.url.queryParameters['rendition'];
+        if (rendition != null && goneRenditions.contains(rendition)) {
+          return _error(404, 'not_found', 'no such rendition');
+        }
+        final audio = audioOf(trackId);
+        final headers = {
+          'content-type': 'audio/flac',
+          'x-modulo-rendition': ?rendition,
+        };
+        final range = RegExp(r'^bytes=(\d+)-$')
+            .firstMatch(request.headers['Range'] ?? '');
+        if (range != null) {
+          final from = int.parse(range.group(1)!);
+          if (from >= audio.length) {
+            return http.Response('', 416, headers: headers);
+          }
+          ranges.add(from);
+          return http.Response.bytes(
+            audio.sublist(from),
+            206,
+            headers: {
+              ...headers,
+              'content-range':
+                  'bytes $from-${audio.length - 1}/${audio.length}',
+            },
+          );
+        }
+        return http.Response.bytes(audio, 200, headers: headers);
+      case ('GET', ['api', 'v1', 'recommendations']):
+        return _json(recommendations);
+      case (
+        'GET',
+        ['api', 'v1', 'catalog', 'tracks', final trackId, 'upgrade'],
+      ):
+        return _json(_trackUpgrade(trackId));
+      case (
+        'POST',
+        ['api', 'v1', 'catalog', 'tracks', final trackId, 'upgrade'],
+      ):
+        if (!upgradesAvailable) return _noUpgrades;
+        upgrades[trackId] = {'state': 'queued', 'error': null, 'offers': []};
+        return _json(_trackUpgrade(trackId));
+      case (
+        'POST',
+        ['api', 'v1', 'catalog', 'tracks', final trackId, 'upgrade', 'choose'],
+      ):
+        final upgrade = upgrades[trackId];
+        if (upgrade == null) return _error(404, 'not_found', 'no such offer');
+        if (upgrade['state'] == 'queued' || upgrade['state'] == 'running') {
+          return _error(409, 'upgrade_in_progress', 'still busy');
+        }
+        upgradeChoices.add('$trackId: ${body['id']}');
+        upgrade['state'] = 'queued';
+        for (final offer in upgrade['offers'] as List<dynamic>) {
+          final map = offer as Map<String, dynamic>;
+          map['chosen'] = map['id'] == body['id'];
+        }
+        return _json(_trackUpgrade(trackId));
+      case (
+        'GET',
+        ['api', 'v1', 'catalog', 'albums', final albumId, 'upgrade'],
+      ):
+        return _json(_albumUpgrade(albumId));
+      case (
+        'POST',
+        ['api', 'v1', 'catalog', 'albums', final albumId, 'upgrade'],
+      ):
+        if (!upgradesAvailable) return _noUpgrades;
+        for (final track
+            in _album(albumId)?['tracks'] as List<dynamic>? ?? []) {
+          final id = (track as Map<String, dynamic>)['id'] as String;
+          upgrades[id] = {'state': 'queued', 'error': null, 'offers': []};
+        }
+        return _json(_albumUpgrade(albumId));
+      case ('GET', ['api', 'v1', 'catalog', 'tracks', final trackId]):
+        final track = _trackById(trackId);
+        if (track == null) return _error(404, 'not_found', 'no such track');
+        return _json(track);
       case ('GET', ['api', 'v1', 'metadata', 'albums']):
         return _search('albums', request.url, 'search_albums.json');
       case ('GET', ['api', 'v1', 'metadata', 'tracks']):
@@ -613,7 +1016,7 @@ class FakeServer {
           return _error(
             409,
             'fetch_disabled',
-            'no source of audio is configured (set MODULO_YTDLP)',
+            'no source of audio is set up on the server; an administrator can turn one on in Settings',
           );
         }
         final album = _album(id);
@@ -709,6 +1112,14 @@ class FakeEngine implements PlaybackEngine {
   Future<void> previous() async {
     calls.add('previous');
     _index.add(--_current);
+  }
+
+  /// The gain set last, in dB.
+  double gain = 0;
+
+  @override
+  Future<void> setGain(double decibels) async {
+    gain = decibels;
   }
 
   @override

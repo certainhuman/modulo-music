@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -37,6 +38,10 @@ class TrackMenu extends ConsumerWidget {
         PopupMenuItem(
           value: () => showAddToPlaylist(context, track: track),
           child: const Text('Add to playlist'),
+        ),
+        PopupMenuItem(
+          value: () => showUpgradeSheet(context, track),
+          child: const Text('Find better audio'),
         ),
         for (final action in more)
           PopupMenuItem(value: action.run, child: Text(action.label)),

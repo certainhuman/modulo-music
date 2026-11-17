@@ -1,0 +1,299 @@
+//! Setting up where audio comes from.
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use common::send;
+use modulo_server::fetch::Fetcher;
+use modulo_server::sources::{Environment, SourceManager};
+use modulo_server::{AppState, api, auth};
+use serde_json::{Value, json};
+use wiremock::MockServer;
+
+struct Server {
+    app: Router,
+    fetcher: Arc<Fetcher>,
+    _musicbrainz: MockServer,
+}
+
+/// A server whose yt-dlp, if any, is `ytdlp`, with an administrator and an
+/// ordinary account, "sam".
+async fn server(ytdlp: Option<&str>) -> Server {
+    let musicbrainz = MockServer::start().await;
+    let mut state: AppState = common::state(&musicbrainz).await;
+    let fetcher = Arc::new(Fetcher::new(
+        state.db.clone(),
+        Arc::clone(&state.audio),
+        Vec::new(),
+    ));
+    state.sources = Arc::new(SourceManager::new(
+        state.db.clone(),
+        Environment {
+            ytdlp: ytdlp.map(PathBuf::from),
+        },
+        Some(Arc::clone(&fetcher)),
+    ));
+    state.sources.apply().await.unwrap();
+    state.fetcher = Some(Arc::clone(&fetcher));
+    let sam = auth::store::create_user(&state.db, "sam", "!", false)
+        .await
+        .unwrap();
+    auth::store::create_session(&state.db, sam.id, &auth::hash_token("sam"), "x")
+        .await
+        .unwrap();
+    Server {
+        app: api::router(state),
+        fetcher,
+        _musicbrainz: musicbrainz,
+    }
+}
+
+impl Server {
+    async fn call(&self, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        self.call_as(None, method, uri, body).await
+    }
+
+    async fn call_as(
+        &self,
+        token: Option<&str>,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let request = match body {
+            Some(body) => request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        send(&self.app, request).await
+    }
+
+    async fn youtube(&self) -> Value {
+        let (status, body) = self.call(Method::GET, "/api/v1/admin/sources", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|source| source["key"] == "youtube")
+            .unwrap()
+            .clone()
+    }
+}
+
+#[tokio::test]
+async fn only_administrators_see_or_change_sources() {
+    let server = server(Some("yt-dlp")).await;
+    for (method, uri) in [
+        (Method::GET, "/api/v1/admin/sources"),
+        (Method::PUT, "/api/v1/admin/sources/youtube"),
+        (Method::POST, "/api/v1/admin/sources/youtube/check"),
+        (Method::PUT, "/api/v1/admin/sources/order"),
+    ] {
+        let (status, _) = server
+            .call_as(Some("sam"), method, uri, Some(json!({ "keys": [] })))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn youtube_is_on_by_default_when_yt_dlp_is_configured() {
+    let server = server(Some("yt-dlp")).await;
+
+    let youtube = server.youtube().await;
+    assert_eq!(youtube["enabled"], true);
+    assert_eq!(youtube["available"], true);
+    assert_eq!(youtube["lane"], "fill");
+    assert!(server.fetcher.can_fill());
+}
+
+#[tokio::test]
+async fn without_yt_dlp_youtube_says_why_it_cannot_be_used() {
+    let server = server(None).await;
+
+    let youtube = server.youtube().await;
+    assert_eq!(youtube["available"], false);
+    assert_eq!(
+        youtube["unavailable_reason"],
+        "MODULO_YTDLP is not set on the server."
+    );
+    assert!(!server.fetcher.can_fill());
+}
+
+#[tokio::test]
+async fn turning_a_source_off_stops_fetching_from_it_at_once() {
+    let server = server(Some("yt-dlp")).await;
+
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/youtube",
+            Some(json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["enabled"], false);
+    assert!(!server.fetcher.can_fill());
+    assert_eq!(server.youtube().await["enabled"], false);
+
+    server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/youtube",
+            Some(json!({ "enabled": true })),
+        )
+        .await;
+    assert!(server.fetcher.can_fill());
+}
+
+#[tokio::test]
+async fn nonsense_is_refused() {
+    let server = server(Some("yt-dlp")).await;
+
+    let (status, _) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/napster",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/youtube",
+            Some(json!({ "settings": { "program": "/bin/sh" } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/order",
+            Some(json!({ "keys": ["youtube", "youtube"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn checking_a_source_tries_it() {
+    let server = server(Some("no-such-yt-dlp-program")).await;
+
+    let (status, body) = server
+        .call(Method::POST, "/api/v1/admin/sources/youtube/check", None)
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], false);
+    assert_eq!(
+        body["message"],
+        "yt-dlp is not installed where the server looks for it."
+    );
+}
+
+#[tokio::test]
+async fn soulseek_needs_setting_up_and_keeps_its_key_secret() {
+    let server = server(Some("yt-dlp")).await;
+    let soulseek = |items: &Value| {
+        items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|source| source["key"] == "soulseek")
+            .unwrap()
+            .clone()
+    };
+    let (_, listed) = server
+        .call(Method::GET, "/api/v1/admin/sources", None)
+        .await;
+    let before = soulseek(&listed);
+    assert_eq!(before["enabled"], false);
+    assert_eq!(before["available"], false);
+    assert_eq!(before["lane"], "upgrade");
+    assert_eq!(before["unavailable_reason"], "slskd address is not set.");
+
+    let downloads = tempfile::tempdir().unwrap();
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/soulseek",
+            Some(json!({
+                "enabled": true,
+                "settings": {
+                    "url": "http://localhost:5030/",
+                    "api_key": "a secret key",
+                    "downloads_folder": downloads.path().to_str().unwrap(),
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["available"], true);
+    let field = |name: &str| {
+        body["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["key"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(field("url")["value"], "http://localhost:5030");
+    assert_eq!(field("api_key")["is_set"], true);
+    assert_eq!(field("api_key")["value"], Value::Null);
+    let (_, listed) = server
+        .call(Method::GET, "/api/v1/admin/sources", None)
+        .await;
+    assert!(!listed.to_string().contains("a secret key"));
+    // It works in the other queue, so missing audio is still YouTube's.
+    assert_eq!(
+        server
+            .fetcher
+            .sources_in(modulo_server::fetch::Lane::Upgrade)
+            .len(),
+        1
+    );
+
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/soulseek",
+            Some(json!({ "settings": { "url": "ftp://somewhere" } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"]["message"],
+        "slskd address must be an http:// or https:// address"
+    );
+
+    let (_, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/soulseek",
+            Some(json!({ "settings": { "api_key": null } })),
+        )
+        .await;
+    assert_eq!(body["available"], false);
+    assert!(
+        server
+            .fetcher
+            .sources_in(modulo_server::fetch::Lane::Upgrade)
+            .is_empty()
+    );
+}

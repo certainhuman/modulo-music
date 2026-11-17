@@ -2,9 +2,13 @@
 //! playlists.
 //!
 //! Everything here belongs to one account. Every function takes the account
-//! it is acting for and touches nothing of anyone else's, so a handler
-//! cannot forget to check whose playlist it has been handed: one that is
-//! somebody else's is simply not found.
+//! it is acting for and touches nothing it may not, so a handler cannot
+//! forget to check whose playlist it has been handed: one that is somebody
+//! else's, and not shared with the account, is simply not found.
+//!
+//! A playlist's owner can share it with others on the server, to listen to
+//! or also to change its tracks. Only the owner can rename or delete it, or
+//! change whom it is shared with.
 
 use std::collections::HashMap;
 
@@ -21,7 +25,7 @@ pub const LONGEST_NAME: usize = 200;
 
 /// A track as it stands in someone's favourites or in a playlist: by
 /// itself, away from any album page, so it says which album it is from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListedTrack {
     #[serde(flatten)]
     pub track: Track,
@@ -40,9 +44,53 @@ pub struct Playlist {
     pub id: Uuid,
     pub name: String,
     pub track_count: u32,
+    /// The owner's username.
+    pub owner: String,
+    /// Whether it is the account's own.
+    pub is_owner: bool,
+    /// Whether the account may change its tracks: its own, or shared with
+    /// it to change.
+    pub can_edit: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Why something could not be done to a playlist.
+#[derive(Debug, thiserror::Error)]
+pub enum PlaylistError {
+    #[error("no such playlist")]
+    NotFound,
+    #[error("{0}")]
+    NotAllowed(&'static str),
+    #[error("no such account")]
+    NoSuchAccount,
+    #[error(transparent)]
+    Name(#[from] NameError),
+}
+
+impl From<sqlx::Error> for PlaylistError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Name(NameError::from(error))
+    }
+}
+
+const OWNER_ONLY: &str = "only the playlist's owner can do that";
+const LISTEN_ONLY: &str = "this playlist is shared with you to listen to, not to change";
+
+/// Someone a playlist is shared with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct Share {
+    pub account_id: Uuid,
+    pub username: String,
+    pub can_edit: bool,
+}
+
+/// Someone on the server, to share with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct Person {
+    pub id: Uuid,
+    pub username: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlaylistDetail {
     #[serde(flatten)]
     pub playlist: Playlist,
@@ -50,7 +98,7 @@ pub struct PlaylistDetail {
 }
 
 /// A track at its place in a playlist.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlaylistTrack {
     /// Identifies this place in the playlist, as opposed to the track,
     /// which can be in the playlist more than once.
@@ -99,7 +147,10 @@ fn checked_name(name: &str) -> Result<&str, NameError> {
 
 /// The tracks with these IDs, each with the album it is from. An ID the
 /// catalog does not have is not in the answer.
-async fn listed(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<HashMap<Uuid, ListedTrack>> {
+pub(crate) async fn listed(
+    db: &SqlitePool,
+    ids: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, ListedTrack>> {
     let tracks = store::tracks_by_id(db, ids).await?;
     let mut albums = store::albums_of_tracks(db, ids).await?;
     Ok(tracks
@@ -158,22 +209,27 @@ pub async fn remove_favourite(db: &SqlitePool, account: Uuid, track: Uuid) -> sq
 
 // --- Playlists --------------------------------------------------------------
 
-/// The account's playlists, by name.
+/// The account's playlists by name, then those shared with it.
 pub async fn playlists(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Playlist>> {
     sqlx::query_as(
         "SELECT p.id, p.name,
-                (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id) AS track_count
+                (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id) AS track_count,
+                o.username AS owner,
+                p.account_id = ?1 AS is_owner,
+                (p.account_id = ?1 OR COALESCE(s.can_edit, 0) = 1) AS can_edit
          FROM playlist p
-         WHERE p.account_id = ?
-         ORDER BY p.name, p.id",
+         JOIN account o ON o.id = p.account_id
+         LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = ?1
+         WHERE p.account_id = ?1 OR s.account_id IS NOT NULL
+         ORDER BY p.account_id <> ?1, p.name, o.username, p.id",
     )
     .bind(account)
     .fetch_all(db)
     .await
 }
 
-/// One of the account's playlists, without its tracks. `None` if the
-/// account has no such playlist.
+/// A playlist the account owns or has had shared with it, without its
+/// tracks. `None` if it has no such playlist.
 async fn summary(
     conn: &mut SqliteConnection,
     account: Uuid,
@@ -181,14 +237,43 @@ async fn summary(
 ) -> sqlx::Result<Option<Playlist>> {
     sqlx::query_as(
         "SELECT p.id, p.name,
-                (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id) AS track_count
+                (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id) AS track_count,
+                o.username AS owner,
+                p.account_id = ?1 AS is_owner,
+                (p.account_id = ?1 OR COALESCE(s.can_edit, 0) = 1) AS can_edit
          FROM playlist p
-         WHERE p.id = ? AND p.account_id = ?",
+         JOIN account o ON o.id = p.account_id
+         LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = ?1
+         WHERE p.id = ?2 AND (p.account_id = ?1 OR s.account_id IS NOT NULL)",
     )
-    .bind(playlist)
     .bind(account)
+    .bind(playlist)
     .fetch_optional(conn)
     .await
+}
+
+/// The playlist, if the account may see it and may also `edit` it, or own
+/// it when `owner` is set.
+async fn allowed(
+    conn: &mut SqliteConnection,
+    account: Uuid,
+    playlist: Uuid,
+    need: Need,
+) -> Result<Playlist, PlaylistError> {
+    let found = summary(conn, account, playlist)
+        .await?
+        .ok_or(PlaylistError::NotFound)?;
+    match need {
+        Need::Owner if !found.is_owner => Err(PlaylistError::NotAllowed(OWNER_ONLY)),
+        Need::Edit if !found.can_edit => Err(PlaylistError::NotAllowed(LISTEN_ONLY)),
+        _ => Ok(found),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Need {
+    Owner,
+    Edit,
 }
 
 pub async fn create_playlist(
@@ -198,18 +283,17 @@ pub async fn create_playlist(
 ) -> Result<Playlist, NameError> {
     let name = checked_name(name)?;
     let id = Uuid::now_v7();
+    let mut conn = db.acquire().await?;
     sqlx::query("INSERT INTO playlist (id, account_id, name, created_at) VALUES (?, ?, ?, ?)")
         .bind(id)
         .bind(account)
         .bind(name)
         .bind(unix_now())
-        .execute(db)
+        .execute(&mut *conn)
         .await?;
-    Ok(Playlist {
-        id,
-        name: name.to_owned(),
-        track_count: 0,
-    })
+    Ok(summary(&mut conn, account, id)
+        .await?
+        .expect("a playlist just made is there"))
 }
 
 /// One of the account's playlists with its tracks in order. `None` if the
@@ -253,33 +337,176 @@ async fn entries(conn: &mut SqliteConnection, playlist: Uuid) -> sqlx::Result<Ve
     .await
 }
 
-/// Renames one of the account's playlists. `Ok(None)` if it has no such
-/// playlist.
+/// Renames one of the account's own playlists.
 pub async fn rename_playlist(
     db: &SqlitePool,
     account: Uuid,
     playlist: Uuid,
     name: &str,
-) -> Result<Option<Playlist>, NameError> {
+) -> Result<Playlist, PlaylistError> {
     let name = checked_name(name)?;
     let mut conn = db.acquire().await?;
+    allowed(&mut conn, account, playlist, Need::Owner).await?;
     sqlx::query("UPDATE playlist SET name = ? WHERE id = ? AND account_id = ?")
         .bind(name)
         .bind(playlist)
         .bind(account)
         .execute(&mut *conn)
         .await?;
-    Ok(summary(&mut conn, account, playlist).await?)
+    summary(&mut conn, account, playlist)
+        .await?
+        .ok_or(PlaylistError::NotFound)
 }
 
-/// Deletes one of the account's playlists. Returns whether there was one.
-pub async fn delete_playlist(db: &SqlitePool, account: Uuid, playlist: Uuid) -> sqlx::Result<bool> {
-    let deleted = sqlx::query("DELETE FROM playlist WHERE id = ? AND account_id = ?")
+/// Deletes one of the account's own playlists.
+pub async fn delete_playlist(
+    db: &SqlitePool,
+    account: Uuid,
+    playlist: Uuid,
+) -> Result<(), PlaylistError> {
+    let mut conn = db.acquire().await?;
+    allowed(&mut conn, account, playlist, Need::Owner).await?;
+    sqlx::query("DELETE FROM playlist WHERE id = ? AND account_id = ?")
         .bind(playlist)
         .bind(account)
-        .execute(db)
+        .execute(&mut *conn)
         .await?;
-    Ok(deleted.rows_affected() > 0)
+    Ok(())
+}
+
+/// Everyone the account's playlist is shared with.
+pub async fn shares(
+    db: &SqlitePool,
+    account: Uuid,
+    playlist: Uuid,
+) -> Result<Vec<Share>, PlaylistError> {
+    let mut conn = db.acquire().await?;
+    allowed(&mut conn, account, playlist, Need::Owner).await?;
+    Ok(sqlx::query_as(
+        "SELECT s.account_id, a.username, s.can_edit
+         FROM playlist_share s JOIN account a ON a.id = s.account_id
+         WHERE s.playlist_id = ?
+         ORDER BY a.username",
+    )
+    .bind(playlist)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// Shares the account's playlist with `with`, to listen to or, with
+/// `can_edit`, to change too. Sharing again changes how.
+pub async fn share(
+    db: &SqlitePool,
+    account: Uuid,
+    playlist: Uuid,
+    with: Uuid,
+    can_edit: bool,
+) -> Result<(), PlaylistError> {
+    let mut conn = db.acquire().await?;
+    allowed(&mut conn, account, playlist, Need::Owner).await?;
+    if with == account {
+        return Err(PlaylistError::NotAllowed("the playlist is yours already"));
+    }
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?)")
+        .bind(with)
+        .fetch_one(&mut *conn)
+        .await?;
+    if !exists {
+        return Err(PlaylistError::NoSuchAccount);
+    }
+    sqlx::query(
+        "INSERT INTO playlist_share (playlist_id, account_id, can_edit, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (playlist_id, account_id) DO UPDATE SET can_edit = excluded.can_edit",
+    )
+    .bind(playlist)
+    .bind(with)
+    .bind(can_edit)
+    .bind(unix_now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Stops sharing a playlist with `with`. The owner can do this for anyone,
+/// and anyone it is shared with for themselves, to stop seeing it.
+pub async fn unshare(
+    db: &SqlitePool,
+    account: Uuid,
+    playlist: Uuid,
+    with: Uuid,
+) -> Result<(), PlaylistError> {
+    let mut conn = db.acquire().await?;
+    let need = if with == account {
+        None
+    } else {
+        Some(Need::Owner)
+    };
+    match need {
+        Some(need) => {
+            allowed(&mut conn, account, playlist, need).await?;
+        }
+        None => {
+            summary(&mut conn, account, playlist)
+                .await?
+                .ok_or(PlaylistError::NotFound)?;
+        }
+    }
+    sqlx::query("DELETE FROM playlist_share WHERE playlist_id = ? AND account_id = ?")
+        .bind(playlist)
+        .bind(with)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Makes the account its own copy of a playlist it can see, named `name`
+/// or else as the playlist is.
+pub async fn copy_playlist(
+    db: &SqlitePool,
+    account: Uuid,
+    playlist: Uuid,
+    name: Option<&str>,
+) -> Result<Playlist, PlaylistError> {
+    let mut tx = db.begin().await?;
+    let original = summary(&mut tx, account, playlist)
+        .await?
+        .ok_or(PlaylistError::NotFound)?;
+    let name = checked_name(name.unwrap_or(&original.name))?;
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO playlist (id, account_id, name, created_at) VALUES (?, ?, ?, ?)")
+        .bind(id)
+        .bind(account)
+        .bind(name)
+        .bind(unix_now())
+        .execute(&mut *tx)
+        .await?;
+    for (position, (_, track)) in entries(&mut tx, playlist).await?.into_iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO playlist_entry (id, playlist_id, track_id, position, added_at)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(id)
+        .bind(track)
+        .bind(position as i64)
+        .bind(unix_now())
+        .execute(&mut *tx)
+        .await?;
+    }
+    let copy = summary(&mut tx, account, id)
+        .await?
+        .ok_or(PlaylistError::NotFound)?;
+    tx.commit().await?;
+    Ok(copy)
+}
+
+/// Everyone on the server but the account, to share playlists with.
+pub async fn others(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Person>> {
+    sqlx::query_as("SELECT id, username FROM account WHERE id <> ? ORDER BY username")
+        .bind(account)
+        .fetch_all(db)
+        .await
 }
 
 /// What became of adding a track to a playlist.
@@ -289,6 +516,8 @@ pub enum Added {
     Yes(Playlist),
     NoSuchPlaylist,
     NoSuchTrack,
+    /// Shared with the account to listen to only.
+    NotAllowed,
 }
 
 /// Puts the track at the end of one of the account's playlists. A track
@@ -300,8 +529,10 @@ pub async fn add_to_playlist(
     track: Uuid,
 ) -> sqlx::Result<Added> {
     let mut tx = db.begin().await?;
-    if summary(&mut tx, account, playlist).await?.is_none() {
-        return Ok(Added::NoSuchPlaylist);
+    match summary(&mut tx, account, playlist).await? {
+        None => return Ok(Added::NoSuchPlaylist),
+        Some(found) if !found.can_edit => return Ok(Added::NotAllowed),
+        Some(_) => {}
     }
     let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM track WHERE id = ?)")
         .bind(track)
@@ -328,25 +559,21 @@ pub async fn add_to_playlist(
     Ok(after.map_or(Added::NoSuchPlaylist, Added::Yes))
 }
 
-/// Takes one entry out of one of the account's playlists. Returns whether
-/// the playlist had it.
+/// Takes one entry out of a playlist the account may change. Returns
+/// whether the playlist had it.
 pub async fn remove_from_playlist(
     db: &SqlitePool,
     account: Uuid,
     playlist: Uuid,
     entry: Uuid,
-) -> sqlx::Result<bool> {
-    let removed = sqlx::query(
-        "DELETE FROM playlist_entry
-         WHERE id = ? AND playlist_id = ?
-           AND EXISTS (SELECT 1 FROM playlist WHERE id = ? AND account_id = ?)",
-    )
-    .bind(entry)
-    .bind(playlist)
-    .bind(playlist)
-    .bind(account)
-    .execute(db)
-    .await?;
+) -> Result<bool, PlaylistError> {
+    let mut conn = db.acquire().await?;
+    allowed(&mut conn, account, playlist, Need::Edit).await?;
+    let removed = sqlx::query("DELETE FROM playlist_entry WHERE id = ? AND playlist_id = ?")
+        .bind(entry)
+        .bind(playlist)
+        .execute(&mut *conn)
+        .await?;
     Ok(removed.rows_affected() > 0)
 }
 
@@ -359,11 +586,9 @@ pub async fn move_in_playlist(
     playlist: Uuid,
     entry: Uuid,
     index: usize,
-) -> sqlx::Result<bool> {
+) -> Result<bool, PlaylistError> {
     let mut tx = db.begin().await?;
-    if summary(&mut tx, account, playlist).await?.is_none() {
-        return Ok(false);
-    }
+    allowed(&mut tx, account, playlist, Need::Edit).await?;
     let mut order: Vec<Uuid> = entries(&mut tx, playlist)
         .await?
         .into_iter()

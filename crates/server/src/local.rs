@@ -9,12 +9,13 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use modulo_core::file::{AudioFile, read_audio_file};
 use serde::Serialize;
 use sqlx::SqlitePool;
+use tokio::sync::Notify;
 use walkdir::WalkDir;
 
 use crate::catalog::resolve::{AlbumDescription, TrackDescription, resolve_track};
@@ -38,6 +39,8 @@ pub struct LocalLibrary {
     db: SqlitePool,
     running: AtomicBool,
     last: Mutex<LastScan>,
+    /// Signalled after each scan that recorded something.
+    changed: OnceLock<Arc<Notify>>,
 }
 
 #[derive(Default)]
@@ -113,7 +116,14 @@ impl LocalLibrary {
             db,
             running: AtomicBool::new(false),
             last: Mutex::new(LastScan::default()),
+            changed: OnceLock::new(),
         }
+    }
+
+    /// Has `notify` signalled after each scan that added or changed a
+    /// rendition. Only the first call counts.
+    pub fn notify_changes(&self, notify: Arc<Notify>) {
+        let _ = self.changed.set(notify);
     }
 
     pub fn root(&self) -> &Path {
@@ -175,6 +185,11 @@ impl LocalLibrary {
                 );
                 last.report = Some(report.clone());
                 last.error = None;
+                if report.added + report.updated > 0
+                    && let Some(changed) = self.changed.get()
+                {
+                    changed.notify_one();
+                }
             }
             Err(error) => {
                 tracing::error!(%error, "music folder scan stopped early");

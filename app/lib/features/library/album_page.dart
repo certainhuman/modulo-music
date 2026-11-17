@@ -4,6 +4,7 @@ import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -106,8 +107,32 @@ class _Header extends ConsumerWidget {
             ),
           if (detail != null) _FetchControl(album: detail),
           if (detail != null) _DownloadControl(album: detail),
+          if (detail != null) _AlbumMenu(album: detail),
         ],
       ),
+    );
+  }
+}
+
+/// What else can be done with the album.
+class _AlbumMenu extends ConsumerWidget {
+  const _AlbumMenu({required this.album});
+
+  final AlbumDetail album;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PopupMenuButton<VoidCallback>(
+      tooltip: 'Album options',
+      // All of it needs the server.
+      enabled: ref.watch(onlineProvider),
+      onSelected: (run) => run(),
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: () => upgradeAlbum(context, ref, album),
+          child: const Text('Find better audio for the album'),
+        ),
+      ],
     );
   }
 }
@@ -221,17 +246,23 @@ class _DownloadControl extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            'Saving ${status.saved + 1} of ${status.wanted}',
+            status.paused
+                ? 'Saved ${status.saved} of ${status.wanted}, '
+                      'the rest when the server is back'
+                : 'Saving ${status.saved + 1} of ${status.wanted}',
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(width: 12),
-          SizedBox.square(
-            dimension: 20,
-            child: CircularProgressIndicator(
-              value: downloads.progress,
-              strokeWidth: 2,
+          if (status.paused)
+            const Icon(Icons.cloud_off, size: 20)
+          else
+            SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(
+                value: downloads.progress,
+                strokeWidth: 2,
+              ),
             ),
-          ),
           IconButton(
             tooltip: 'Stop and remove download',
             icon: const Icon(Icons.close),
@@ -324,9 +355,19 @@ class _TrackTile extends ConsumerWidget {
             albumFetchProvider(album.album.id)
                 .select((fetch) => fetch.value?.tracks[track.id]),
           );
+    // Whether the server is looking for better audio for it.
+    final upgrading =
+        online &&
+        (ref.watch(
+              albumUpgradeProvider(
+                album.album.id,
+              ).select((upgrade) => upgrade.value?.tracks[track.id]?.isWaiting),
+            ) ??
+            false);
     final duration = track.duration;
     final best = track.renditions.firstOrNull;
     final description = switch (best) {
+      _ when upgrading => 'Upgrading',
       null => switch (fetch?.state) {
         FetchState.queued => 'Waiting',
         FetchState.running => 'Getting audio',

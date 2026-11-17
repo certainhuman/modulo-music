@@ -3,11 +3,15 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use crate::proxy::TrustedProxies;
+
 /// Loopback only, so a fresh install is never exposed to the network by
 /// accident.
 const DEFAULT_BIND: &str = "127.0.0.1:4650";
 const DEFAULT_DATA_DIR: &str = "data";
 const DEFAULT_MUSICBRAINZ_URL: &str = "https://musicbrainz.org";
+const DEFAULT_FFMPEG: &str = "ffmpeg";
+const DEFAULT_LISTENBRAINZ_URL: &str = crate::listenbrainz::DEFAULT_URL;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -26,6 +30,17 @@ pub struct Config {
     /// `MODULO_YTDLP`: the yt-dlp program, as a path or as a name to find on
     /// `PATH`. Audio is fetched from YouTube Music only when it is set.
     pub ytdlp: Option<PathBuf>,
+    /// `MODULO_FFMPEG`: the ffmpeg program, as a path or as a name to find on
+    /// `PATH`. Used to decode audio for loudness measurement when the server
+    /// cannot decode it by itself, as for Opus. Defaults to `ffmpeg`.
+    pub ffmpeg: PathBuf,
+    /// `MODULO_TRUSTED_PROXIES`: reverse proxies, as addresses or CIDR
+    /// ranges separated by commas, whose `X-Forwarded-For` header says who
+    /// a request comes from. Empty unless set.
+    pub trusted_proxies: TrustedProxies,
+    /// `MODULO_LISTENBRAINZ_URL`: where artists like a given one are asked
+    /// for. `off` asks nobody.
+    pub listenbrainz_url: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -57,8 +72,25 @@ impl Config {
                 reason: error.to_string(),
             })?;
 
+        let trusted_proxies = match get("MODULO_TRUSTED_PROXIES") {
+            Some(text) => TrustedProxies::parse(&text).map_err(|reason| ConfigError {
+                name: "MODULO_TRUSTED_PROXIES",
+                value: text.clone(),
+                reason,
+            })?,
+            None => TrustedProxies::default(),
+        };
+
+        let listenbrainz_url = match get("MODULO_LISTENBRAINZ_URL") {
+            Some(off) if off.eq_ignore_ascii_case("off") => None,
+            Some(url) => Some(url),
+            None => Some(DEFAULT_LISTENBRAINZ_URL.to_owned()),
+        };
+
         Ok(Self {
             bind,
+            trusted_proxies,
+            listenbrainz_url,
             data_dir: get("MODULO_DATA_DIR")
                 .unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned())
                 .into(),
@@ -67,6 +99,9 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_MUSICBRAINZ_URL.to_owned()),
             contact: get("MODULO_CONTACT"),
             ytdlp: get("MODULO_YTDLP").map(PathBuf::from),
+            ffmpeg: get("MODULO_FFMPEG")
+                .unwrap_or_else(|| DEFAULT_FFMPEG.to_owned())
+                .into(),
         })
     }
 
@@ -113,6 +148,12 @@ mod tests {
         assert_eq!(config.contact, None);
         assert_eq!(config.music_dir, None);
         assert_eq!(config.ytdlp, None);
+        assert_eq!(config.ffmpeg, PathBuf::from("ffmpeg"));
+        assert!(config.trusted_proxies.is_empty());
+        assert_eq!(
+            config.listenbrainz_url.as_deref(),
+            Some("https://labs.api.listenbrainz.org")
+        );
         assert_eq!(config.audio_dir(), PathBuf::from("data").join("audio"));
     }
 
@@ -135,6 +176,23 @@ mod tests {
         let config = config(&[("MODULO_BIND", "  "), ("MODULO_CONTACT", "")]).unwrap();
         assert_eq!(config.bind, "127.0.0.1:4650".parse().unwrap());
         assert_eq!(config.contact, None);
+    }
+
+    #[test]
+    fn trusted_proxies_are_a_list_of_ranges() {
+        let trusting = config(&[("MODULO_TRUSTED_PROXIES", "127.0.0.1, 10.0.0.0/8")]).unwrap();
+        assert!(
+            trusting
+                .trusted_proxies
+                .contains("10.9.8.7".parse().unwrap())
+        );
+        let error = config(&[("MODULO_TRUSTED_PROXIES", "10.0.0.0/99")])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("MODULO_TRUSTED_PROXIES is not valid"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -379,7 +379,9 @@ void main() {
       await expectLater(
         api.requestAlbumFetch(okComputerAlbumId),
         throwsA(
-          _serverError('No source of audio is configured (set MODULO_YTDLP).'),
+          _serverError(
+            'No source of audio is set up on the server; an administrator can turn one on in Settings.',
+          ),
         ),
       );
     });

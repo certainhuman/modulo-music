@@ -28,6 +28,12 @@ class ArtistCredit {
   final String artistId;
   final String name;
   final String joinPhrase;
+
+  Json toJson() => {
+    'artist_id': artistId,
+    'name': name,
+    'join_phrase': joinPhrase,
+  };
 }
 
 /// One playable version of a track.
@@ -37,6 +43,10 @@ class Rendition {
     required this.codec,
     required this.lossless,
     this.bitrateKbps,
+    this.sampleRateHz,
+    this.bitDepth,
+    this.loudnessLufs,
+    this.truePeakDbtp,
   });
 
   factory Rendition.fromJson(Json json) => Rendition(
@@ -44,12 +54,45 @@ class Rendition {
     codec: json['codec'] as String,
     lossless: json['lossless'] as bool,
     bitrateKbps: json['bitrate_kbps'] as int?,
+    sampleRateHz: json['sample_rate_hz'] as int?,
+    bitDepth: json['bit_depth'] as int?,
+    loudnessLufs: (json['loudness_lufs'] as num?)?.toDouble(),
+    truePeakDbtp: (json['true_peak_dbtp'] as num?)?.toDouble(),
   );
 
   final String id;
   final String codec;
   final bool lossless;
   final int? bitrateKbps;
+  final int? sampleRateHz;
+  final int? bitDepth;
+
+  /// "FLAC · 16-bit, 44.1 kHz", "Opus · 130 kbps".
+  String get description => describeQuality(
+    codec: codec,
+    lossless: lossless,
+    bitrateKbps: bitrateKbps,
+    sampleRateHz: sampleRateHz,
+    bitDepth: bitDepth,
+  );
+
+  /// How loud the audio is (EBU R 128 integrated loudness), once the server
+  /// has measured it.
+  final double? loudnessLufs;
+
+  /// Its highest true peak, once measured. 0 is full scale.
+  final double? truePeakDbtp;
+
+  Json toJson() => {
+    'id': id,
+    'codec': codec,
+    'lossless': lossless,
+    'bitrate_kbps': bitrateKbps,
+    'sample_rate_hz': sampleRateHz,
+    'bit_depth': bitDepth,
+    'loudness_lufs': loudnessLufs,
+    'true_peak_dbtp': truePeakDbtp,
+  };
 }
 
 class Track {
@@ -83,6 +126,16 @@ class Track {
   String get artist => _displayCredit(artists);
 
   bool get isPlayable => renditions.isNotEmpty;
+
+  /// The track as the server describes one, so it can be saved and read
+  /// back with [Track.fromJson].
+  Json toJson() => {
+    'id': id,
+    'title': title,
+    'duration_ms': duration?.inMilliseconds,
+    'artists': [for (final credit in artists) credit.toJson()],
+    'renditions': [for (final rendition in renditions) rendition.toJson()],
+  };
 }
 
 /// A track at its place on an album.
@@ -160,6 +213,8 @@ class AlbumRef {
 
   final String id;
   final String title;
+
+  Json toJson() => {'id': id, 'title': title};
 }
 
 /// A track as it stands in someone's favourites or in a playlist: by
@@ -179,6 +234,8 @@ class ListedTrack {
 
   /// `null` for a track that is on no album.
   final AlbumRef? album;
+
+  Json toJson() => {...track.toJson(), 'album': album?.toJson()};
 }
 
 class Playlist {
@@ -186,17 +243,34 @@ class Playlist {
     required this.id,
     required this.name,
     required this.trackCount,
+    this.owner = '',
+    this.isOwner = true,
+    this.canEdit = true,
   });
 
   factory Playlist.fromJson(Json json) => Playlist(
     id: json['id'] as String,
     name: json['name'] as String,
     trackCount: json['track_count'] as int,
+    owner: json['owner'] as String? ?? '',
+    // Saved by a version of the app from before playlists were shared,
+    // when every playlist was the person's own.
+    isOwner: json['is_owner'] as bool? ?? true,
+    canEdit: json['can_edit'] as bool? ?? true,
   );
 
   final String id;
   final String name;
   final int trackCount;
+
+  /// The owner's username.
+  final String owner;
+
+  /// Whether it is the signed-in person's own.
+  final bool isOwner;
+
+  /// Whether the signed-in person may add, remove and move its tracks.
+  final bool canEdit;
 }
 
 /// A track at its place in a playlist.
@@ -430,4 +504,304 @@ class SignedIn {
 
   final String token;
   final User user;
+}
+
+enum SourceLane { fill, upgrade }
+
+enum SourceFieldKind { url, text, folder, minutes }
+
+/// One thing a source of audio needs to know.
+class SourceField {
+  const SourceField({
+    required this.key,
+    required this.label,
+    required this.help,
+    required this.kind,
+    required this.secret,
+    required this.required,
+    required this.isSet,
+    this.value,
+  });
+
+  factory SourceField.fromJson(Json json) => SourceField(
+    key: json['key'] as String,
+    label: json['label'] as String,
+    help: json['help'] as String,
+    kind: SourceFieldKind.values.firstWhere(
+      (kind) => kind.name == json['kind'],
+      orElse: () => SourceFieldKind.text,
+    ),
+    secret: json['secret'] as bool,
+    required: json['required'] as bool,
+    isSet: json['is_set'] as bool,
+    value: json['value'] as String?,
+  );
+
+  final String key;
+  final String label;
+  final String help;
+  final SourceFieldKind kind;
+
+  /// Never shown once set, such as an API key.
+  final bool secret;
+  final bool required;
+  final bool isSet;
+
+  /// The setting, unless it is secret or not set.
+  final String? value;
+}
+
+/// A source of audio, as the server's administrator has set it up.
+class SourceInfo {
+  const SourceInfo({
+    required this.key,
+    required this.name,
+    required this.about,
+    required this.lane,
+    required this.enabled,
+    required this.available,
+    required this.fields,
+    this.unavailableReason,
+  });
+
+  factory SourceInfo.fromJson(Json json) => SourceInfo(
+    key: json['key'] as String,
+    name: json['name'] as String,
+    about: json['about'] as String,
+    lane: json['lane'] == 'upgrade' ? SourceLane.upgrade : SourceLane.fill,
+    enabled: json['enabled'] as bool,
+    available: json['available'] as bool,
+    unavailableReason: json['unavailable_reason'] as String?,
+    fields: _list(json['fields'], SourceField.fromJson),
+  );
+
+  final String key;
+  final String name;
+  final String about;
+  final SourceLane lane;
+  final bool enabled;
+
+  /// Whether it is set up enough to be used; if not, [unavailableReason]
+  /// says why.
+  final bool available;
+  final String? unavailableReason;
+  final List<SourceField> fields;
+}
+
+/// How trying a source went.
+class SourceCheck {
+  const SourceCheck({required this.ok, required this.message});
+
+  factory SourceCheck.fromJson(Json json) =>
+      SourceCheck(ok: json['ok'] as bool, message: json['message'] as String);
+
+  final bool ok;
+  final String message;
+}
+
+/// How audio is encoded, as briefly as people need it: "FLAC · 24-bit,
+/// 96 kHz", "Opus · 130 kbps".
+String describeQuality({
+  required String codec,
+  required bool lossless,
+  int? bitrateKbps,
+  int? sampleRateHz,
+  int? bitDepth,
+}) {
+  final name = switch (codec) {
+    'flac' ||
+    'alac' ||
+    'aac' ||
+    'wav' ||
+    'aiff' ||
+    'ape' ||
+    'mp3' => codec.toUpperCase(),
+    'opus' => 'Opus',
+    'vorbis' => 'Vorbis',
+    'wavpack' => 'WavPack',
+    'musepack' => 'Musepack',
+    _ => codec,
+  };
+  final details = [
+    if (lossless && bitDepth != null) '$bitDepth-bit',
+    if (lossless && sampleRateHz != null)
+      '${(sampleRateHz / 1000).toStringAsFixed(sampleRateHz % 1000 == 0 ? 0 : 1)} kHz',
+    if (!lossless && bitrateKbps != null) '$bitrateKbps kbps',
+  ];
+  return details.isEmpty ? name : '$name · ${details.join(', ')}';
+}
+
+/// Where looking for better audio for a track has got to.
+enum UpgradeState { queued, running, done, failed }
+
+/// Something a source offered as better audio for a track.
+class UpgradeOffer {
+  const UpgradeOffer({
+    required this.source,
+    required this.sourceName,
+    required this.id,
+    required this.title,
+    required this.better,
+    required this.chosen,
+    this.quality,
+    this.sizeBytes,
+    this.detail,
+  });
+
+  factory UpgradeOffer.fromJson(Json json) {
+    final quality = json['quality'] as Json?;
+    return UpgradeOffer(
+      source: json['source'] as String,
+      sourceName: json['source_name'] as String,
+      id: json['id'] as String,
+      title: json['title'] as String,
+      better: json['better'] as bool,
+      chosen: json['chosen'] as bool,
+      sizeBytes: json['size_bytes'] as int?,
+      detail: json['detail'] as String?,
+      quality: quality == null
+          ? null
+          : describeQuality(
+              codec: quality['codec'] as String,
+              lossless: quality['lossless'] as bool,
+              bitrateKbps: quality['bitrate_kbps'] as int?,
+              sampleRateHz: quality['sample_rate_hz'] as int?,
+              bitDepth: quality['bit_depth'] as int?,
+            ),
+    );
+  }
+
+  final String source;
+  final String sourceName;
+  final String id;
+  final String title;
+
+  /// Better than the track's audio now, by what the source says.
+  final bool better;
+
+  /// Being fetched, or was.
+  final bool chosen;
+
+  /// As [describeQuality] puts it.
+  final String? quality;
+  final int? sizeBytes;
+
+  /// Who or what offers it.
+  final String? detail;
+}
+
+/// Where looking for better audio for a track stands, and what was found.
+class TrackUpgrade {
+  const TrackUpgrade({
+    required this.isAvailable,
+    required this.offers,
+    this.current,
+    this.state,
+    this.error,
+  });
+
+  factory TrackUpgrade.fromJson(Json json) {
+    final current = json['current'] as Json?;
+    return TrackUpgrade(
+      isAvailable: json['available'] as bool,
+      current: current == null ? null : Rendition.fromJson(current),
+      state: UpgradeState.values.asNameMap()[json['state']],
+      error: json['error'] as String?,
+      offers: _list(json['offers'], UpgradeOffer.fromJson),
+    );
+  }
+
+  /// Whether the server has anywhere to look.
+  final bool isAvailable;
+
+  /// The track's best audio now.
+  final Rendition? current;
+
+  /// The latest request's state; `null` if nobody has asked.
+  final UpgradeState? state;
+  final String? error;
+  final List<UpgradeOffer> offers;
+
+  bool get isBusy =>
+      state == UpgradeState.queued || state == UpgradeState.running;
+}
+
+/// An album to suggest: one in the library, or one from MusicBrainz that
+/// can be added.
+class Suggestion {
+  const Suggestion({
+    required this.title,
+    required this.artist,
+    required this.playable,
+    this.catalogId,
+    this.musicbrainzId,
+    this.year,
+  });
+
+  factory Suggestion.fromJson(Json json) => Suggestion(
+    catalogId: json['catalog_id'] as String?,
+    musicbrainzId: json['musicbrainz_id'] as String?,
+    title: json['title'] as String,
+    artist: json['artist'] as String,
+    year: json['year'] as String?,
+    playable: json['playable'] as bool,
+  );
+
+  /// Set when the library has it.
+  final String? catalogId;
+  final String? musicbrainzId;
+  final String title;
+  final String artist;
+  final String? year;
+
+  /// Whether the server has audio for any of its tracks.
+  final bool playable;
+}
+
+class RecommendationSection {
+  const RecommendationSection({
+    required this.kind,
+    required this.title,
+    required this.albums,
+  });
+
+  factory RecommendationSection.fromJson(Json json) => RecommendationSection(
+    kind: json['kind'] as String,
+    title: json['title'] as String,
+    albums: _list(json['albums'], Suggestion.fromJson),
+  );
+
+  final String kind;
+  final String title;
+  final List<Suggestion> albums;
+}
+
+/// Someone else on the server.
+class Person {
+  const Person({required this.id, required this.username});
+
+  factory Person.fromJson(Json json) =>
+      Person(id: json['id'] as String, username: json['username'] as String);
+
+  final String id;
+  final String username;
+}
+
+/// Someone a playlist is shared with.
+class PlaylistShare {
+  const PlaylistShare({
+    required this.accountId,
+    required this.username,
+    required this.canEdit,
+  });
+
+  factory PlaylistShare.fromJson(Json json) => PlaylistShare(
+    accountId: json['account_id'] as String,
+    username: json['username'] as String,
+    canEdit: json['can_edit'] as bool,
+  );
+
+  final String accountId;
+  final String username;
+  final bool canEdit;
 }

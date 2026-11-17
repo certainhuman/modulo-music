@@ -1,0 +1,91 @@
+# Checking Modulo on each platform
+
+The app's widget tests run anywhere. What they cannot show is whether the
+native parts work on a given system: libmpv, the media controls, the Rust
+bridge, background downloads. This is how to check those by hand, and what
+has been checked so far.
+
+Every end-to-end test needs a throwaway server on an empty data folder,
+never one with real accounts. From the repository root:
+
+```bash
+MODULO_BIND=0.0.0.0:4651 MODULO_DATA_DIR=/tmp/modulo-check MODULO_MUSIC_DIR=/path/to/a/few/albums cargo run -p modulo-server
+```
+
+The first album (by title) needs at least two playable tracks of 20 seconds
+or more.
+
+## Windows
+
+Checked on Windows 11 on 2026-11-17, against a throwaway server:
+
+- All integration tests: playback, offline playback, favourites and
+  playlists, the credential store, Windows' media controls, and the volume
+  levelling (that a gain set in libmpv comes out at the expected level).
+- That the server measures the loudness of the music folder.
+
+## Android
+
+Checked on the Android 16 emulator (API 36, x86_64) on 2026-11-17, against
+a throwaway server: all integration tests, including the volume levelling
+on the real audio engine, and `background_download_test.dart`, which has the
+system's background work (WorkManager) download a track and the app take it
+into its store. Not checked yet: the steps by hand below, among them a
+download carrying on with the app swiped away, and a real phone.
+
+From `app/`, with an emulator or a device connected (`flutter devices`):
+
+```bash
+flutter test integration_test -d <device> --dart-define=MODULO_TEST_SERVER=http://10.0.2.2:4651
+```
+
+From an emulator, `10.0.2.2` is the computer it runs on. From a phone, use
+the computer's address on the network, and start the server with
+`MODULO_BIND=0.0.0.0:4651`.
+
+Then by hand, in the app:
+
+1. Sign in and play an album. Lock the phone: the music goes on, and the lock
+   screen's controls pause, skip and seek it.
+2. Unplug headphones while it plays: it pauses.
+3. Download an album, then swipe the app away from Recents. The download
+   notification keeps counting; open the app afterwards and the album is
+   saved.
+4. Stop the server. The app says it is offline. Heart a track. Start the
+   server again: within a minute the app is back online and the heart has
+   reached the server.
+5. In Settings, turn "Even out volume" off and on while playing a loud and a
+   quiet track: the difference is heard.
+
+## Linux
+
+Needs, on Ubuntu 24.04 for example:
+
+```bash
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv libsecret-1-dev
+```
+
+and Rust (<https://rustup.rs>) and Flutter for Linux (the Windows Flutter
+under `/mnt/c` in WSL does not build for Linux). Then from `app/`:
+
+```bash
+flutter test integration_test -d linux --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4651
+```
+
+and by hand: the media keys and the desktop's media controls (MPRIS) pause,
+skip and show the track; the token survives a restart of the app (Secret
+Service); downloads, offline playback and reconnecting as on Android.
+
+## macOS
+
+From `app/` on a Mac with Xcode, Rust and Flutter:
+
+```bash
+flutter test integration_test -d macos --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4651
+```
+
+and by hand: Now Playing in the menu bar and the media keys; the token
+survives a restart (Keychain); an album downloads and plays with the server
+stopped. The app is sandboxed with network access only as a client, so a
+download failing with a permissions error points at the entitlements in
+`macos/Runner/*.entitlements`.

@@ -4,6 +4,8 @@ import 'dart:developer' as developer;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/server/models.dart';
@@ -80,6 +82,9 @@ class PlaybackState {
   );
 }
 
+/// The time now. Replaced in tests.
+final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
 final playbackEngineProvider = Provider<PlaybackEngine>((ref) {
   final engine = MediaKitEngine();
   ref.onDispose(engine.dispose);
@@ -111,6 +116,19 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// What the system was last told, to avoid telling it the same again.
   NowPlayingInfo? _published;
 
+  /// The gain last given to the engine, in dB.
+  double? _gain;
+
+  /// How long the current track has been listened to, counting only time
+  /// that played through, not jumps made by seeking.
+  Duration _listened = Duration.zero;
+
+  /// When the current track began playing.
+  DateTime? _startedAt;
+
+  /// Whether the current track's play has been recorded.
+  bool _counted = false;
+
   /// Set when the system asks playback to stop, for example when the
   /// Android notification is dismissed. Until something plays again, the
   /// system is told that nothing is playing, although the queue remains.
@@ -132,15 +150,18 @@ class PlaybackController extends Notifier<PlaybackState> {
         if (index != state.index && index >= 0 && index < state.queue.length) {
           _position = Duration.zero;
           state = state.copyWith(index: index, duration: Duration.zero);
+          _startListening();
+          unawaited(_level());
         }
       }),
-      _engine.position.listen((position) => _position = position),
+      _engine.position.listen(_heard),
       _engine.errors.listen((error) {
         state = state.copyWith(error: error);
       }),
       _system.commands.listen((command) => unawaited(_obey(command))),
     ];
     listenSelf((_, _) => _publish());
+    ref.listen(levelingProvider, (_, _) => unawaited(_level()));
     ref.onDispose(() {
       for (final subscription in subscriptions) {
         subscription.cancel();
@@ -187,6 +208,9 @@ class PlaybackController extends Notifier<PlaybackState> {
     _position = Duration.zero;
     _stopped = false;
     state = PlaybackState(queue: queue, index: startAt);
+    _startListening();
+    // Before opening, so the first track starts at its own level.
+    await _level();
     await _engine.open(
       [
         for (final item in queue)
@@ -224,6 +248,93 @@ class PlaybackController extends Notifier<PlaybackState> {
     await _engine.seek(position);
     _position = position;
     _publish(positionJumped: true);
+  }
+
+  /// Has the engine play the current track at the loudness chosen in
+  /// settings, if it is not already.
+  ///
+  /// The engine moves on to the next track by itself and says so a moment
+  /// later, so the first instant of a track can play at the previous track's
+  /// level.
+  Future<void> _level() async {
+    final current = state.current;
+    if (current == null) return;
+    final gain = ref
+        .read(levelingProvider)
+        .gainFor(_renditionOf(current.track));
+    if (gain == _gain) return;
+    _gain = gain;
+    try {
+      await _engine.setGain(gain);
+    } on Object catch (error, stackTrace) {
+      developer.log(
+        'Could not set the playback gain',
+        name: 'modulo.playback',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  /// Plays shorter than this are not recorded.
+  static const shortestCounted = Duration(seconds: 30);
+
+  /// A play is recorded after half the track, or this much of it, has been
+  /// heard, whichever comes first.
+  static const enoughToCount = Duration(minutes: 4);
+
+  void _startListening() {
+    _listened = Duration.zero;
+    _startedAt = ref.read(clockProvider)();
+    _counted = false;
+  }
+
+  /// Notes a new position. Time that passed while playing counts as heard;
+  /// a jump, from seeking, does not.
+  void _heard(Duration position) {
+    final step = position - _position;
+    _position = position;
+    if (!state.playing || step <= Duration.zero) return;
+    if (step > const Duration(seconds: 2)) return;
+    _listened += step;
+    _countIfHeardEnough();
+  }
+
+  void _countIfHeardEnough() {
+    final current = state.current;
+    final startedAt = _startedAt;
+    if (_counted || current == null || startedAt == null) return;
+    final length = state.duration > Duration.zero
+        ? state.duration
+        : current.track.duration;
+    if (length != null && length < shortestCounted) return;
+    final enough = length == null || length ~/ 2 > enoughToCount
+        ? enoughToCount
+        : length ~/ 2;
+    if (_listened < enough) return;
+    _counted = true;
+    unawaited(
+      ref
+          .read(outboxProvider.notifier)
+          .add(
+            PlayReport(
+              trackId: current.track.id,
+              playedAt: startedAt.toUtc(),
+              listened: _listened,
+            ),
+          ),
+    );
+  }
+
+  /// The rendition that plays for [track]: the one saved on this device if
+  /// there is one, and otherwise the best the server has.
+  Rendition? _renditionOf(Track track) {
+    final downloads = ref.read(downloadsProvider);
+    final saved = downloads.isSaved(track.id)
+        ? downloads.renditions[track.id]
+        : null;
+    return track.renditions.where((r) => r.id == saved).firstOrNull ??
+        track.renditions.firstOrNull;
   }
 
   Future<void> _obey(MediaCommand command) async {

@@ -4,6 +4,7 @@
 //! token, which it sends with every later request. The server keeps only a
 //! hash of the token and an Argon2id hash of the password.
 
+pub mod limit;
 pub mod password;
 pub mod store;
 

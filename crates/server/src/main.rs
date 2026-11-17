@@ -1,10 +1,15 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
 
+use modulo_server::auth::limit::SignInLimiter;
 use modulo_server::config::Config;
-use modulo_server::fetch::ytdlp::YtDlp;
-use modulo_server::fetch::{Fetcher, Source};
+use modulo_server::discover::Discovery;
+use modulo_server::fetch::Fetcher;
+use modulo_server::listenbrainz::ListenBrainz;
 use modulo_server::local::LocalLibrary;
+use modulo_server::loudness::{Analyser, LoudnessWorker};
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
+use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::storage::AudioStore;
 use modulo_server::{AppState, api, db};
 
@@ -36,9 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .into());
             }
-            let library = Arc::new(LocalLibrary::new(music_dir.clone(), db.clone()));
-            library.start_scan();
-            Some(library)
+            Some(Arc::new(LocalLibrary::new(music_dir.clone(), db.clone())))
         }
         None => {
             tracing::info!("MODULO_MUSIC_DIR is not set, so no local files are served");
@@ -47,32 +50,71 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let audio = Arc::new(AudioStore::new(config.audio_dir()));
-    let mut sources: Vec<Arc<dyn Source>> = Vec::new();
-    match &config.ytdlp {
-        Some(program) => {
-            tracing::info!(program = %program.display(), "fetching audio from YouTube Music with yt-dlp");
-            sources.push(Arc::new(YtDlp::new(program.clone())));
-        }
-        None => tracing::info!("MODULO_YTDLP is not set, so no audio is fetched"),
+    let fetcher = Arc::new(Fetcher::new(db.clone(), Arc::clone(&audio), Vec::new()));
+    let sources = Arc::new(SourceManager::new(
+        db.clone(),
+        Environment {
+            ytdlp: config.ytdlp.clone(),
+        },
+        Some(Arc::clone(&fetcher)),
+    ));
+    // Which sources are enabled is the administrator's to change, but
+    // yt-dlp can only be used if MODULO_YTDLP says where it is.
+    if config.ytdlp.is_none() {
+        tracing::info!("MODULO_YTDLP is not set, so nothing is fetched from YouTube Music");
     }
-    let fetcher = (!sources.is_empty()).then(|| {
-        let fetcher = Arc::new(Fetcher::new(db.clone(), Arc::clone(&audio), sources));
-        fetcher.start();
-        fetcher
-    });
+    sources.apply().await?;
+    fetcher.start();
+    let fetcher = Some(fetcher);
+
+    let loudness = Arc::new(LoudnessWorker::new(
+        db.clone(),
+        local.clone(),
+        Arc::clone(&audio),
+        Analyser::new(config.ffmpeg.clone()),
+    ));
+    if let Some(library) = &local {
+        library.notify_changes(loudness.waker());
+        library.start_scan();
+    }
+    if let Some(fetcher) = &fetcher {
+        fetcher.notify_fetched(loudness.waker());
+    }
+    loudness.start();
+
+    let listenbrainz = match &config.listenbrainz_url {
+        Some(url) => Some(ListenBrainz::new(url, &config.user_agent())?),
+        None => {
+            tracing::info!("MODULO_LISTENBRAINZ_URL is off, so no similar artists are suggested");
+            None
+        }
+    };
+    let musicbrainz = Arc::new(musicbrainz);
+    Arc::new(Discovery::new(
+        db.clone(),
+        Arc::clone(&musicbrainz),
+        listenbrainz,
+    ))
+    .start();
 
     let state = AppState {
         db,
-        musicbrainz: Arc::new(musicbrainz),
+        musicbrainz,
         local,
         audio,
         fetcher,
+        loudness,
+        sources,
+        sign_in_limiter: Arc::new(SignInLimiter::new()),
+        trusted_proxies: Arc::new(config.trusted_proxies.clone()),
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     tracing::info!(addr = %config.bind, data_dir = %config.data_dir.display(), "modulo-server listening");
 
-    axum::serve(listener, api::router(state))
+    // With the connecting address, which sign-in limits go by.
+    let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())

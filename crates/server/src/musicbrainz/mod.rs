@@ -209,6 +209,18 @@ impl MusicBrainz {
 
     /// Lists the editions of a release group, without their track lists.
     /// Very large release groups are cut off at 100 editions.
+    /// An artist's studio albums with an official release, the best known
+    /// (the most editions) first.
+    pub async fn artist_albums(&self, artist: Uuid) -> Result<Vec<ReleaseGroup>, Error> {
+        let query = format!("arid:{artist} AND primarytype:album AND status:official");
+        let (_, mut albums) = self
+            .search_page::<ReleaseGroupSearch>("release-group", &query, 0)
+            .await?;
+        albums.retain(|album| album.secondary_types.is_empty());
+        albums.sort_by_key(|album| std::cmp::Reverse(album.release_count.unwrap_or(0)));
+        Ok(albums)
+    }
+
     pub async fn releases_of_release_group(
         &self,
         release_group_id: Uuid,

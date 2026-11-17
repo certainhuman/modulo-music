@@ -144,6 +144,33 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
     });
 
+    testWidgets('a song nothing can be found for says why, and what plays '
+        'carries on', (tester) async {
+      final app = await _searchForSongs(tester);
+      await tester.tap(find.text(_radiohead));
+      await tester.pumpAndSettle();
+      final playing = _queued(app);
+      app.server.unstreamable[_karmaPoliceCover] =
+          'Nothing on YouTube Music matches this track.';
+
+      await tester.tap(find.text(_cover));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Could not play "Karma Police". '
+          'Nothing on YouTube Music matches this track.',
+        ),
+        findsOneWidget,
+      );
+      expect(_queued(app), playing);
+      expect(_playback(tester).current!.track.artist, 'Radiohead');
+      expect(_playback(tester).error, isNull);
+      // It was asked about, and nothing was added for it.
+      expect(app.server.readyChecks, [_karmaPolice, _karmaPoliceCover]);
+      expect(app.server.listens, [_karmaPolice]);
+    });
+
     testWidgets('a song that cannot be started says why', (tester) async {
       final app = await _searchForSongs(tester);
       app.server.musicBrainzBusy = true;
@@ -223,10 +250,43 @@ void main() {
       expect(_playback(tester).error, isNull);
       expect(find.textContaining('Could not play'), findsNothing);
 
-      // What is playing failing is shown.
+      // What is playing failing is shown, without the address.
       app.engine.reportError('Failed to open ${app.engine.queue[0]}.');
       await tester.pumpAndSettle();
-      expect(find.textContaining('Could not play: Failed to open'), findsOne);
+      expect(
+        find.text('Could not play: The server could not send it.'),
+        findsOne,
+      );
+    });
+
+    testWidgets('a track the server cannot stream says why, until another '
+        'plays', (tester) async {
+      final app = await openOkComputer(tester);
+      app.server.unstreamable[airbagTrackId] =
+          'Nothing on YouTube Music matches this track.';
+      await tester.tap(find.text('Airbag'));
+      await tester.pumpAndSettle();
+
+      // The engine only says it could not open the address.
+      app.engine.reportError('Failed to open ${app.engine.queue[0]}.');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Could not play: Nothing on YouTube Music matches this track.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('http'), findsNothing);
+
+      // The engine moves on to the next, which plays.
+      await app.engine.next();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Could not play'), findsOneWidget);
+      app.engine.reportPosition(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Could not play'), findsNothing);
+      expect(_playback(tester).current!.track.title, 'Paranoid Android');
     });
 
     testWidgets('offline, they cannot be played', (tester) async {

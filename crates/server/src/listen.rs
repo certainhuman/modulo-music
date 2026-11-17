@@ -1,7 +1,8 @@
 //! Playing songs straight from a search: what they are, kept for a while
 //! after the search, so that a song tapped can be added to the catalog and
-//! played without asking MusicBrainz again; and the rest of a song's album,
-//! to play after it.
+//! played without asking MusicBrainz again; the rest of a song's album, to
+//! play after it; and albums as adding them would bring them in, to look at
+//! and play without adding them.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -15,7 +16,7 @@ use crate::catalog::import::{self, ImportError};
 use crate::catalog::store;
 use crate::fetch::Wanted;
 use crate::musicbrainz::MusicBrainz;
-use crate::musicbrainz::model::{Recording, display_credit};
+use crate::musicbrainz::model::{Recording, Release, display_credit};
 use crate::stream::{StreamKey, StreamResolver};
 
 /// Recordings kept from searches and album lists.
@@ -61,7 +62,8 @@ pub fn wanted(recording: &Recording, album: Option<&str>) -> Wanted {
 struct Kept {
     recordings: HashMap<Uuid, Recording>,
     order: VecDeque<Uuid>,
-    albums: HashMap<Uuid, (Vec<Recording>, Instant)>,
+    /// The edition of each album looked at, by release group.
+    albums: HashMap<Uuid, (Release, Instant)>,
 }
 
 /// Recordings and album track lists seen lately.
@@ -104,23 +106,25 @@ impl ListenCache {
         self.lock().recordings.get(&id).cloned()
     }
 
-    /// The track list of an album: kept, or asked of MusicBrainz.
+    /// The edition of an album that adding it brings in: kept, or asked of
+    /// MusicBrainz. Its recordings are remembered, to be added without
+    /// asking again when they play.
     async fn album(
         &self,
         musicbrainz: &MusicBrainz,
         release_group: Uuid,
-    ) -> Result<Vec<Recording>, ImportError> {
-        if let Some((tracks, at)) = self.lock().albums.get(&release_group)
+    ) -> Result<Release, ImportError> {
+        if let Some((release, at)) = self.lock().albums.get(&release_group)
             && at.elapsed() < KEEP_ALBUMS_FOR
         {
-            return Ok(tracks.clone());
+            return Ok(release.clone());
         }
-        let tracks = import::album_recordings(musicbrainz, release_group).await?;
-        self.remember(&tracks);
+        let release = import::chosen_release(musicbrainz, release_group).await?;
+        self.remember(&import::recordings_of(&release));
         self.lock()
             .albums
-            .insert(release_group, (tracks.clone(), Instant::now()));
-        Ok(tracks)
+            .insert(release_group, (release.clone(), Instant::now()));
+        Ok(release)
     }
 }
 
@@ -152,7 +156,7 @@ pub async fn after(
     recording: Uuid,
     release_group: Uuid,
 ) -> Result<Vec<Upcoming>, ImportError> {
-    let tracks = cache.album(musicbrainz, release_group).await?;
+    let tracks = import::recordings_of(&cache.album(musicbrainz, release_group).await?);
     let title = cache
         .recording(recording)
         .map(|found| found.title.to_lowercase());
@@ -167,4 +171,86 @@ pub async fn after(
         streams.warm(StreamKey::Recording(next.id), wanted(next, None));
     }
     Ok(rest.into_iter().map(Upcoming::of).collect())
+}
+
+/// An album as adding it would bring it in, without adding it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AlbumPreview {
+    /// MusicBrainz release group; pass it to `POST /catalog/albums` to add
+    /// the album.
+    pub musicbrainz_id: Uuid,
+    pub title: String,
+    pub artist: String,
+    /// Album, Single, EP, ...
+    pub kind: Option<String>,
+    pub first_release_date: Option<String>,
+    /// The album's ID in the catalog, if it has been added already.
+    pub catalog_id: Option<Uuid>,
+    pub tracks: Vec<PreviewTrack>,
+}
+
+/// One track of an album looked at without adding it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PreviewTrack {
+    /// MusicBrainz recording. It streams at `/listen/{recording}/stream`,
+    /// which adds it as a song on its own.
+    pub musicbrainz_id: Uuid,
+    pub title: String,
+    pub artist: String,
+    /// On this edition, or the recording's own.
+    pub duration_ms: Option<u64>,
+    /// Disc and place on it, counted from 1.
+    pub disc: u32,
+    pub position: u32,
+}
+
+/// The album `release_group` as adding it would bring it in: the same
+/// edition, with its tracks. Nothing is added. The first track is got
+/// ready to stream, being the likeliest to be played.
+pub async fn preview(
+    db: &SqlitePool,
+    musicbrainz: &MusicBrainz,
+    cache: &ListenCache,
+    streams: &Arc<StreamResolver>,
+    release_group: Uuid,
+) -> Result<AlbumPreview, ImportError> {
+    let release = cache.album(musicbrainz, release_group).await?;
+    let group = &release.release_group;
+    if let Some(first) = import::recordings_of(&release).first() {
+        streams.warm(
+            StreamKey::Recording(first.id),
+            wanted(first, Some(&group.title)),
+        );
+    }
+    let catalog_id = store::albums_by_musicbrainz_id(db, &[release_group])
+        .await?
+        .get(&release_group)
+        .copied();
+    let artist = if group.artist_credit.is_empty() {
+        display_credit(&release.artist_credit)
+    } else {
+        display_credit(&group.artist_credit)
+    };
+    Ok(AlbumPreview {
+        musicbrainz_id: release_group,
+        title: group.title.clone(),
+        artist,
+        kind: group.primary_type.clone(),
+        first_release_date: group.first_release_date.clone(),
+        catalog_id,
+        tracks: release
+            .media
+            .iter()
+            .flat_map(|medium| {
+                medium.tracks.iter().map(|track| PreviewTrack {
+                    musicbrainz_id: track.recording.id,
+                    title: track.recording.title.clone(),
+                    artist: display_credit(&track.recording.artist_credit),
+                    duration_ms: track.length.or(track.recording.length),
+                    disc: medium.position,
+                    position: track.position,
+                })
+            })
+            .collect(),
+    })
 }

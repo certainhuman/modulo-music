@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -210,6 +210,24 @@ pub async fn search_artists(
         })
         .collect();
     Ok(Json(Items { items }))
+}
+
+/// An album (a release group) as adding it would bring it in, its tracks
+/// and all, without adding it.
+pub async fn album(
+    State(state): State<AppState>,
+    Path(release_group): Path<Uuid>,
+) -> Result<Json<listen::AlbumPreview>, ApiError> {
+    Ok(Json(
+        listen::preview(
+            &state.db,
+            &state.musicbrainz,
+            &state.listening,
+            &state.streams,
+            release_group,
+        )
+        .await?,
+    ))
 }
 
 pub async fn search_albums(

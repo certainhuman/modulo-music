@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/features/search/album_preview_page.dart';
 import 'package:modulo/features/search/search.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -13,7 +14,8 @@ import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
 
-/// Finds albums and songs on MusicBrainz and adds them to the library.
+/// Finds albums and songs on MusicBrainz, to look at, play and add to the
+/// library.
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
 
@@ -40,6 +42,19 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         message:
             'Music is found and added on the server. What is saved on this '
             'device is in the library.',
+      );
+    }
+
+    // An album found, looked at without adding it, in place of the results.
+    final preview = ref.watch(
+      openPreviewsProvider.select((open) => open[Destination.search]),
+    );
+    if (preview != null) {
+      return AlbumPreviewPage(
+        key: ValueKey(preview),
+        musicbrainzId: preview,
+        section: Destination.search,
+        backTooltip: 'Back to search',
       );
     }
 
@@ -231,23 +246,14 @@ class _AlbumTile extends ConsumerWidget {
         albumId: albumId,
         addLabel: 'Add',
       ),
-      onTap: albumId == null ? null : () => openInLibrary(ref, albumId),
+      // In the library if it is there, and otherwise without adding it.
+      onTap: () => openAlbum(
+        ref,
+        Destination.search,
+        musicbrainzId: album.musicbrainzId,
+        libraryId: albumId,
+      ),
     );
-  }
-}
-
-/// The song from a search that is being started, while it is.
-final _startingProvider = NotifierProvider<_Starting, String?>(_Starting.new);
-
-class _Starting extends Notifier<String?> {
-  @override
-  String? build() => null;
-
-  void start(String musicbrainzId) => state = musicbrainzId;
-
-  /// Done with [musicbrainzId], unless another song has been tapped since.
-  void done(String musicbrainzId) {
-    if (state == musicbrainzId) state = null;
   }
 }
 
@@ -260,20 +266,14 @@ class _TrackTile extends ConsumerWidget {
   /// streams it, and the rest of its album follows.
   Future<void> _play(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
-    // Read now: the row may be gone by the time the song starts.
-    final starting = ref.read(_startingProvider.notifier);
-    final playback = ref.read(playbackProvider.notifier);
-    starting.start(track.musicbrainzId);
     try {
-      await playback.playFound(track);
+      await ref.read(playbackProvider.notifier).playFound(track);
     } on ServerException catch (error) {
       messenger.showSnackBar(
         SnackBar(
           content: Text('Could not play "${track.title}". ${error.message}'),
         ),
       );
-    } finally {
-      starting.done(track.musicbrainzId);
     }
   }
 
@@ -281,7 +281,7 @@ class _TrackTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final streaming = ref.watch(canStreamProvider);
     final starting = ref.watch(
-      _startingProvider.select((id) => id == track.musicbrainzId),
+      startingProvider.select((id) => id == track.musicbrainzId),
     );
     final isCurrent = ref.watch(
       playbackProvider.select(
@@ -336,9 +336,14 @@ class _TrackTile extends ConsumerWidget {
       // song is reached through its album.
       onTap: streaming
           ? () => _play(context, ref)
-          : albumId == null
+          : album == null
           ? null
-          : () => openInLibrary(ref, albumId),
+          : () => openAlbum(
+              ref,
+              Destination.search,
+              musicbrainzId: album.musicbrainzId,
+              libraryId: albumId,
+            ),
     );
   }
 }
@@ -392,8 +397,13 @@ class AddOrOpen extends ConsumerWidget {
       say('Could not add "$title". ${error.message}');
       return;
     }
-    // Adding brings in what the album is, not its audio.
-    say('Added "$title". Its tracks play once the server has their audio.');
+    // Adding brings in what the album is, not its audio, which only matters
+    // where the server cannot stream.
+    say(
+      ref.read(canStreamProvider)
+          ? 'Added "$title" to the library.'
+          : 'Added "$title". Its tracks play once the server has their audio.',
+    );
   }
 
   @override

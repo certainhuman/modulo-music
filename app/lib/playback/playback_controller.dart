@@ -100,12 +100,13 @@ class PlaybackState {
     bool? playing,
     Duration? duration,
     String? error,
+    bool clearError = false,
   }) => PlaybackState(
     queue: queue ?? this.queue,
     index: index ?? this.index,
     playing: playing ?? this.playing,
     duration: duration ?? this.duration,
-    error: error ?? this.error,
+    error: clearError ? null : error ?? this.error,
   );
 }
 
@@ -123,6 +124,22 @@ final playbackEngineProvider = Provider<PlaybackEngine>((ref) {
 final playbackPositionProvider = StreamProvider<Duration>(
   (ref) => ref.watch(playbackEngineProvider).position,
 );
+
+/// The recording being started, from a search or an album looked at, while
+/// the server makes sure it can be played.
+final startingProvider = NotifierProvider<Starting, String?>(Starting.new);
+
+class Starting extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void start(String musicbrainzId) => state = musicbrainzId;
+
+  /// Done with [musicbrainzId], unless another has been started since.
+  void done(String musicbrainzId) {
+    if (state == musicbrainzId) state = null;
+  }
+}
 
 final playbackProvider = NotifierProvider<PlaybackController, PlaybackState>(
   PlaybackController.new,
@@ -155,6 +172,9 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Whether the current track's play has been recorded.
   bool _counted = false;
+
+  /// The place in the queue of the track the failure shown is about.
+  int? _errorIndex;
 
   /// Set when the system asks playback to stop, for example when the
   /// Android notification is dismissed. Until something plays again, the
@@ -194,7 +214,18 @@ class PlaybackController extends Notifier<PlaybackState> {
           );
           return;
         }
-        state = state.copyWith(error: error);
+        // When the engine could not open the server's address, it only names
+        // the address; the server says why.
+        final current = state.current;
+        final unopened =
+            current != null &&
+            _fromServer(current) &&
+            error.contains(_urlOf(current).toString());
+        state = state.copyWith(
+          error: unopened ? 'The server could not send it.' : error,
+        );
+        _errorIndex = state.index;
+        if (unopened) unawaited(_explain(state.index));
       }),
       _system.commands.listen((command) => unawaited(_obey(command))),
     ];
@@ -261,6 +292,22 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
   }
 
+  /// Whether [item] plays from the server, rather than from this device.
+  bool _fromServer(QueueItem item) =>
+      ref.read(downloadsProvider).saved[item.track.id] == null;
+
+  /// Asks the server why it would not send the track at [index], and says
+  /// so, if that track's failure is still what is shown.
+  Future<void> _explain(int index) async {
+    final item = state.queue.elementAtOrNull(index);
+    if (item == null) return;
+    final reason = await ref.read(serverApiProvider).whyNotSent(_urlOf(item));
+    if (reason == null || !ref.mounted) return;
+    if (state.error != null && _errorIndex == index) {
+      state = state.copyWith(error: reason);
+    }
+  }
+
   /// Whether the engine's [error] names the address of a track in the queue
   /// other than the one playing.
   bool _aboutAnotherTrack(String error) {
@@ -284,20 +331,30 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Plays a song found in a search at once, the server adding it as a
   /// song on its own, then queues the rest of its album after it.
+  ///
+  /// The server first makes sure it can be played: if it cannot, this
+  /// throws saying why, and what was playing carries on.
   Future<void> playFound(TrackSearchResult found) async {
     final server = ref.read(serverApiProvider);
-    final track = await server.listen(found.musicbrainzId);
-    final album = found.album;
-    await playList([
-      QueueItem(
-        track: track,
-        albumTitle: album?.title ?? '',
-        albumId: album?.catalogId,
-      ),
-    ], startAt: 0);
-    // Finding the rest takes MusicBrainz a moment, so the song is not kept
-    // waiting for it.
-    unawaited(_queueRestOfAlbum(found, track));
+    final starting = ref.read(startingProvider.notifier)
+      ..start(found.musicbrainzId);
+    try {
+      await server.ready(found.musicbrainzId);
+      final track = await server.listen(found.musicbrainzId);
+      final album = found.album;
+      await playList([
+        QueueItem(
+          track: track,
+          albumTitle: album?.title ?? '',
+          albumId: album?.catalogId,
+        ),
+      ], startAt: 0);
+      // Finding the rest takes MusicBrainz a moment, so the song is not
+      // kept waiting for it.
+      unawaited(_queueRestOfAlbum(found, track));
+    } finally {
+      starting.done(found.musicbrainzId);
+    }
   }
 
   /// Queues the songs after [found] on its album, behind [track], which
@@ -328,6 +385,32 @@ class PlaybackController extends Notifier<PlaybackState> {
         error: error,
         stackTrace: stackTrace,
       );
+    }
+  }
+
+  /// Plays an album looked at without adding it, from the track at
+  /// [startAt]. Each song streams by its recording, and the server adds it
+  /// as a song on its own as it starts.
+  ///
+  /// The server first makes sure the one tapped can be played: if it
+  /// cannot, this throws saying why, and what was playing carries on.
+  Future<void> playPreview(AlbumPreview album, {required int startAt}) async {
+    final tapped = album.tracks.elementAtOrNull(startAt);
+    if (tapped == null) return;
+    final starting = ref.read(startingProvider.notifier)
+      ..start(tapped.musicbrainzId);
+    try {
+      await ref.read(serverApiProvider).ready(tapped.musicbrainzId);
+      await playList([
+        for (final track in album.tracks)
+          QueueItem.upcoming(track.upcoming, albumTitle: album.title),
+      ], startAt: startAt);
+      // The one it starts with is added as it starts, like the rest.
+      if (state.current?.recording == tapped.musicbrainzId) {
+        unawaited(_settleUpcoming(state.index));
+      }
+    } finally {
+      starting.done(tapped.musicbrainzId);
     }
   }
 
@@ -433,6 +516,13 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Notes a new position. Time that passed while playing counts as heard;
   /// a jump, from seeking, does not.
   void _heard(Duration position) {
+    // A failure is over once another track plays.
+    if (state.error != null &&
+        state.index != _errorIndex &&
+        state.playing &&
+        position > Duration.zero) {
+      state = state.copyWith(clearError: true);
+    }
     final step = position - _position;
     _position = position;
     if (!state.playing || step <= Duration.zero) return;

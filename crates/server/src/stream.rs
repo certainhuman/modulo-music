@@ -14,7 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use tokio::sync::{OnceCell, Semaphore};
@@ -31,6 +31,10 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
 const UNDATED_LIFETIME: Duration = Duration::from_secs(60 * 60);
 /// Waiting for the source to start sending.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a lookup that failed is remembered: a player opening a track
+/// early and again when it is reached, and an app asking why it failed, all
+/// get the same answer at once instead of a lookup each.
+const REMEMBER_FAILURES_FOR: Duration = Duration::from_secs(2 * 60);
 
 /// What is looked up: a catalog track, or a MusicBrainz recording that may
 /// not be in the catalog yet. A track with a recording ID is looked up by
@@ -72,6 +76,8 @@ pub struct StreamResolver {
     fetcher: Option<Arc<Fetcher>>,
     http: reqwest::Client,
     found: Mutex<HashMap<StreamKey, Found>>,
+    /// Why lookups failed lately, and when.
+    failed: Mutex<HashMap<StreamKey, (String, Instant)>>,
     /// Lookups under way, so a second request for the same track waits for
     /// the first rather than starting another.
     looking: Mutex<HashMap<StreamKey, Lookup>>,
@@ -89,6 +95,7 @@ impl StreamResolver {
                 .build()
                 .expect("a plain client can be built"),
             found: Mutex::new(HashMap::new()),
+            failed: Mutex::new(HashMap::new()),
             looking: Mutex::new(HashMap::new()),
             permits: Semaphore::new(LOOKUPS_AT_ONCE),
             kept: Mutex::new(HashSet::new()),
@@ -109,10 +116,14 @@ impl StreamResolver {
         })
     }
 
-    /// Where `wanted` streams from: remembered, or looked up now.
+    /// Where `wanted` streams from: remembered, or looked up now. A lookup
+    /// that failed lately fails again at once, for the same reason.
     pub async fn resolve(&self, key: StreamKey, wanted: &Wanted) -> Result<Found, String> {
         if let Some(found) = self.remembered(key) {
             return Ok(found);
+        }
+        if let Some(reason) = self.failed_lately(key) {
+            return Err(reason);
         }
         let lookup = {
             let mut looking = self
@@ -136,13 +147,34 @@ impl StreamResolver {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&key);
-        if let Ok(found) = &result {
-            self.found
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(key, found.clone());
+        match &result {
+            Ok(found) => {
+                self.found
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(key, found.clone());
+            }
+            Err(reason) => {
+                let mut failed = self
+                    .failed
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                failed.retain(|_, (_, at)| at.elapsed() < REMEMBER_FAILURES_FOR);
+                failed.insert(key, (reason.clone(), Instant::now()));
+            }
         }
         result
+    }
+
+    fn failed_lately(&self, key: StreamKey) -> Option<String> {
+        let failed = self
+            .failed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        failed
+            .get(&key)
+            .filter(|(_, at)| at.elapsed() < REMEMBER_FAILURES_FOR)
+            .map(|(reason, _)| reason.clone())
     }
 
     /// Looks `wanted` up ahead of time, so it starts at once when played.

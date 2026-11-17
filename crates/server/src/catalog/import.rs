@@ -30,11 +30,7 @@ pub async fn import_album(
     musicbrainz: &MusicBrainz,
     release_group_id: Uuid,
 ) -> Result<Uuid, ImportError> {
-    let editions = musicbrainz
-        .releases_of_release_group(release_group_id)
-        .await?;
-    let chosen = choose_release(&editions).ok_or(ImportError::NoTrackList)?;
-    let release = musicbrainz.release(chosen.id).await?;
+    let release = chosen_release(musicbrainz, release_group_id).await?;
 
     let mut tx = db.begin().await?;
     let album_id = store_release(&mut tx, &release).await?;
@@ -66,28 +62,32 @@ pub async fn import_recording(db: &SqlitePool, recording: &Recording) -> sqlx::R
     Ok(track_id)
 }
 
-/// The recordings of an album as most people know it, in order, without
-/// adding anything to the catalog. Each has the length it has on the album
-/// when MusicBrainz gives none of its own.
-pub async fn album_recordings(
+/// The edition of an album that adding it brings in, the album as most
+/// people know it (see [`choose_release`]), with its track list.
+pub async fn chosen_release(
     musicbrainz: &MusicBrainz,
     release_group_id: Uuid,
-) -> Result<Vec<Recording>, ImportError> {
+) -> Result<Release, ImportError> {
     let editions = musicbrainz
         .releases_of_release_group(release_group_id)
         .await?;
     let chosen = choose_release(&editions).ok_or(ImportError::NoTrackList)?;
-    let release = musicbrainz.release(chosen.id).await?;
-    Ok(release
+    Ok(musicbrainz.release(chosen.id).await?)
+}
+
+/// The recordings of an edition, in order. Each has the length it has on
+/// the edition when MusicBrainz gives none of its own.
+pub fn recordings_of(release: &Release) -> Vec<Recording> {
+    release
         .media
-        .into_iter()
-        .flat_map(|medium| medium.tracks)
+        .iter()
+        .flat_map(|medium| &medium.tracks)
         .map(|track| {
-            let mut recording = track.recording;
+            let mut recording = track.recording.clone();
             recording.length = recording.length.or(track.length);
             recording
         })
-        .collect())
+        .collect()
 }
 
 /// Picks the edition that best stands for the album as most people know it.

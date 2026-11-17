@@ -368,6 +368,54 @@ class FakeServer {
   /// The recordings what comes after was asked for, in order.
   final upNextRequests = <String>[];
 
+  /// The albums looked at without adding them, in order.
+  final previews = <String>[];
+
+  /// The recordings the server was asked to make sure can play, in order.
+  final readyChecks = <String>[];
+
+  /// By recording or track ID, why the server cannot stream it: as when
+  /// nothing on YouTube Music matches it.
+  final unstreamable = <String, String>{};
+
+  /// An album as adding it would bring it in: only "Pablo Honey" and "OK
+  /// Computer" are known, from their recordings.
+  Map<String, dynamic>? _preview(String musicbrainzId) {
+    final (recording, catalogId) = switch (musicbrainzId) {
+      pabloHoneyMusicbrainzId => (
+        'album_imported.json',
+        imports.isEmpty ? null : pabloHoneyAlbumId,
+      ),
+      _okComputerMusicbrainzId => ('album_ok_computer.json', okComputerAlbumId),
+      _ => (null, null),
+    };
+    if (recording == null) return null;
+    final album = jsonDecode(fixture(recording)) as Map<String, dynamic>;
+    String credit(Map<String, dynamic> item) => [
+      for (final credit in item['artists'] as List<dynamic>)
+        '${(credit as Map<String, dynamic>)['name']}${credit['join_phrase']}',
+    ].join();
+    return {
+      'musicbrainz_id': album['musicbrainz_id'],
+      'title': album['title'],
+      'artist': credit(album),
+      'kind': album['kind'],
+      'first_release_date': album['first_release_date'],
+      'catalog_id': catalogId,
+      'tracks': [
+        for (final item in album['tracks'] as List<dynamic>)
+          {
+            'musicbrainz_id': (item as Map<String, dynamic>)['musicbrainz_id'],
+            'title': item['title'],
+            'artist': credit(item),
+            'duration_ms': item['duration_ms'],
+            'disc': item['disc'],
+            'position': item['position'],
+          },
+      ],
+    };
+  }
+
   /// When set, asking what comes after a song fails.
   bool upNextBroken = false;
 
@@ -388,8 +436,13 @@ class FakeServer {
     if (_trackByRecording(musicbrainzId) case final track?) return track;
     final search =
         jsonDecode(fixture('search_tracks.json')) as Map<String, dynamic>;
-    final found = (search['items'] as List<dynamic>)
-        .cast<Map<String, dynamic>>()
+    // A song found, or a track of an album looked at without adding it.
+    final known = [
+      ...(search['items'] as List<dynamic>).cast<Map<String, dynamic>>(),
+      ...(_preview(pabloHoneyMusicbrainzId)!['tracks'] as List<dynamic>)
+          .cast<Map<String, dynamic>>(),
+    ];
+    final found = known
         .where((item) => item['musicbrainz_id'] == musicbrainzId)
         .firstOrNull;
     if (found == null) return null;
@@ -986,6 +1039,9 @@ class FakeServer {
         audioRequests.add(trackId);
         final failure = audioFailure;
         if (failure != null) return _error(failure, 'internal', 'broken');
+        if (unstreamable[trackId] case final reason?) {
+          return _error(502, 'stream_failed', reason);
+        }
         final rendition = request.url.queryParameters['rendition'];
         if (rendition != null && goneRenditions.contains(rendition)) {
           return _error(404, 'not_found', 'no such rendition');
@@ -1029,10 +1085,23 @@ class FakeServer {
         return track == null
             ? _error(404, 'not_found', 'MusicBrainz has no such recording')
             : _json(track);
+      case ('GET', ['api', 'v1', 'listen', final musicbrainzId, 'ready']):
+        readyChecks.add(musicbrainzId);
+        if (musicBrainzBusy) return _busy;
+        if (!streamingAvailable) {
+          return _error(404, 'no_audio', 'this track has no audio');
+        }
+        if (unstreamable[musicbrainzId] case final reason?) {
+          return _error(502, 'stream_failed', reason);
+        }
+        return http.Response('', 204);
       case ('GET', ['api', 'v1', 'listen', final musicbrainzId, 'stream']):
         audioRequests.add('recording:$musicbrainzId');
         if (!streamingAvailable) {
           return _error(404, 'not_found', 'this track has no audio');
+        }
+        if (unstreamable[musicbrainzId] case final reason?) {
+          return _error(502, 'stream_failed', reason);
         }
         _listen(musicbrainzId);
         return http.Response.bytes(
@@ -1098,6 +1167,17 @@ class FakeServer {
         return _search('albums', request.url, 'search_albums.json');
       case ('GET', ['api', 'v1', 'metadata', 'tracks']):
         return _search('tracks', request.url, 'search_tracks.json');
+      case ('GET', ['api', 'v1', 'metadata', 'albums', final musicbrainzId]):
+        previews.add(musicbrainzId);
+        if (musicBrainzBusy) return _busy;
+        final preview = _preview(musicbrainzId);
+        return preview == null
+            ? _error(
+                404,
+                'musicbrainz_not_found',
+                'MusicBrainz has no such album',
+              )
+            : _json(preview);
       case ('POST', ['api', 'v1', 'catalog', 'albums']):
         await holdImports?.future;
         if (musicBrainzBusy) return _busy;

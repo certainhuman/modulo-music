@@ -304,6 +304,57 @@ class ServerApi {
 
   // --- Playing straight from a search ----------------------------------------
 
+  /// Makes sure a recording can be played now, streaming it if the server
+  /// has no audio for it. Throws, saying why, if it cannot. Nothing is
+  /// added to the library.
+  Future<void> ready(String musicbrainzId) async {
+    await _get([
+      'api',
+      'v1',
+      'listen',
+      musicbrainzId,
+      'ready',
+    ], timeout: _musicBrainzTimeout);
+  }
+
+  /// Why the server would not send the audio at [url], as it says, or
+  /// `null` if it sends it now or cannot be asked.
+  Future<String?> whyNotSent(Uri url) async {
+    final http.Response response;
+    try {
+      response = await _client
+          .get(url, headers: {...authHeaders, 'Range': 'bytes=0-0'})
+          .timeout(_timeout);
+    } on TimeoutException {
+      return null;
+    } on http.ClientException {
+      return null;
+    }
+    if (response.statusCode < 400) return null;
+    try {
+      final error =
+          (jsonDecode(utf8.decode(response.bodyBytes)) as Json)['error'];
+      final message = error is Json ? error['message'] : null;
+      return message is String ? _sentence(message) : null;
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+
+  /// An album as adding it would bring it in, looked at without adding it.
+  Future<AlbumPreview> albumPreview(String musicbrainzId) async =>
+      AlbumPreview.fromJson(
+        await _get([
+          'api',
+          'v1',
+          'metadata',
+          'albums',
+          musicbrainzId,
+        ], timeout: _musicBrainzTimeout),
+      );
+
   /// What the server can do, as it sent it.
   Future<Json> capabilitiesDocument() => _get(['api', 'v1', 'capabilities']);
 

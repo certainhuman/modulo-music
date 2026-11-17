@@ -3,6 +3,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -34,6 +35,8 @@ struct Streaming {
     fetched: Mutex<Vec<String>>,
     /// The addresses it was told were refused.
     refused: Mutex<Vec<String>>,
+    /// Whether anything it has matches what is looked for.
+    matches: AtomicBool,
 }
 
 impl Source for Streaming {
@@ -52,6 +55,9 @@ impl Source for Streaming {
     ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
         Box::pin(async move {
             self.searched.lock().unwrap().push(wanted.title.clone());
+            if !self.matches.load(Ordering::SeqCst) {
+                return Ok(Vec::new());
+            }
             Ok(vec![Candidate {
                 id: format!("video-{}", wanted.title.len()),
                 title: wanted.title.clone(),
@@ -142,6 +148,7 @@ async fn setup() -> Setup {
         streamed: Mutex::new(Vec::new()),
         fetched: Mutex::new(Vec::new()),
         refused: Mutex::new(Vec::new()),
+        matches: AtomicBool::new(true),
     });
     let fetcher = Arc::new(Fetcher::new(
         state.db.clone(),
@@ -247,6 +254,29 @@ async fn an_address_that_stopped_working_is_looked_up_again() {
     let refused = setup.source.refused.lock().unwrap();
     assert_eq!(refused.len(), 1);
     assert!(refused[0].contains("/videoplayback?id="), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_track_nothing_matches_fails_at_once_when_asked_again() {
+    let setup = setup().await;
+    setup.source.matches.store(false, Ordering::SeqCst);
+
+    let (first, _, body) = setup.stream(None).await;
+    // As a player opening it early, then on reaching it.
+    let (second, _, _) = setup.stream(None).await;
+    let (third, _, _) = setup.stream(Some("bytes=1000-")).await;
+
+    assert_eq!(first, StatusCode::BAD_GATEWAY);
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        body["error"]["message"],
+        "Nothing on YouTube Music matches this track."
+    );
+    assert_eq!(
+        (second, third),
+        (StatusCode::BAD_GATEWAY, StatusCode::BAD_GATEWAY)
+    );
+    assert_eq!(setup.source.searched.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

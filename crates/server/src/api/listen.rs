@@ -2,6 +2,7 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, Request, State};
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -12,6 +13,7 @@ use super::library::stream_by_id;
 use crate::AppState;
 use crate::catalog::{Track, store};
 use crate::listen::{self, Upcoming};
+use crate::stream::StreamKey;
 
 #[derive(Debug, Deserialize)]
 pub struct Recording {
@@ -43,6 +45,39 @@ pub async fn stream(
 ) -> Result<Response, ApiError> {
     let id = track_for(&state, recording).await?;
     stream_by_id(&state, id, None, request).await
+}
+
+/// Whether a recording can be played now: 204 if the catalog has audio for
+/// it, or a source can stream it, and otherwise why not. Where it streams
+/// from is found and kept, so the stream asked for next starts at once.
+/// Nothing is added to the catalog.
+pub async fn ready(
+    State(state): State<AppState>,
+    Path(recording): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    if let Some(id) = store::track_id_by_recording(&state.db, recording).await?
+        && store::get_track(&state.db, id)
+            .await?
+            .is_some_and(|track| !track.renditions.is_empty())
+    {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if !state.streams.can_stream() {
+        return Err(ApiError::NoAudio);
+    }
+    let found = match state.listening.recording(recording) {
+        Some(found) => found,
+        None => state.musicbrainz.recording(recording).await?,
+    };
+    state
+        .streams
+        .resolve(
+            StreamKey::Recording(recording),
+            &listen::wanted(&found, None),
+        )
+        .await
+        .map_err(ApiError::StreamFailed)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]

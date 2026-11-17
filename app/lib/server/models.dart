@@ -102,6 +102,7 @@ class Track {
     required this.artists,
     required this.renditions,
     this.duration,
+    this.musicbrainzId,
   });
 
   factory Track.fromJson(Json json) {
@@ -112,6 +113,7 @@ class Track {
       duration: durationMs == null ? null : Duration(milliseconds: durationMs),
       artists: _list(json['artists'], ArtistCredit.fromJson),
       renditions: _list(json['renditions'], Rendition.fromJson),
+      musicbrainzId: json['musicbrainz_id'] as String?,
     );
   }
 
@@ -119,6 +121,9 @@ class Track {
   final String title;
   final Duration? duration;
   final List<ArtistCredit> artists;
+
+  /// Its MusicBrainz recording, when known.
+  final String? musicbrainzId;
 
   /// Available audio, best quality first. Empty when the server has none.
   final List<Rendition> renditions;
@@ -135,6 +140,7 @@ class Track {
     'duration_ms': duration?.inMilliseconds,
     'artists': [for (final credit in artists) credit.toJson()],
     'renditions': [for (final rendition in renditions) rendition.toJson()],
+    'musicbrainz_id': ?musicbrainzId,
   };
 }
 
@@ -845,4 +851,87 @@ class Upcoming {
   final String title;
   final String artist;
   final Duration? duration;
+}
+
+/// An album as adding it would bring it in, looked at without adding it.
+class AlbumPreview {
+  const AlbumPreview({
+    required this.musicbrainzId,
+    required this.title,
+    required this.artist,
+    required this.tracks,
+    this.kind,
+    this.firstReleaseDate,
+    this.catalogId,
+  });
+
+  factory AlbumPreview.fromJson(Json json) => AlbumPreview(
+    musicbrainzId: json['musicbrainz_id'] as String,
+    title: json['title'] as String,
+    artist: json['artist'] as String,
+    kind: json['kind'] as String?,
+    firstReleaseDate: json['first_release_date'] as String?,
+    catalogId: json['catalog_id'] as String?,
+    tracks: _list(json['tracks'], PreviewTrack.fromJson),
+  );
+
+  /// What to give [ServerApi.importAlbum] to add this album.
+  final String musicbrainzId;
+  final String title;
+  final String artist;
+
+  /// Album, Single, EP, ... when known.
+  final String? kind;
+
+  /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, when known.
+  final String? firstReleaseDate;
+
+  /// The album's ID in the library, if it was there when it was looked at.
+  final String? catalogId;
+  final List<PreviewTrack> tracks;
+
+  String? get year {
+    final date = firstReleaseDate;
+    return date == null || date.length < 4 ? null : date.substring(0, 4);
+  }
+}
+
+/// One track of an album looked at without adding it.
+class PreviewTrack {
+  const PreviewTrack({
+    required this.musicbrainzId,
+    required this.title,
+    required this.artist,
+    required this.disc,
+    required this.position,
+    this.duration,
+  });
+
+  factory PreviewTrack.fromJson(Json json) {
+    final durationMs = json['duration_ms'] as int?;
+    return PreviewTrack(
+      musicbrainzId: json['musicbrainz_id'] as String,
+      title: json['title'] as String,
+      artist: json['artist'] as String,
+      disc: json['disc'] as int,
+      position: json['position'] as int,
+      duration: durationMs == null ? null : Duration(milliseconds: durationMs),
+    );
+  }
+
+  /// Its MusicBrainz recording, which it streams by.
+  final String musicbrainzId;
+  final String title;
+  final String artist;
+  final int disc;
+  final int position;
+  final Duration? duration;
+
+  /// As a song to play, which the server adds as it starts.
+  Upcoming get upcoming => Upcoming(
+    musicbrainzId: musicbrainzId,
+    title: title,
+    artist: artist,
+    duration: duration,
+  );
 }

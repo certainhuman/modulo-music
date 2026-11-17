@@ -205,4 +205,88 @@ void main() {
       await controller.stop();
     },
   );
+
+  testWidgets(
+    'looks at an album without adding it, and plays it',
+    skip: _server.isEmpty || _fetch != 'live',
+    (tester) async {
+      MediaKit.ensureInitialized();
+      SharedPreferences.setMockInitialValues({'server_url': _server});
+      final preferences = await SharedPreferences.getInstance();
+      await tester.pumpWidget(
+        ProviderScope(
+          retry: (_, _) => null,
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(preferences),
+            tokenStoreProvider.overrideWithValue(MemoryTokenStore()),
+            offlineStoreProvider.overrideWithValue(MemoryOfflineStore()),
+            coreVersionProvider.overrideWithValue('not loaded'),
+          ],
+          child: const ModuloApp(),
+        ),
+      );
+      await signInThroughTheApp(tester, libraryHasAlbums: false);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ModuloApp)),
+      );
+      PlaybackState playback() => container.read(playbackProvider);
+      Duration position() =>
+          container.read(playbackPositionProvider).value ?? Duration.zero;
+
+      await tester.tap(section('Search'));
+      await waitFor(
+        tester,
+        'the search page',
+        () => shown(find.byType(TextField)),
+      );
+      await tester.enterText(
+        find.byType(TextField),
+        'the slip nine inch nails',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      await waitThroughBusyAnswers(
+        tester,
+        'the album results',
+        find.widgetWithText(ListTile, 'The Slip'),
+      );
+      await tester.tap(find.widgetWithText(ListTile, 'The Slip').first);
+      await waitThroughBusyAnswers(
+        tester,
+        'the album to be looked up',
+        find.text('Head Down'),
+      );
+      expect(find.text('Add to library'), findsOneWidget);
+      await saveScreenshot(tester, 'preview-1-album');
+
+      final tapped = Stopwatch()..start();
+      await tester.tap(find.text('Head Down'));
+      await waitFor(
+        tester,
+        'a track of it to play',
+        () =>
+            playback().playing &&
+            playback().current?.track.title == 'Head Down' &&
+            position() > const Duration(milliseconds: 300),
+        timeout: const Duration(seconds: 60),
+      );
+      // ignore: avoid_print
+      print(
+        'A track of an album looked at started after '
+        '${tapped.elapsed.inMilliseconds} ms',
+      );
+      expect(playback().error, isNull);
+      // The rest of the album is queued after it, and it was not added.
+      expect(playback().queue.length, greaterThan(5));
+      await waitFor(
+        tester,
+        'the song to be added as it plays',
+        () => !playback().current!.isUpcoming,
+      );
+      final albums = await container.read(serverApiProvider).albums();
+      expect(albums.map((album) => album.title), isNot(contains('The Slip')));
+      await saveScreenshot(tester, 'preview-2-playing');
+      await container.read(playbackProvider.notifier).stop();
+    },
+  );
 }

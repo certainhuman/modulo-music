@@ -53,8 +53,9 @@ pub enum ApiError {
     Import(#[from] ImportError),
     #[error(transparent)]
     MusicBrainz(#[from] musicbrainz::Error),
-    /// A track could not be streamed from a source; says why.
-    #[error("could not stream this track: {0}")]
+    /// A track could not be streamed from a source; says why. The code says
+    /// what it was about.
+    #[error("{0}")]
     StreamFailed(String),
     #[error("internal error")]
     Database(#[from] sqlx::Error),

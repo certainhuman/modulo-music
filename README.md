@@ -150,6 +150,7 @@ a plain `http://` address that is not on the local network.
 | `GET /metadata/artists?q=` | Search MusicBrainz for artists. |
 | `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. |
 | `GET /metadata/tracks?q=` | Search MusicBrainz for tracks (recordings), best match first. Each names the `album` to import to get it. |
+| `GET /metadata/albums/{id}` | An album (release group) as adding it would bring it in, without adding it: the same edition, with its `tracks` in order, each with its recording's `musicbrainz_id`, `disc` and `position`. `catalog_id` says if it is in the catalog already. Its tracks stream at `/listen/{recording}/stream`, and the first is got ready to stream. |
 | `POST /catalog/albums` | Import an album with its artists and tracks. Body: `{"musicbrainz_id": "<release group>"}`. |
 | `POST /catalog/tracks` | Import a single track. Body: `{"musicbrainz_id": "<recording>"}`. |
 | `GET /catalog/albums`, `GET /catalog/albums/{id}` | List albums; one album with its tracks. |
@@ -165,6 +166,7 @@ a plain `http://` address that is not on the local network.
 | `GET /capabilities` | What the server can do: `{"streaming", "upgrades"}`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
+| `GET /listen/{recording}/ready` | Whether a recording can be played now: 204 if the catalog has audio for it or a source can stream it, which is then found and kept so the stream asked for next starts at once. Otherwise 502 `stream_failed` with why, as "Nothing on YouTube Music matches this track.", or 404 `no_audio` on a server that cannot stream. Adds nothing. |
 | `GET /listen/{recording}/next?album=<release group>` | The songs after the recording on that album, as `{"items": [{"musicbrainz_id", "title", "artist", "duration_ms"}]}`. They are not added until they are played. |
 | `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result. |
 | `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`). |
@@ -436,6 +438,10 @@ waits up to 30 seconds for a track to start. So that a song starts at once:
   asks for the next track a little before the current one ends.
 - At most three lookups run at once. Requests for a track already being
   looked up wait for that lookup rather than start another.
+- A lookup that failed is remembered for two minutes, so the player
+  opening a track early and again when it is reached, or the app asking
+  why, get the answer at once. A failed stream answers 502 `stream_failed`
+  with the reason, as "Nothing on YouTube Music matches this track."
 
 The first time a track streams, the server also fetches it in the
 background, the same video, so it keeps a copy as a fetch would. After that
@@ -530,12 +536,26 @@ the server may ask MusicBrainz only one question a second and an answer can
 take several. Results already in the library open there; the rest have an Add
 button.
 
+Tapping an album that is not in the library opens it there in Search, as
+adding it would bring it in, without adding it: the same edition, with its
+tracks. Where the server can stream, its tracks play from the one tapped,
+each added to the library as a song on its own as it starts, as songs from
+a search are. "Add to library" adds the whole album. Going back returns to
+the results as they were.
+
 On a server that can stream (see Streaming), tapping a song plays it at
 once, with a spinner on its row until it starts, and the rest of its album
 follows it. The song is added to the library as a song on its own; the ones
 after it are added as each starts to play. The button at the end of the row
 still adds or opens the whole album. Without streaming, tapping a song opens
-its album, if the library has it, and a song is added by adding its album.
+its album, in the library or as above, and a song is added by adding its
+album.
+
+Before a song tapped in Search, or on an album looked at, starts, the
+server makes sure it can be played (`GET /listen/{recording}/ready`). A
+song nothing on YouTube Music matches says so, and whatever is playing
+carries on. When a track further down the queue cannot be streamed, the
+player says why, as the server tells it, until another track plays.
 
 Adding brings in what an album is: its artists, tracks and their order. It
 does not bring audio. Where the server can stream, every track plays all the
@@ -552,8 +572,9 @@ track plays once the server has audio for it, which comes one of two ways:
 ### Discover
 
 **Discover** shows the server's recommendations. An album in the library
-opens there; one that is not has an Add button, which adds it as the Search
-section does. Without the server, Discover shows what it last suggested.
+opens there; one that is not opens in Discover without being added, as in
+Search, and has an Add button, which adds it as the Search section does.
+Without the server, Discover shows what it last suggested.
 
 ### Better audio
 

@@ -1,0 +1,79 @@
+{
+ "playabilityStatus": {
+  "status": "OK"
+ },
+ "streamingData": {
+  "expiresInSeconds": "21540",
+  "adaptiveFormats": [
+   {
+    "itag": 137,
+    "mimeType": "video/mp4; codecs=\"avc1.640020\"",
+    "bitrate": 211416,
+    "averageBitrate": 207929,
+    "contentLength": "6735876",
+    "approxDurationMs": "259160",
+    "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1794974421&id=test&itag=137&c=VISIONOS&clen=6735876"
+   },
+   {
+    "itag": 139,
+    "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"",
+    "bitrate": 50529,
+    "averageBitrate": 48860,
+    "contentLength": "1583352",
+    "approxDurationMs": "259243",
+    "audioQuality": "AUDIO_QUALITY_LOW",
+    "audioSampleRate": "22050",
+    "audioChannels": 2,
+    "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1794974421&id=test&itag=139&c=VISIONOS&clen=1583352"
+   },
+   {
+    "itag": 140,
+    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+    "bitrate": 131184,
+    "averageBitrate": 129586,
+    "contentLength": "4198322",
+    "approxDurationMs": "259183",
+    "audioQuality": "AUDIO_QUALITY_MEDIUM",
+    "audioSampleRate": "44100",
+    "audioChannels": 2,
+    "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1794974421&id=test&itag=140&c=VISIONOS&clen=4198322"
+   },
+   {
+    "itag": 249,
+    "mimeType": "audio/webm; codecs=\"opus\"",
+    "bitrate": 53161,
+    "averageBitrate": 47426,
+    "contentLength": "1536622",
+    "approxDurationMs": "259201",
+    "audioQuality": "AUDIO_QUALITY_LOW",
+    "audioSampleRate": "48000",
+    "audioChannels": 2,
+    "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1794974421&id=test&itag=249&c=VISIONOS&clen=1536622"
+   },
+   {
+    "itag": 250,
+    "mimeType": "audio/webm; codecs=\"opus\"",
+    "bitrate": 69552,
+    "averageBitrate": 62730,
+    "contentLength": "2032472",
+    "approxDurationMs": "259201",
+    "audioQuality": "AUDIO_QUALITY_LOW",
+    "audioSampleRate": "48000",
+    "audioChannels": 2,
+    "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1794974421&id=test&itag=250&c=VISIONOS&clen=2032472"
+   },
+   {
+    "itag": 251,
+    "mimeType": "audio/webm; codecs=\"opus\"",
+    "bitrate": 139105,
+    "averageBitrate": 125378,
+    "contentLength": "4062268",
+    "approxDurationMs": "259201",
+    "audioQuality": "AUDIO_QUALITY_MEDIUM",
+    "audioSampleRate": "48000",
+    "audioChannels": 2,
+    "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1794974421&id=test&itag=251&c=VISIONOS&clen=4062268"
+   }
+  ]
+ }
+}

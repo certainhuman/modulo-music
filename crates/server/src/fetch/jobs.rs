@@ -79,6 +79,31 @@ pub async fn enqueue_album(
     Ok(queued)
 }
 
+/// Queues a request for audio for one track that has none, unless one is
+/// waiting or under way. `chosen` is a match to fetch first, as JSON.
+/// Returns whether one was queued.
+pub async fn enqueue_track(
+    db: &SqlitePool,
+    track_id: Uuid,
+    requested_by: Option<Uuid>,
+    chosen: Option<&str>,
+) -> sqlx::Result<bool> {
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO fetch_job (id, track_id, state, requested_by, created_at, chosen)
+         SELECT ?, ?, 'queued', ?, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM rendition WHERE track_id = ?)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(track_id)
+    .bind(requested_by)
+    .bind(unix_now())
+    .bind(chosen)
+    .bind(track_id)
+    .execute(db)
+    .await?;
+    Ok(inserted.rows_affected() > 0)
+}
+
 /// Takes the request in `lane` that has waited longest, marking it as being
 /// worked on.
 pub async fn claim_next(db: &SqlitePool, lane: Lane) -> sqlx::Result<Option<Job>> {

@@ -28,6 +28,7 @@ class LibraryRepository {
   static String _album(String id) => 'album-$id';
   static const _favourites = 'favourites';
   static const _recommendations = 'recommendations';
+  static const _capabilities = 'capabilities';
   static const _playlists = 'playlists';
   static String _playlist(String id) => 'playlist-$id';
 
@@ -42,6 +43,18 @@ class LibraryRepository {
   Future<List<ListedTrack>> favourites() async => ServerApi.parseFavourites(
     await _document(_favourites, _api.favouritesDocument),
   );
+
+  /// What the server can do. Without the server, what it last said, or
+  /// nothing.
+  Future<Capabilities> capabilities() async {
+    try {
+      return Capabilities.fromJson(
+        await _document(_capabilities, _api.capabilitiesDocument),
+      );
+    } on ServerException {
+      return const Capabilities();
+    }
+  }
 
   Future<List<RecommendationSection>> recommendations() async =>
       ServerApi.parseRecommendations(
@@ -88,6 +101,19 @@ final libraryRepositoryProvider = Provider<LibraryRepository>(
     reportOnline: (online) =>
         ref.read(onlineProvider.notifier).set(online: online),
   ),
+);
+
+/// What the server can do for the app.
+final capabilitiesProvider = FutureProvider<Capabilities>(
+  (ref) => ref.watch(libraryRepositoryProvider).capabilities(),
+);
+
+/// Whether tracks without audio can be played now, by streaming them: only
+/// while the server can be reached and can stream.
+final canStreamProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(onlineProvider) &&
+      (ref.watch(capabilitiesProvider).value?.streaming ?? false),
 );
 
 final albumsProvider = FutureProvider<List<Album>>(

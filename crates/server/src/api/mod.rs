@@ -6,6 +6,7 @@ mod collections;
 mod error;
 mod fetch;
 mod library;
+mod listen;
 mod metadata;
 mod plays;
 mod recommend;
@@ -92,6 +93,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/library/loudness", get(library::loudness_status))
         .route("/recommendations", get(recommend::recommendations))
+        .route("/capabilities", get(listen::capabilities))
+        .route("/listen", post(listen::listen))
+        .route("/listen/{recording}/stream", get(listen::stream))
+        .route("/listen/{recording}/next", get(listen::next))
         .route("/plays", post(plays::record))
         .route("/plays/recent", get(plays::recent))
         .route("/favourites", get(collections::favourites))

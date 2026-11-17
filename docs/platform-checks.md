@@ -23,6 +23,16 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   playlists, the credential store, Windows' media controls, and the volume
   levelling (that a gain set in libmpv comes out at the expected level).
 - That the server measures the loudness of the music folder.
+- Streaming, with `stream_test.dart` against a throwaway server started with
+  `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
+  directly: a song from a search started 0.6 s after it was tapped, having
+  been readied by the search; the next song on its album 0.4 s after
+  skipping to it, having been opened early; a song skipped to before it
+  could be readied 1.0 s after. Seeking worked, and the server kept a copy
+  of each song that streamed. A lookup took the server 0.1 to 0.9 s. Asking
+  only yt-dlp, the same three took 0.7, 0.5 and 10.5 s: a lookup takes
+  yt-dlp about 5 s alone on that machine, and about 10 s while other
+  lookups or fetches run.
 
 ## Android
 

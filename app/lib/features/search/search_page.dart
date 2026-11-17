@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/search/search.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/shell/destination.dart';
@@ -234,20 +236,83 @@ class _AlbumTile extends ConsumerWidget {
   }
 }
 
+/// The song from a search that is being started, while it is.
+final _startingProvider = NotifierProvider<_Starting, String?>(_Starting.new);
+
+class _Starting extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void start(String musicbrainzId) => state = musicbrainzId;
+
+  /// Done with [musicbrainzId], unless another song has been tapped since.
+  void done(String musicbrainzId) {
+    if (state == musicbrainzId) state = null;
+  }
+}
+
 class _TrackTile extends ConsumerWidget {
   const _TrackTile({required this.track});
 
   final TrackSearchResult track;
 
+  /// Plays the song at once: the server adds it as a song on its own and
+  /// streams it, and the rest of its album follows.
+  Future<void> _play(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    // Read now: the row may be gone by the time the song starts.
+    final starting = ref.read(_startingProvider.notifier);
+    final playback = ref.read(playbackProvider.notifier);
+    starting.start(track.musicbrainzId);
+    try {
+      await playback.playFound(track);
+    } on ServerException catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not play "${track.title}". ${error.message}'),
+        ),
+      );
+    } finally {
+      starting.done(track.musicbrainzId);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final streaming = ref.watch(canStreamProvider);
+    final starting = ref.watch(
+      _startingProvider.select((id) => id == track.musicbrainzId),
+    );
+    final isCurrent = ref.watch(
+      playbackProvider.select(
+        (state) =>
+            state.current != null &&
+            (state.current!.recording == track.musicbrainzId ||
+                state.current!.track.title == track.title &&
+                    state.current!.track.artist == track.artist),
+      ),
+    );
     final album = track.album;
     final duration = track.duration;
     final albumId = album == null
         ? null
         : libraryIdOf(ref, album.musicbrainzId, album.catalogId);
     return ListTile(
-      leading: const ArtPlaceholder(icon: Icons.music_note),
+      selected: isCurrent,
+      leading: starting
+          ? SizedBox.square(
+              dimension: 40,
+              child: Center(
+                child: SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    semanticsLabel: 'Starting ${track.title}',
+                  ),
+                ),
+              ),
+            )
+          : const ArtPlaceholder(icon: Icons.music_note),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [
@@ -267,7 +332,13 @@ class _TrackTile extends ConsumerWidget {
               albumId: albumId,
               addLabel: 'Add album',
             ),
-      onTap: albumId == null ? null : () => openInLibrary(ref, albumId),
+      // Plays straight away where the server can stream; otherwise the
+      // song is reached through its album.
+      onTap: streaming
+          ? () => _play(context, ref)
+          : albumId == null
+          ? null
+          : () => openInLibrary(ref, albumId),
     );
   }
 }

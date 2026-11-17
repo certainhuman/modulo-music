@@ -9,6 +9,7 @@ pub mod config;
 pub mod db;
 pub mod discover;
 pub mod fetch;
+pub mod listen;
 pub mod listenbrainz;
 pub mod local;
 pub mod loudness;
@@ -17,6 +18,7 @@ pub mod plays;
 pub mod proxy;
 pub mod sources;
 pub mod storage;
+pub mod stream;
 
 use std::sync::Arc;
 
@@ -24,12 +26,14 @@ use sqlx::SqlitePool;
 
 use auth::limit::SignInLimiter;
 use fetch::Fetcher;
+use listen::ListenCache;
 use local::LocalLibrary;
 use loudness::LoudnessWorker;
 use musicbrainz::MusicBrainz;
 use proxy::TrustedProxies;
 use sources::SourceManager;
 use storage::AudioStore;
+use stream::StreamResolver;
 
 /// Shared by every request handler.
 #[derive(Clone)]
@@ -45,6 +49,10 @@ pub struct AppState {
     pub fetcher: Option<Arc<Fetcher>>,
     /// Which sources are set up, and how.
     pub sources: Arc<SourceManager>,
+    /// Streams tracks the server has no audio for.
+    pub streams: Arc<StreamResolver>,
+    /// Songs searches found, to play without asking MusicBrainz again.
+    pub listening: Arc<ListenCache>,
     /// Measures how loud each rendition is.
     pub loudness: Arc<LoudnessWorker>,
     /// Slows down password guessing.

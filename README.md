@@ -36,11 +36,12 @@ Configuration is by environment variable:
 | `MODULO_BIND` | `127.0.0.1:4650` | Address the server listens on. |
 | `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`). |
 | `MODULO_MUSIC_DIR` | none | Folder of audio files to serve. Without it, no local files are served. |
-| `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches no audio. See Fetching audio. |
+| `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See Fetching audio and Streaming. |
 | `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
 | `MODULO_CONTACT` | none | A URL or email address sent to MusicBrainz in the User-Agent. MusicBrainz asks every client for one and may throttle clients without it. |
 | `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. |
 | `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See Recommendations. |
+| `MODULO_YOUTUBE_DIRECT` | `on` | Whether YouTube Music is asked directly, before yt-dlp, when searching and streaming. `off` asks only yt-dlp. See Asking YouTube Music directly. |
 | `MODULO_TRUSTED_PROXIES` | none | Reverse proxies in front of the server, as addresses or CIDR ranges separated by commas, such as `127.0.0.1`. Only these are believed when they say, in `X-Forwarded-For`, who a request comes from. See HTTPS. |
 
 ### Accounts
@@ -160,7 +161,11 @@ a plain `http://` address that is not on the local network.
 | `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done` or `failed`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. |
 | `POST /catalog/tracks/{id}/upgrade/choose` | Fetch one of the offers and keep it whatever the server thinks of it. Body: `{"source", "id"}`. 409 `upgrade_in_progress` while the server is still busy with the track. |
 | `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting or failed to get better audio; ask for every track of it. |
-| `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. |
+| `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 502 `stream_failed` if that fails. |
+| `GET /capabilities` | What the server can do: `{"streaming", "upgrades"}`. |
+| `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
+| `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
+| `GET /listen/{recording}/next?album=<release group>` | The songs after the recording on that album, as `{"items": [{"musicbrainz_id", "title", "artist", "duration_ms"}]}`. They are not added until they are played. |
 | `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result. |
 | `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`). |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
@@ -363,7 +368,8 @@ A fetch is asked for per album and worked through in the background, one
 track at a time, about ten seconds each. For each track the server:
 
 1. Searches YouTube Music's songs for the artist and title, and looks at the
-   first four results.
+   first four results. The search is asked of YouTube Music directly (see
+   below), and of yt-dlp if that fails.
 2. Takes one that is as long as the track, to within four seconds or two
    percent, preferring one whose title has all the words of the track's.
    That is what tells the album recording from a live version or an edit. A
@@ -377,6 +383,73 @@ with the reason, and is tried again the next time the album is asked for.
 Requests survive a restart of the server.
 
 Not there yet: choosing a different YouTube match by hand.
+
+### Asking YouTube Music directly
+
+yt-dlp takes a few seconds to start and answer each time it is run, and
+longer while it runs more than once. So searching, and finding where a
+song's audio can be read, are first asked of YouTube Music directly, over
+the API its own apps use: the search as YouTube Music's website, the audio
+as YouTube's visionOS app, the client yt-dlp itself uses for that today.
+Each is one request of a fraction of a second, and the addresses work as
+they are, for whole files. Fetching a copy is still left to yt-dlp.
+
+YouTube changes what its clients may do without notice, so:
+
+- A request that fails asking directly is asked of yt-dlp, that request
+  only. The next is asked directly again.
+- A song YouTube will not give this way, as one with an age limit, or whose
+  address YouTube refused when it was read, is asked of yt-dlp for the next
+  30 minutes. That song only.
+- Only when YouTube refuses three times in a row, with no answer between,
+  does the server ask only yt-dlp, for the next 10 minutes. A refusal is a
+  check for robots, a request turned away (HTTP 403 or 429), an answer no
+  longer understood, or an address refused when read. Not getting through
+  at all does not count.
+- `MODULO_YOUTUBE_DIRECT=off` asks only yt-dlp.
+
+The requests carry a visitor ID that YouTube hands out with every answer,
+as it does to anyone visiting signed out, and which YouTube may use to tell
+the server's requests apart. No account is used.
+
+### Streaming
+
+Where the server can fetch from YouTube Music, it can also stream from it,
+so a track it has no audio for plays all the same, as soon as it is asked
+for. It finds the match the way a fetch does, asks where that video's audio
+can be read, and passes the audio on to the app, `Range` requests and all,
+so seeking works. It has to pass it on rather than send the app there: the
+address YouTube gives only works for the machine that asked for it. It
+always asks YouTube for a range, as YouTube sends a whole file asked for
+without one at a crawl.
+
+Asked directly (see above), YouTube Music finds a song and its address in
+under a second. yt-dlp, when it has to be asked instead, takes about five
+seconds, and longer while it is busy with other lookups or fetches. The app
+waits up to 30 seconds for a track to start. So that a song starts at once:
+
+- What was found is kept in memory until five minutes before its address
+  expires, which is some hours. If YouTube refuses an address all the same,
+  the server looks the track up once more.
+- A song search readies its first three results in the background. Playing
+  a song from a search readies the song after it on its album, and the app
+  asks for the next track a little before the current one ends.
+- At most three lookups run at once. Requests for a track already being
+  looked up wait for that lookup rather than start another.
+
+The first time a track streams, the server also fetches it in the
+background, the same video, so it keeps a copy as a fetch would. After that
+the track plays from that copy, whose loudness is measured. Until then it
+plays at the gain assumed for audio not yet measured.
+
+A song played from a search is added to the catalog as a song on its own
+(`POST /listen`), not with its album, using what the search found, so
+without asking MusicBrainz again. The songs after it on its album are added
+only as each starts to play (`GET /listen/{recording}/stream`).
+
+Without yt-dlp, or with YouTube Music turned off, nothing streams, and
+`GET /capabilities` says so. Soulseek and torrents take too long to start to
+stream from.
 
 ### Upgrades
 
@@ -455,11 +528,19 @@ The Search section looks albums and songs up on MusicBrainz, through the
 server. It searches when Enter is pressed rather than as you type, because
 the server may ask MusicBrainz only one question a second and an answer can
 take several. Results already in the library open there; the rest have an Add
-button. A song is added by adding the album it comes on.
+button.
+
+On a server that can stream (see Streaming), tapping a song plays it at
+once, with a spinner on its row until it starts, and the rest of its album
+follows it. The song is added to the library as a song on its own; the ones
+after it are added as each starts to play. The button at the end of the row
+still adds or opens the whole album. Without streaming, tapping a song opens
+its album, if the library has it, and a song is added by adding its album.
 
 Adding brings in what an album is: its artists, tracks and their order. It
-does not bring audio. A track plays once the server has audio for it, which
-comes one of two ways:
+does not bring audio. Where the server can stream, every track plays all the
+same, its row saying "Stream" until the server has kept a copy. Otherwise a
+track plays once the server has audio for it, which comes one of two ways:
 
 - On a server set up to fetch audio, an album with tracks that have none
   shows a "Get audio" button. The server then fetches them in the
@@ -517,6 +598,8 @@ saved on the device, and plays them from there. A banner says it is offline
 and offers to try again.
 
 - Saved audio is always played from the device, online or not.
+- Tracks the server streams cannot be played offline, unless they were
+  downloaded after the server kept a copy.
 - Downloads are the server's best rendition as it is, so lossless albums take
   lossless space. Each download remembers which rendition it is. When the
   server later has a better one, as after an upgrade, opening the album
@@ -650,5 +733,14 @@ licence, and starts the server fetching all ten of its tracks:
 flutter test integration_test/fetch_test.dart -d windows --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4650 --dart-define=MODULO_TEST_FETCH=live
 ```
 
-Adding `--dart-define=MODULO_TEST_SHOTS=<folder>` makes either of these save
+A third, with the same server and settings, plays a song from "The Slip"
+straight from a search, seeks in it, skips through the songs after it, and
+waits for the server to keep a copy. It prints how long each song took to
+start:
+
+```bash
+flutter test integration_test/stream_test.dart -d windows --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4650 --dart-define=MODULO_TEST_FETCH=live
+```
+
+Adding `--dart-define=MODULO_TEST_SHOTS=<folder>` makes any of these save
 pictures of the app at each step into that folder, which must exist.

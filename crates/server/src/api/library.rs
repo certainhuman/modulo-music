@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
+use axum::http::header::{CONTENT_RANGE, RANGE};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use mime::Mime;
@@ -17,10 +18,11 @@ use uuid::Uuid;
 use super::auth::Admin;
 use super::error::ApiError;
 use crate::AppState;
-use crate::catalog::store;
+use crate::catalog::{Track, store};
 use crate::local::{LocalLibrary, ScanStatus};
 use crate::loudness::LoudnessStatus;
 use crate::storage::rendition_file;
+use crate::stream::{PASSED_ON, StreamKey};
 
 fn local_library(state: &AppState) -> Result<&Arc<LocalLibrary>, ApiError> {
     state.local.as_ref().ok_or(ApiError::LocalFilesDisabled)
@@ -67,14 +69,32 @@ pub async fn stream_track(
     Query(query): Query<StreamQuery>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    let chosen = match query.rendition {
+    stream_by_id(&state, id, query.rendition, request).await
+}
+
+/// Streams track `id`: the rendition asked for, or else the best; or, with
+/// none at all, from a source that can stream it.
+pub async fn stream_by_id(
+    state: &AppState,
+    id: Uuid,
+    asked: Option<Uuid>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let chosen = match asked {
         Some(rendition) => store::rendition_of_track(&state.db, id, rendition).await?,
         None => store::best_rendition(&state.db, id).await?,
     };
     let Some((rendition, source)) = chosen else {
+        // No audio of its own: streamed from a source, if one can.
+        if asked.is_none()
+            && state.streams.can_stream()
+            && let Some(track) = store::get_track(&state.db, id).await?
+        {
+            return stream_from_source(state, &track, request).await;
+        }
         return Err(if !store::track_exists(&state.db, id).await? {
             ApiError::NotFound("track")
-        } else if query.rendition.is_some() {
+        } else if asked.is_some() {
             ApiError::NotFound("rendition")
         } else {
             ApiError::NoAudio
@@ -109,6 +129,87 @@ pub async fn stream_track(
     }
     Ok(response)
 }
+
+/// Streams a track the server has no audio for from a source that can, and
+/// has the server keep its own copy of it.
+pub async fn stream_from_source(
+    state: &AppState,
+    track: &Track,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let fetcher = state.streams.fetcher().ok_or(ApiError::NoAudio)?;
+    let wanted = fetcher.wanted(track.clone()).await?;
+    let key = StreamKey::of_track(track);
+    // The source is always asked for a range: YouTube sends a file asked
+    // for without one at a crawl. A request for all of it gets all of it.
+    let asked_for_part = request.headers().contains_key(RANGE);
+    let range = request
+        .headers()
+        .get(RANGE)
+        .cloned()
+        .unwrap_or(HeaderValue::from_static("bytes=0-"));
+    let started = std::time::Instant::now();
+
+    let mut found = state
+        .streams
+        .resolve(key, &wanted)
+        .await
+        .map_err(ApiError::StreamFailed)?;
+    let mut upstream = state
+        .streams
+        .open(&found, Some(&range))
+        .await
+        .map_err(ApiError::StreamFailed)?;
+    if matches!(upstream.status().as_u16(), 403 | 410) {
+        // The address has expired or been refused: find it again, once.
+        state.streams.refused(key, &found);
+        found = state
+            .streams
+            .resolve(key, &wanted)
+            .await
+            .map_err(ApiError::StreamFailed)?;
+        upstream = state
+            .streams
+            .open(&found, Some(&range))
+            .await
+            .map_err(ApiError::StreamFailed)?;
+    }
+    let mut status = upstream.status().as_u16();
+    tracing::debug!(
+        title = %track.title,
+        range = ?range,
+        status,
+        ready_after_ms = started.elapsed().as_millis() as u64,
+        "streaming a track from its source"
+    );
+    if !(upstream.status().is_success() || status == 416) {
+        return Err(ApiError::StreamFailed(format!(
+            "The source of the stream answered with HTTP {status}."
+        )));
+    }
+    state.streams.keep(track.id, &found).await;
+
+    if !asked_for_part && status == 206 {
+        // The part asked for in its place was the whole.
+        status = 200;
+    }
+    let mut response = Response::builder().status(status);
+    for name in PASSED_ON {
+        if !asked_for_part && name == CONTENT_RANGE {
+            continue;
+        }
+        if let Some(value) = upstream.headers().get(&name) {
+            response = response.header(name.as_str(), value.as_bytes());
+        }
+    }
+    response
+        .header(STREAMED_HEADER, "true")
+        .body(Body::from_stream(upstream.bytes_stream()))
+        .map_err(|error| ApiError::Internal(error.to_string()))
+}
+
+/// Says that a response is streamed from a source, not the server's own.
+const STREAMED_HEADER: HeaderName = HeaderName::from_static("x-modulo-streamed");
 
 /// The media type for an audio file, chosen by its extension.
 ///

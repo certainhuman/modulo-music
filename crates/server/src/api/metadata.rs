@@ -12,8 +12,10 @@ use super::error::ApiError;
 use crate::AppState;
 use crate::catalog::import::date_sort_key;
 use crate::catalog::store;
+use crate::listen;
 use crate::musicbrainz::model::{RecordingRelease, display_credit};
 use crate::musicbrainz::{Found, Matching};
+use crate::stream::StreamKey;
 
 const DEFAULT_LIMIT: u32 = 20;
 const MAX_LIMIT: u32 = 100;
@@ -274,6 +276,19 @@ pub async fn search_tracks(
         if tracks.len() == params.limit() {
             break;
         }
+    }
+
+    // Tapping a song plays it: kept so it can be added without asking
+    // MusicBrainz again, and the first few got ready to stream.
+    state
+        .listening
+        .remember(tracks.iter().map(|(recording, _, _)| recording));
+    for (recording, _, album) in tracks.iter().take(listen::WARMED_FROM_SEARCH) {
+        let album = album.as_ref().map(|(_, title)| title.as_str());
+        state.streams.warm(
+            StreamKey::Recording(recording.id),
+            listen::wanted(recording, album),
+        );
     }
 
     let ids: Vec<Uuid> = tracks

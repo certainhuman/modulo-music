@@ -25,6 +25,9 @@ abstract interface class PlaybackEngine {
     Map<String, String> headers,
   });
 
+  /// Adds [queue] to the end of what is playing, fetched with [headers].
+  Future<void> append(List<Uri> queue, {Map<String, String> headers});
+
   Future<void> play();
 
   Future<void> pause();

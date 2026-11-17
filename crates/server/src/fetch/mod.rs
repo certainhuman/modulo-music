@@ -20,6 +20,7 @@ pub mod qbittorrent;
 pub mod slskd;
 pub mod torrent;
 pub mod upgrade;
+pub mod youtube_music;
 pub mod ytdlp;
 
 use std::future::Future;
@@ -107,6 +108,15 @@ pub struct Candidate {
     pub detail: Option<String>,
 }
 
+/// Where a candidate's audio can be streamed from, for a while.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamTarget {
+    /// An address that serves the audio, with `Range` requests.
+    pub url: String,
+    /// Unix seconds after which the address stops working, if it says.
+    pub expires_at: Option<i64>,
+}
+
 /// Why a source could not help, in words fit to show a person.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -130,6 +140,25 @@ pub trait Source: Send + Sync {
     fn check(&self) -> BoxFuture<'_, Result<String, SourceError>> {
         Box::pin(async { Ok("Ready.".to_owned()) })
     }
+
+    /// Whether it can stream a candidate's audio straight away, without
+    /// fetching it first.
+    fn can_stream(&self) -> bool {
+        false
+    }
+
+    /// Where a candidate's audio can be streamed from. Only asked of a
+    /// source that [`Self::can_stream`].
+    fn stream<'a>(
+        &'a self,
+        _candidate: &'a Candidate,
+    ) -> BoxFuture<'a, Result<StreamTarget, SourceError>> {
+        Box::pin(async { Err(SourceError("This source cannot stream.".into())) })
+    }
+
+    /// Told when the source refused the address [`Self::stream`] gave for
+    /// `candidate`, as it was read. The way it was found may have closed.
+    fn refused(&self, _candidate: &Candidate, _target: &StreamTarget) {}
 
     /// What the source has that might be the wanted track, most likely
     /// first.
@@ -300,6 +329,23 @@ impl Fetcher {
         });
     }
 
+    /// Queues a request for audio for one track, unless one is waiting
+    /// already. With `chosen`, that match is fetched first.
+    pub async fn request_track(
+        &self,
+        track_id: Uuid,
+        requested_by: Option<Uuid>,
+        chosen: Option<&upgrade::Offer>,
+    ) -> sqlx::Result<bool> {
+        let chosen = chosen.and_then(|offer| serde_json::to_string(offer).ok());
+        let queued =
+            jobs::enqueue_track(&self.db, track_id, requested_by, chosen.as_deref()).await?;
+        if queued {
+            self.wake.notify_one();
+        }
+        Ok(queued)
+    }
+
     /// Queues a request for each track of the album that has no audio.
     /// Returns how many were queued.
     pub async fn request_album(
@@ -361,6 +407,41 @@ impl Fetcher {
         }
         let wanted = self.wanted(track).await.map_err(|error| internal(&error))?;
 
+        // Asked for with a particular match, as when the track streamed:
+        // that one is fetched, so the copy kept is what was heard.
+        let chosen: Option<String> =
+            sqlx::query_scalar("SELECT chosen FROM fetch_job WHERE id = ?")
+                .bind(job.id)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(|error| internal(&error))?
+                .flatten();
+        let chosen: Option<upgrade::Offer> =
+            chosen.and_then(|chosen| serde_json::from_str(&chosen).ok());
+        if let Some(offer) = chosen
+            && let Some(source) = self
+                .sources_in(Lane::Fill)
+                .into_iter()
+                .find(|source| source.key() == offer.source)
+        {
+            let folder = self
+                .store
+                .work_folder(job.id)
+                .await
+                .map_err(|error| internal(&error))?;
+            match source.fetch(&offer.candidate, &folder).await {
+                Ok(file) => {
+                    return self
+                        .keep(job.track_id, source.key(), &offer.candidate, file)
+                        .await
+                        .map_err(|error| internal(&error));
+                }
+                Err(error) => {
+                    tracing::info!(%error, "could not fetch the match that streamed; searching again");
+                }
+            }
+        }
+
         // The reason given is the last source's: with several, the one tried
         // last is the one of last resort.
         let mut reason = "No source of audio is set up on the server.".to_owned();
@@ -398,7 +479,7 @@ impl Fetcher {
     }
 
     /// What to look for to find audio for `track`.
-    async fn wanted(&self, track: crate::catalog::Track) -> sqlx::Result<Wanted> {
+    pub async fn wanted(&self, track: crate::catalog::Track) -> sqlx::Result<Wanted> {
         let album = store::albums_of_tracks(&self.db, &[track.id])
             .await?
             .remove(&track.id)

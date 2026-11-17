@@ -1,0 +1,89 @@
+//! Playing songs straight from a search, and what the server can do.
+
+use axum::Json;
+use axum::extract::{Path, Query, Request, State};
+use axum::response::Response;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::Items;
+use super::error::ApiError;
+use super::library::stream_by_id;
+use crate::AppState;
+use crate::catalog::{Track, store};
+use crate::listen::{self, Upcoming};
+
+#[derive(Debug, Deserialize)]
+pub struct Recording {
+    musicbrainz_id: Uuid,
+}
+
+async fn track_for(state: &AppState, recording: Uuid) -> Result<Uuid, ApiError> {
+    Ok(listen::track_for(&state.db, &state.musicbrainz, &state.listening, recording).await?)
+}
+
+/// The catalog track for a MusicBrainz recording, added as a song on its own
+/// if the catalog does not have it yet.
+pub async fn listen(
+    State(state): State<AppState>,
+    Json(request): Json<Recording>,
+) -> Result<Json<Track>, ApiError> {
+    let id = track_for(&state, request.musicbrainz_id).await?;
+    store::get_track(&state.db, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound("track"))
+}
+
+/// Streams a recording, adding it as a song as it starts to play.
+pub async fn stream(
+    State(state): State<AppState>,
+    Path(recording): Path<Uuid>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let id = track_for(&state, recording).await?;
+    stream_by_id(&state, id, None, request).await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NextQuery {
+    /// The MusicBrainz release group the song is on.
+    album: Uuid,
+}
+
+/// The songs after this one on its album, to play next.
+pub async fn next(
+    State(state): State<AppState>,
+    Path(recording): Path<Uuid>,
+    Query(query): Query<NextQuery>,
+) -> Result<Json<Items<Upcoming>>, ApiError> {
+    let items = listen::after(
+        &state.musicbrainz,
+        &state.listening,
+        &state.streams,
+        recording,
+        query.album,
+    )
+    .await?;
+    Ok(Json(Items { items }))
+}
+
+/// What this server can do for its apps.
+#[derive(Debug, Serialize)]
+pub struct Capabilities {
+    /// Whether tracks without audio can be played by streaming them from a
+    /// source.
+    streaming: bool,
+    /// Whether better audio can be looked for.
+    upgrades: bool,
+}
+
+pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
+    Json(Capabilities {
+        streaming: state.streams.can_stream(),
+        upgrades: state
+            .fetcher
+            .as_ref()
+            .is_some_and(|fetcher| fetcher.can_upgrade()),
+    })
+}

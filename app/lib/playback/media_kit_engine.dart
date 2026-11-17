@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:media_kit/media_kit.dart';
@@ -5,6 +6,24 @@ import 'package:modulo/playback/playback_engine.dart';
 
 /// Plays audio through media_kit, which wraps libmpv on every platform.
 class MediaKitEngine implements PlaybackEngine {
+  MediaKitEngine() {
+    // Opens the next track before the current one ends, so one that has to
+    // be streamed from a source is ready when it is reached.
+    final mpv = _player.platform;
+    if (mpv is NativePlayer) {
+      unawaited(mpv.setProperty('prefetch-playlist', 'yes'));
+      // media_kit gives up on an address after 5 seconds. A track the server
+      // streams from a source can take longer than that to start, while the
+      // server looks it up, so it is given time.
+      unawaited(
+        mpv.setProperty('network-timeout', '${networkTimeout.inSeconds}'),
+      );
+    }
+  }
+
+  /// How long a track may take to start sending, or stall, before it fails.
+  static const networkTimeout = Duration(seconds: 30);
+
   final Player _player = Player();
 
   /// Whether libmpv has the `volume-gain` property (mpv 0.38 and later),
@@ -48,6 +67,16 @@ class MediaKitEngine implements PlaybackEngine {
       for (final url in queue) Media(url.toString(), httpHeaders: headers),
     ], index: startAt),
   );
+
+  @override
+  Future<void> append(
+    List<Uri> queue, {
+    Map<String, String> headers = const {},
+  }) async {
+    for (final url in queue) {
+      await _player.add(Media(url.toString(), httpHeaders: headers));
+    }
+  }
 
   @override
   Future<void> play() => _player.play();

@@ -1,0 +1,283 @@
+//! Streaming tracks the server has no audio for, straight from a source,
+//! so that anything in the catalog, or found in a search, plays at once.
+//!
+//! A source that can stream (YouTube Music, through yt-dlp) is asked for its
+//! best match for the track and where that match's audio can be read from.
+//! The server then passes the audio through to the app, `Range` requests
+//! and all, because the address only works for the machine that asked for
+//! it. Finding the match and its address takes a few seconds, so what was
+//! found is kept until shortly before the address expires, and the songs a
+//! search turns up first can be looked up before anyone taps them.
+//!
+//! A track that streams is also fetched in the background, the same video,
+//! so the next time it plays from the server's own copy.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
+use tokio::sync::{OnceCell, Semaphore};
+use uuid::Uuid;
+
+use crate::fetch::upgrade::Offer;
+use crate::fetch::{Candidate, Fetcher, Lane, StreamTarget, Wanted, choose};
+
+/// Lookups run at once: each is a yt-dlp process or two.
+const LOOKUPS_AT_ONCE: usize = 3;
+/// An address is used until this long before it says it expires.
+const EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
+/// How long an address that does not say when it expires is used.
+const UNDATED_LIFETIME: Duration = Duration::from_secs(60 * 60);
+/// Waiting for the source to start sending.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What is looked up: a catalog track, or a MusicBrainz recording that may
+/// not be in the catalog yet. A track with a recording ID is looked up by
+/// that, so a song looked up from a search is found again once added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StreamKey {
+    Track(Uuid),
+    Recording(Uuid),
+}
+
+impl StreamKey {
+    pub fn of_track(track: &crate::catalog::Track) -> Self {
+        track
+            .musicbrainz_id
+            .map_or(Self::Track(track.id), Self::Recording)
+    }
+}
+
+/// A match found for a track, and where its audio streams from.
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub source: String,
+    pub candidate: Candidate,
+    pub target: StreamTarget,
+    /// Unix seconds after which it is looked up again.
+    usable_until: i64,
+}
+
+type Lookup = Arc<OnceCell<Result<Found, String>>>;
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
+/// Finds where tracks stream from, and remembers it.
+pub struct StreamResolver {
+    fetcher: Option<Arc<Fetcher>>,
+    http: reqwest::Client,
+    found: Mutex<HashMap<StreamKey, Found>>,
+    /// Lookups under way, so a second request for the same track waits for
+    /// the first rather than starting another.
+    looking: Mutex<HashMap<StreamKey, Lookup>>,
+    permits: Semaphore,
+    /// Tracks a copy has been asked for since the server started.
+    kept: Mutex<HashSet<Uuid>>,
+}
+
+impl StreamResolver {
+    pub fn new(fetcher: Option<Arc<Fetcher>>) -> Self {
+        Self {
+            fetcher,
+            http: reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .build()
+                .expect("a plain client can be built"),
+            found: Mutex::new(HashMap::new()),
+            looking: Mutex::new(HashMap::new()),
+            permits: Semaphore::new(LOOKUPS_AT_ONCE),
+            kept: Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub fn fetcher(&self) -> Option<&Arc<Fetcher>> {
+        self.fetcher.as_ref()
+    }
+
+    /// Whether anything enabled can stream.
+    pub fn can_stream(&self) -> bool {
+        self.fetcher.as_ref().is_some_and(|fetcher| {
+            fetcher
+                .sources_in(Lane::Fill)
+                .iter()
+                .any(|source| source.can_stream())
+        })
+    }
+
+    /// Where `wanted` streams from: remembered, or looked up now.
+    pub async fn resolve(&self, key: StreamKey, wanted: &Wanted) -> Result<Found, String> {
+        if let Some(found) = self.remembered(key) {
+            return Ok(found);
+        }
+        let lookup = {
+            let mut looking = self
+                .looking
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Arc::clone(looking.entry(key).or_default())
+        };
+        let result = lookup
+            .get_or_init(|| async {
+                let _permit = self
+                    .permits
+                    .acquire()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                self.look_up(wanted).await
+            })
+            .await
+            .clone();
+        self.looking
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&key);
+        if let Ok(found) = &result {
+            self.found
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(key, found.clone());
+        }
+        result
+    }
+
+    /// Looks `wanted` up ahead of time, so it starts at once when played.
+    /// Failures are only logged: they will be met again if it is played.
+    pub fn warm(self: &Arc<Self>, key: StreamKey, wanted: Wanted) {
+        if !self.can_stream() || self.remembered(key).is_some() {
+            return;
+        }
+        let resolver = Arc::clone(self);
+        tokio::spawn(async move {
+            match resolver.resolve(key, &wanted).await {
+                Ok(_) => tracing::debug!(title = %wanted.title, "a song is ready to stream"),
+                Err(reason) => {
+                    tracing::debug!(title = %wanted.title, %reason, "could not get a song ready to stream");
+                }
+            }
+        });
+    }
+
+    /// Forgets what was found, as when its address stopped working.
+    pub fn forget(&self, key: StreamKey) {
+        self.found
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&key);
+    }
+
+    /// Forgets what was found because the source refused its address, and
+    /// tells the source, which may stop finding things that way.
+    pub fn refused(&self, key: StreamKey, found: &Found) {
+        self.forget(key);
+        let source = self.fetcher.as_ref().and_then(|fetcher| {
+            fetcher
+                .sources_in(Lane::Fill)
+                .into_iter()
+                .find(|source| source.key() == found.source)
+        });
+        if let Some(source) = source {
+            source.refused(&found.candidate, &found.target);
+        }
+    }
+
+    fn remembered(&self, key: StreamKey) -> Option<Found> {
+        let found = self
+            .found
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        found
+            .get(&key)
+            .filter(|found| found.usable_until > now())
+            .cloned()
+    }
+
+    async fn look_up(&self, wanted: &Wanted) -> Result<Found, String> {
+        let sources: Vec<_> = self
+            .fetcher
+            .as_ref()
+            .map(|fetcher| fetcher.sources_in(Lane::Fill))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|source| source.can_stream())
+            .collect();
+        let mut reason = "Nothing on the server can stream.".to_owned();
+        for source in sources {
+            let candidates = match source.find(wanted).await {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    reason = format!("{}: {error}", source.name());
+                    continue;
+                }
+            };
+            let Some(candidate) = choose(wanted, &candidates) else {
+                reason = format!("Nothing on {} matches this track.", source.name());
+                continue;
+            };
+            match source.stream(candidate).await {
+                Ok(target) => {
+                    let usable_until = target
+                        .expires_at
+                        .map_or(now() + UNDATED_LIFETIME.as_secs() as i64, |expires| {
+                            expires - EXPIRY_MARGIN.as_secs() as i64
+                        });
+                    return Ok(Found {
+                        source: source.key().to_owned(),
+                        candidate: candidate.clone(),
+                        target,
+                        usable_until,
+                    });
+                }
+                Err(error) => reason = format!("{}: {error}", source.name()),
+            }
+        }
+        Err(reason)
+    }
+
+    /// Asks the source for the audio, passing `range` on.
+    pub async fn open(
+        &self,
+        found: &Found,
+        range: Option<&reqwest::header::HeaderValue>,
+    ) -> Result<reqwest::Response, String> {
+        let mut request = self.http.get(&found.target.url);
+        if let Some(range) = range {
+            request = request.header(RANGE, range);
+        }
+        request
+            .send()
+            .await
+            .map_err(|_| "The source of the stream could not be reached.".to_owned())
+    }
+
+    /// Has the server keep its own copy of a track that streamed: the very
+    /// match that streamed, fetched in the background. Asked once per track.
+    pub async fn keep(&self, track_id: Uuid, found: &Found) {
+        let Some(fetcher) = &self.fetcher else {
+            return;
+        };
+        let first = self
+            .kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(track_id);
+        if !first {
+            return;
+        }
+        let offer = Offer {
+            source: found.source.clone(),
+            candidate: found.candidate.clone(),
+        };
+        if let Err(error) = fetcher.request_track(track_id, None, Some(&offer)).await {
+            tracing::error!(%error, "could not ask for a copy of a streamed track");
+        }
+    }
+}
+
+/// The response headers worth passing on from the source.
+pub const PASSED_ON: [reqwest::header::HeaderName; 4] =
+    [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_RANGE, ACCEPT_RANGES];

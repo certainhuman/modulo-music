@@ -67,6 +67,11 @@ class _WatchedEngine implements PlaybackEngine {
   @override
   Stream<String> get errors => _real.errors;
   @override
+  Future<void> append(
+    List<Uri> queue, {
+    Map<String, String> headers = const {},
+  }) => _real.append(queue, headers: headers);
+  @override
   Future<void> play() => _real.play();
   @override
   Future<void> pause() => _real.pause();

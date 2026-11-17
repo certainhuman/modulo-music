@@ -57,6 +57,39 @@ pub async fn import_track(
     Ok(track_id)
 }
 
+/// Adds a recording already fetched from MusicBrainz, such as one a search
+/// found, as a song on its own, and returns its catalog ID.
+pub async fn import_recording(db: &SqlitePool, recording: &Recording) -> sqlx::Result<Uuid> {
+    let mut tx = db.begin().await?;
+    let track_id = store_recording(&mut tx, recording, None).await?;
+    tx.commit().await?;
+    Ok(track_id)
+}
+
+/// The recordings of an album as most people know it, in order, without
+/// adding anything to the catalog. Each has the length it has on the album
+/// when MusicBrainz gives none of its own.
+pub async fn album_recordings(
+    musicbrainz: &MusicBrainz,
+    release_group_id: Uuid,
+) -> Result<Vec<Recording>, ImportError> {
+    let editions = musicbrainz
+        .releases_of_release_group(release_group_id)
+        .await?;
+    let chosen = choose_release(&editions).ok_or(ImportError::NoTrackList)?;
+    let release = musicbrainz.release(chosen.id).await?;
+    Ok(release
+        .media
+        .into_iter()
+        .flat_map(|medium| medium.tracks)
+        .map(|track| {
+            let mut recording = track.recording;
+            recording.length = recording.length.or(track.length);
+            recording
+        })
+        .collect())
+}
+
 /// Picks the edition that best stands for the album as most people know it.
 ///
 /// Official editions are preferred. Among those, the most common track count

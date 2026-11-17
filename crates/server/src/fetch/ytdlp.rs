@@ -4,6 +4,10 @@
 //! yt-dlp is run as a separate program, once to search and once to fetch. It
 //! needs ffmpeg beside it to turn what YouTube sends into a plain audio file,
 //! and YouTube changes often enough that it needs keeping up to date.
+//!
+//! Searching and finding where a song streams from are first asked of
+//! YouTube Music directly ([`Direct`]), which answers in a fraction of the
+//! time yt-dlp takes. yt-dlp is asked whenever that fails, for that request.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,7 +17,8 @@ use std::time::Duration;
 use reqwest::Url;
 use serde::Deserialize;
 
-use super::{BoxFuture, Candidate, Source, SourceError, Wanted};
+use super::youtube_music::{Direct, DirectError, from_visionos};
+use super::{BoxFuture, Candidate, Source, SourceError, StreamTarget, Wanted};
 
 /// The provider key of audio fetched from YouTube Music.
 pub const PROVIDER: &str = "youtube";
@@ -23,6 +28,8 @@ pub const PROVIDER: &str = "youtube";
 const CANDIDATES: u32 = 4;
 const SEARCH_LIMIT: Duration = Duration::from_secs(120);
 const FETCH_LIMIT: Duration = Duration::from_secs(600);
+/// Finding where a video's audio streams from takes a few seconds.
+const STREAM_LIMIT: Duration = Duration::from_secs(60);
 /// How much of yt-dlp's complaint is passed on to people.
 const LONGEST_REASON: usize = 300;
 
@@ -94,6 +101,8 @@ impl Runner for Program {
 
 pub struct YtDlp {
     runner: Box<dyn Runner>,
+    /// YouTube Music asked directly, before yt-dlp, if it is to be.
+    direct: Option<Direct>,
 }
 
 impl YtDlp {
@@ -103,7 +112,29 @@ impl YtDlp {
     }
 
     pub fn with_runner(runner: Box<dyn Runner>) -> Self {
-        Self { runner }
+        Self {
+            runner,
+            direct: None,
+        }
+    }
+
+    /// Asks `direct` first when searching and when finding where a song
+    /// streams from.
+    pub fn with_direct(mut self, direct: Direct) -> Self {
+        self.direct = Some(direct);
+        self
+    }
+
+    /// YouTube Music asked directly, unless it is resting after refusing
+    /// several times in a row.
+    fn direct(&self) -> Option<&Direct> {
+        self.direct.as_ref().filter(|direct| !direct.resting())
+    }
+
+    /// Says why asking directly failed, before yt-dlp is asked instead.
+    /// [`Direct`] keeps count of refusals itself.
+    fn direct_failed(doing: &str, error: &DirectError) {
+        tracing::debug!(%error, doing, "asking yt-dlp instead, this time");
     }
 
     async fn run(&self, arguments: &[String], limit: Duration) -> Result<Output, SourceError> {
@@ -134,6 +165,18 @@ fn common_arguments() -> Vec<String> {
     .to_vec()
 }
 
+/// When a YouTube stream address stops working: its `expire` parameter, in
+/// Unix seconds.
+pub(super) fn expiry(url: &str) -> Option<i64> {
+    Url::parse(url)
+        .ok()?
+        .query_pairs()
+        .find(|(key, _)| key == "expire")?
+        .1
+        .parse()
+        .ok()
+}
+
 /// The page of YouTube Music's search that lists songs for these words.
 ///
 /// The "songs" section holds the album recordings as the labels supplied
@@ -153,7 +196,7 @@ fn watch_url(id: &str) -> String {
 
 /// A video's ID as YouTube writes them. Checked before an ID goes back to
 /// yt-dlp inside an address.
-fn is_video_id(id: &str) -> bool {
+pub(super) fn is_video_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 32
         && id
@@ -222,6 +265,65 @@ impl Source for YtDlp {
         "YouTube Music"
     }
 
+    fn can_stream(&self) -> bool {
+        true
+    }
+
+    fn stream<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+    ) -> BoxFuture<'a, Result<StreamTarget, SourceError>> {
+        Box::pin(async move {
+            if !is_video_id(&candidate.id) {
+                return Err(SourceError("That is not a YouTube video.".to_owned()));
+            }
+            if let Some(direct) = self
+                .direct()
+                .filter(|direct| direct.asks_for(&candidate.id))
+            {
+                match direct.audio(&candidate.id, &candidate.title).await {
+                    Ok(target) => return Ok(target),
+                    Err(error) => Self::direct_failed("finding the audio", &error),
+                }
+            }
+            let mut arguments = common_arguments();
+            arguments.extend([
+                "--no-playlist".to_owned(),
+                "--format".to_owned(),
+                "bestaudio".to_owned(),
+                // Only where the audio is: nothing is downloaded.
+                "--get-url".to_owned(),
+                "--".to_owned(),
+                watch_url(&candidate.id),
+            ]);
+            let output = self.run(&arguments, STREAM_LIMIT).await?;
+            if !output.success {
+                return Err(SourceError(reason(&output.stderr)));
+            }
+            let url = output
+                .stdout
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with("https://"))
+                .ok_or_else(|| SourceError("yt-dlp did not say where the audio is.".to_owned()))?;
+            Ok(StreamTarget {
+                url: url.to_owned(),
+                expires_at: expiry(url),
+            })
+        })
+    }
+
+    fn refused(&self, candidate: &Candidate, target: &StreamTarget) {
+        // yt-dlp asks as the visionOS client too. Either way, asking directly
+        // again for this video would likely get the same: it is looked up
+        // again with yt-dlp.
+        if let Some(direct) = &self.direct
+            && from_visionos(&target.url)
+        {
+            direct.address_refused(&candidate.id);
+        }
+    }
+
     fn check(&self) -> BoxFuture<'_, Result<String, SourceError>> {
         Box::pin(async {
             let output = self
@@ -243,6 +345,18 @@ impl Source for YtDlp {
         wanted: &'a Wanted,
     ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
         Box::pin(async move {
+            if let Some(direct) = self.direct() {
+                match direct.search(wanted).await {
+                    Ok(candidates) if !candidates.is_empty() => return Ok(candidates),
+                    // Same search as yt-dlp's, but an answer that changed
+                    // shape could read as nothing.
+                    Ok(_) => tracing::debug!(
+                        title = %wanted.title,
+                        "nothing found asking directly; asking yt-dlp"
+                    ),
+                    Err(error) => Self::direct_failed("searching", &error),
+                }
+            }
             let mut arguments = common_arguments();
             arguments.extend([
                 // Describe each result instead of fetching it.
@@ -682,5 +796,222 @@ mod tests {
             "yt-dlp failed without saying why."
         );
         assert_eq!(reason("ERROR:   "), "yt-dlp failed without saying why.");
+    }
+
+    #[tokio::test]
+    async fn a_stream_address_is_asked_for_without_downloading() {
+        let url = "https://rr2---sn.googlevideo.com/videoplayback?expire=1794967050&id=o-abc";
+        let (source, program) = ytdlp(FakeProgram::answering(ok(&format!(
+            "{url}
+"
+        ))));
+
+        let target = source.stream(&candidate("fHiGbolFFGw")).await.unwrap();
+
+        assert!(source.can_stream());
+        assert_eq!(target.url, url);
+        assert_eq!(target.expires_at, Some(1_794_967_050));
+        let runs = program.runs.lock().unwrap();
+        assert!(runs[0].contains(&"--get-url".to_owned()), "{runs:?}");
+        assert!(!runs[0].contains(&"--extract-audio".to_owned()), "{runs:?}");
+        assert_eq!(
+            runs[0].last().unwrap(),
+            "https://music.youtube.com/watch?v=fHiGbolFFGw"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_address_is_explained() {
+        let (source, _) = ytdlp(FakeProgram::answering(ok("nothing like an address")));
+        let error = source.stream(&candidate("fHiGbolFFGw")).await.unwrap_err();
+        assert_eq!(error.0, "yt-dlp did not say where the audio is.");
+    }
+
+    // --- Asking YouTube Music directly first ---------------------------------
+
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const DIRECT_SEARCH: &str =
+        include_str!("../../tests/fixtures/youtube_music/search_songs.json");
+    const DIRECT_PLAYER: &str =
+        include_str!("../../tests/fixtures/youtube_music/player_visionos.json");
+
+    /// A stand-in for YouTube Music that answers searches and the visionOS
+    /// client as the real one did.
+    async fn youtube_music() -> MockServer {
+        let server = MockServer::start().await;
+        for (at, answer) in [
+            ("/youtubei/v1/search", DIRECT_SEARCH),
+            ("/youtubei/v1/player", DIRECT_PLAYER),
+        ] {
+            Mock::given(method("POST"))
+                .and(path(at))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_raw(answer.to_owned(), "application/json"),
+                )
+                .mount(&server)
+                .await;
+        }
+        server
+    }
+
+    /// A yt-dlp that asks `server` directly first.
+    fn asking_directly(server: &MockServer, program: FakeProgram) -> (YtDlp, &'static FakeProgram) {
+        let (source, program) = ytdlp(program);
+        let url = Url::parse(&server.uri()).unwrap();
+        (
+            source.with_direct(Direct::with_hosts(url.clone(), url)),
+            program,
+        )
+    }
+
+    fn discipline() -> Wanted {
+        Wanted {
+            title: "Discipline".to_owned(),
+            artist: "Nine Inch Nails".to_owned(),
+            duration_ms: Some(260_000),
+            album: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn youtube_music_asked_directly_answers_without_yt_dlp() {
+        let server = youtube_music().await;
+        let (source, program) = asking_directly(
+            &server,
+            FakeProgram::answering(failed("ERROR: not to be run")),
+        );
+
+        let found = source.find(&discipline()).await.unwrap();
+        let target = source.stream(&found[0]).await.unwrap();
+
+        assert_eq!(found[0].id, "wHxOiAz4NF8");
+        assert_eq!(found.len(), 4);
+        assert!(target.url.contains("itag=251"), "{}", target.url);
+        assert!(program.runs.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn when_asking_directly_fails_yt_dlp_is_asked() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let (searching, _) = asking_directly(
+            &server,
+            FakeProgram::answering(ok(
+                r#"{"id": "wHxOiAz4NF8", "title": "Discipline", "duration": 260}"#,
+            )),
+        );
+        let url = "https://rr2---sn.googlevideo.com/videoplayback?expire=1794967050&id=o-abc";
+        let (streaming, program) = asking_directly(&server, FakeProgram::answering(ok(url)));
+
+        let found = searching.find(&discipline()).await.unwrap();
+        let target = streaming.stream(&found[0]).await.unwrap();
+
+        assert_eq!(found[0].title, "Discipline");
+        assert_eq!(target.url, url);
+        assert_eq!(program.runs.lock().unwrap().len(), 1);
+        // A server error is no reason to stop asking directly.
+        assert!(!searching.direct.as_ref().unwrap().resting());
+    }
+
+    #[tokio::test]
+    async fn one_refusal_sends_only_that_request_to_yt_dlp() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/search"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(DIRECT_SEARCH.to_owned(), "application/json"),
+            )
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let (source, program) = asking_directly(
+            &server,
+            FakeProgram::answering(ok(
+                r#"{"id": "wHxOiAz4NF8", "title": "Discipline", "duration": 260}"#,
+            )),
+        );
+
+        source.find(&discipline()).await.unwrap();
+        let next = source.find(&discipline()).await.unwrap();
+
+        // The first went to yt-dlp; the next was asked directly again.
+        assert_eq!(program.runs.lock().unwrap().len(), 1);
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+        assert_eq!(next.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn refusals_in_a_row_stop_asking_directly_for_a_while() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+        let (source, program) = asking_directly(
+            &server,
+            FakeProgram::answering(ok(
+                r#"{"id": "wHxOiAz4NF8", "title": "Discipline", "duration": 260}"#,
+            )),
+        );
+
+        for _ in 0..5 {
+            source.find(&discipline()).await.unwrap();
+        }
+
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            super::super::youtube_music::REFUSALS_BEFORE_RESTING as usize
+        );
+        assert_eq!(program.runs.lock().unwrap().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_refused_visionos_address_sends_only_its_video_to_yt_dlp() {
+        let server = youtube_music().await;
+        let url = "https://rr2---sn.googlevideo.com/videoplayback?expire=1794967050&id=o-abc";
+        let (source, program) = asking_directly(&server, FakeProgram::answering(ok(url)));
+        let refused = candidate("wHxOiAz4NF8");
+        let given = source.stream(&refused).await.unwrap();
+
+        source.refused(&refused, &given);
+        let again = source.stream(&refused).await.unwrap();
+        let other = source.stream(&candidate("O7gRpIKfSCM")).await.unwrap();
+
+        // Looked up again with yt-dlp, as the server does after a refusal.
+        assert_eq!(again.url, url);
+        assert_eq!(program.runs.lock().unwrap().len(), 1);
+        // Other videos are still asked for directly.
+        assert!(other.url.contains("c=VISIONOS"), "{}", other.url);
+        assert!(!source.direct.as_ref().unwrap().resting());
+    }
+
+    #[tokio::test]
+    async fn other_refused_addresses_change_nothing() {
+        let server = youtube_music().await;
+        let (source, _) = asking_directly(&server, FakeProgram::answering(ok("")));
+
+        source.refused(
+            &candidate("wHxOiAz4NF8"),
+            &StreamTarget {
+                url: "https://rr2---sn.googlevideo.com/videoplayback?c=WEB_REMIX".to_owned(),
+                expires_at: None,
+            },
+        );
+
+        let direct = source.direct.as_ref().unwrap();
+        assert!(direct.asks_for("wHxOiAz4NF8"));
+        assert!(!direct.resting());
     }
 }

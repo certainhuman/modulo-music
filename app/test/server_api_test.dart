@@ -435,6 +435,58 @@ void main() {
     });
   });
 
+  group('streaming', () {
+    late FakeServer server;
+    late ServerApi api;
+
+    setUp(() {
+      server = FakeServer()..streamingAvailable = true;
+      api = _apiWith(server.client);
+    });
+
+    test('says what the server can do', () async {
+      final capabilities = Capabilities.fromJson(
+        await api.capabilitiesDocument(),
+      );
+
+      expect(capabilities.streaming, isTrue);
+      expect(capabilities.upgrades, isTrue);
+      // An older server says nothing of either.
+      expect(Capabilities.fromJson(const {}).streaming, isFalse);
+    });
+
+    test('a song from a search becomes a track to play', () async {
+      const cover = '06b3d902-e913-4ba5-bc65-d1f77c43ed3e';
+      final track = await api.listen(cover);
+
+      expect(track.id, 'listened-$cover');
+      expect(track.artist, 'Pierce the Veil');
+      expect(track.isPlayable, isFalse);
+      expect(
+        api.listenUrl(cover).toString(),
+        'http://server.test:4650/api/v1/listen/$cover/stream',
+      );
+    });
+
+    test('lists the songs after one on its album', () async {
+      final rest = await api.upNext(
+        '9e2ad5bc-c6f9-40d2-a36f-3122ee2072a3',
+        'b1392450-e666-3926-a536-22c65f834433',
+      );
+
+      expect(rest.map((song) => song.title), [
+        'Fitter Happier',
+        'Electioneering',
+        'Climbing Up the Walls',
+        'No Surprises',
+        'Lucky',
+        'The Tourist',
+      ]);
+      expect(rest.first.artist, 'Radiohead');
+      expect(rest.first.duration, const Duration(milliseconds: 117333));
+    });
+  });
+
   group('favourites and playlists', () {
     late FakeServer server;
     late ServerApi api;

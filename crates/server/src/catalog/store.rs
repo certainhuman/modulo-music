@@ -809,6 +809,14 @@ pub async fn rendition_of_track(
         .find(|(rendition, _)| rendition.id == rendition_id))
 }
 
+/// The catalog track of a MusicBrainz recording, if there is one.
+pub async fn track_id_by_recording(db: &SqlitePool, recording: Uuid) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar("SELECT id FROM track WHERE mb_recording_id = ?")
+        .bind(recording)
+        .fetch_optional(db)
+        .await
+}
+
 pub async fn album_exists(db: &SqlitePool, id: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM album WHERE id = ?)")
         .bind(id)

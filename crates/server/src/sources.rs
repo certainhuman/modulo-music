@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 
 use crate::fetch::prowlarr::{self, Prowlarr};
 use crate::fetch::slskd::{self, Slskd};
+use crate::fetch::youtube_music::Direct;
 use crate::fetch::ytdlp::{self, YtDlp};
 use crate::fetch::{Fetcher, Lane, Source};
 
@@ -194,6 +195,8 @@ pub const SOURCES: &[SourceSpec] = &[
 pub struct Environment {
     /// `MODULO_YTDLP`.
     pub ytdlp: Option<PathBuf>,
+    /// `MODULO_YOUTUBE_DIRECT`.
+    pub youtube_direct: bool,
 }
 
 /// One setting as the API shows it.
@@ -364,7 +367,14 @@ impl SourceManager {
         }
         match spec.key {
             ytdlp::PROVIDER => match &self.environment.ytdlp {
-                Some(program) => Ok(Arc::new(YtDlp::new(program.clone()))),
+                Some(program) => {
+                    let source = YtDlp::new(program.clone());
+                    Ok(Arc::new(if self.environment.youtube_direct {
+                        source.with_direct(Direct::new())
+                    } else {
+                        source
+                    }))
+                }
                 None => Err("MODULO_YTDLP is not set on the server.".to_owned()),
             },
             slskd::PROVIDER => {

@@ -8,11 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use modulo_server::auth::limit::SignInLimiter;
+use modulo_server::listen::ListenCache;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
 use modulo_server::proxy::TrustedProxies;
 use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::storage::AudioStore;
+use modulo_server::stream::StreamResolver;
 use modulo_server::{AppState, auth, db};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -81,6 +83,8 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
     let audio = Arc::new(AudioStore::new(PathBuf::from("no audio folder")));
     let mut state = AppState {
         sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
+        streams: Arc::new(StreamResolver::new(None)),
+        listening: Arc::new(ListenCache::new()),
         loudness: Arc::new(LoudnessWorker::new(
             db.clone(),
             None,

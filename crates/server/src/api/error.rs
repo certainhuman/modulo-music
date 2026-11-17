@@ -53,6 +53,9 @@ pub enum ApiError {
     Import(#[from] ImportError),
     #[error(transparent)]
     MusicBrainz(#[from] musicbrainz::Error),
+    /// A track could not be streamed from a source; says why.
+    #[error("could not stream this track: {0}")]
+    StreamFailed(String),
     #[error("internal error")]
     Database(#[from] sqlx::Error),
     /// Something went wrong that the caller cannot do anything about.
@@ -80,6 +83,7 @@ impl ApiError {
             Self::LocalFilesDisabled => (StatusCode::CONFLICT, "local_files_disabled"),
             Self::FetchDisabled => (StatusCode::CONFLICT, "fetch_disabled"),
             Self::UpgradesDisabled => (StatusCode::CONFLICT, "upgrades_disabled"),
+            Self::StreamFailed(_) => (StatusCode::BAD_GATEWAY, "stream_failed"),
             Self::Conflict { code, .. } => (StatusCode::CONFLICT, code),
             Self::Import(ImportError::NoTrackList) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "no_track_list")

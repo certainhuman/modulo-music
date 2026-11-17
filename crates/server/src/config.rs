@@ -41,6 +41,9 @@ pub struct Config {
     /// `MODULO_LISTENBRAINZ_URL`: where artists like a given one are asked
     /// for. `off` asks nobody.
     pub listenbrainz_url: Option<String>,
+    /// `MODULO_YOUTUBE_DIRECT`: whether YouTube Music is asked directly
+    /// before yt-dlp, which is much quicker. `off` asks only yt-dlp.
+    pub youtube_direct: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -81,6 +84,19 @@ impl Config {
             None => TrustedProxies::default(),
         };
 
+        let youtube_direct = match get("MODULO_YOUTUBE_DIRECT") {
+            None => true,
+            Some(on) if on.eq_ignore_ascii_case("on") => true,
+            Some(off) if off.eq_ignore_ascii_case("off") => false,
+            Some(other) => {
+                return Err(ConfigError {
+                    name: "MODULO_YOUTUBE_DIRECT",
+                    value: other,
+                    reason: "it is on or off".to_owned(),
+                });
+            }
+        };
+
         let listenbrainz_url = match get("MODULO_LISTENBRAINZ_URL") {
             Some(off) if off.eq_ignore_ascii_case("off") => None,
             Some(url) => Some(url),
@@ -91,6 +107,7 @@ impl Config {
             bind,
             trusted_proxies,
             listenbrainz_url,
+            youtube_direct,
             data_dir: get("MODULO_DATA_DIR")
                 .unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned())
                 .into(),
@@ -169,6 +186,26 @@ mod tests {
     fn a_music_folder_can_be_set() {
         let config = config(&[("MODULO_MUSIC_DIR", "/srv/music")]).unwrap();
         assert_eq!(config.music_dir, Some(PathBuf::from("/srv/music")));
+    }
+
+    #[test]
+    fn youtube_music_is_asked_directly_unless_turned_off() {
+        assert!(config(&[]).unwrap().youtube_direct);
+        assert!(
+            config(&[("MODULO_YOUTUBE_DIRECT", "on")])
+                .unwrap()
+                .youtube_direct
+        );
+        assert!(
+            !config(&[("MODULO_YOUTUBE_DIRECT", "OFF")])
+                .unwrap()
+                .youtube_direct
+        );
+        let error = config(&[("MODULO_YOUTUBE_DIRECT", "maybe")]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "MODULO_YOUTUBE_DIRECT is not valid (\"maybe\"): it is on or off"
+        );
     }
 
     #[test]

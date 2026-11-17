@@ -355,6 +355,7 @@ class _TrackTile extends ConsumerWidget {
             albumFetchProvider(album.album.id)
                 .select((fetch) => fetch.value?.tracks[track.id]),
           );
+    final streaming = ref.watch(canStreamProvider);
     // Whether the server is looking for better audio for it.
     final upgrading =
         online &&
@@ -371,7 +372,9 @@ class _TrackTile extends ConsumerWidget {
       null => switch (fetch?.state) {
         FetchState.queued => 'Waiting',
         FetchState.running => 'Getting audio',
-        FetchState.failed || null => 'No audio',
+        FetchState.failed => 'No audio',
+        // Played by streaming it from a source, which also keeps it.
+        null => streaming ? 'Stream' : 'No audio',
       },
       // Offline, audio that is only on the server cannot be played.
       _ when !online && !saved => 'Not saved',
@@ -385,7 +388,7 @@ class _TrackTile extends ConsumerWidget {
     );
 
     return ListTile(
-      enabled: track.isPlayable && (online || saved),
+      enabled: saved || (online && (track.isPlayable || streaming)),
       selected: isCurrent,
       leading: SizedBox(
         width: 32,

@@ -1,0 +1,871 @@
+//! YouTube Music asked directly, over the API its own apps use (InnerTube),
+//! instead of through yt-dlp: a song search as YouTube Music's web client,
+//! and where a song's audio is as YouTube's visionOS app, the client yt-dlp
+//! itself uses for that today. Each is one request of a few hundred
+//! milliseconds, where yt-dlp takes seconds to start and answer.
+//!
+//! YouTube changes what its clients may do without notice, so this is only
+//! ever tried first: the YouTube Music source asks yt-dlp whenever it fails
+//! (see [`super::ytdlp`]). A video YouTube would not give this way goes to
+//! yt-dlp for a while, and only refusals several times in a row stop it
+//! being tried for everything.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use reqwest::header::USER_AGENT;
+use reqwest::{StatusCode, Url};
+use serde_json::{Value, json};
+
+use super::ytdlp::{expiry, is_video_id};
+use super::{Candidate, StreamTarget, Wanted};
+
+/// YouTube Music's web client, as yt-dlp describes it.
+const MUSIC_CLIENT: &str = "WEB_REMIX";
+const MUSIC_CLIENT_ID: &str = "67";
+const MUSIC_CLIENT_VERSION: &str = "1.20260707.12.00";
+const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+     (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
+
+/// YouTube's visionOS app, as yt-dlp describes it. Its answers carry
+/// addresses that work as they are, for whole files, without a token.
+const VISIONOS_CLIENT: &str = "VISIONOS";
+const VISIONOS_CLIENT_ID: &str = "101";
+const VISIONOS_CLIENT_VERSION: &str = "1.02";
+const VISIONOS_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) \
+     AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
+/// YouTube Music's search filter for songs, as ytmusicapi builds it.
+const SONGS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
+/// How many songs of a search are offered, as many as yt-dlp is asked for.
+const CANDIDATES: usize = 4;
+/// Opus at around 130 to 160 kbps: what yt-dlp's `bestaudio` picks.
+const OPUS: i64 = 251;
+
+const REQUEST_LIMIT: Duration = Duration::from_secs(10);
+/// How long a visitor ID is used before a fresh one is asked for.
+const VISITOR_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
+/// Refusals in a row, without an answer between, after which YouTube Music
+/// is not asked directly for [`REST`]. One alone may be a blip.
+pub const REFUSALS_BEFORE_RESTING: u32 = 3;
+/// How long YouTube Music is not asked directly once it kept refusing.
+pub const REST: Duration = Duration::from_secs(10 * 60);
+/// How long a video YouTube would not give this way is asked of yt-dlp.
+pub const AVOID: Duration = Duration::from_secs(30 * 60);
+
+/// Why YouTube Music could not be asked directly.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DirectError {
+    /// YouTube refused the client itself, so asking again soon is no use:
+    /// a bot check, a refused request, or an answer no longer understood.
+    #[error("YouTube refused to be asked directly: {0}")]
+    Refused(String),
+    /// This one video cannot be played this way.
+    #[error("YouTube will not play this video this way: {0}")]
+    Unavailable(String),
+    /// The request did not get through, this time.
+    #[error("YouTube Music could not be asked directly: {0}")]
+    Unreachable(String),
+}
+
+/// Asks YouTube Music directly. Holds the visitor ID YouTube gave, which
+/// every request for audio must carry, and how asking has been going.
+pub struct Direct {
+    http: reqwest::Client,
+    /// `https://music.youtube.com`, or a stand-in in tests.
+    music: Url,
+    /// `https://www.youtube.com`, or a stand-in in tests.
+    youtube: Url,
+    visitor: Mutex<Option<(String, Instant)>>,
+    health: Mutex<Health>,
+}
+
+#[derive(Default)]
+struct Health {
+    /// Refusals since YouTube last answered.
+    refusals_in_a_row: u32,
+    resting_until: Option<Instant>,
+    /// Videos asked of yt-dlp, until when.
+    avoided: HashMap<String, Instant>,
+}
+
+impl Default for Direct {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Direct {
+    pub fn new() -> Self {
+        Self::with_hosts(
+            Url::parse("https://music.youtube.com").expect("a fixed address"),
+            Url::parse("https://www.youtube.com").expect("a fixed address"),
+        )
+    }
+
+    /// Asks `music` and `youtube` instead of YouTube's own hosts.
+    pub fn with_hosts(music: Url, youtube: Url) -> Self {
+        Self {
+            http: reqwest::Client::builder()
+                .timeout(REQUEST_LIMIT)
+                .build()
+                .expect("a plain client can be built"),
+            music,
+            youtube,
+            visitor: Mutex::new(None),
+            health: Mutex::new(Health::default()),
+        }
+    }
+
+    /// Whether YouTube Music is not being asked directly for now, after it
+    /// refused [`REFUSALS_BEFORE_RESTING`] times in a row.
+    pub fn resting(&self) -> bool {
+        lock(&self.health)
+            .resting_until
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Whether `video_id`'s audio is to be asked for directly: not while
+    /// resting, nor for a video YouTube lately would not give this way.
+    pub fn asks_for(&self, video_id: &str) -> bool {
+        if self.resting() {
+            return false;
+        }
+        let mut health = lock(&self.health);
+        let now = Instant::now();
+        health.avoided.retain(|_, until| *until > now);
+        !health.avoided.contains_key(video_id)
+    }
+
+    /// Notes that YouTube refused an address this or yt-dlp got for
+    /// `video_id` as the visionOS client, when it was read: that video goes
+    /// to yt-dlp for a while, and it counts as a refusal.
+    pub fn address_refused(&self, video_id: &str) {
+        self.avoid(video_id);
+        self.refused("YouTube refused an address it gave the visionOS client");
+    }
+
+    fn avoid(&self, video_id: &str) {
+        lock(&self.health)
+            .avoided
+            .insert(video_id.to_owned(), Instant::now() + AVOID);
+    }
+
+    /// Counts a refusal, and rests once there have been enough in a row.
+    fn refused(&self, why: &str) {
+        let mut health = lock(&self.health);
+        health.refusals_in_a_row += 1;
+        if health.refusals_in_a_row < REFUSALS_BEFORE_RESTING {
+            tracing::debug!(%why, in_a_row = health.refusals_in_a_row, "YouTube refused to be asked directly");
+            return;
+        }
+        tracing::info!(
+            %why,
+            in_a_row = health.refusals_in_a_row,
+            minutes = REST.as_secs() / 60,
+            "YouTube keeps refusing to be asked directly, so only yt-dlp is asked for a while"
+        );
+        health.refusals_in_a_row = 0;
+        health.resting_until = Some(Instant::now() + REST);
+    }
+
+    /// Notes how a request went: an answer, whatever it said, ends a run of
+    /// refusals; a refusal adds to one.
+    fn note<T>(&self, result: &Result<T, DirectError>) {
+        match result {
+            Err(DirectError::Refused(why)) => self.refused(why),
+            Err(DirectError::Unreachable(_)) => {}
+            Ok(_) | Err(DirectError::Unavailable(_)) => {
+                lock(&self.health).refusals_in_a_row = 0;
+            }
+        }
+    }
+
+    /// The first few songs YouTube Music finds for the artist and title.
+    pub async fn search(&self, wanted: &Wanted) -> Result<Vec<Candidate>, DirectError> {
+        let result = self
+            .search_for(&format!("{} {}", wanted.artist, wanted.title))
+            .await
+            .map(|answer| songs(&answer));
+        self.note(&result);
+        result
+    }
+
+    /// Where `video_id`'s audio streams from, asked as YouTube's visionOS
+    /// app. Without a visitor ID at hand, one is had by searching for
+    /// `words`. A video YouTube will not give this way goes to yt-dlp for
+    /// [`AVOID`].
+    pub async fn audio(&self, video_id: &str, words: &str) -> Result<StreamTarget, DirectError> {
+        if !is_video_id(video_id) {
+            return Err(DirectError::Unavailable(
+                "that is not a YouTube video".to_owned(),
+            ));
+        }
+        let result = self.ask_for_audio(video_id, words).await;
+        if let Err(DirectError::Unavailable(_)) = &result {
+            self.avoid(video_id);
+        }
+        self.note(&result);
+        result
+    }
+
+    async fn ask_for_audio(
+        &self,
+        video_id: &str,
+        words: &str,
+    ) -> Result<StreamTarget, DirectError> {
+        let (visitor, fresh) = self.visitor(words).await?;
+        let mut answer = self.player(video_id, &visitor).await?;
+        if !fresh && answer["playabilityStatus"]["status"] == "LOGIN_REQUIRED" {
+            // An old visitor ID may have worn out: once more with a new one.
+            *lock(&self.visitor) = None;
+            let (visitor, _) = self.visitor(words).await?;
+            answer = self.player(video_id, &visitor).await?;
+        }
+        audio_in(&answer)
+    }
+
+    async fn search_for(&self, words: &str) -> Result<Value, DirectError> {
+        let answer = self
+            .call(
+                endpoint(&self.music, "youtubei/v1/search?prettyPrint=false"),
+                Client::Music,
+                None,
+                json!({
+                    "context": { "client": {
+                        "clientName": MUSIC_CLIENT,
+                        "clientVersion": MUSIC_CLIENT_VERSION,
+                        "hl": "en",
+                    } },
+                    "query": words,
+                    "params": SONGS,
+                }),
+            )
+            .await?;
+        if let Some(visitor) = answer["responseContext"]["visitorData"]
+            .as_str()
+            .filter(|visitor| !visitor.is_empty())
+        {
+            *lock(&self.visitor) = Some((visitor.to_owned(), Instant::now()));
+        }
+        Ok(answer)
+    }
+
+    /// The visitor ID to send, and whether it was had just now.
+    async fn visitor(&self, words: &str) -> Result<(String, bool), DirectError> {
+        let kept = lock(&self.visitor).clone();
+        if let Some((visitor, since)) = kept
+            && since.elapsed() < VISITOR_LIFETIME
+        {
+            return Ok((visitor, false));
+        }
+        self.search_for(words).await?;
+        let kept = lock(&self.visitor).clone();
+        kept.map(|(visitor, _)| (visitor, true))
+            .ok_or_else(|| DirectError::Refused("YouTube Music gave no visitor ID".to_owned()))
+    }
+
+    async fn player(&self, video_id: &str, visitor: &str) -> Result<Value, DirectError> {
+        self.call(
+            endpoint(&self.youtube, "youtubei/v1/player?prettyPrint=false"),
+            Client::VisionOs,
+            Some(visitor),
+            json!({
+                "context": { "client": {
+                    "clientName": VISIONOS_CLIENT,
+                    "clientVersion": VISIONOS_CLIENT_VERSION,
+                    "deviceMake": "Apple",
+                    "deviceModel": "RealityDevice17,1",
+                    "userAgent": VISIONOS_USER_AGENT,
+                    "osName": "visionOS",
+                    "osVersion": "26.5.23O471",
+                    "hl": "en",
+                    "visitorData": visitor,
+                } },
+                "videoId": video_id,
+                "contentCheckOk": true,
+                "racyCheckOk": true,
+            }),
+        )
+        .await
+    }
+
+    async fn call(
+        &self,
+        url: Url,
+        client: Client,
+        visitor: Option<&str>,
+        body: Value,
+    ) -> Result<Value, DirectError> {
+        let (user_agent, id, version) = match client {
+            Client::Music => (BROWSER_USER_AGENT, MUSIC_CLIENT_ID, MUSIC_CLIENT_VERSION),
+            Client::VisionOs => (
+                VISIONOS_USER_AGENT,
+                VISIONOS_CLIENT_ID,
+                VISIONOS_CLIENT_VERSION,
+            ),
+        };
+        let mut request = self
+            .http
+            .post(url.clone())
+            .header(USER_AGENT, user_agent)
+            .header("Origin", url.origin().ascii_serialization())
+            .header("X-YouTube-Client-Name", id)
+            .header("X-YouTube-Client-Version", version)
+            .json(&body);
+        if let Some(visitor) = visitor {
+            request = request.header("X-Goog-Visitor-Id", visitor);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| DirectError::Unreachable(error.without_url().to_string()))?;
+        let status = response.status();
+        if matches!(
+            status,
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ) {
+            return Err(DirectError::Refused(format!(
+                "it answered HTTP {}",
+                status.as_u16()
+            )));
+        }
+        if !status.is_success() {
+            return Err(DirectError::Unreachable(format!(
+                "it answered HTTP {}",
+                status.as_u16()
+            )));
+        }
+        response
+            .json()
+            .await
+            .map_err(|_| DirectError::Refused("its answer was not understood".to_owned()))
+    }
+}
+
+/// One of YouTube's API endpoints on `host`.
+fn endpoint(host: &Url, path: &str) -> Url {
+    host.join(path).expect("a fixed path joins any address")
+}
+
+#[derive(Clone, Copy)]
+enum Client {
+    Music,
+    VisionOs,
+}
+
+/// Whether `url` is an address of YouTube's visionOS client, whoever asked
+/// for it. If YouTube refuses one when it is read, that client is closed.
+pub fn from_visionos(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| {
+        url.query_pairs()
+            .any(|(key, value)| key == "c" && value == VISIONOS_CLIENT)
+    })
+}
+
+/// The songs in a YouTube Music search answer, at most [`CANDIDATES`].
+fn songs(answer: &Value) -> Vec<Candidate> {
+    let mut items = Vec::new();
+    collect(answer, "musicResponsiveListItemRenderer", &mut items);
+    items
+        .into_iter()
+        .filter_map(song)
+        .take(CANDIDATES)
+        .collect()
+}
+
+/// Everything under `key`, anywhere in `value`.
+fn collect<'a>(value: &'a Value, key: &str, found: &mut Vec<&'a Value>) {
+    match value {
+        Value::Object(fields) => {
+            for (name, inner) in fields {
+                if name == key {
+                    found.push(inner);
+                } else {
+                    collect(inner, key, found);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect(item, key, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// One row of a search: its video, its title, and its length, which is the
+/// last thing in its second column, as in "Artist • Album • 4:20".
+fn song(item: &Value) -> Option<Candidate> {
+    if item["musicItemRendererDisplayPolicy"] == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" {
+        // Shown, but YouTube Music will not play it.
+        return None;
+    }
+    let id = item["playlistItemData"]["videoId"]
+        .as_str()
+        .filter(|id| is_video_id(id))?;
+    let columns = item["flexColumns"].as_array()?;
+    let title: String = runs(columns.first()?).concat();
+    if title.is_empty() {
+        return None;
+    }
+    let duration_ms = columns
+        .iter()
+        .skip(1)
+        .flat_map(runs)
+        .filter_map(|text| clock(&text))
+        .next_back();
+    Some(Candidate {
+        id: id.to_owned(),
+        title,
+        duration_ms,
+        ..Candidate::default()
+    })
+}
+
+fn runs(column: &Value) -> Vec<String> {
+    column["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"]
+        .as_array()
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|run| run["text"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A length written as YouTube does, "4:20" or "1:02:03", in milliseconds.
+fn clock(text: &str) -> Option<i64> {
+    let parts: Vec<&str> = text.trim().split(':').collect();
+    if !(2..=3).contains(&parts.len())
+        || parts[1..].iter().any(|part| part.len() != 2)
+        || parts
+            .iter()
+            .any(|part| part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    let seconds = parts.iter().try_fold(0i64, |total, part| {
+        Some(total * 60 + part.parse::<i64>().ok()?)
+    })?;
+    Some(seconds * 1000)
+}
+
+/// The best audio in a player answer, and until when its address works.
+fn audio_in(answer: &Value) -> Result<StreamTarget, DirectError> {
+    let playability = &answer["playabilityStatus"];
+    let reason = playability["reason"].as_str().unwrap_or("no reason given");
+    match playability["status"].as_str() {
+        Some("OK") => {}
+        // A check for robots applies to everything asked this way; other
+        // sign-ins, as for videos with an age limit, to this video.
+        Some("LOGIN_REQUIRED") if reason.contains("bot") => {
+            return Err(DirectError::Refused(format!("YouTube said: {reason}")));
+        }
+        Some(status) => {
+            return Err(DirectError::Unavailable(format!("{status}: {reason}")));
+        }
+        None => {
+            return Err(DirectError::Refused(
+                "its answer was not understood".to_owned(),
+            ));
+        }
+    }
+    let formats = answer["streamingData"]["adaptiveFormats"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let audio: Vec<&Value> = formats
+        .iter()
+        .filter(|format| {
+            format["mimeType"]
+                .as_str()
+                .is_some_and(|mime| mime.starts_with("audio/"))
+                // Not the version with its loudness evened out, nor a dub.
+                && format["isDrc"] != true
+                && format["audioTrack"]["audioIsDefault"] != false
+        })
+        .collect();
+    let best = audio
+        .iter()
+        .find(|format| format["itag"] == OPUS)
+        .or_else(|| {
+            audio
+                .iter()
+                .max_by_key(|format| format["bitrate"].as_i64().unwrap_or(0))
+        })
+        .ok_or_else(|| DirectError::Unavailable("it has no audio".to_owned()))?;
+    let url = best["url"].as_str().ok_or_else(|| {
+        // Addresses that need deciphering are for yt-dlp.
+        DirectError::Refused("its addresses are not plain".to_owned())
+    })?;
+    let expires_at = expiry(url).or_else(|| {
+        let seconds: i64 = answer["streamingData"]["expiresInSeconds"]
+            .as_str()?
+            .parse()
+            .ok()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+        Some(now + seconds)
+    });
+    Ok(StreamTarget {
+        url: url.to_owned(),
+        expires_at,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    /// What YouTube Music answered to a search for songs matching "Nine
+    /// Inch Nails Discipline", cut down to what is read, with one song
+    /// greyed out as YouTube does those it will not play.
+    const SEARCH: &str = include_str!("../../tests/fixtures/youtube_music/search_songs.json");
+    /// What YouTube answered the visionOS client for "Discipline", cut
+    /// down, with made-up addresses.
+    const PLAYER: &str = include_str!("../../tests/fixtures/youtube_music/player_visionos.json");
+    /// What YouTube answered the visionOS client asked without a visitor ID.
+    const BOT_CHECK: &str =
+        include_str!("../../tests/fixtures/youtube_music/player_login_required.json");
+    const VISITOR: &str = "CgtNb2R1bG9UZXN0ZXIo0oLLyQYyCgoCVVMSBBICGgA%3D";
+    const DISCIPLINE: &str = "wHxOiAz4NF8";
+
+    fn discipline() -> Wanted {
+        Wanted {
+            title: "Discipline".to_owned(),
+            artist: "Nine Inch Nails".to_owned(),
+            duration_ms: Some(260_000),
+            album: None,
+        }
+    }
+
+    fn direct(server: &MockServer) -> Direct {
+        let url = Url::parse(&server.uri()).unwrap();
+        Direct::with_hosts(url.clone(), url)
+    }
+
+    fn json_body(text: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_raw(text.to_owned(), "application/json")
+    }
+
+    async fn mount_search(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/search"))
+            .respond_with(json_body(SEARCH))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_search_asks_youtube_music_for_songs() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/search"))
+            .and(header("X-YouTube-Client-Name", "67"))
+            .and(body_partial_json(json!({
+                "context": { "client": { "clientName": "WEB_REMIX" } },
+                "query": "Nine Inch Nails Discipline",
+                "params": SONGS,
+            })))
+            .respond_with(json_body(SEARCH))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let found = direct(&server).search(&discipline()).await.unwrap();
+
+        assert_eq!(
+            found,
+            [
+                Candidate {
+                    id: DISCIPLINE.to_owned(),
+                    title: "Discipline".to_owned(),
+                    duration_ms: Some(260_000),
+                    ..Candidate::default()
+                },
+                // The greyed-out song between these is passed over.
+                Candidate {
+                    id: "O7gRpIKfSCM".to_owned(),
+                    title: "Closer".to_owned(),
+                    duration_ms: Some(374_000),
+                    ..Candidate::default()
+                },
+                Candidate {
+                    id: "N_YYbJn5ts8".to_owned(),
+                    title: "All Time Low".to_owned(),
+                    duration_ms: Some(378_000),
+                    ..Candidate::default()
+                },
+                Candidate {
+                    id: "Gz-fYWDRubk".to_owned(),
+                    title: "Into The Void".to_owned(),
+                    duration_ms: Some(290_000),
+                    ..Candidate::default()
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn audio_is_asked_for_as_visionos_with_the_visitor_id_a_search_gave() {
+        let server = MockServer::start().await;
+        mount_search(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/player"))
+            .and(header("X-YouTube-Client-Name", "101"))
+            .and(header("X-Goog-Visitor-Id", VISITOR))
+            .and(body_partial_json(json!({
+                "context": { "client": { "clientName": "VISIONOS", "visitorData": VISITOR } },
+                "videoId": DISCIPLINE,
+            })))
+            .respond_with(json_body(PLAYER))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let direct = direct(&server);
+        direct.search(&discipline()).await.unwrap();
+
+        let target = direct.audio(DISCIPLINE, "Discipline").await.unwrap();
+
+        // The Opus audio, not the video, nor the other encodings.
+        assert_eq!(
+            target,
+            StreamTarget {
+                url:
+                    "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1794974421&id=test\
+                      &itag=251&c=VISIONOS&clen=4062268"
+                        .to_owned(),
+                expires_at: Some(1_794_974_421),
+            }
+        );
+        assert!(from_visionos(&target.url));
+        // The search's visitor ID was used: no second search.
+        let searches = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/youtubei/v1/search")
+            .count();
+        assert_eq!(searches, 1);
+    }
+
+    #[tokio::test]
+    async fn without_a_visitor_id_one_is_had_by_searching_first() {
+        let server = MockServer::start().await;
+        mount_search(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/player"))
+            .and(header("X-Goog-Visitor-Id", VISITOR))
+            .respond_with(json_body(PLAYER))
+            .mount(&server)
+            .await;
+
+        let target = direct(&server).audio(DISCIPLINE, "Discipline").await;
+
+        assert!(target.is_ok(), "{target:?}");
+    }
+
+    #[tokio::test]
+    async fn a_check_for_robots_is_a_refusal() {
+        let server = MockServer::start().await;
+        mount_search(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/player"))
+            .respond_with(json_body(BOT_CHECK))
+            .mount(&server)
+            .await;
+
+        let error = direct(&server)
+            .audio(DISCIPLINE, "Discipline")
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, DirectError::Refused(reason) if reason.contains("not a bot")),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_worn_out_visitor_id_is_replaced_once() {
+        let server = MockServer::start().await;
+        mount_search(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/player"))
+            .respond_with(json_body(BOT_CHECK))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/player"))
+            .respond_with(json_body(PLAYER))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let direct = direct(&server);
+        direct.search(&discipline()).await.unwrap();
+
+        let target = direct.audio(DISCIPLINE, "Discipline").await;
+
+        assert!(target.is_ok(), "{target:?}");
+    }
+
+    #[tokio::test]
+    async fn a_video_youtube_will_not_play_is_that_video_only() {
+        let server = MockServer::start().await;
+        mount_search(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/player"))
+            .respond_with(json_body(
+                r#"{"playabilityStatus": {"status": "UNPLAYABLE", "reason": "This video is not available"}}"#,
+            ))
+            .mount(&server)
+            .await;
+
+        let error = direct(&server)
+            .audio(DISCIPLINE, "Discipline")
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            DirectError::Unavailable("UNPLAYABLE: This video is not available".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn addresses_that_need_deciphering_are_a_refusal() {
+        let server = MockServer::start().await;
+        mount_search(&server).await;
+        let ciphered = PLAYER.replace("\"url\":", "\"signatureCipher\":");
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/player"))
+            .respond_with(json_body(&ciphered))
+            .mount(&server)
+            .await;
+
+        let error = direct(&server)
+            .audio(DISCIPLINE, "Discipline")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, DirectError::Refused(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn being_turned_away_is_a_refusal_and_a_server_error_is_not() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let direct = direct(&server);
+
+        let turned_away = direct.search(&discipline()).await.unwrap_err();
+        let broken = direct.search(&discipline()).await.unwrap_err();
+
+        assert_eq!(
+            turned_away,
+            DirectError::Refused("it answered HTTP 429".to_owned())
+        );
+        assert_eq!(
+            broken,
+            DirectError::Unreachable("it answered HTTP 503".to_owned())
+        );
+    }
+
+    #[test]
+    fn only_refusals_in_a_row_stop_asking_directly() {
+        let direct = Direct::new();
+
+        direct.refused("one");
+        direct.refused("two");
+        assert!(!direct.resting());
+        // An answer in between starts the count again.
+        direct.note::<()>(&Ok(()));
+        direct.refused("one");
+        direct.refused("two");
+        assert!(!direct.resting());
+        // Nor does failing to get through count.
+        direct.note::<()>(&Err(DirectError::Unreachable("down".to_owned())));
+        assert!(!direct.resting());
+
+        direct.refused("three in a row");
+        assert!(direct.resting());
+        assert!(!direct.asks_for("wHxOiAz4NF8"));
+    }
+
+    #[test]
+    fn a_refused_address_sends_only_its_video_to_yt_dlp() {
+        let direct = Direct::new();
+
+        direct.address_refused("wHxOiAz4NF8");
+
+        assert!(!direct.asks_for("wHxOiAz4NF8"));
+        assert!(direct.asks_for("O7gRpIKfSCM"));
+        assert!(!direct.resting());
+    }
+
+    #[tokio::test]
+    async fn a_video_youtube_will_not_give_this_way_is_asked_of_yt_dlp_for_a_while() {
+        let server = MockServer::start().await;
+        mount_search(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/player"))
+            .respond_with(json_body(
+                r#"{"playabilityStatus": {"status": "UNPLAYABLE", "reason": "Not here"}}"#,
+            ))
+            .mount(&server)
+            .await;
+        let direct = direct(&server);
+
+        direct.audio(DISCIPLINE, "Discipline").await.unwrap_err();
+
+        assert!(!direct.asks_for(DISCIPLINE));
+        assert!(direct.asks_for("O7gRpIKfSCM"));
+        assert!(!direct.resting());
+    }
+
+    #[test]
+    fn lengths_are_read_as_youtube_writes_them() {
+        assert_eq!(clock("4:20"), Some(260_000));
+        assert_eq!(clock("1:02:03"), Some(3_723_000));
+        assert_eq!(clock("0:59"), Some(59_000));
+        assert_eq!(clock(" • "), None);
+        assert_eq!(clock("The Slip"), None);
+        assert_eq!(clock("4:2"), None);
+        assert_eq!(clock("1:2:03"), None);
+        assert_eq!(clock("12:00 PM"), None);
+    }
+
+    #[test]
+    fn only_visionos_addresses_are_said_to_be_from_it() {
+        assert!(from_visionos(
+            "https://rr1---sn-test.googlevideo.com/videoplayback?itag=251&c=VISIONOS"
+        ));
+        assert!(!from_visionos(
+            "https://rr1---sn-test.googlevideo.com/videoplayback?itag=251&c=WEB_REMIX"
+        ));
+        assert!(!from_visionos("not an address"));
+    }
+}

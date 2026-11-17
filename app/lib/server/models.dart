@@ -805,3 +805,44 @@ class PlaylistShare {
   final String username;
   final bool canEdit;
 }
+
+/// What the server can do for the app.
+class Capabilities {
+  const Capabilities({this.streaming = false, this.upgrades = false});
+
+  factory Capabilities.fromJson(Json json) => Capabilities(
+    streaming: json['streaming'] as bool? ?? false,
+    upgrades: json['upgrades'] as bool? ?? false,
+  );
+
+  /// Whether tracks without audio play by streaming them from a source.
+  final bool streaming;
+
+  /// Whether better audio can be looked for.
+  final bool upgrades;
+}
+
+/// A song to play after another, which may not be in the catalog yet.
+class Upcoming {
+  const Upcoming({
+    required this.musicbrainzId,
+    required this.title,
+    required this.artist,
+    this.duration,
+  });
+
+  factory Upcoming.fromJson(Json json) {
+    final durationMs = json['duration_ms'] as int?;
+    return Upcoming(
+      musicbrainzId: json['musicbrainz_id'] as String,
+      title: json['title'] as String,
+      artist: json['artist'] as String,
+      duration: durationMs == null ? null : Duration(milliseconds: durationMs),
+    );
+  }
+
+  final String musicbrainzId;
+  final String title;
+  final String artist;
+  final Duration? duration;
+}

@@ -35,6 +35,8 @@ async fn server(ytdlp: Option<&str>) -> Server {
         state.db.clone(),
         Environment {
             ytdlp: ytdlp.map(PathBuf::from),
+            // Nothing here may reach YouTube.
+            youtube_direct: false,
         },
         Some(Arc::clone(&fetcher)),
     ));

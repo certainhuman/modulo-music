@@ -302,6 +302,38 @@ class ServerApi {
   Future<AlbumFetch> requestAlbumFetch(String albumId) async =>
       AlbumFetch.fromJson(await _post(_fetchPath(albumId), null));
 
+  // --- Playing straight from a search ----------------------------------------
+
+  /// What the server can do, as it sent it.
+  Future<Json> capabilitiesDocument() => _get(['api', 'v1', 'capabilities']);
+
+  /// The catalog track for a MusicBrainz recording, which the server adds as
+  /// a song on its own if it has not got it.
+  Future<Track> listen(String musicbrainzId) async => Track.fromJson(
+    await _post(['api', 'v1', 'listen'], {'musicbrainz_id': musicbrainzId}),
+  );
+
+  /// Where a recording streams from. The server adds it as a song when it
+  /// is asked for.
+  Uri listenUrl(String musicbrainzId) =>
+      _url(['api', 'v1', 'listen', musicbrainzId, 'stream']);
+
+  /// The songs after a recording on the album [albumMusicbrainzId].
+  Future<List<Upcoming>> upNext(
+    String musicbrainzId,
+    String albumMusicbrainzId,
+  ) async {
+    final body = await _get(
+      ['api', 'v1', 'listen', musicbrainzId, 'next'],
+      query: {'album': albumMusicbrainzId},
+      timeout: _musicBrainzTimeout,
+    );
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        Upcoming.fromJson(item as Json),
+    ];
+  }
+
   // --- Sharing playlists ----------------------------------------------------
 
   /// Everyone else on the server, to share playlists with.

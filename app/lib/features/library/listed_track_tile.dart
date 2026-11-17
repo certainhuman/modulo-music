@@ -5,6 +5,7 @@ import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/widgets/format.dart';
@@ -83,8 +84,10 @@ class ListedTrackTile extends ConsumerWidget {
       downloadsProvider.select((downloads) => downloads.isSaved(track.id)),
     );
     final online = ref.watch(onlineProvider);
+    final streaming = ref.watch(canStreamProvider);
     final duration = track.duration;
     final status = switch (track.isPlayable) {
+      false when streaming => 'Stream',
       false => 'No audio',
       // Offline, audio that is only on the server cannot be played.
       true when !online && !saved => 'Not saved',
@@ -92,7 +95,7 @@ class ListedTrackTile extends ConsumerWidget {
     };
 
     return ListTile(
-      enabled: track.isPlayable && (online || saved),
+      enabled: saved || (online && (track.isPlayable || streaming)),
       selected: isCurrent,
       leading: isCurrent
           ? Icon(Icons.graphic_eq, color: theme.colorScheme.primary)

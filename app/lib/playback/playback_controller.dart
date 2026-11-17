@@ -4,11 +4,13 @@ import 'dart:developer' as developer;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/system/system_media_session.dart';
 
@@ -18,19 +20,43 @@ class QueueItem {
     required this.track,
     required this.albumTitle,
     this.albumId,
+    this.recording,
   });
+
+  /// A song to play next that the server may not have added yet: it adds
+  /// it when it starts to stream, and the controller then swaps in the
+  /// real track.
+  QueueItem.upcoming(Upcoming upcoming, {required this.albumTitle})
+    : track = Track(
+        id: 'recording:${upcoming.musicbrainzId}',
+        title: upcoming.title,
+        duration: upcoming.duration,
+        artists: [
+          ArtistCredit(artistId: '', name: upcoming.artist, joinPhrase: ''),
+        ],
+        renditions: const [],
+      ),
+      albumId = null,
+      recording = upcoming.musicbrainzId;
 
   /// From a track in a list of the person's own, such as a playlist.
   QueueItem.listed(ListedTrack listed)
     : track = listed.track,
       albumTitle = listed.album?.title ?? '',
-      albumId = listed.album?.id;
+      albumId = listed.album?.id,
+      recording = null;
 
   final Track track;
 
   /// Empty for a track that is on no album.
   final String albumTitle;
   final String? albumId;
+
+  /// For a song not yet added: its MusicBrainz recording.
+  final String? recording;
+
+  /// Whether [track] only stands in for a song not yet added.
+  bool get isUpcoming => recording != null;
 
   /// The track as favourites and playlists hold one.
   ListedTrack get listed => ListedTrack(
@@ -69,12 +95,13 @@ class PlaybackState {
   bool get hasNext => index < queue.length - 1;
 
   PlaybackState copyWith({
+    List<QueueItem>? queue,
     int? index,
     bool? playing,
     Duration? duration,
     String? error,
   }) => PlaybackState(
-    queue: queue,
+    queue: queue ?? this.queue,
     index: index ?? this.index,
     playing: playing ?? this.playing,
     duration: duration ?? this.duration,
@@ -152,10 +179,21 @@ class PlaybackController extends Notifier<PlaybackState> {
           state = state.copyWith(index: index, duration: Duration.zero);
           _startListening();
           unawaited(_level());
+          unawaited(_settleUpcoming(index));
         }
       }),
       _engine.position.listen(_heard),
       _engine.errors.listen((error) {
+        // The engine opens the next track a little early. If that fails it
+        // says so then, about a track that is not playing, and tries again
+        // when the track is reached, saying so again if it still fails.
+        if (_aboutAnotherTrack(error)) {
+          developer.log(
+            'Could not open a track ahead of time: $error',
+            name: 'modulo.playback',
+          );
+          return;
+        }
         state = state.copyWith(error: error);
       }),
       _system.commands.listen((command) => unawaited(_obey(command))),
@@ -196,8 +234,12 @@ class PlaybackController extends Notifier<PlaybackState> {
     if (startAt < 0 || startAt >= items.length) return;
     final downloads = ref.read(downloadsProvider);
     final online = ref.read(onlineProvider);
+    // Without audio of its own, a track can still be streamed from a
+    // source, while the server is there and can.
+    final streaming = ref.read(canStreamProvider);
     bool canPlay(QueueItem item) =>
-        item.track.isPlayable && (online || downloads.isSaved(item.track.id));
+        downloads.isSaved(item.track.id) ||
+        (online && (item.track.isPlayable || streaming));
     if (!canPlay(items[startAt])) return;
 
     final queue = items.where(canPlay).toList();
@@ -212,14 +254,113 @@ class PlaybackController extends Notifier<PlaybackState> {
     // Before opening, so the first track starts at its own level.
     await _level();
     await _engine.open(
-      [
-        for (final item in queue)
-          downloads.saved[item.track.id] ?? server.streamUrl(item.track.id),
-      ],
+      [for (final item in queue) _urlOf(item)],
       startAt: startAt,
       // Only the streamed items use these; local files need no sign-in.
       headers: server.authHeaders,
     );
+  }
+
+  /// Whether the engine's [error] names the address of a track in the queue
+  /// other than the one playing.
+  bool _aboutAnotherTrack(String error) {
+    final current = state.current;
+    if (current == null || error.contains(_urlOf(current).toString())) {
+      return false;
+    }
+    return state.queue.any((item) => error.contains(_urlOf(item).toString()));
+  }
+
+  /// Where [item] plays from: the device, the server, or for a song not
+  /// yet added, the server's stream of the recording.
+  Uri _urlOf(QueueItem item) {
+    final server = ref.read(serverApiProvider);
+    final recording = item.recording;
+    return ref.read(downloadsProvider).saved[item.track.id] ??
+        (recording != null
+            ? server.listenUrl(recording)
+            : server.streamUrl(item.track.id));
+  }
+
+  /// Plays a song found in a search at once, the server adding it as a
+  /// song on its own, then queues the rest of its album after it.
+  Future<void> playFound(TrackSearchResult found) async {
+    final server = ref.read(serverApiProvider);
+    final track = await server.listen(found.musicbrainzId);
+    final album = found.album;
+    await playList([
+      QueueItem(
+        track: track,
+        albumTitle: album?.title ?? '',
+        albumId: album?.catalogId,
+      ),
+    ], startAt: 0);
+    // Finding the rest takes MusicBrainz a moment, so the song is not kept
+    // waiting for it.
+    unawaited(_queueRestOfAlbum(found, track));
+  }
+
+  /// Queues the songs after [found] on its album, behind [track], which
+  /// is [found] as added.
+  Future<void> _queueRestOfAlbum(TrackSearchResult found, Track track) async {
+    final album = found.album;
+    if (album == null || !ref.mounted) return;
+    final server = ref.read(serverApiProvider);
+    try {
+      final rest = await server.upNext(
+        found.musicbrainzId,
+        album.musicbrainzId,
+      );
+      // Something else may have been played meanwhile.
+      if (!ref.mounted ||
+          state.queue.length != 1 ||
+          state.current?.track.id != track.id) {
+        return;
+      }
+      await append([
+        for (final upcoming in rest)
+          QueueItem.upcoming(upcoming, albumTitle: album.title),
+      ]);
+    } on ServerException catch (error, stackTrace) {
+      developer.log(
+        'Could not find what comes after a song',
+        name: 'modulo.playback',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  /// Adds [items] to the end of the queue.
+  Future<void> append(List<QueueItem> items) async {
+    if (items.isEmpty || state.queue.isEmpty) return;
+    state = state.copyWith(queue: [...state.queue, ...items]);
+    await _engine.append([
+      for (final item in items) _urlOf(item),
+    ], headers: ref.read(serverApiProvider).authHeaders);
+  }
+
+  /// When a song not yet added starts, the server adds it as it streams.
+  /// The real track is swapped in, so it can be made a favourite, put in
+  /// a playlist and counted as played.
+  Future<void> _settleUpcoming(int index) async {
+    final item = state.queue.elementAtOrNull(index);
+    final recording = item?.recording;
+    if (item == null || recording == null) return;
+    try {
+      final track = await ref.read(serverApiProvider).listen(recording);
+      if (!ref.mounted) return;
+      final queue = [...state.queue];
+      if (index >= queue.length || queue[index].recording != recording) return;
+      queue[index] = QueueItem(track: track, albumTitle: item.albumTitle);
+      state = state.copyWith(queue: queue);
+    } on ServerException catch (error) {
+      developer.log(
+        'Could not add a song as it played',
+        name: 'modulo.playback',
+        error: error,
+      );
+    }
   }
 
   /// Stops playing and empties the queue, as when signing out.
@@ -304,6 +445,9 @@ class PlaybackController extends Notifier<PlaybackState> {
     final current = state.current;
     final startedAt = _startedAt;
     if (_counted || current == null || startedAt == null) return;
+    // Not added yet, so there is nothing to count it against; it will be
+    // in a moment.
+    if (current.isUpcoming) return;
     final length = state.duration > Duration.zero
         ? state.duration
         : current.track.duration;

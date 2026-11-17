@@ -334,7 +334,7 @@ class FakeServer {
         if (track['id'] == id) return track;
       }
     }
-    return null;
+    return listened.values.where((track) => track['id'] == id).firstOrNull;
   }
 
   /// The tracks of an album that still have no audio, in album order.
@@ -355,6 +355,81 @@ class FakeServer {
           {'track_id': trackId, ...status},
     ],
   });
+
+  /// Whether the server can stream tracks it has no audio for.
+  bool streamingAvailable = false;
+
+  /// The recordings asked for to listen to, in order.
+  final listens = <String>[];
+
+  /// Songs added by listening to them, by MusicBrainz recording ID.
+  final listened = <String, Map<String, dynamic>>{};
+
+  /// The recordings what comes after was asked for, in order.
+  final upNextRequests = <String>[];
+
+  /// When set, asking what comes after a song fails.
+  bool upNextBroken = false;
+
+  /// The track for a MusicBrainz recording, from an album or listened to.
+  Map<String, dynamic>? _trackByRecording(String musicbrainzId) {
+    for (final albumId in [fixturesAlbumId, okComputerAlbumId]) {
+      final tracks = _album(albumId)?['tracks'] as List<dynamic>? ?? const [];
+      for (final track in tracks.cast<Map<String, dynamic>>()) {
+        if (track['musicbrainz_id'] == musicbrainzId) return track;
+      }
+    }
+    return listened[musicbrainzId];
+  }
+
+  /// The track for a recording, adding it as a song on its own if it is
+  /// not in the catalog: only the songs of the recorded search can be.
+  Map<String, dynamic>? _listen(String musicbrainzId) {
+    if (_trackByRecording(musicbrainzId) case final track?) return track;
+    final search =
+        jsonDecode(fixture('search_tracks.json')) as Map<String, dynamic>;
+    final found = (search['items'] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .where((item) => item['musicbrainz_id'] == musicbrainzId)
+        .firstOrNull;
+    if (found == null) return null;
+    return listened[musicbrainzId] = {
+      'id': 'listened-$musicbrainzId',
+      'musicbrainz_id': musicbrainzId,
+      'title': found['title'],
+      'duration_ms': found['duration_ms'],
+      'artists': [
+        {
+          'artist_id': 'artist-${found['artist']}',
+          'name': found['artist'],
+          'join_phrase': '',
+        },
+      ],
+      'renditions': <Object>[],
+    };
+  }
+
+  /// The songs after a recording on an album: only OK Computer's are known.
+  List<Map<String, dynamic>> _upNext(String musicbrainzId, String? album) {
+    if (album != _okComputerMusicbrainzId) return const [];
+    final tracks = (_album(okComputerAlbumId)!['tracks'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    final at = tracks.indexWhere(
+      (track) => track['musicbrainz_id'] == musicbrainzId,
+    );
+    return [
+      for (final track in tracks.skip(at + 1))
+        {
+          'musicbrainz_id': track['musicbrainz_id'],
+          'title': track['title'],
+          'artist': 'Radiohead',
+          'duration_ms': track['duration_ms'],
+        },
+    ];
+  }
+
+  static const _okComputerMusicbrainzId =
+      'b1392450-e666-3926-a536-22c65f834433';
 
   /// When set, changes to favourites and playlists fail as they would if
   /// the server's database were in trouble.
@@ -424,6 +499,9 @@ class FakeServer {
           ..remove('disc')
           ..remove('position');
       }
+    }
+    for (final track in listened.values) {
+      if (track['id'] == trackId) return {...track, 'album': null};
     }
     return null;
   }
@@ -938,6 +1016,36 @@ class FakeServer {
         return http.Response.bytes(audio, 200, headers: headers);
       case ('GET', ['api', 'v1', 'recommendations']):
         return _json(recommendations);
+      case ('GET', ['api', 'v1', 'capabilities']):
+        return _json({
+          'streaming': streamingAvailable,
+          'upgrades': upgradesAvailable,
+        });
+      case ('POST', ['api', 'v1', 'listen']):
+        final musicbrainzId = body['musicbrainz_id'] as String;
+        listens.add(musicbrainzId);
+        if (musicBrainzBusy) return _busy;
+        final track = _listen(musicbrainzId);
+        return track == null
+            ? _error(404, 'not_found', 'MusicBrainz has no such recording')
+            : _json(track);
+      case ('GET', ['api', 'v1', 'listen', final musicbrainzId, 'stream']):
+        audioRequests.add('recording:$musicbrainzId');
+        if (!streamingAvailable) {
+          return _error(404, 'not_found', 'this track has no audio');
+        }
+        _listen(musicbrainzId);
+        return http.Response.bytes(
+          audioOf(musicbrainzId),
+          200,
+          headers: {'content-type': 'audio/webm', 'x-modulo-streamed': 'true'},
+        );
+      case ('GET', ['api', 'v1', 'listen', final musicbrainzId, 'next']):
+        upNextRequests.add(musicbrainzId);
+        if (upNextBroken) return _busy;
+        return _json({
+          'items': _upNext(musicbrainzId, request.url.queryParameters['album']),
+        });
       case (
         'GET',
         ['api', 'v1', 'catalog', 'tracks', final trackId, 'upgrade'],
@@ -1082,6 +1190,15 @@ class FakeEngine implements PlaybackEngine {
     _current = startAt;
     _index.add(startAt);
     _playing.add(true);
+  }
+
+  @override
+  Future<void> append(
+    List<Uri> queue, {
+    Map<String, String> headers = const {},
+  }) async {
+    calls.add('append ${queue.length}');
+    this.queue = [...this.queue, ...queue];
   }
 
   @override

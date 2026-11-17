@@ -5,12 +5,14 @@ use modulo_server::auth::limit::SignInLimiter;
 use modulo_server::config::Config;
 use modulo_server::discover::Discovery;
 use modulo_server::fetch::Fetcher;
+use modulo_server::listen::ListenCache;
 use modulo_server::listenbrainz::ListenBrainz;
 use modulo_server::local::LocalLibrary;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
 use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::storage::AudioStore;
+use modulo_server::stream::StreamResolver;
 use modulo_server::{AppState, api, db};
 
 #[tokio::main]
@@ -55,6 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db.clone(),
         Environment {
             ytdlp: config.ytdlp.clone(),
+            youtube_direct: config.youtube_direct,
         },
         Some(Arc::clone(&fetcher)),
     ));
@@ -62,9 +65,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // yt-dlp can only be used if MODULO_YTDLP says where it is.
     if config.ytdlp.is_none() {
         tracing::info!("MODULO_YTDLP is not set, so nothing is fetched from YouTube Music");
+    } else if !config.youtube_direct {
+        tracing::info!(
+            "MODULO_YOUTUBE_DIRECT is off, so YouTube Music is only asked through yt-dlp"
+        );
     }
     sources.apply().await?;
     fetcher.start();
+    let streams = Arc::new(StreamResolver::new(Some(Arc::clone(&fetcher))));
     let fetcher = Some(fetcher);
 
     let loudness = Arc::new(LoudnessWorker::new(
@@ -105,6 +113,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fetcher,
         loudness,
         sources,
+        streams,
+        listening: Arc::new(ListenCache::new()),
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
     };

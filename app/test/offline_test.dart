@@ -26,6 +26,9 @@ final _server = Uri.parse('http://server.test:4650');
 const _nightDrive = '01a1e33e-1a8a-70e4-b070-701d3eb10a97';
 const _paranoidAndroid = '01a1e33e-1a88-7148-9dac-88ec77e87e56';
 
+/// Lets requests through to the network, as they go outside tests.
+class _RealNetwork extends HttpOverrides {}
+
 void main() {
   late FakeServer server;
   late MemoryOfflineStore store;
@@ -134,17 +137,22 @@ void main() {
       final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       final port = socket.port;
       await socket.close();
-      final client = http.Client();
-      addTearDown(client.close);
-      final api = ServerApi(
-        baseUrl: Uri.parse('http://127.0.0.1:$port'),
-        client: client,
-      );
 
-      await expectLater(
-        api.health(),
-        throwsA(isA<ServerUnreachableException>()),
-      );
+      // Flutter's test setup answers every request itself with "400". This
+      // one has to go out for real.
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final client = http.Client();
+        addTearDown(client.close);
+        final api = ServerApi(
+          baseUrl: Uri.parse('http://127.0.0.1:$port'),
+          client: client,
+        );
+
+        await expectLater(
+          api.health(),
+          throwsA(isA<ServerUnreachableException>()),
+        );
+      }, _RealNetwork());
     });
   });
 

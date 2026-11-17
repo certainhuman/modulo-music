@@ -309,6 +309,13 @@ From `app/`, widget tests (no native code needed):
 flutter test
 ```
 
+Every one of these also checks what the app tells assistive technology. The
+Windows, macOS and Linux engines refuse an accessibility update that does
+not fit the tree they hold, then refuse every update after it, printing
+`Failed to update ui::AXTree` each time. Flutter itself sends such updates
+in a few situations, a slider being one. A test fails if the app sent one;
+`app/test/support/semantics_contract.dart` has the rules.
+
 From `app/`, end-to-end tests that call the Rust core through the bridge:
 
 ```bash

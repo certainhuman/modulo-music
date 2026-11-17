@@ -1,0 +1,265 @@
+// What the app tells assistive technology has to hold together on Windows,
+// macOS and Linux, where the engine refuses a semantics update that does not
+// fit the tree it has, and then every update after it.
+//
+// Every test in this folder checks for that as it goes (see
+// flutter_test_config.dart). These are the tests of the check itself, of the
+// Flutter bug that made it necessary, and of the places the app ran into it.
+
+import 'dart:ui' show SemanticsAction;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/app_harness.dart';
+import 'support/semantics_contract.dart';
+
+SentNode _node(int id, [List<int> children = const []]) =>
+    SentNode(id: id, children: children, description: '');
+
+void main() {
+  final binding = SemanticsContractBinding.ensureInitialized();
+
+  group('the model of the engine\'s tree', () {
+    late AccessibilityTreeModel tree;
+
+    setUp(() => tree = AccessibilityTreeModel());
+
+    test('accepts a tree sent whole, and changes to it', () {
+      tree.apply([
+        _node(0, [1, 2]),
+        _node(1),
+        _node(2, [3]),
+        _node(3),
+      ]);
+      // A new node under an old one, sent child first.
+      tree.apply([
+        _node(4),
+        _node(1, [4]),
+      ]);
+      // A node on its own, when nothing about its place has changed.
+      tree.apply([_node(3)]);
+
+      expect(tree.violations, isEmpty);
+    });
+
+    test('refuses a child that is listed but never sent', () {
+      tree.apply([
+        _node(0, [1]),
+      ]);
+
+      expect(tree.violations.single, contains('left pending by the update: 1'));
+    });
+
+    test('refuses a node that no parent lists', () {
+      tree.apply([_node(0)]);
+      tree.apply([_node(7)]);
+
+      expect(
+        tree.violations.single,
+        contains('node 7 will not be in the tree'),
+      );
+    });
+
+    test('forgets what was below a node its parent stopped listing', () {
+      tree.apply([
+        _node(0, [1]),
+        _node(1, [2]),
+        _node(2),
+      ]);
+      tree.apply([_node(0)]);
+      expect(tree.violations, isEmpty);
+
+      // Node 1 comes back, but what was below it is not sent again.
+      tree.apply([
+        _node(0, [1]),
+        _node(1, [2]),
+      ]);
+
+      expect(tree.violations.single, contains('left pending by the update: 2'));
+    });
+
+    test('accepts a node moved to another parent if it is sent again', () {
+      tree.apply([
+        _node(0, [1, 2]),
+        _node(1, [3]),
+        _node(2),
+        _node(3),
+      ]);
+      tree.apply([
+        _node(1),
+        _node(2, [3]),
+        _node(3),
+      ]);
+
+      expect(tree.violations, isEmpty);
+    });
+
+    test('refuses a node moved to another parent without being sent', () {
+      tree.apply([
+        _node(0, [1, 2]),
+        _node(1, [3]),
+        _node(2),
+        _node(3),
+      ]);
+      tree.apply([
+        _node(1),
+        _node(2, [3]),
+      ]);
+
+      expect(tree.violations.single, contains('left pending by the update: 3'));
+    });
+  });
+
+  testWidgets('the check sees what the framework sends', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: Text('Hello'))),
+    );
+
+    expect(binding.tree.descriptions, contains('Hello'));
+    expect(binding.tree.violations, isEmpty);
+  });
+
+  // If one of these two fails, Flutter has fixed its side (see
+  // flutter/flutter#182444 and #193588), and the overlay that SeekBar wraps
+  // its slider in can go.
+  group('Flutter still sends an update the desktop engines refuse', () {
+    testWidgets('when a slider beside other content is switched on', (
+      tester,
+    ) async {
+      Widget app({required bool enabled}) => MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              const Text('0:00'),
+              Expanded(
+                child: Slider(value: 0, onChanged: enabled ? (_) {} : null),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpWidget(app(enabled: false));
+      expect(binding.tree.violations, isEmpty);
+
+      await tester.pumpWidget(app(enabled: true));
+
+      expect(
+        binding.tree.violations.single,
+        contains('left pending by the update'),
+      );
+      binding.tree.violations.clear();
+    });
+
+    testWidgets('when a sheet with a slider in it opens', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  builder: (context) => Slider(value: 0, onChanged: (_) {}),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(
+        binding.tree.violations.single,
+        contains('will not be in the tree'),
+      );
+      binding.tree.violations.clear();
+    });
+  });
+
+  group('the seek bar keeps the tree whole', () {
+    Future<void> play(WidgetTester tester) async {
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('when the first track starts', (tester) async {
+      final app = await pumpApp(tester, desktop);
+      // The bar is there from the start, with its slider switched off.
+      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
+
+      await play(tester);
+      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNotNull);
+      app.engine.reportDuration(const Duration(minutes: 3));
+      for (var second = 1; second <= 3; second++) {
+        app.engine.reportPosition(Duration(seconds: second));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('0:03'), findsOneWidget);
+
+      expect(binding.tree.violations, isEmpty);
+      expect(binding.tree.descriptions, contains('Paranoid Android'));
+    });
+
+    testWidgets('when the full player slides up on a phone', (tester) async {
+      await pumpApp(tester, phone);
+      await play(tester);
+
+      // The title is in the track list and in the mini player below it.
+      await tester.tap(find.text('Paranoid Android').last);
+      // Frame by frame: it went wrong while the sheet was still off screen.
+      for (var frame = 0; frame < 30; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(Slider), findsOneWidget);
+
+      // And away again.
+      await tester.tapAt(const Offset(200, 40));
+      await tester.pumpAndSettle();
+      expect(find.byType(Slider), findsNothing);
+
+      expect(binding.tree.violations, isEmpty);
+    });
+
+    testWidgets('when the window changes between the two layouts', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop);
+      await play(tester);
+
+      resize(tester, phone);
+      await tester.pumpAndSettle();
+      resize(tester, desktop);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Slider), findsOneWidget);
+      expect(binding.tree.violations, isEmpty);
+    });
+
+    testWidgets('and still tells assistive technology where the track is', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop);
+      await play(tester);
+      app.engine.reportDuration(const Duration(minutes: 3));
+      app.engine.reportPosition(const Duration(seconds: 75));
+      await tester.pumpAndSettle();
+
+      final slider = find.semantics
+          .byPredicate((node) => node.flagsCollection.isSlider)
+          .evaluate()
+          .single;
+      expect(slider.value, '1:15');
+      expect(slider.increasedValue, isNot('1:15'));
+      expect(
+        slider.getSemanticsData().hasAction(SemanticsAction.increase),
+        isTrue,
+      );
+    });
+  });
+}

@@ -46,24 +46,57 @@ class _SeekBarState extends ConsumerState<SeekBar> {
           style: timeStyle,
         ),
         Expanded(
-          child: Slider(
-            value: value,
-            max: max > 0 ? max : 1,
-            semanticFormatterCallback: (value) =>
-                formatDuration(Duration(milliseconds: value.round())),
-            onChanged: enabled
-                ? (value) => setState(() => _dragged = value)
-                : null,
-            onChangeEnd: (value) {
-              setState(() => _dragged = null);
-              ref
-                  .read(playbackProvider.notifier)
-                  .seek(Duration(milliseconds: value.round()));
-            },
+          child: _OwnOverlay(
+            child: Slider(
+              value: value,
+              max: max > 0 ? max : 1,
+              semanticFormatterCallback: (value) =>
+                  formatDuration(Duration(milliseconds: value.round())),
+              onChanged: enabled
+                  ? (value) => setState(() => _dragged = value)
+                  : null,
+              onChangeEnd: (value) {
+                setState(() => _dragged = null);
+                ref
+                    .read(playbackProvider.notifier)
+                    .seek(Duration(milliseconds: value.round()));
+              },
+            ),
           ),
         ),
         Text(formatDuration(duration), style: timeStyle),
       ],
     );
   }
+}
+
+/// Keeps a slider's value bubble, and what assistive technology is told
+/// about it, next to the slider.
+///
+/// A [Slider] always has an overlay for its value bubble, shown or not.
+/// Normally that goes in the app's overlay, as a full-screen semantics node
+/// which the framework then attaches to whichever node the slider is part
+/// of. The two can get out of step: when that node is replaced as the first
+/// track starts, or when a sheet holding the slider is still sliding in. The
+/// framework then sends a semantics update that the Windows, macOS and Linux
+/// engines refuse, and they refuse every update after it too, with a line in
+/// the terminal each time ("Failed to update ui::AXTree"). See
+/// flutter/flutter#182444 and #193588.
+///
+/// Here the slider gets an overlay of its own, exactly its size, and a
+/// semantics node of its own. Both come and go together, so there is nothing
+/// to get out of step. This can go once Flutter fixes the above; the tests
+/// in test/semantics_updates_test.dart say when.
+class _OwnOverlay extends StatelessWidget {
+  const _OwnOverlay({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Overlay.wrap(
+    // The slider's hover and focus rings reach its edges.
+    clipBehavior: Clip.none,
+    alwaysSizeToContent: true,
+    child: Semantics(container: true, child: child),
+  );
 }

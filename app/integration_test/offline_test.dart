@@ -25,6 +25,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/sign_in.dart';
@@ -143,8 +144,7 @@ void main() {
       var container = await startApp(client: onlineClient, engine: firstEngine);
       await signInThroughTheApp(tester);
 
-      final tiles = find.byType(ListTile);
-      await tester.tap(tiles.first);
+      await openFirstAlbum(tester);
       await waitFor(
         tester,
         'the album to open',
@@ -187,14 +187,15 @@ void main() {
       expect(find.widgetWithText(FilledButton, 'Sign in'), findsNothing);
 
       // The downloaded album is listed; open it and play its first track.
-      await waitFor(tester, 'the saved album', () => _shown(tiles));
-      await tester.tap(tiles.first);
+      final covers = find.byType(CoverTile);
+      await waitFor(tester, 'the saved album', () => _shown(covers));
+      await tester.tap(covers.first);
       await waitFor(
         tester,
         'the saved album to open',
         () => _shown(find.byTooltip('Remove download')),
       );
-      await tester.tap(tiles.first);
+      await tester.tap(find.byType(ListTile).first);
 
       PlaybackState playback() => container.read(playbackProvider);
       Duration position() =>

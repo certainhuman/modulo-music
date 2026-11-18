@@ -8,6 +8,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_sheet.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -22,19 +23,39 @@ Finder _inRow(String title, Finder what) =>
 const _favourite = 'Add to favourites';
 const _unfavourite = 'Remove from favourites';
 
-/// Switches the library to one of its lists.
+/// Switches the library to one of its lists, or opens the favourites,
+/// which are first among the playlists.
 Future<void> _show(WidgetTester tester, String view) async {
+  // Back to the lists from whatever is open on top of them.
+  while (find.byTooltip('Back').evaluate().isNotEmpty) {
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+  }
   await tester.tap(
     find.descendant(
       of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
-      matching: find.text(view),
+      matching: find.text(view == 'Favourites' ? 'Playlists' : view),
     ),
   );
   await tester.pumpAndSettle();
+  if (view == 'Favourites') {
+    await tester.tap(find.text('Favourite songs'));
+    await tester.pumpAndSettle();
+  }
 }
 
+/// Opens what the library shows as [title]: in a row, or as a cover.
 Future<void> _open(WidgetTester tester, String title) async {
-  await tester.tap(_row(title));
+  await tester.tap(
+    find
+        .ancestor(
+          of: find.text(title),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ListTile || widget is CoverTile,
+          ),
+        )
+        .first,
+  );
   await tester.pumpAndSettle();
 }
 
@@ -240,7 +261,7 @@ void main() {
     testWidgets('a playlist is made and starts empty', (tester) async {
       final app = await pumpApp(tester, desktop);
       await _show(tester, 'Playlists');
-      expect(_titles(tester), ['New playlist']);
+      expect(_titles(tester), ['Favourite songs', 'New playlist']);
 
       await tester.tap(find.text('New playlist'));
       await tester.pumpAndSettle();
@@ -254,7 +275,7 @@ void main() {
       await _giveName(tester, '  Running ', 'Create');
 
       expect(app.server.playlists.single.name, 'Running');
-      expect(_titles(tester), ['New playlist', 'Running']);
+      expect(_titles(tester), ['Favourite songs', 'New playlist', 'Running']);
       expect(_inRow('Running', find.text('No tracks')), findsOneWidget);
 
       await _open(tester, 'Running');
@@ -531,7 +552,7 @@ void main() {
 
       expect(server.playlists.single.name, 'Dinner');
       // Back among the playlists, without it.
-      expect(_titles(tester), ['New playlist', 'Dinner']);
+      expect(_titles(tester), ['Favourite songs', 'New playlist', 'Dinner']);
     });
 
     testWidgets('a playlist changed elsewhere is up to date when reopened', (
@@ -564,7 +585,7 @@ void main() {
       await tester.tap(inRail('Library'));
       await tester.pumpAndSettle();
 
-      expect(_titles(tester), ['New playlist', 'Mix']);
+      expect(_titles(tester), ['Favourite songs', 'New playlist', 'Mix']);
     });
 
     testWidgets('each section keeps the pages opened in it', (tester) async {
@@ -610,7 +631,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Back'), findsNothing);
-      expect(_titles(tester), ['New playlist', 'Mix']);
+      expect(_titles(tester), ['Favourite songs', 'New playlist', 'Mix']);
     });
 
     testWidgets('whoever signs in next starts at the albums', (tester) async {
@@ -762,9 +783,10 @@ void main() {
       final waiting = app.offline.documents['outbox']!['items'] as List;
       expect(waiting, hasLength(1));
 
-      // The app looks for the server again two seconds after losing it.
+      // The app looks for the server again a few seconds after losing it,
+      // and less often the longer it is gone.
       app.server.unreachable = false;
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 10));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Offline.'), findsNothing);
@@ -780,7 +802,7 @@ void main() {
 
       await _show(tester, 'Playlists');
       // Making one needs the server.
-      expect(_titles(tester), ['Mix']);
+      expect(_titles(tester), ['Favourite songs', 'Mix']);
       await _open(tester, 'Mix');
 
       expect(_titles(tester), ['Paranoid Android', 'Night Drive']);

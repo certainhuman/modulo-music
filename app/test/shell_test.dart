@@ -48,7 +48,7 @@ void main() {
     expect(find.text('Fixtures'), findsOneWidget);
     expect(find.text('The Placeholders'), findsOneWidget);
     expect(find.text('OK Computer'), findsOneWidget);
-    expect(find.text('Radiohead · 1997'), findsOneWidget);
+    expect(find.text('Radiohead'), findsOneWidget);
     expect(find.text('Nothing playing'), findsOneWidget);
   });
 

@@ -81,14 +81,14 @@ class _Header extends ConsumerWidget {
               [if (album.year case final year?) LinkPart(year)],
               [if (album.kind case final kind?) LinkPart(kind)],
             ]),
-      actions: [
-        // Once it is added, the library's page for it takes this one's
+      buttons: [
+        // Once it is added, the catalog's page for it takes this one's
         // place.
         if (album != null && ref.watch(onlineProvider))
           AddOrOpen(
             musicbrainzId: musicbrainzId,
             title: album.title,
-            albumId: null,
+            catalogId: null,
             addLabel: 'Add to library',
           ),
       ],

@@ -311,9 +311,11 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
-          matching: find.text('Favourites'),
+          matching: find.text('Playlists'),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Favourite songs'));
       await tester.pumpAndSettle();
 
       expect(find.text('Stream'), findsOneWidget);

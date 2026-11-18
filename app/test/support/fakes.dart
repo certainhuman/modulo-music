@@ -478,6 +478,156 @@ class FakeServer {
           );
   }
 
+  /// The albums in each person's library, by lower-cased username, most
+  /// recently added first, each with when it was added. Everyone starts
+  /// with the two recorded albums, "Fixtures" the more recent.
+  final librariesOf = <String, List<(String, int)>>{};
+
+  List<(String, int)> libraryOf(String username) => librariesOf.putIfAbsent(
+    username.toLowerCase(),
+    () => [(fixturesAlbumId, 2000), (okComputerAlbumId, 1000)],
+  );
+
+  /// The administrator's library, by album ID, most recently added first.
+  List<String> get library => [for (final (id, _) in libraryOf('admin')) id];
+
+  /// The catalog IDs of the artists each person follows, by lower-cased
+  /// username.
+  final _followed = <String, Set<String>>{};
+
+  Set<String> followingOf(String username) =>
+      _followed.putIfAbsent(username.toLowerCase(), () => {});
+
+  /// Changes made to libraries, in order: `save <album>`, `remove <album>`,
+  /// `follow <artist>` and `unfollow <artist>`.
+  final libraryChanges = <String>[];
+
+  int _clock = 3000;
+
+  void _save(FakeAccount me, String albumId) {
+    final library = libraryOf(me.username);
+    if (library.any((saved) => saved.$1 == albumId)) return;
+    library.insert(0, (albumId, ++_clock));
+  }
+
+  /// An album as the catalog lists one, without its tracks.
+  Map<String, dynamic>? _albumSummary(String id) {
+    final album = _album(id);
+    if (album == null) return null;
+    return {...album}
+      ..remove('tracks')
+      ..remove('musicbrainz_release_id');
+  }
+
+  /// Each person's library. Returns `null` for a request about something
+  /// else.
+  http.Response? _library(
+    http.Request request,
+    Map<String, dynamic> body,
+    FakeAccount me,
+  ) {
+    final library = libraryOf(me.username);
+    final following = followingOf(me.username);
+    switch ((request.method, request.url.pathSegments)) {
+      case ('GET', ['api', 'v1', 'me', 'albums']):
+        return _json({
+          'items': [
+            for (final (id, addedAt) in library)
+              if (_albumSummary(id) case final album?)
+                {...album, 'added_at': addedAt},
+          ],
+        });
+      case ('PUT', ['api', 'v1', 'me', 'albums', final id]):
+        if (collectionsBroken) return _busy;
+        if (_albumSummary(id) == null) {
+          return _error(404, 'not_found', 'no such album');
+        }
+        libraryChanges.add('save $id');
+        _save(me, id);
+        return http.Response('', 204);
+      case ('DELETE', ['api', 'v1', 'me', 'albums', final id]):
+        if (collectionsBroken) return _busy;
+        libraryChanges.add('remove $id');
+        library.removeWhere((saved) => saved.$1 == id);
+        return http.Response('', 204);
+      case ('GET', ['api', 'v1', 'me', 'songs']):
+        final seen = <String>{};
+        return _json({
+          'items': [
+            for (final (id, addedAt) in library)
+              for (final track
+                  in (_album(id)?['tracks'] as List<dynamic>?) ?? const [])
+                if (seen.add((track as Map<String, dynamic>)['id'] as String))
+                  if (_listed(track['id'] as String) case final listed?)
+                    {...listed, 'added_at': addedAt},
+          ],
+        });
+      case ('GET', ['api', 'v1', 'me', 'artists']):
+        final artists = <String, Map<String, dynamic>>{};
+        for (final (id, _) in library) {
+          for (final credit
+              in (_albumSummary(id)?['artists'] as List<dynamic>?) ??
+                  const []) {
+            final map = credit as Map<String, dynamic>;
+            final artist = artists.putIfAbsent(
+              map['artist_id'] as String,
+              () => _artistSummary(map),
+            );
+            artist['albums'] = (artist['albums'] as int) + 1;
+          }
+        }
+        for (final id in following) {
+          artists.putIfAbsent(
+            id,
+            () => _artistSummary({
+              'artist_id': id,
+              'musicbrainz_id': id == radioheadArtistId
+                  ? radioheadMusicbrainzId
+                  : null,
+              'name': id == radioheadArtistId ? 'Radiohead' : id,
+            }),
+          );
+        }
+        for (final artist in artists.values) {
+          artist['following'] = following.contains(artist['id']);
+        }
+        final sorted = artists.values.toList()
+          ..sort(
+            (a, b) => (a['sort_name'] as String).toLowerCase().compareTo(
+              (b['sort_name'] as String).toLowerCase(),
+            ),
+          );
+        return _json({'items': sorted});
+      case ('PUT', ['api', 'v1', 'me', 'artists', final id]):
+        libraryChanges.add('follow $id');
+        following.add(id);
+        return http.Response('', 204);
+      case ('POST', ['api', 'v1', 'me', 'artists']):
+        final musicbrainzId = body['musicbrainz_id'] as String;
+        final id = musicbrainzId == radioheadMusicbrainzId
+            ? radioheadArtistId
+            : 'artist-$musicbrainzId';
+        libraryChanges.add('follow $id');
+        following.add(id);
+        return _json({'id': id});
+      case ('DELETE', ['api', 'v1', 'me', 'artists', final id]):
+        libraryChanges.add('unfollow $id');
+        following.remove(id);
+        return http.Response('', 204);
+    }
+    return null;
+  }
+
+  static Map<String, dynamic> _artistSummary(Map<String, dynamic> credit) => {
+    'id': credit['artist_id'],
+    'musicbrainz_id': credit['musicbrainz_id'],
+    'name': credit['name'],
+    'sort_name': credit['name'],
+    'disambiguation': null,
+    'albums': 0,
+    'following': false,
+  };
+
   /// The artists' pages asked for, in order, by MusicBrainz ID.
   final artistPages = <String>[];
 
@@ -486,10 +636,11 @@ class FakeServer {
   final playCounts = <String, int>{};
 
   /// Radiohead's page, as the server builds it: only Radiohead's is known.
-  Map<String, dynamic>? _artistPage(String musicbrainzId) {
+  Map<String, dynamic>? _artistPage(String musicbrainzId, FakeAccount me) {
     if (musicbrainzId != radioheadMusicbrainzId) return null;
     final page =
         jsonDecode(fixture('artist_radiohead.json')) as Map<String, dynamic>;
+    page['following'] = followingOf(me.username).contains(radioheadArtistId);
     for (final item in page['releases'] as List<dynamic>) {
       final release = item as Map<String, dynamic>;
       if (imports.contains(release['musicbrainz_id'])) {
@@ -1055,6 +1206,8 @@ class FakeServer {
     }
     final collections = _collections(request, body, me);
     if (collections != null) return collections;
+    final library = _library(request, body, me);
+    if (library != null) return library;
 
     final forbidden = _error(
       403,
@@ -1323,7 +1476,7 @@ class FakeServer {
       case ('GET', ['api', 'v1', 'metadata', 'artists', final musicbrainzId]):
         artistPages.add(musicbrainzId);
         if (musicBrainzBusy) return _busy;
-        final page = _artistPage(musicbrainzId);
+        final page = _artistPage(musicbrainzId, me);
         return page == null
             ? _error(
                 404,
@@ -1349,6 +1502,7 @@ class FakeServer {
           return _error(404, 'not_found', 'MusicBrainz has no such album');
         }
         imports.add(pabloHoneyMusicbrainzId);
+        _save(me, pabloHoneyAlbumId);
         return _json(fixture('album_imported.json'));
       case ('GET', ['api', 'v1', 'catalog', 'albums']):
         return _albums();

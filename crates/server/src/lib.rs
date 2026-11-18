@@ -11,6 +11,7 @@ pub mod config;
 pub mod db;
 pub mod discover;
 pub mod fetch;
+pub mod library;
 pub mod listen;
 pub mod listenbrainz;
 pub mod local;

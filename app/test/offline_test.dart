@@ -83,7 +83,7 @@ void main() {
       await library().album(okComputerAlbumId);
 
       expect(albums.map((album) => album.title), ['Fixtures', 'OK Computer']);
-      expect(store.documents.keys, {'albums', 'album-$okComputerAlbumId'});
+      expect(store.documents.keys, {'me-albums', 'album-$okComputerAlbumId'});
       expect(online(), isTrue);
     });
 

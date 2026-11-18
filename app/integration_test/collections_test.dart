@@ -44,15 +44,30 @@ List<String?> _titles(WidgetTester tester) => [
     (tile.title! as Text).data,
 ];
 
-/// Switches the library to one of its lists.
+/// Switches the library to one of its lists, or opens the favourites,
+/// which are first among the playlists.
 Future<void> _show(WidgetTester tester, String view) async {
+  // Back to the lists from whatever is open on top of them.
+  while (shown(find.byTooltip('Back'))) {
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump(_settle);
+  }
   await tester.tap(
     find.descendant(
       of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
-      matching: find.text(view),
+      matching: find.text(view == 'Favourites' ? 'Playlists' : view),
     ),
   );
   await tester.pump();
+  if (view == 'Favourites') {
+    await waitFor(
+      tester,
+      'the favourites among the playlists',
+      () => shown(find.text('Favourite songs')),
+    );
+    await tester.tap(find.text('Favourite songs'));
+    await tester.pump();
+  }
 }
 
 /// Opens the menu at the end of the row showing [title] and picks [item].
@@ -99,13 +114,11 @@ void main() {
           container.read(playbackPositionProvider).value ?? Duration.zero;
 
       // Open the first album and note its first two tracks.
-      await tester.tap(find.byType(ListTile).first);
+      await openFirstAlbum(tester);
       await waitFor(
         tester,
         'the track list',
-        () =>
-            shown(find.byTooltip('Back')) &&
-            find.byType(ListTile).evaluate().length >= 2,
+        () => find.byType(ListTile).evaluate().length >= 2,
       );
       final [first!, second!, ...] = _titles(tester);
 
@@ -151,11 +164,7 @@ void main() {
 
       // The favourite is in the list of them.
       await tester.tap(find.byTooltip('Back'));
-      await waitFor(
-        tester,
-        'the library',
-        () => shown(find.text('Favourites')),
-      );
+      await waitFor(tester, 'the library', () => shown(find.text('Playlists')));
       await _show(tester, 'Favourites');
       await waitFor(tester, 'the favourite', () => shown(_row(first)));
       expect(_titles(tester), [first]);

@@ -1,0 +1,136 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/library/library_editor.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
+import 'package:modulo/shell/page_stack.dart';
+
+/// What can be done with an album in the library, as a menu's entries:
+/// playing it, shuffled or not, saving it on the device, going to its
+/// artists, and taking it out of the library.
+List<PopupMenuEntry<VoidCallback>> albumMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Album album,
+) {
+  final online = ref.read(onlineProvider);
+  final download = ref.read(downloadsProvider).album(album.id);
+  final artists = [for (final credit in album.artists) ?ArtistPlace.of(credit)];
+  return [
+    PopupMenuItem(
+      value: () => playAlbum(context, ref, album),
+      child: const Text('Play'),
+    ),
+    PopupMenuItem(
+      value: () => playAlbum(context, ref, album, shuffle: true),
+      child: const Text('Shuffle'),
+    ),
+    if (download.isWanted)
+      PopupMenuItem(
+        value: () => ref.read(downloadsProvider.notifier).removeAlbum(album.id),
+        child: const Text('Remove download'),
+      )
+    else
+      PopupMenuItem(
+        enabled: online,
+        value: () => _download(context, ref, album),
+        child: const Text('Download'),
+      ),
+    for (final artist in artists)
+      PopupMenuItem(
+        value: () => openPlace(ref, artist),
+        child: Text(
+          artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
+        ),
+      ),
+    const PopupMenuDivider(),
+    PopupMenuItem(
+      enabled: online,
+      value: () => removeFromLibrary(context, ref, album),
+      child: const Text('Remove from library'),
+    ),
+  ];
+}
+
+/// Plays the album from its start, or shuffled, and says so if none of it
+/// can be played.
+Future<void> playAlbum(
+  BuildContext context,
+  WidgetRef ref,
+  Album album, {
+  bool shuffle = false,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final AlbumDetail detail;
+  try {
+    detail = await ref.read(albumProvider(album.id).future);
+  } on ServerException catch (error) {
+    messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    return;
+  }
+  final played = await ref
+      .read(playbackProvider.notifier)
+      .playWholeAlbum(detail, shuffle: shuffle);
+  if (!played) {
+    messenger.showSnackBar(
+      SnackBar(content: Text('Nothing on "${album.title}" can be played now.')),
+    );
+  }
+}
+
+Future<void> _download(BuildContext context, WidgetRef ref, Album album) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final detail = await ref.read(albumProvider(album.id).future);
+    await ref.read(downloadsProvider.notifier).keepAlbum(detail);
+  } on ServerException catch (error) {
+    messenger.showSnackBar(SnackBar(content: Text(error.message)));
+  }
+}
+
+/// Takes the album out of the library, and its download off this device,
+/// with a moment to change one's mind.
+Future<void> removeFromLibrary(
+  BuildContext context,
+  WidgetRef ref,
+  Album album,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final editor = ref.read(libraryEditorProvider);
+  final bool hadDownload;
+  try {
+    hadDownload = await editor.remove(album.id);
+  } on ServerException catch (error) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Could not remove "${album.title}". ${error.message}'),
+      ),
+    );
+    return;
+  }
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          hadDownload
+              ? 'Removed "${album.title}" from your library and this device.'
+              : 'Removed "${album.title}" from your library.',
+        ),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            try {
+              await editor.save(album.id);
+            } on ServerException catch (error) {
+              messenger.showSnackBar(SnackBar(content: Text(error.message)));
+            }
+          },
+        ),
+      ),
+    );
+}

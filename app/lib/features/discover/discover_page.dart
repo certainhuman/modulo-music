@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/library_editor.dart';
+import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -71,18 +73,27 @@ class _SuggestionTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final musicbrainzId = album.musicbrainzId;
     // Added since the suggestions were made, perhaps from here.
-    final libraryId = musicbrainzId == null
+    final catalogId = musicbrainzId == null
         ? album.catalogId
-        : libraryIdOf(ref, musicbrainzId, album.catalogId);
+        : catalogIdOf(ref, musicbrainzId, album.catalogId);
     final online = ref.watch(onlineProvider);
+    final inLibrary =
+        catalogId != null && ref.watch(inLibraryProvider).contains(catalogId);
+    final addedHere =
+        musicbrainzId != null &&
+        ref.watch(
+          albumImportsProvider.select(
+            (imports) => imports[musicbrainzId] != null,
+          ),
+        );
     final subtitle = [
       album.artist,
       ?album.year,
-      if (libraryId != null && !album.playable) 'no audio yet',
+      if (catalogId != null && !album.playable) 'no audio yet',
     ].join(' · ');
     return ListTile(
       leading: ArtImage(
-        source: switch ((libraryId, musicbrainzId)) {
+        source: switch ((catalogId, musicbrainzId)) {
           (final id?, _) => ArtSource.album(id),
           (null, final id?) => ArtSource.releaseGroup(id),
           _ => null,
@@ -90,9 +101,9 @@ class _SuggestionTile extends ConsumerWidget {
       ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-      // The library's page for it if it is there, and otherwise as adding
+      // The catalog's page for it if it is there, and otherwise as adding
       // it would bring it in, which needs the server.
-      onTap: switch ((libraryId, musicbrainzId)) {
+      onTap: switch ((catalogId, musicbrainzId)) {
         (final id?, _) => () => openPlace(
           ref,
           AlbumPlace(catalogId: id, musicbrainzId: musicbrainzId),
@@ -105,10 +116,10 @@ class _SuggestionTile extends ConsumerWidget {
       },
       // Suggested from outside the library: added from here, then opened.
       trailing: switch (musicbrainzId) {
-        final id? when online && album.catalogId == null => AddOrOpen(
+        final id? when online && (!inLibrary || addedHere) => AddOrOpen(
           musicbrainzId: id,
           title: album.title,
-          albumId: libraryId,
+          catalogId: catalogId,
           addLabel: 'Add',
         ),
         _ => null,

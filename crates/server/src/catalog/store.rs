@@ -359,6 +359,35 @@ pub async fn list_albums(db: &SqlitePool, page: Page) -> sqlx::Result<Vec<Album>
         .collect())
 }
 
+/// The albums with these IDs, by ID. IDs the catalog does not have are left
+/// out.
+pub async fn albums_by_id(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Album>> {
+    let mut albums = HashMap::with_capacity(ids.len());
+    for ids in ids.chunks(IDS_PER_QUERY) {
+        let mut query = sqlx::QueryBuilder::new(
+            "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,
+                    a.first_release_date, c.artist_id, c.credited_name, c.join_phrase,
+                    ar.mb_artist_id AS artist_mbid
+             FROM album a
+             LEFT JOIN album_artist c ON c.album_id = a.id
+             LEFT JOIN artist ar ON ar.id = c.artist_id
+             WHERE a.id IN (",
+        );
+        let mut list = query.separated(", ");
+        for id in ids {
+            list.push_bind(*id);
+        }
+        query.push(") ORDER BY a.id, c.position");
+        let rows: Vec<AlbumRow> = query.build_query_as().fetch_all(db).await?;
+        albums.extend(
+            fold_albums(rows)
+                .into_iter()
+                .map(|(album, _)| (album.id, album)),
+        );
+    }
+    Ok(albums)
+}
+
 pub async fn get_album(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<AlbumDetail>> {
     let rows: Vec<AlbumRow> = sqlx::query_as(
         "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,

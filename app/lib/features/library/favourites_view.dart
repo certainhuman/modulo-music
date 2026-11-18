@@ -1,11 +1,58 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
+
+/// The page of the signed-in person's favourite songs.
+class FavouritesPage extends ConsumerWidget {
+  const FavouritesPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final count = ref.watch(favouritesProvider).value?.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Back',
+                icon: const Icon(Icons.arrow_back),
+                onPressed: () => goBack(ref),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Favourite songs', style: theme.textTheme.titleLarge),
+                    if (count != null)
+                      Text(
+                        trackCount(count),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Expanded(child: FavouritesView()),
+      ],
+    );
+  }
+}
 
 /// The signed-in person's favourite tracks, newest first. Tapping one plays
 /// them all from there.

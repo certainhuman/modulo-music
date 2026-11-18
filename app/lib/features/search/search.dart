@@ -1,5 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 
@@ -92,7 +92,7 @@ class ImportDone extends AlbumImport {
 
 /// Adds albums found by searching to the library, and remembers which have
 /// been added, by MusicBrainz ID, so that search results fetched earlier can
-/// show it.
+/// show where in the catalog they went.
 class AlbumImports extends Notifier<Map<String, AlbumImport>> {
   @override
   Map<String, AlbumImport> build() {
@@ -100,24 +100,29 @@ class AlbumImports extends Notifier<Map<String, AlbumImport>> {
     return const {};
   }
 
-  /// Adds the album to the library and returns it. Throws a
-  /// `ServerException` if the server could not.
-  Future<Album> add(String musicbrainzId) async {
+  /// Adds the album to the library and returns its catalog ID: at once if
+  /// the catalog has it already, as [catalogId], and otherwise from
+  /// MusicBrainz. Throws a `ServerException` if the server could not.
+  Future<String> add(String musicbrainzId, {String? catalogId}) async {
     final api = ref.read(serverApiProvider);
     _set(musicbrainzId, const ImportRunning());
-    final Album album;
+    final String albumId;
     try {
-      album = await api.importAlbum(musicbrainzId);
+      if (catalogId != null) {
+        await api.saveAlbum(catalogId);
+        albumId = catalogId;
+      } else {
+        albumId = (await api.importAlbum(musicbrainzId)).id;
+      }
     } catch (_) {
       if (_stillSignedInTo(api)) _set(musicbrainzId, null);
       rethrow;
     }
     if (_stillSignedInTo(api)) {
-      _set(musicbrainzId, ImportDone(album.id));
-      // The library has an album it did not have before.
-      ref.invalidate(albumsProvider);
+      _set(musicbrainzId, ImportDone(albumId));
+      ref.read(libraryEditorProvider).added(albumId);
     }
-    return album;
+    return albumId;
   }
 
   /// Whether the sign-in that started an import is still the current one.

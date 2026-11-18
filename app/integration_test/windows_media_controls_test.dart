@@ -137,17 +137,7 @@ void main() {
 
       // Play the first track of the first album.
       final tiles = find.byType(ListTile);
-      await waitFor(
-        tester,
-        'the album list',
-        () => tiles.evaluate().isNotEmpty,
-      );
-      await tester.tap(tiles.first);
-      await waitFor(
-        tester,
-        'the track list',
-        () => find.byTooltip('Back').evaluate().isNotEmpty,
-      );
+      await openFirstAlbum(tester);
       await tester.tap(tiles.first);
       await waitFor(
         tester,

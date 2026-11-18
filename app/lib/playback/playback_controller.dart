@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
@@ -272,6 +273,39 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
   }
 
+  /// Plays a whole album from its first track that can be played, or all
+  /// of it in a random order. Returns whether anything could be.
+  Future<bool> playWholeAlbum(AlbumDetail album, {bool shuffle = false}) async {
+    final items = [
+      for (final entry in album.tracks)
+        QueueItem(
+          track: entry.track,
+          albumTitle: album.album.title,
+          albumId: album.album.id,
+        ),
+    ];
+    if (shuffle) items.shuffle(_random);
+    final canPlay = _canPlay();
+    final start = items.indexWhere(canPlay);
+    if (start < 0) return false;
+    await playList(items, startAt: start);
+    return true;
+  }
+
+  final _random = math.Random();
+
+  /// Whether a track can be played now.
+  bool Function(QueueItem) _canPlay() {
+    final downloads = ref.read(downloadsProvider);
+    final online = ref.read(onlineProvider);
+    // Without audio of its own, a track can still be streamed from a
+    // source, while the server is there and can.
+    final streaming = ref.read(canStreamProvider);
+    return (item) =>
+        downloads.isSaved(item.track.id) ||
+        (online && (item.track.isPlayable || streaming));
+  }
+
   /// Plays [items] in order, starting with the one at [startAt].
   ///
   /// Not all of them need be playable. Tracks saved on this device play
@@ -280,14 +314,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// never queued. If the one at [startAt] cannot be played, nothing is.
   Future<void> playList(List<QueueItem> items, {required int startAt}) async {
     if (startAt < 0 || startAt >= items.length) return;
-    final downloads = ref.read(downloadsProvider);
-    final online = ref.read(onlineProvider);
-    // Without audio of its own, a track can still be streamed from a
-    // source, while the server is there and can.
-    final streaming = ref.read(canStreamProvider);
-    bool canPlay(QueueItem item) =>
-        downloads.isSaved(item.track.id) ||
-        (online && (item.track.isPlayable || streaming));
+    final canPlay = _canPlay();
     if (!canPlay(items[startAt])) return;
 
     final queue = items.where(canPlay).toList();

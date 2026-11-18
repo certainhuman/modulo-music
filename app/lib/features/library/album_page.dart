@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/offline/connection.dart';
@@ -85,10 +87,75 @@ class _Header extends ConsumerWidget {
               [if (album_.kind case final kind?) LinkPart(kind)],
             ]),
       actions: [
-        if (detail != null) _FetchControl(album: detail),
-        if (detail != null) _DownloadControl(album: detail),
-        if (detail != null) _AlbumMenu(album: detail),
+        if (detail != null) ...[
+          _FetchControl(album: detail),
+          _DownloadControl(album: detail),
+          _AlbumMenu(album: detail),
+        ],
       ],
+      buttons: [
+        if (detail != null) ...[
+          FilledButton.icon(
+            onPressed: () => playAlbum(context, ref, detail.album),
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('Play'),
+          ),
+          IconButton.outlined(
+            tooltip: 'Shuffle',
+            onPressed: () =>
+                playAlbum(context, ref, detail.album, shuffle: true),
+            icon: const Icon(Icons.shuffle),
+          ),
+          _AddToLibrary(album: detail.album),
+        ],
+      ],
+    );
+  }
+}
+
+/// Puts an album the catalog has into the signed-in person's library, for
+/// one that is not in it.
+class _AddToLibrary extends ConsumerStatefulWidget {
+  const _AddToLibrary({required this.album});
+
+  final Album album;
+
+  @override
+  ConsumerState<_AddToLibrary> createState() => _AddToLibraryState();
+}
+
+class _AddToLibraryState extends ConsumerState<_AddToLibrary> {
+  bool _busy = false;
+
+  Future<void> _add() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      await ref.read(libraryEditorProvider).save(widget.album.id);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Added "${widget.album.title}" to your library.'),
+        ),
+      );
+    } on ServerException catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inLibrary = ref.watch(inLibraryProvider).contains(widget.album.id);
+    // Only where it is known not to be there, which needs the server.
+    if (inLibrary ||
+        !ref.watch(onlineProvider) ||
+        !ref.watch(albumsProvider).hasValue) {
+      return const SizedBox.shrink();
+    }
+    return FilledButton.tonal(
+      onPressed: _busy ? null : _add,
+      child: const Text('Add to library'),
     );
   }
 }
@@ -101,6 +168,7 @@ class _AlbumMenu extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final inLibrary = ref.watch(inLibraryProvider).contains(album.album.id);
     return PopupMenuButton<VoidCallback>(
       tooltip: 'Album options',
       // All of it needs the server.
@@ -111,6 +179,11 @@ class _AlbumMenu extends ConsumerWidget {
           value: () => upgradeAlbum(context, ref, album),
           child: const Text('Find better audio for the album'),
         ),
+        if (inLibrary)
+          PopupMenuItem(
+            value: () => removeFromLibrary(context, ref, album.album),
+            child: const Text('Remove from library'),
+          ),
       ],
     );
   }

@@ -50,6 +50,11 @@ class ArtistCredit {
   };
 }
 
+/// A time the server gives in Unix seconds.
+DateTime? _time(Object? seconds) => seconds is int
+    ? DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true)
+    : null;
+
 /// Credits as a list of one, for when only the printed credit is known.
 List<ArtistCredit> _creditsOf(Json json) => switch (json['artists']) {
   final List<dynamic> artists => _list(artists, ArtistCredit.fromJson),
@@ -191,6 +196,7 @@ class Album {
     this.kind,
     this.firstReleaseDate,
     this.musicbrainzId,
+    this.addedAt,
   });
 
   factory Album.fromJson(Json json) => Album(
@@ -200,10 +206,15 @@ class Album {
     firstReleaseDate: json['first_release_date'] as String?,
     artists: _list(json['artists'], ArtistCredit.fromJson),
     musicbrainzId: json['musicbrainz_id'] as String?,
+    addedAt: _time(json['added_at']),
   );
 
   final String id;
   final String title;
+
+  /// When it was added to the signed-in person's library, for an album
+  /// listed as in it.
+  final DateTime? addedAt;
 
   /// Its MusicBrainz release group, when known.
   final String? musicbrainzId;
@@ -267,6 +278,58 @@ class ListedTrack {
   final AlbumRef? album;
 
   Json toJson() => {...track.toJson(), 'album': album?.toJson()};
+}
+
+/// A song on an album in the signed-in person's library.
+class SavedSong {
+  const SavedSong({required this.listed, this.addedAt});
+
+  factory SavedSong.fromJson(Json json) => SavedSong(
+    listed: ListedTrack.fromJson(json),
+    addedAt: _time(json['added_at']),
+  );
+
+  final ListedTrack listed;
+
+  /// When its album was added.
+  final DateTime? addedAt;
+}
+
+/// An artist in the signed-in person's library: credited on an album they
+/// have saved, or followed.
+class LibraryArtist {
+  const LibraryArtist({
+    required this.id,
+    required this.name,
+    required this.sortName,
+    this.musicbrainzId,
+    this.disambiguation,
+    this.albums = 0,
+    this.following = false,
+  });
+
+  factory LibraryArtist.fromJson(Json json) => LibraryArtist(
+    id: json['id'] as String,
+    musicbrainzId: json['musicbrainz_id'] as String?,
+    name: json['name'] as String,
+    sortName: json['sort_name'] as String? ?? json['name'] as String,
+    disambiguation: json['disambiguation'] as String?,
+    albums: json['albums'] as int? ?? 0,
+    following: json['following'] as bool? ?? false,
+  );
+
+  /// The artist in the catalog.
+  final String id;
+  final String? musicbrainzId;
+  final String name;
+
+  /// "Beatles, The": what they are put in order by.
+  final String sortName;
+  final String? disambiguation;
+
+  /// How many of their albums the library has.
+  final int albums;
+  final bool following;
 }
 
 class Playlist {
@@ -1074,6 +1137,7 @@ class ArtistPage {
     this.begin,
     this.end,
     this.catalogId,
+    this.following = false,
     this.releases = const [],
     this.popular = const [],
   });
@@ -1087,6 +1151,7 @@ class ArtistPage {
     begin: json['begin'] as String?,
     end: json['end'] as String?,
     catalogId: json['catalog_id'] as String?,
+    following: json['following'] as bool? ?? false,
     releases: _list(json['releases'], ArtistRelease.fromJson),
     popular: _list(json['popular'], ListedTrack.fromJson),
   );
@@ -1109,6 +1174,9 @@ class ArtistPage {
 
   /// The artist's ID in the catalog, when it has them.
   final String? catalogId;
+
+  /// Whether the signed-in person follows them.
+  final bool following;
 
   /// Everything they have released, newest first.
   final List<ArtistRelease> releases;

@@ -2,14 +2,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
-import 'package:modulo/features/library/favourites_view.dart';
+import 'package:modulo/features/library/album_actions.dart';
+import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 
@@ -22,13 +26,17 @@ void _startAfreshOnSignIn(Ref ref) =>
 
 /// The lists the library can show.
 enum LibraryView {
-  albums('Albums'),
-  favourites('Favourites'),
-  playlists('Playlists');
+  albums('Albums', 'Filter albums'),
+  artists('Artists', 'Filter artists'),
+  songs('Songs', 'Filter songs'),
+  playlists('Playlists', null);
 
-  const LibraryView(this.label);
+  const LibraryView(this.label, this.filterHint);
 
   final String label;
+
+  /// `null` for a list that is not filtered.
+  final String? filterHint;
 }
 
 class SelectedLibraryView extends Notifier<LibraryView> {
@@ -43,6 +51,148 @@ class SelectedLibraryView extends Notifier<LibraryView> {
 
 final libraryViewProvider = NotifierProvider<SelectedLibraryView, LibraryView>(
   SelectedLibraryView.new,
+);
+
+enum AlbumOrder {
+  added('Recently added'),
+  title('Title'),
+  artist('Artist'),
+  year('Year');
+
+  const AlbumOrder(this.label);
+
+  final String label;
+}
+
+enum ArtistOrder {
+  name('Name'),
+  albums('Most albums');
+
+  const ArtistOrder(this.label);
+
+  final String label;
+}
+
+enum SongOrder {
+  added('Recently added'),
+  title('Title'),
+  artist('Artist'),
+  album('Album');
+
+  const SongOrder(this.label);
+
+  final String label;
+}
+
+/// How the library's lists are shown.
+class LibraryOptions {
+  const LibraryOptions({
+    this.filter = '',
+    this.albumOrder = AlbumOrder.added,
+    this.artistOrder = ArtistOrder.name,
+    this.songOrder = SongOrder.added,
+    this.albumGrid = true,
+    this.savedOnly = false,
+  });
+
+  /// Words the lists are cut down to, in any case.
+  final String filter;
+  final AlbumOrder albumOrder;
+  final ArtistOrder artistOrder;
+  final SongOrder songOrder;
+
+  /// Albums as covers, or as a list.
+  final bool albumGrid;
+
+  /// Only what is saved on this device.
+  final bool savedOnly;
+
+  LibraryOptions copyWith({
+    String? filter,
+    AlbumOrder? albumOrder,
+    ArtistOrder? artistOrder,
+    SongOrder? songOrder,
+    bool? albumGrid,
+    bool? savedOnly,
+  }) => LibraryOptions(
+    filter: filter ?? this.filter,
+    albumOrder: albumOrder ?? this.albumOrder,
+    artistOrder: artistOrder ?? this.artistOrder,
+    songOrder: songOrder ?? this.songOrder,
+    albumGrid: albumGrid ?? this.albumGrid,
+    savedOnly: savedOnly ?? this.savedOnly,
+  );
+
+  /// Whether [text] is among what is shown, by the filter.
+  bool matches(Iterable<String?> text) {
+    final words = filter.trim().toLowerCase();
+    if (words.isEmpty) return true;
+    final haystack = text.whereType<String>().join(' ').toLowerCase();
+    return words.split(RegExp(r'\s+')).every(haystack.contains);
+  }
+}
+
+/// How the library's lists are shown. The orders and the album layout are
+/// remembered on the device; the filter lasts until signing out.
+class LibraryOptionsNotifier extends Notifier<LibraryOptions> {
+  static const _albumOrder = 'library_album_order';
+  static const _artistOrder = 'library_artist_order';
+  static const _songOrder = 'library_song_order';
+  static const _albumGrid = 'library_album_grid';
+
+  @override
+  LibraryOptions build() {
+    _startAfreshOnSignIn(ref);
+    final saved = ref.read(sharedPreferencesProvider);
+    T named<T extends Enum>(List<T> values, String key, T fallback) =>
+        values.asNameMap()[saved.getString(key)] ?? fallback;
+    return LibraryOptions(
+      albumOrder: named(AlbumOrder.values, _albumOrder, AlbumOrder.added),
+      artistOrder: named(ArtistOrder.values, _artistOrder, ArtistOrder.name),
+      songOrder: named(SongOrder.values, _songOrder, SongOrder.added),
+      albumGrid: saved.getBool(_albumGrid) ?? true,
+    );
+  }
+
+  void filter(String words) => state = state.copyWith(filter: words);
+
+  void orderAlbums(AlbumOrder order) {
+    state = state.copyWith(albumOrder: order);
+    ref.read(sharedPreferencesProvider).setString(_albumOrder, order.name);
+  }
+
+  void orderArtists(ArtistOrder order) {
+    state = state.copyWith(artistOrder: order);
+    ref.read(sharedPreferencesProvider).setString(_artistOrder, order.name);
+  }
+
+  void orderSongs(SongOrder order) {
+    state = state.copyWith(songOrder: order);
+    ref.read(sharedPreferencesProvider).setString(_songOrder, order.name);
+  }
+
+  void showAlbumsAsGrid({required bool grid}) {
+    state = state.copyWith(albumGrid: grid);
+    ref.read(sharedPreferencesProvider).setBool(_albumGrid, grid);
+  }
+
+  void onlySaved({required bool only}) =>
+      state = state.copyWith(savedOnly: only);
+}
+
+final libraryOptionsProvider =
+    NotifierProvider<LibraryOptionsNotifier, LibraryOptions>(
+      LibraryOptionsNotifier.new,
+    );
+
+/// Whether only what is saved on this device is listed: when asked for,
+/// and always without the server, since nothing else can be played then.
+final _savedOnlyProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(
+        libraryOptionsProvider.select((options) => options.savedOnly),
+      ) ||
+      !ref.watch(onlineProvider),
 );
 
 /// The library's lists, with a switch between them.
@@ -68,10 +218,12 @@ class LibraryPage extends ConsumerWidget {
                 ref.read(libraryViewProvider.notifier).show(selection.single),
           ),
         ),
+        if (view.filterHint != null) _Toolbar(view: view),
         Expanded(
           child: switch (view) {
-            LibraryView.albums => const _AlbumList(),
-            LibraryView.favourites => const FavouritesView(),
+            LibraryView.albums => const _AlbumsView(),
+            LibraryView.artists => const _ArtistsView(),
+            LibraryView.songs => const _SongsView(),
             LibraryView.playlists => const PlaylistsView(),
           },
         ),
@@ -80,15 +232,137 @@ class LibraryPage extends ConsumerWidget {
   }
 }
 
-class _AlbumList extends ConsumerWidget {
-  const _AlbumList();
+/// Filtering, ordering and how the list is shown.
+class _Toolbar extends ConsumerStatefulWidget {
+  const _Toolbar({required this.view});
+
+  final LibraryView view;
+
+  @override
+  ConsumerState<_Toolbar> createState() => _ToolbarState();
+}
+
+class _ToolbarState extends ConsumerState<_Toolbar> {
+  late final _filter = TextEditingController(
+    text: ref.read(libraryOptionsProvider).filter,
+  );
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final options = ref.watch(libraryOptionsProvider);
+    final change = ref.read(libraryOptionsProvider.notifier);
+    final online = ref.watch(onlineProvider);
+    final view = widget.view;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+      child: Row(
+        children: [
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: TextField(
+                controller: _filter,
+                onChanged: change.filter,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: view.filterHint,
+                  prefixIcon: const Icon(Icons.filter_list),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: ListenableBuilder(
+                    listenable: _filter,
+                    builder: (context, _) => _filter.text.isEmpty
+                        ? const SizedBox.shrink()
+                        : IconButton(
+                            tooltip: 'Clear filter',
+                            icon: const Icon(Icons.close),
+                            onPressed: () {
+                              _filter.clear();
+                              change.filter('');
+                            },
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'Order',
+            icon: const Icon(Icons.sort),
+            onSelected: (run) => run(),
+            itemBuilder: (context) => switch (view) {
+              LibraryView.albums => [
+                for (final order in AlbumOrder.values)
+                  CheckedPopupMenuItem(
+                    checked: options.albumOrder == order,
+                    value: () => change.orderAlbums(order),
+                    child: Text(order.label),
+                  ),
+              ],
+              LibraryView.artists => [
+                for (final order in ArtistOrder.values)
+                  CheckedPopupMenuItem(
+                    checked: options.artistOrder == order,
+                    value: () => change.orderArtists(order),
+                    child: Text(order.label),
+                  ),
+              ],
+              LibraryView.songs => [
+                for (final order in SongOrder.values)
+                  CheckedPopupMenuItem(
+                    checked: options.songOrder == order,
+                    value: () => change.orderSongs(order),
+                    child: Text(order.label),
+                  ),
+              ],
+              LibraryView.playlists => const [],
+            },
+          ),
+          if (view == LibraryView.albums)
+            IconButton(
+              tooltip: options.albumGrid ? 'Show as a list' : 'Show as covers',
+              icon: Icon(options.albumGrid ? Icons.view_list : Icons.grid_view),
+              onPressed: () =>
+                  change.showAlbumsAsGrid(grid: !options.albumGrid),
+            ),
+          // Without the server, only what is saved can be shown anyway.
+          IconButton(
+            tooltip: 'Only what is saved on this device',
+            isSelected: options.savedOnly || !online,
+            icon: const Icon(Icons.download_for_offline_outlined),
+            selectedIcon: const Icon(Icons.download_for_offline),
+            onPressed: online
+                ? () => change.onlySaved(only: !options.savedOnly)
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A list of the library while it loads, if it fails, or once it is there.
+class _Loaded<T> extends ConsumerWidget {
+  const _Loaded({required this.provider, required this.shown});
+
+  final FutureProvider<List<T>> provider;
+  final Widget Function(List<T> items) shown;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final online = ref.watch(onlineProvider);
     return ref
-        .watch(albumsProvider)
+        .watch(provider)
         .when(
+          // Kept on screen while it is asked for again, as after a change.
+          skipLoadingOnRefresh: true,
+          skipLoadingOnReload: true,
           loading: () => const Center(child: CircularProgressIndicator()),
           // Offline with no saved copy of the library is not a fault to
           // report: there is simply nothing here, and the banner above
@@ -96,10 +370,10 @@ class _AlbumList extends ConsumerWidget {
           error: (error, _) => online
               ? ErrorState(
                   message: '$error',
-                  onRetry: () => ref.invalidate(albumsProvider),
+                  onRetry: () => ref.invalidate(provider),
                 )
               : const _NothingSaved(),
-          data: (albums) => _Albums(albums: albums),
+          data: shown,
         );
   }
 }
@@ -119,52 +393,157 @@ class _NothingSaved extends StatelessWidget {
   }
 }
 
+/// Says that nothing in a list matches the filter, or that there is
+/// nothing saved, or, given as [empty], that the list has nothing at all.
+Widget _nothingShown(
+  WidgetRef ref, {
+  required int total,
+  required Widget empty,
+}) {
+  final options = ref.watch(libraryOptionsProvider);
+  if (total > 0 && options.filter.trim().isNotEmpty) {
+    return EmptyState(
+      icon: Icons.search_off,
+      title: 'Nothing matches "${options.filter.trim()}"',
+      message: 'Try fewer words, or clear the filter.',
+    );
+  }
+  if (ref.watch(_savedOnlyProvider)) return const _NothingSaved();
+  return empty;
+}
+
+/// Compares text as people expect it ordered: without regard to case, and
+/// with any "The " in front left out.
+int _byText(String a, String b) => _sortable(a).compareTo(_sortable(b));
+
+String _sortable(String text) {
+  final lower = text.toLowerCase();
+  return lower.startsWith('the ') ? lower.substring(4) : lower;
+}
+
+// --- Albums -----------------------------------------------------------------
+
+class _AlbumsView extends StatelessWidget {
+  const _AlbumsView();
+
+  @override
+  Widget build(BuildContext context) =>
+      _Loaded(provider: albumsProvider, shown: (albums) => _Albums(albums));
+}
+
 class _Albums extends ConsumerWidget {
-  const _Albums({required this.albums});
+  const _Albums(this.albums);
 
   final List<Album> albums;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final online = ref.watch(onlineProvider);
+    final options = ref.watch(libraryOptionsProvider);
+    final savedOnly = ref.watch(_savedOnlyProvider);
     final downloads = ref.watch(downloadsProvider);
-    // Offline, only what has audio on this device is worth listing.
-    final shown = online
-        ? albums
-        : [
-            for (final album in albums)
-              if (downloads.album(album.id).saved > 0) album,
-          ];
+    final shown = [
+      for (final album in albums)
+        if ((!savedOnly || downloads.album(album.id).saved > 0) &&
+            options.matches([album.title, album.artist]))
+          album,
+    ];
+    switch (options.albumOrder) {
+      case AlbumOrder.added:
+        break;
+      case AlbumOrder.title:
+        shown.sort((a, b) => _byText(a.title, b.title));
+      case AlbumOrder.artist:
+        shown.sort(
+          (a, b) => switch (_byText(a.artist, b.artist)) {
+            0 => (a.firstReleaseDate ?? '').compareTo(b.firstReleaseDate ?? ''),
+            final order => order,
+          },
+        );
+      case AlbumOrder.year:
+        // Newest first; undated last.
+        shown.sort(
+          (a, b) =>
+              (b.firstReleaseDate ?? '').compareTo(a.firstReleaseDate ?? ''),
+        );
+    }
 
     if (shown.isEmpty) {
-      return online
-          ? const EmptyState(
-              icon: Icons.library_music_outlined,
-              title: 'Your library is empty',
-              message:
-                  'Find albums to add under Search. Music in the server\'s '
-                  'folder shows up here too.',
-            )
-          : const _NothingSaved();
+      return _nothingShown(
+        ref,
+        total: albums.length,
+        empty: const EmptyState(
+          icon: Icons.library_music_outlined,
+          title: 'Your library is empty',
+          message:
+              'Find albums to add under Search. Music in the server\'s '
+              'folder shows up here too.',
+        ),
+      );
     }
+    void open(Album album) => openPlace(
+      ref,
+      AlbumPlace(catalogId: album.id, musicbrainzId: album.musicbrainzId),
+    );
     return RefreshIndicator(
       onRefresh: () => ref.refresh(albumsProvider.future),
-      child: ListView.builder(
-        itemCount: shown.length,
-        itemBuilder: (context, index) => _AlbumTile(
-          album: shown[index],
-          download: downloads.album(shown[index].id),
-        ),
-      ),
+      child: options.albumGrid
+          ? CustomScrollView(
+              slivers: [
+                CoverGrid(
+                  count: shown.length,
+                  titleLines: 1,
+                  tile: (index) {
+                    final album = shown[index];
+                    return CoverTile(
+                      key: ValueKey(album.id),
+                      art: ArtSource.album(album.id),
+                      title: album.title,
+                      detail: album.artist,
+                      badge: switch (downloads.album(album.id)) {
+                        AlbumDownload(isComplete: true) => (
+                          icon: Icons.download_done,
+                          label: 'Saved on this device',
+                        ),
+                        AlbumDownload(isWanted: true) => (
+                          icon: Icons.downloading,
+                          label: 'Partly saved on this device',
+                        ),
+                        _ => null,
+                      },
+                      titleLines: 1,
+                      menuTooltip: 'Album options',
+                      menu: (context) => albumMenu(context, ref, album),
+                      onTap: () => open(album),
+                    );
+                  },
+                ),
+                const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
+              ],
+            )
+          : ListView.builder(
+              itemCount: shown.length,
+              itemBuilder: (context, index) => _AlbumRow(
+                key: ValueKey(shown[index].id),
+                album: shown[index],
+                download: downloads.album(shown[index].id),
+                onTap: () => open(shown[index]),
+              ),
+            ),
     );
   }
 }
 
-class _AlbumTile extends ConsumerWidget {
-  const _AlbumTile({required this.album, required this.download});
+class _AlbumRow extends ConsumerWidget {
+  const _AlbumRow({
+    super.key,
+    required this.album,
+    required this.download,
+    required this.onTap,
+  });
 
   final Album album;
   final AlbumDownload download;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -177,24 +556,198 @@ class _AlbumTile extends ConsumerWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: switch (download) {
-        AlbumDownload(isComplete: true) => Icon(
-          Icons.download_done,
-          size: 20,
-          semanticLabel: 'Saved on this device',
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-        AlbumDownload(isWanted: true) => Icon(
-          Icons.downloading,
-          size: 20,
-          semanticLabel: 'Partly saved on this device',
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-        _ => null,
-      },
-      onTap: () => openPlace(
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ?switch (download) {
+            AlbumDownload(isComplete: true) => Icon(
+              Icons.download_done,
+              size: 20,
+              semanticLabel: 'Saved on this device',
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            AlbumDownload(isWanted: true) => Icon(
+              Icons.downloading,
+              size: 20,
+              semanticLabel: 'Partly saved on this device',
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            _ => null,
+          },
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'Album options',
+            onSelected: (run) => run(),
+            itemBuilder: (context) => albumMenu(context, ref, album),
+          ),
+        ],
+      ),
+      onTap: onTap,
+    );
+  }
+}
+
+// --- Artists ----------------------------------------------------------------
+
+class _ArtistsView extends StatelessWidget {
+  const _ArtistsView();
+
+  @override
+  Widget build(BuildContext context) => _Loaded(
+    provider: libraryArtistsProvider,
+    shown: (artists) => _Artists(artists),
+  );
+}
+
+class _Artists extends ConsumerWidget {
+  const _Artists(this.artists);
+
+  final List<LibraryArtist> artists;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final options = ref.watch(libraryOptionsProvider);
+    final savedOnly = ref.watch(_savedOnlyProvider);
+    // Those with an album saved on this device.
+    final Set<String>? saved;
+    if (savedOnly) {
+      final downloads = ref.watch(downloadsProvider);
+      saved = {
+        for (final album in ref.watch(albumsProvider).value ?? const <Album>[])
+          if (downloads.album(album.id).saved > 0)
+            for (final credit in album.artists) ?credit.artistId,
+      };
+    } else {
+      saved = null;
+    }
+    final shown = [
+      for (final artist in artists)
+        if ((saved == null || saved.contains(artist.id)) &&
+            options.matches([artist.name, artist.disambiguation]))
+          artist,
+    ];
+    if (options.artistOrder == ArtistOrder.albums) {
+      shown.sort((a, b) => b.albums.compareTo(a.albums));
+    }
+
+    if (shown.isEmpty) {
+      return _nothingShown(
         ref,
-        AlbumPlace(catalogId: album.id, musicbrainzId: album.musicbrainzId),
+        total: artists.length,
+        empty: const EmptyState(
+          icon: Icons.person_outline,
+          title: 'No artists yet',
+          message:
+              'The artists of the albums you add are here, and those you '
+              'follow from their pages.',
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: () => ref.refresh(libraryArtistsProvider.future),
+      child: CustomScrollView(
+        slivers: [
+          CoverGrid(
+            count: shown.length,
+            titleLines: 1,
+            tile: (index) {
+              final artist = shown[index];
+              final musicbrainzId = artist.musicbrainzId;
+              return CoverTile(
+                key: ValueKey(artist.id),
+                art: musicbrainzId == null
+                    ? null
+                    : ArtSource.artist(musicbrainzId),
+                icon: Icons.person,
+                circle: true,
+                title: artist.name,
+                titleLines: 1,
+                detail: switch (artist.albums) {
+                  0 => artist.following ? 'Following' : '',
+                  1 => '1 album',
+                  final albums => '$albums albums',
+                },
+                onTap: () => openPlace(
+                  ref,
+                  ArtistPlace(
+                    name: artist.name,
+                    catalogId: artist.id,
+                    musicbrainzId: musicbrainzId,
+                  ),
+                ),
+              );
+            },
+          ),
+          const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
+        ],
+      ),
+    );
+  }
+}
+
+// --- Songs ------------------------------------------------------------------
+
+class _SongsView extends StatelessWidget {
+  const _SongsView();
+
+  @override
+  Widget build(BuildContext context) =>
+      _Loaded(provider: songsProvider, shown: (songs) => _Songs(songs));
+}
+
+class _Songs extends ConsumerWidget {
+  const _Songs(this.songs);
+
+  final List<SavedSong> songs;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final options = ref.watch(libraryOptionsProvider);
+    final savedOnly = ref.watch(_savedOnlyProvider);
+    final downloads = ref.watch(downloadsProvider);
+    final shown = [
+      for (final song in songs)
+        if ((!savedOnly || downloads.isSaved(song.listed.track.id)) &&
+            options.matches([
+              song.listed.track.title,
+              song.listed.track.artist,
+              song.listed.album?.title,
+            ]))
+          song.listed,
+    ];
+    switch (options.songOrder) {
+      case SongOrder.added:
+        break;
+      case SongOrder.title:
+        shown.sort((a, b) => _byText(a.track.title, b.track.title));
+      case SongOrder.artist:
+        shown.sort((a, b) => _byText(a.track.artist, b.track.artist));
+      case SongOrder.album:
+        shown.sort(
+          (a, b) => _byText(a.album?.title ?? '', b.album?.title ?? ''),
+        );
+    }
+
+    if (shown.isEmpty) {
+      return _nothingShown(
+        ref,
+        total: songs.length,
+        empty: const EmptyState(
+          icon: Icons.music_note_outlined,
+          title: 'No songs yet',
+          message: 'The songs of the albums you add are here.',
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: () => ref.refresh(songsProvider.future),
+      child: ListView.builder(
+        itemCount: shown.length,
+        itemBuilder: (context, index) => ListedTrackTile(
+          listed: shown[index],
+          onPlay: () => ref.read(playbackProvider.notifier).playList([
+            for (final listed in shown) QueueItem.listed(listed),
+          ], startAt: index),
+        ),
       ),
     );
   }

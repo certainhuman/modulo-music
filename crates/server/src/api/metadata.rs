@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -11,6 +11,7 @@ use super::Items;
 use super::error::ApiError;
 use crate::AppState;
 use crate::artists::{ArtistPage, PageError};
+use crate::auth::CurrentSession;
 use crate::catalog::import::date_sort_key;
 use crate::catalog::store;
 use crate::listen;
@@ -221,11 +222,12 @@ pub async fn search_artists(
 /// songs most played here.
 pub async fn artist(
     State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
     Path(mbid): Path<Uuid>,
 ) -> Result<Json<ArtistPage>, ApiError> {
     state
         .artists
-        .page(&state.db, &state.musicbrainz, mbid)
+        .page(&state.db, &state.musicbrainz, mbid, session.user.id)
         .await
         .map(Json)
         .map_err(|error| match error {

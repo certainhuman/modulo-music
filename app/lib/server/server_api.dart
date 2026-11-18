@@ -201,6 +201,55 @@ class ServerApi {
     await _post(['api', 'v1', 'admin', 'sources', key, 'check'], null),
   );
 
+  // --- Your library --------------------------------------------------------
+
+  /// The signed-in person's albums, most recently added first, as the
+  /// server sent them, to be read back with [parseAlbums].
+  Future<Json> myAlbumsDocument() => _get(['api', 'v1', 'me', 'albums']);
+
+  /// The songs on the signed-in person's albums, as the server sent them.
+  Future<Json> mySongsDocument() => _get(['api', 'v1', 'me', 'songs']);
+
+  /// The artists in the signed-in person's library, as the server sent them.
+  Future<Json> myArtistsDocument() => _get(['api', 'v1', 'me', 'artists']);
+
+  static List<SavedSong> parseSongs(Json document) => [
+    for (final item in document['items'] as List<dynamic>)
+      SavedSong.fromJson(item as Json),
+  ];
+
+  static List<LibraryArtist> parseArtists(Json document) => [
+    for (final item in document['items'] as List<dynamic>)
+      LibraryArtist.fromJson(item as Json),
+  ];
+
+  /// Puts an album the catalog has into the library. Doing so twice is the
+  /// same as once.
+  Future<void> saveAlbum(String albumId) =>
+      _send('PUT', ['api', 'v1', 'me', 'albums', albumId]);
+
+  /// Takes an album out of the library. The catalog keeps it.
+  Future<void> removeAlbum(String albumId) =>
+      _send('DELETE', ['api', 'v1', 'me', 'albums', albumId]);
+
+  /// Follows an artist the catalog has.
+  Future<void> follow(String artistId) =>
+      _send('PUT', ['api', 'v1', 'me', 'artists', artistId]);
+
+  /// Follows an artist by their MusicBrainz ID, whether or not the catalog
+  /// has them yet. Returns their ID in the catalog.
+  Future<String> followMusicBrainz(String musicbrainzId) async =>
+      (await _send(
+            'POST',
+            ['api', 'v1', 'me', 'artists'],
+            body: {'musicbrainz_id': musicbrainzId},
+            timeout: _musicBrainzTimeout,
+          ))['id']
+          as String;
+
+  Future<void> unfollow(String artistId) =>
+      _send('DELETE', ['api', 'v1', 'me', 'artists', artistId]);
+
   // --- Catalog -------------------------------------------------------------
 
   /// Every album in the catalog, ordered by title.

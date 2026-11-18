@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::catalog::store;
 use crate::collections::{self, ListedTrack};
+use crate::library;
 use crate::musicbrainz::model::{ArtistLookup, ReleaseGroup};
 use crate::musicbrainz::{self, MusicBrainz};
 
@@ -50,6 +51,8 @@ pub struct ArtistPage {
     pub end: Option<String>,
     /// The artist's ID in the catalog, if it has them.
     pub catalog_id: Option<Uuid>,
+    /// Whether whoever asked follows them.
+    pub following: bool,
     /// Everything they have released, newest first.
     pub releases: Vec<ArtistRelease>,
     /// Their songs most played on this server, most first.
@@ -87,12 +90,13 @@ impl ArtistPages {
         Self::default()
     }
 
-    /// The page of the MusicBrainz artist `mbid`.
+    /// The page of the MusicBrainz artist `mbid`, as `account` sees it.
     pub async fn page(
         &self,
         db: &SqlitePool,
         musicbrainz: &MusicBrainz,
         mbid: Uuid,
+        account: Uuid,
     ) -> Result<ArtistPage, PageError> {
         let kept = match self.kept(mbid) {
             Some(kept) => kept,
@@ -119,6 +123,10 @@ impl ArtistPages {
         let popular = match catalog_id {
             Some(id) => popular(db, id).await?,
             None => Vec::new(),
+        };
+        let following = match catalog_id {
+            Some(id) => library::follows(db, account, id).await?,
+            None => false,
         };
 
         let mut releases: Vec<ArtistRelease> = kept
@@ -156,6 +164,7 @@ impl ArtistPages {
             begin: life_span.begin,
             end: life_span.end,
             catalog_id,
+            following,
             releases,
             popular,
         })

@@ -1,14 +1,16 @@
 //! Browsing the catalog and importing into it from MusicBrainz.
 
-use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::{Extension, Json};
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::Items;
 use super::error::ApiError;
 use crate::AppState;
+use crate::auth::CurrentSession;
 use crate::catalog::{Album, AlbumDetail, Artist, ArtistDetail, Page, Track, import, store};
+use crate::library;
 
 const DEFAULT_PAGE_SIZE: u32 = 100;
 const MAX_PAGE_SIZE: u32 = 500;
@@ -69,12 +71,15 @@ pub async fn get_album(
     album.map(Json).ok_or(ApiError::NotFound("album"))
 }
 
-/// Imports an album from MusicBrainz, or refreshes it if already imported.
+/// Imports an album from MusicBrainz, or refreshes it if already imported,
+/// and puts it in the signed-in person's library.
 pub async fn import_album(
     State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<AlbumDetail>, ApiError> {
     let id = import::import_album(&state.db, &state.musicbrainz, request.musicbrainz_id).await?;
+    library::add_album(&state.db, session.user.id, id).await?;
     // Its cover, ready by the time the album is looked at.
     let art = std::sync::Arc::clone(&state.art);
     tokio::spawn(async move {

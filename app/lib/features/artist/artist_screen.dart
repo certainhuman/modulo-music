@@ -1,8 +1,7 @@
-import 'dart:math' as math;
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/connection.dart';
@@ -11,7 +10,9 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 
@@ -111,6 +112,7 @@ class _Discography extends ConsumerWidget {
       heading: _Heading(
         name: page.name,
         musicbrainzId: page.musicbrainzId,
+        actions: [_FollowButton(page: page)],
         details: [
           ?page.kind,
           ?page.country,
@@ -134,7 +136,7 @@ class _Discography extends ConsumerWidget {
         for (final section in ReleaseSection.values)
           if (sections[section] case final releases?) ...[
             _SectionTitle(section.title),
-            _CoverGrid(
+            CoverGrid(
               count: releases.length,
               tile: (index) => _ReleaseTile(release: releases[index]),
             ),
@@ -198,7 +200,7 @@ class _FromLibrary extends ConsumerWidget {
           ),
         )
       else
-        _CoverGrid(
+        CoverGrid(
           count: theirs.length,
           tile: (index) => _AlbumTile(album: theirs[index]),
         ),
@@ -256,9 +258,13 @@ class _Heading extends ConsumerWidget {
     required this.musicbrainzId,
     this.details = '',
     this.disambiguation,
+    this.actions = const [],
   });
 
   final String name;
+
+  /// What can be done, beside the way back.
+  final List<Widget> actions;
 
   /// `null` for an artist only the library knows, who has no photo.
   final String? musicbrainzId;
@@ -291,6 +297,8 @@ class _Heading extends ConsumerWidget {
                     icon: const Icon(Icons.arrow_back),
                     onPressed: () => goBack(ref),
                   ),
+                  const Spacer(),
+                  ...actions,
                 ],
               ),
               Padding(
@@ -391,45 +399,6 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-/// Covers in rows, as many across as fit at about 160 wide.
-class _CoverGrid extends StatelessWidget {
-  const _CoverGrid({required this.count, required this.tile});
-
-  final int count;
-  final Widget Function(int index) tile;
-
-  static const _padding = 16.0;
-  static const _gap = 16.0;
-  static const _tileWidth = 160.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = MediaQuery.textScalerOf(context);
-    return SliverPadding(
-      padding: const EdgeInsets.symmetric(horizontal: _padding),
-      sliver: SliverLayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.crossAxisExtent;
-          final across = math.max(2, (width + _gap) ~/ (_tileWidth + _gap));
-          final tileWidth = (width - _gap * (across - 1)) / across;
-          return SliverGrid.builder(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: across,
-              crossAxisSpacing: _gap,
-              mainAxisSpacing: _gap,
-              // The cover, then two lines of title and one of detail.
-              mainAxisExtent:
-                  tileWidth + 8 + text.scale(20) * 2 + text.scale(16) + 4,
-            ),
-            itemCount: count,
-            itemBuilder: (context, index) => tile(index),
-          );
-        },
-      ),
-    );
-  }
-}
-
 class _ReleaseTile extends ConsumerWidget {
   const _ReleaseTile({required this.release});
 
@@ -438,19 +407,22 @@ class _ReleaseTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // Added since the page was made, perhaps from here.
-    final catalogId = libraryIdOf(
+    final catalogId = catalogIdOf(
       ref,
       release.musicbrainzId,
       release.catalogId,
     );
-    return _CoverTile(
+    return CoverTile(
       art: ArtSource.releaseGroup(release.musicbrainzId),
       title: release.title,
       detail: [
         ?release.year,
         if (ReleaseSection.of(release) == ReleaseSection.singles) ?release.kind,
       ].join(' · '),
-      inLibrary: catalogId != null,
+      badge:
+          catalogId != null && ref.watch(inLibraryProvider).contains(catalogId)
+          ? inLibraryBadge
+          : null,
       onTap: () => openPlace(
         ref,
         AlbumPlace(catalogId: catalogId, musicbrainzId: release.musicbrainzId),
@@ -466,11 +438,10 @@ class _AlbumTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return _CoverTile(
+    return CoverTile(
       art: ArtSource.album(album.id),
       title: album.title,
       detail: [?album.year, ?album.kind].join(' · '),
-      inLibrary: false,
       onTap: () => openPlace(
         ref,
         AlbumPlace(catalogId: album.id, musicbrainzId: album.musicbrainzId),
@@ -479,78 +450,62 @@ class _AlbumTile extends ConsumerWidget {
   }
 }
 
-/// A cover with its title under it, which opens the album.
-class _CoverTile extends StatelessWidget {
-  const _CoverTile({
-    required this.art,
-    required this.title,
-    required this.detail,
-    required this.inLibrary,
-    required this.onTap,
-  });
+/// Follows the artist, so that what they release next is shown, or stops.
+class _FollowButton extends ConsumerStatefulWidget {
+  const _FollowButton({required this.page});
 
-  final ArtSource art;
-  final String title;
-  final String detail;
+  final ArtistPage page;
 
-  /// Marked on the cover.
-  final bool inLibrary;
-  final VoidCallback onTap;
+  @override
+  ConsumerState<_FollowButton> createState() => _FollowButtonState();
+}
+
+class _FollowButtonState extends ConsumerState<_FollowButton> {
+  bool _busy = false;
+
+  Future<void> _toggle() async {
+    final page = widget.page;
+    final editor = ref.read(libraryEditorProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      if (page.following) {
+        await editor.unfollow(
+          page.catalogId!,
+          musicbrainzId: page.musicbrainzId,
+        );
+      } else {
+        await editor.follow(
+          catalogId: page.catalogId,
+          musicbrainzId: page.musicbrainzId,
+        );
+      }
+    } on ServerException catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          LayoutBuilder(
-            builder: (context, constraints) => Stack(
-              children: [
-                ArtImage(source: art, size: constraints.maxWidth),
-                if (inLibrary)
-                  Positioned(
-                    right: 6,
-                    bottom: 6,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.check,
-                          size: 16,
-                          color: theme.colorScheme.onPrimaryContainer,
-                          semanticLabel: 'In your library',
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+    // Following is kept on the server.
+    if (!ref.watch(onlineProvider)) return const SizedBox.shrink();
+    final following = widget.page.following;
+    final onPressed = _busy ? null : _toggle;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: following
+          ? OutlinedButton.icon(
+              onPressed: onPressed,
+              icon: const Icon(Icons.check),
+              label: const Text('Following'),
+            )
+          : FilledButton.tonalIcon(
+              onPressed: onPressed,
+              icon: const Icon(Icons.add),
+              label: const Text('Follow'),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            title,
-            style: theme.textTheme.bodyMedium,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (detail.isNotEmpty)
-            Text(
-              detail,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-        ],
-      ),
     );
   }
 }

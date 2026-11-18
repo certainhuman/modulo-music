@@ -4,6 +4,7 @@ import 'dart:ui' show ImageByteFormat;
 import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 
 /// The account the end-to-end tests use on their test server. It is created
 /// through the app's first-time setup if the server is new, so these tests
@@ -162,6 +163,27 @@ Future<void> signInThroughTheApp(
   );
   // Let the keyboard go and the library load.
   if (libraryHasAlbums) {
-    await waitFor(tester, 'the album list', () => shown(find.byType(ListTile)));
+    await waitFor(
+      tester,
+      'the album list',
+      () => shown(find.byType(CoverTile)),
+    );
   }
+}
+
+/// Opens the library's first album by title and waits for its tracks.
+Future<void> openFirstAlbum(WidgetTester tester) async {
+  await waitFor(tester, 'the albums', () => shown(find.byType(CoverTile)));
+  await tester.tap(find.byTooltip('Order'));
+  await tester.pump(const Duration(milliseconds: 500));
+  await tester.tap(
+    find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, 'Title'),
+  );
+  await tester.pump(const Duration(milliseconds: 500));
+  await tester.tap(find.byType(CoverTile).first);
+  await waitFor(
+    tester,
+    'the track list',
+    () => shown(find.byTooltip('Back')) && shown(find.byType(ListTile)),
+  );
 }

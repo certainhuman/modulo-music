@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/search.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -224,7 +225,7 @@ class _AlbumTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final albumId = libraryIdOf(ref, album.musicbrainzId, album.catalogId);
+    final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
     return ListTile(
       leading: ArtImage(source: ArtSource.releaseGroup(album.musicbrainzId)),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -238,14 +239,14 @@ class _AlbumTile extends ConsumerWidget {
       trailing: AddOrOpen(
         musicbrainzId: album.musicbrainzId,
         title: album.title,
-        albumId: albumId,
+        catalogId: catalogId,
         addLabel: 'Add',
       ),
-      // The library's page for it if it is there, and otherwise as adding
+      // The catalog's page for it if it is there, and otherwise as adding
       // it would bring it in.
       onTap: () => openPlace(
         ref,
-        AlbumPlace(catalogId: albumId, musicbrainzId: album.musicbrainzId),
+        AlbumPlace(catalogId: catalogId, musicbrainzId: album.musicbrainzId),
       ),
     );
   }
@@ -290,7 +291,7 @@ class _TrackTile extends ConsumerWidget {
     final duration = track.duration;
     final albumId = album == null
         ? null
-        : libraryIdOf(ref, album.musicbrainzId, album.catalogId);
+        : catalogIdOf(ref, album.musicbrainzId, album.catalogId);
     return ListTile(
       selected: isCurrent,
       leading: starting
@@ -337,7 +338,7 @@ class _TrackTile extends ConsumerWidget {
           : AddOrOpen(
               musicbrainzId: album.musicbrainzId,
               title: album.title,
-              albumId: albumId,
+              catalogId: albumId,
               addLabel: 'Add album',
             ),
       // Plays straight away where the server can stream; otherwise the
@@ -396,9 +397,9 @@ class _ArtistTile extends ConsumerWidget {
   }
 }
 
-/// The ID in the library of an album from a search result, or `null` if it
+/// The ID in the catalog of an album from a search result, or `null` if it
 /// is not there. It may have been added since the search ran.
-String? libraryIdOf(WidgetRef ref, String musicbrainzId, String? catalogId) {
+String? catalogIdOf(WidgetRef ref, String musicbrainzId, String? catalogId) {
   final import = ref.watch(
     albumImportsProvider.select((imports) => imports[musicbrainzId]),
   );
@@ -406,13 +407,13 @@ String? libraryIdOf(WidgetRef ref, String musicbrainzId, String? catalogId) {
 }
 
 /// The button at the end of a result: adds its album to the library, shows
-/// that going on, and afterwards opens it.
+/// that going on, and once it is there opens it.
 class AddOrOpen extends ConsumerWidget {
   const AddOrOpen({
     super.key,
     required this.musicbrainzId,
     required this.title,
-    required this.albumId,
+    required this.catalogId,
     required this.addLabel,
   });
 
@@ -421,8 +422,9 @@ class AddOrOpen extends ConsumerWidget {
   /// The album's title, for messages.
   final String title;
 
-  /// The album's ID in the library, or `null` if it is not there.
-  final String? albumId;
+  /// The album's ID in the catalog, or `null` if it is not there: then
+  /// adding it brings it in from MusicBrainz.
+  final String? catalogId;
   final String addLabel;
 
   Future<void> _add(BuildContext context, WidgetRef ref) async {
@@ -432,16 +434,18 @@ class AddOrOpen extends ConsumerWidget {
       ..showSnackBar(SnackBar(content: Text(message)));
 
     try {
-      await ref.read(albumImportsProvider.notifier).add(musicbrainzId);
+      await ref
+          .read(albumImportsProvider.notifier)
+          .add(musicbrainzId, catalogId: catalogId);
     } on ServerException catch (error) {
       say('Could not add "$title". ${error.message}');
       return;
     }
-    // Adding brings in what the album is, not its audio, which only matters
-    // where the server cannot stream.
+    // Adding a new album brings in what it is, not its audio, which only
+    // matters where the server cannot stream.
     say(
-      ref.read(canStreamProvider)
-          ? 'Added "$title" to the library.'
+      catalogId != null || ref.read(canStreamProvider)
+          ? 'Added "$title" to your library.'
           : 'Added "$title". Its tracks play once the server has their audio.',
     );
   }
@@ -465,21 +469,21 @@ class AddOrOpen extends ConsumerWidget {
         ),
       );
     }
-    final albumId = this.albumId;
-    if (albumId != null) {
+    final catalogId = catalogIdOf(ref, musicbrainzId, this.catalogId);
+    if (catalogId != null && ref.watch(inLibraryProvider).contains(catalogId)) {
       return Tooltip(
         message: 'Open "$title"',
         child: TextButton(
           onPressed: () => openPlace(
             ref,
-            AlbumPlace(catalogId: albumId, musicbrainzId: musicbrainzId),
+            AlbumPlace(catalogId: catalogId, musicbrainzId: musicbrainzId),
           ),
           child: const Text('Open'),
         ),
       );
     }
     return Tooltip(
-      message: 'Add "$title" to the library',
+      message: 'Add "$title" to your library',
       child: FilledButton.tonal(
         onPressed: () => _add(context, ref),
         child: Text(addLabel),

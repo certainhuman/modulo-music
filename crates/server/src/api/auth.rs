@@ -17,6 +17,7 @@ use super::error::ApiError;
 use crate::AppState;
 use crate::auth::store::{self, CreateUserError};
 use crate::auth::{self, CurrentSession, User, password};
+use crate::library;
 
 /// Rejects any request that does not carry the token of a live session, and
 /// makes the session available to the handlers behind it.
@@ -165,6 +166,7 @@ pub async fn set_up(
             message: "this server already has an account; sign in instead",
         })?;
     tracing::info!(username = %user.username, "created the first account");
+    library::welcome(&state.db, user.id).await?;
     start_session(&state, user, request.device_name.as_deref()).await
 }
 
@@ -252,7 +254,10 @@ pub async fn create_user(
     let username = validated(&request.username, &request.password)?;
     let password_hash = password::hash(request.password).await?;
     match store::create_user(&state.db, &username, &password_hash, request.is_admin).await {
-        Ok(user) => Ok(Json(user)),
+        Ok(user) => {
+            library::welcome(&state.db, user.id).await?;
+            Ok(Json(user))
+        }
         Err(CreateUserError::UsernameTaken) => Err(ApiError::Conflict {
             code: "username_taken",
             message: "that username is already taken",

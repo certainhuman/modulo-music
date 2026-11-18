@@ -24,7 +24,9 @@ class LibraryRepository {
   final OfflineStore _store;
   final void Function(bool online) _reportOnline;
 
-  static const _albums = 'albums';
+  static const _albums = 'me-albums';
+  static const _songs = 'me-songs';
+  static const _artists = 'me-artists';
   static String _album(String id) => 'album-$id';
   static const _favourites = 'favourites';
   static const _recommendations = 'recommendations';
@@ -32,8 +34,17 @@ class LibraryRepository {
   static const _playlists = 'playlists';
   static String _playlist(String id) => 'playlist-$id';
 
+  /// The signed-in person's albums, most recently added first.
   Future<List<Album>> albums() async =>
-      ServerApi.parseAlbums(await _document(_albums, _api.albumsDocument));
+      ServerApi.parseAlbums(await _document(_albums, _api.myAlbumsDocument));
+
+  /// The songs on the signed-in person's albums.
+  Future<List<SavedSong>> songs() async =>
+      ServerApi.parseSongs(await _document(_songs, _api.mySongsDocument));
+
+  /// The artists of the signed-in person's albums, and those they follow.
+  Future<List<LibraryArtist>> artists() async =>
+      ServerApi.parseArtists(await _document(_artists, _api.myArtistsDocument));
 
   Future<AlbumDetail> album(String id) async => AlbumDetail.fromJson(
     await _document(_album(id), () => _api.albumDocument(id)),
@@ -116,8 +127,28 @@ final canStreamProvider = Provider<bool>(
       (ref.watch(capabilitiesProvider).value?.streaming ?? false),
 );
 
+/// The signed-in person's albums.
 final albumsProvider = FutureProvider<List<Album>>(
   (ref) => ref.watch(libraryRepositoryProvider).albums(),
+);
+
+/// The songs on the signed-in person's albums.
+final songsProvider = FutureProvider<List<SavedSong>>(
+  (ref) => ref.watch(libraryRepositoryProvider).songs(),
+);
+
+/// The artists in the signed-in person's library.
+final libraryArtistsProvider = FutureProvider<List<LibraryArtist>>(
+  (ref) => ref.watch(libraryRepositoryProvider).artists(),
+);
+
+/// The catalog IDs of the albums in the signed-in person's library, as far
+/// as is known.
+final libraryAlbumIdsProvider = Provider<Set<String>>(
+  (ref) => {
+    for (final album in ref.watch(albumsProvider).value ?? const <Album>[])
+      album.id,
+  },
 );
 
 final albumProvider = FutureProvider.family<AlbumDetail, String>((

@@ -8,6 +8,7 @@ mod error;
 mod fetch;
 mod library;
 mod listen;
+mod me;
 mod metadata;
 mod plays;
 mod recommend;
@@ -121,6 +122,14 @@ pub fn router(state: AppState) -> Router {
                 .patch(collections::rename_playlist)
                 .delete(collections::delete_playlist),
         )
+        .route("/me/albums", get(me::albums))
+        .route(
+            "/me/albums/{id}",
+            put(me::add_album).delete(me::remove_album),
+        )
+        .route("/me/songs", get(me::songs))
+        .route("/me/artists", get(me::artists).post(me::follow_musicbrainz))
+        .route("/me/artists/{id}", put(me::follow).delete(me::unfollow))
         .route("/accounts", get(collections::people))
         .route("/playlists/{id}/copy", post(collections::copy_playlist))
         .route("/playlists/{id}/shares", get(collections::shares))

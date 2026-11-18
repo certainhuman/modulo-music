@@ -64,6 +64,15 @@ class PlaylistsView extends ConsumerWidget {
       onRefresh: () => ref.refresh(playlistsProvider.future),
       child: ListView(
         children: [
+          ListTile(
+            leading: const ArtPlaceholder(icon: Icons.favorite),
+            title: const Text('Favourite songs'),
+            subtitle: switch (ref.watch(favouritesProvider).value?.length) {
+              null => null,
+              final count => Text(trackCount(count)),
+            },
+            onTap: () => openPlace(ref, const FavouritesPlace()),
+          ),
           // Playlists are kept on the server, so making one needs it.
           if (online)
             ListTile(

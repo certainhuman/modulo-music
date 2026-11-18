@@ -36,6 +36,13 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   away 5 to 9 times (it was not given `MODULO_CONTACT`), the page took 9.6
   and 12.8 s and its first covers 5 s more; seen again, 0.3 s, with the
   covers on screen 0.2 s after.
+- Each person's library, with `library_test.dart` against a fresh
+  throwaway server whose music folder has one album: a new account starts
+  with that album; "OK Computer" and "In Rainbows" added from Search come
+  first among the covers; ordering by year and filtering by "radiohead"
+  leave the two; one removed from its menu goes and comes back with Undo;
+  the artists of the albums are listed; Radiohead is followed from their
+  page; and the songs of all three albums order by title.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

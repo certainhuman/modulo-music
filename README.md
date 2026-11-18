@@ -62,7 +62,10 @@ account.
 - **What is stored.** Passwords are stored only as Argon2id hashes, and
   tokens only as SHA-256 hashes.
 - **What is whose.** The catalog and its audio are shared by everyone on the
-  server. Favourites, playlists and what you have played belong to one
+  server. Each account has its own library over it: the albums saved and
+  the artists followed. The music folder's albums are in everyone's, new
+  accounts included; anyone can take them out of their own. Libraries,
+  favourites, playlists and what you have played belong to one
   account: nobody else can see or change them, administrators included,
   unless you share a playlist with them, and they go when the account is
   deleted. A playlist's name is unique within its
@@ -148,14 +151,20 @@ a plain `http://` address that is not on the local network.
 | `PUT /admin/sources/order` | The order sources are asked in. Body: `{"keys": [...]}`, naming every source once. Administrators only. |
 | `POST /admin/sources/{key}/check` | Try a source as it is set up. Answers `{"ok", "message"}`. Administrators only. |
 | `GET /metadata/artists?q=` | Search MusicBrainz for artists. |
-| `GET /metadata/artists/{id}` | An artist's page: who they are (`kind`, `country`, `begin`, `end`), their `catalog_id` if the catalog has them, everything they have released (`releases`, up to 300 release groups, newest first, leaving out those with no official release, such as bootlegs, unless that is all there is; each with its `kind`, `secondary_kinds` such as `Live` or `Compilation`, and `catalog_id` if it is in the catalog), and their songs most played on this server (`popular`, up to 10). What MusicBrainz says is kept for an hour. |
+| `GET /metadata/artists/{id}` | An artist's page: who they are (`kind`, `country`, `begin`, `end`), their `catalog_id` if the catalog has them, whether you are `following` them, everything they have released (`releases`, up to 300 release groups, newest first, leaving out those with no official release, such as bootlegs, unless that is all there is; each with its `kind`, `secondary_kinds` such as `Live` or `Compilation`, and `catalog_id` if it is in the catalog), and their songs most played on this server (`popular`, up to 10). What MusicBrainz says is kept for an hour. |
 | `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. |
 | `GET /metadata/tracks?q=` | Search MusicBrainz for tracks (recordings), best match first. Each names the `album` to import to get it. |
 | `GET /art/release-groups/{id}?size=` | The cover of a MusicBrainz release group, at least `size` pixels wide (250, 500 or 1200; 500 if not said). 404 `no_art` when there is none, 502 `art_unavailable` when it could not be fetched just now. See Pictures. |
 | `GET /catalog/albums/{id}/art?size=` | The cover of a catalog album: its release group's, its edition's, or the music folder's own. |
 | `GET /art/artists/{id}?size=` | A photo of a MusicBrainz artist (250, 500 or 960 wide), with whom to credit in `X-Modulo-Credit`, percent-encoded. |
 | `GET /metadata/albums/{id}` | An album (release group) as adding it would bring it in, without adding it: the same edition, with its `tracks` in order, each with its recording's `musicbrainz_id`, `disc` and `position`. `catalog_id` says if it is in the catalog already. Its tracks stream at `/listen/{recording}/stream`, and the first is got ready to stream. |
-| `POST /catalog/albums` | Import an album with its artists and tracks. Body: `{"musicbrainz_id": "<release group>"}`. |
+| `POST /catalog/albums` | Import an album with its artists and tracks, and put it in your library. Body: `{"musicbrainz_id": "<release group>"}`. |
+| `GET /me/albums` | The albums in your library, most recently added first, each with when it was (`added_at`, Unix seconds). |
+| `PUT /me/albums/{id}`, `DELETE /me/albums/{id}` | Put a catalog album in your library, or take it out. The catalog keeps it, and its audio. |
+| `GET /me/songs` | The tracks of the albums in your library, albums most recently added first and each in its order, as favourites list them, with `added_at`. |
+| `GET /me/artists` | The artists credited on your albums and those you follow, by name, each with how many of your `albums` are theirs and whether you are `following` them. |
+| `PUT /me/artists/{id}`, `DELETE /me/artists/{id}` | Follow a catalog artist, or stop. |
+| `POST /me/artists` | Follow an artist by their MusicBrainz ID, adding them to the catalog from MusicBrainz if it has not got them. Body: `{"musicbrainz_id"}`; answers with their catalog `id`. |
 | `POST /catalog/tracks` | Import a single track. Body: `{"musicbrainz_id": "<recording>"}`. |
 | `GET /catalog/albums`, `GET /catalog/albums/{id}` | List albums; one album with its tracks. |
 | `POST /catalog/albums/{id}/fetch` | Queue a fetch of audio for each of the album's tracks that has none. |
@@ -182,7 +191,7 @@ albums and tracks each also has its `artist_id` there; an artist known only
 from the music folder has no `musicbrainz_id`.
 | `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`). |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
-| `GET /recommendations` | Albums you may like, in `sections`, each with a `kind` (`your_artists`, `others_playing`, `similar_artists`), a `title` and `albums`. An album has a `catalog_id` if the library has it, and a `musicbrainz_id` to add it by if not. |
+| `GET /recommendations` | Albums you may like, in `sections`, each with a `kind` (`your_artists`, `others_playing`, `similar_artists`), a `title` and `albums`. An album has a `catalog_id` if the catalog has it, and a `musicbrainz_id` to add it by. |
 | `POST /plays` | Record plays. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}]}`, with `played_at` in Unix milliseconds, at most 500 at a time. Plays of tracks that are gone are left out, and sending the same play twice records it once. Answers `{"recorded"}`. |
 | `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
 | `GET /favourites` | Your favourite tracks, newest first, each with the album it is from. |
@@ -598,16 +607,49 @@ An artist known only from the server's music folder, or any artist while
 the server cannot be reached, has a page of the library's albums of
 theirs.
 
+### Your library
+
+Each person has their own library: the albums they have added, and the
+artists they follow. Everyone on a server shares one catalog behind it, so
+an album someone else added, or the server's music folder has, is added to
+yours at once, without asking MusicBrainz, and its audio is shared. Albums
+in the music folder are in everyone's library from the start.
+
+The Library has four lists:
+
+- **Albums**, as covers or as a list (the button beside the filter
+  switches, and is remembered), most recently added first, or by title,
+  artist or year. A cover's menu, from its button, a long press or a right
+  click, plays the album, shuffles it, downloads it, goes to its artist, or
+  removes it from the library; removing it also takes its download off the
+  device, and can be undone from the message that says so. A row's menu
+  has the same.
+- **Artists**: those credited on your albums and those you follow, with
+  their photos, by name or by how many albums.
+- **Songs**: every track of your albums, most recently added first, or by
+  title, artist or album. Tapping one plays the list as it is shown.
+- **Playlists**, with your favourite songs first.
+
+The filter above each list keeps what matches every word typed, in its
+title, artist or album. Another button lists only what is saved on the
+device, as the Library always does without the server.
+
+An album's page has Play and Shuffle under its title, and "Add to library"
+when it is in the catalog but not in yours; its menu removes it. An
+artist's page has Follow, and the ticks on their releases mark what is in
+your library.
+
 ### Finding and adding music
 
 The Search section looks albums, songs and artists up on MusicBrainz,
 through the server. It searches when Enter is pressed rather than as you
 type, because the server may ask MusicBrainz only one question a second and
-an answer can take several. Results already in the library open as the
-library has them; the rest have an Add button. Artists open their page; the
-first three found have photos, which each cost the server a lookup.
+an answer can take several. Results in your library have an Open button,
+and the rest an Add button. An album the catalog has opens as the catalog
+has it, with its audio. Artists open their page; the first three found
+have photos, which each cost the server a lookup.
 
-Tapping an album that is not in the library opens it in Search, as adding
+Tapping an album that is not in the catalog opens it in Search, as adding
 it would bring it in, without adding it: the same edition, with its tracks.
 Where the server can stream, its tracks play from the one tapped, each
 added to the library as a song on its own as it starts, as songs from a
@@ -660,13 +702,11 @@ the album is opened.
 
 ### Favourites and playlists
 
-The Library has three lists: Albums, Favourites and Playlists.
-
 - **Favourites.** Every track has a heart: on its row in an album, a
   playlist or the favourites, and beside whatever is playing. On a phone the
   heart is on the mini player and at the foot of the full player, within
-  reach of the thumb. Favourites list newest first, and tapping one plays
-  them all from there.
+  reach of the thumb. "Favourite songs", first among the playlists, lists
+  them newest first, and tapping one plays them all from there.
 - **Playlists.** The menu at the end of a track's row adds it to a playlist,
   or to a new one made on the spot; the full player on a phone has the same
   button. A playlist plays from the track tapped, can hold a track more than

@@ -134,11 +134,7 @@ void main() {
 
       // And the album list has it.
       await tester.tap(section('Library'));
-      await waitFor(
-        tester,
-        'the album list',
-        () => shown(find.widgetWithText(ListTile, 'Kid A')),
-      );
+      await waitFor(tester, 'the album list', () => shown(find.text('Kid A')));
     },
   );
 }

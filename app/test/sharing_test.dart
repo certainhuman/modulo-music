@@ -124,7 +124,7 @@ void main() {
       ..sharedWithAdmin('sam', 'Look only')
       ..sharedWithAdmin('kim', 'Join in', canEdit: true);
     await pumpApp(tester, desktop, server: server);
-    await tester.tap(_row('Fixtures').first);
+    await tester.tap(find.text('Fixtures'));
     await tester.pumpAndSettle();
 
     await tester.tap(

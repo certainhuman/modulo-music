@@ -91,6 +91,8 @@ class ConnectionMonitor {
     _ref
       ..invalidate(sessionProvider)
       ..invalidate(albumsProvider)
+      ..invalidate(songsProvider)
+      ..invalidate(libraryArtistsProvider)
       ..invalidate(albumProvider)
       ..invalidate(favouritesProvider)
       ..invalidate(playlistsProvider)

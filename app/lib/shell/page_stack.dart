@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/artist/artist_screen.dart';
 import 'package:modulo/features/library/album_page.dart';
+import 'package:modulo/features/library/favourites_view.dart';
 import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/features/search/album_preview_page.dart';
 import 'package:modulo/features/search/search_page.dart';
@@ -70,6 +71,17 @@ final class ArtistPlace extends Place {
 
   @override
   int get hashCode => Object.hash(ArtistPlace, musicbrainzId ?? catalogId);
+}
+
+/// The signed-in person's favourite songs.
+final class FavouritesPlace extends Place {
+  const FavouritesPlace();
+
+  @override
+  bool operator ==(Object other) => other is FavouritesPlace;
+
+  @override
+  int get hashCode => (FavouritesPlace).hashCode;
 }
 
 final class PlaylistPlace extends Place {
@@ -203,6 +215,7 @@ class PlaceView extends StatelessWidget {
     final AlbumPlace album => AlbumScreen(place: album),
     final ArtistPlace artist => ArtistScreen(place: artist),
     PlaylistPlace(:final id) => PlaylistPage(playlistId: id),
+    FavouritesPlace() => const FavouritesPage(),
   };
 }
 
@@ -219,7 +232,7 @@ class AlbumScreen extends ConsumerWidget {
     final musicbrainzId = place.musicbrainzId;
     final catalogId =
         place.catalogId ??
-        libraryIdOf(
+        catalogIdOf(
           ref,
           musicbrainzId!,
           ref.watch(albumPreviewProvider(musicbrainzId)).value?.catalogId,

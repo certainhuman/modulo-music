@@ -227,7 +227,7 @@ impl LocalLibrary {
             let audio = tokio::task::spawn_blocking(move || read_audio_file(path)).await?;
             match audio {
                 Ok(audio) => {
-                    self.record(&file, &audio).await?;
+                    self.record(&file, &audio, previous.is_none()).await?;
                     match previous {
                         Some(_) => report.updated += 1,
                         None => report.added += 1,
@@ -256,7 +256,13 @@ impl LocalLibrary {
     }
 
     /// Matches one file to a catalog track and records it as a rendition.
-    async fn record(&self, file: &FoundFile, audio: &AudioFile) -> Result<(), sqlx::Error> {
+    /// A file not seen before puts its album in everyone's library.
+    async fn record(
+        &self,
+        file: &FoundFile,
+        audio: &AudioFile,
+        is_new: bool,
+    ) -> Result<(), sqlx::Error> {
         let tags = &audio.tags;
         let file_stem = file
             .path
@@ -323,6 +329,9 @@ impl LocalLibrary {
             },
         )
         .await?;
+        if is_new {
+            crate::library::share_albums_of(&mut tx, track_id).await?;
+        }
         tx.commit().await
     }
 

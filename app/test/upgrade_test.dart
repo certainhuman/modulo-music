@@ -10,7 +10,7 @@ Finder _row(String title) =>
     find.ancestor(of: find.text(title), matching: find.byType(ListTile));
 
 Future<void> _openFixtures(WidgetTester tester) async {
-  await tester.tap(_row('Fixtures').first);
+  await tester.tap(find.text('Fixtures'));
   await tester.pumpAndSettle();
 }
 

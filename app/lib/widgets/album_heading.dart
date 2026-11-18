@@ -14,6 +14,7 @@ class AlbumHeading extends ConsumerWidget {
     this.title,
     this.subtitle,
     this.actions = const [],
+    this.buttons = const [],
   });
 
   final ArtSource? art;
@@ -23,7 +24,12 @@ class AlbumHeading extends ConsumerWidget {
 
   /// Who made it, linking to their pages, and the like.
   final List<LinkPart>? subtitle;
+
+  /// Beside the way back: what can be done with the album.
   final List<Widget> actions;
+
+  /// Under its title: the things done most, such as playing it.
+  final List<Widget> buttons;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -74,6 +80,15 @@ class AlbumHeading extends ConsumerWidget {
                                   color: theme.colorScheme.onSurfaceVariant,
                                 ),
                                 maxLines: 2,
+                              ),
+                            ],
+                            if (buttons.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: buttons,
                               ),
                             ],
                           ],

@@ -102,21 +102,57 @@ class ArtistScreen extends ConsumerWidget {
   }
 }
 
-class _Discography extends ConsumerWidget {
+class _Discography extends ConsumerStatefulWidget {
   const _Discography({required this.page});
 
   final ArtistPage page;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Discography> createState() => _DiscographyState();
+}
+
+class _DiscographyState extends ConsumerState<_Discography> {
+  /// The kind of release shown; their albums unless chosen otherwise.
+  ReleaseSection? _section;
+
+  /// Whether every release of that kind is shown, rather than a shelf.
+  bool _all = false;
+
+  /// Whether ten of their popular songs are shown, rather than five.
+  bool _morePopular = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final page = widget.page;
     final sections = <ReleaseSection, List<ArtistRelease>>{};
     for (final release in page.releases) {
       sections.putIfAbsent(ReleaseSection.of(release), () => []).add(release);
     }
-    final popular = page.popular.take(5).toList();
-    void playPopular(int index) => ref.read(playbackProvider.notifier).playList(
-      [for (final listed in popular) QueueItem.listed(listed)],
-      startAt: index,
+    final kinds = [
+      for (final section in ReleaseSection.values)
+        if (sections.containsKey(section)) section,
+    ];
+    final section = _section != null && sections.containsKey(_section)
+        ? _section!
+        : kinds.firstOrNull;
+    final releases = section == null
+        ? const <ArtistRelease>[]
+        : sections[section]!;
+    final popular = page.popular.take(_morePopular ? 10 : 5).toList();
+    final player = ref.read(playbackProvider.notifier);
+    void playPopular(int index) => player.playList([
+      for (final listed in popular) QueueItem.listed(listed),
+    ], startAt: index);
+    final chips = FilterChips<ReleaseSection>(
+      values: kinds,
+      selected: section ?? ReleaseSection.albums,
+      label: (section) => section.title,
+      onSelected: (chosen) => setState(() => _section = chosen),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    );
+    final showAll = TextButton(
+      onPressed: () => setState(() => _all = !_all),
+      child: Text(_all ? 'Show less' : 'Show all'),
     );
     return _Scaffold(
       name: page.name,
@@ -125,12 +161,13 @@ class _Discography extends ConsumerWidget {
         name: page.name,
         musicbrainzId: page.musicbrainzId,
         actions: [
-          if (popular.isNotEmpty)
+          if (page.popular.isNotEmpty)
             PlayButton(
               tooltip: 'Play their popular songs',
               onPressed: () => playPopular(0),
             ),
           _FollowButton(page: page),
+          if (page.popular.isNotEmpty) _ArtistMenu(page: page),
         ],
         details: [
           ?page.kind,
@@ -149,15 +186,42 @@ class _Discography extends ConsumerWidget {
               onPlay: () => playPopular(index),
             ),
           ),
+          if (page.popular.length > 5)
+            SliverToBoxAdapter(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: TextButton(
+                    onPressed: () =>
+                        setState(() => _morePopular = !_morePopular),
+                    child: Text(_morePopular ? 'Show less' : 'Show more'),
+                  ),
+                ),
+              ),
+            ),
         ],
-        for (final section in ReleaseSection.values)
-          if (sections[section] case final releases?) ...[
-            _SectionTitle(section.title),
+        if (section != null)
+          if (_all) ...[
+            SliverToBoxAdapter(
+              child: SectionTitle('Discography', trailing: showAll),
+            ),
+            SliverToBoxAdapter(child: chips),
             CoverGrid(
               count: releases.length,
-              tile: (index) => _ReleaseTile(release: releases[index]),
+              tile: (index) => ReleaseTile(release: releases[index]),
             ),
-          ],
+          ] else
+            SliverToBoxAdapter(
+              child: Shelf(
+                title: 'Discography',
+                action: releases.length > 4 ? showAll : null,
+                header: chips,
+                count: releases.length,
+                tile: (index) =>
+                    ReleaseTile(release: releases[index], titleLines: 1),
+              ),
+            ),
         if (page.releases.isEmpty)
           const SliverFillRemaining(
             hasScrollBody: false,
@@ -372,10 +436,13 @@ class _SectionTitle extends StatelessWidget {
       SliverToBoxAdapter(child: SectionTitle(title));
 }
 
-class _ReleaseTile extends ConsumerWidget {
-  const _ReleaseTile({required this.release});
+/// One of an artist's releases, marked if it is in the library, opening as
+/// the library has it or as adding it would bring it in.
+class ReleaseTile extends ConsumerWidget {
+  const ReleaseTile({super.key, required this.release, this.titleLines = 2});
 
   final ArtistRelease release;
+  final int titleLines;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -388,6 +455,7 @@ class _ReleaseTile extends ConsumerWidget {
     return CoverTile(
       art: ArtSource.releaseGroup(release.musicbrainzId),
       title: release.title,
+      titleLines: titleLines,
       detail: [
         ?release.year,
         if (ReleaseSection.of(release) == ReleaseSection.singles) ?release.kind,
@@ -400,6 +468,50 @@ class _ReleaseTile extends ConsumerWidget {
         ref,
         AlbumPlace(catalogId: catalogId, musicbrainzId: release.musicbrainzId),
       ),
+    );
+  }
+}
+
+/// What else can be done with an artist: their popular songs, next or
+/// later.
+class _ArtistMenu extends ConsumerWidget {
+  const _ArtistMenu({required this.page});
+
+  final ArtistPage page;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PopupMenuButton<VoidCallback>(
+      tooltip: 'Artist options',
+      icon: const Icon(Icons.more_horiz),
+      iconSize: 28,
+      onSelected: (run) => run(),
+      itemBuilder: (context) => [
+        for (final next in [true, false])
+          PopupMenuItem(
+            value: () {
+              final messenger = ScaffoldMessenger.of(context);
+              ref
+                  .read(playbackProvider.notifier)
+                  .enqueueAndSay(
+                    [
+                      for (final listed in page.popular)
+                        QueueItem.listed(listed),
+                    ],
+                    next: next,
+                    what: 'Popular songs by ${page.name}',
+                    say: (message) => messenger
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(content: Text(message))),
+                  );
+            },
+            child: Text(
+              next
+                  ? 'Play their popular songs next'
+                  : 'Add their popular songs to the queue',
+            ),
+          ),
+      ],
     );
   }
 }

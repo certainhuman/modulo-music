@@ -22,3 +22,29 @@ String songsAndLength(int count, Duration? length) {
       ? songs
       : '$songs, ${formatLength(length)}';
 }
+
+const _months = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/// A release date as MusicBrainz gives it, `YYYY`, `YYYY-MM` or
+/// `YYYY-MM-DD`, as it is said: "21 May 1997", "May 1997", "1997".
+String formatReleaseDate(String date) {
+  final parts = date.split('-');
+  final month = parts.length > 1 ? int.tryParse(parts[1]) : null;
+  final day = parts.length > 2 ? int.tryParse(parts[2]) : null;
+  if (month == null || month < 1 || month > 12) return parts.first;
+  final named = '${_months[month - 1]} ${parts.first}';
+  return day == null ? named : '$day $named';
+}

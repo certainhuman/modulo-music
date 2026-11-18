@@ -1,6 +1,8 @@
 // Getting from one thing to another: artists' pages, the names that lead to
 // them, going to a track's album or artist, and going back.
 
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +14,7 @@ import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -100,54 +103,99 @@ void main() {
 
       expect(app.server.artistPages, [radioheadMusicbrainzId]);
       expect(find.text('Group · GB · Since 1991'), findsOneWidget);
-      expect(find.text('Albums'), findsOneWidget);
-      // Newest first, wherever the grid wraps.
+      // Their albums first, on a shelf, newest first.
+      final discography = find.text('Discography');
+      await tester.scrollUntilVisible(discography, 200, scrollable: _page);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Albums'))
+            .selected,
+        isTrue,
+      );
       final albums = [
         'The King of Limbs',
         'In Rainbows',
         'Hail to the Thief',
         'OK Computer',
       ];
-      final tops = [
-        for (final title in albums) tester.getTopLeft(find.text(title)),
+      final lefts = [
+        for (final title in albums) tester.getTopLeft(find.text(title)).dx,
       ];
-      for (var i = 1; i < tops.length; i++) {
-        final (before, after) = (tops[i - 1], tops[i]);
+      for (var i = 1; i < lefts.length; i++) {
         expect(
-          after.dy > before.dy ||
-              (after.dy == before.dy && after.dx > before.dx),
-          isTrue,
+          lefts[i],
+          greaterThan(lefts[i - 1]),
           reason: '${albums[i]} after ${albums[i - 1]}',
         );
       }
       // What the library has is marked.
       expect(_markOn('OK Computer'), findsOneWidget);
       expect(_marked, findsOneWidget);
-      // Singles, live albums and compilations have places of their own.
-      for (final (heading, release) in [
+
+      // Singles, live albums and compilations have chips of their own.
+      for (final (kind, release) in [
         ('Singles and EPs', 'Man of War'),
         ('Live', 'Live at The Astoria, London, 27/05/1994'),
         ('Compilations', '5 Album Set'),
       ]) {
-        // The heading comes first, going down the page, and its release
-        // under it.
-        await tester.scrollUntilVisible(
-          find.text(heading),
-          200,
-          scrollable: _page,
-        );
-        final release_ = find.text(release);
-        if (release_.evaluate().isNotEmpty) {
-          expect(
-            tester.getTopLeft(find.text(heading)).dy,
-            lessThan(tester.getTopLeft(release_).dy),
-            reason: release,
-          );
-        }
-        await tester.scrollUntilVisible(release_, 200, scrollable: _page);
+        await tester.tap(find.widgetWithText(ChoiceChip, kind));
+        await tester.pumpAndSettle();
+        expect(find.text(release), findsOneWidget, reason: kind);
+        expect(find.text('OK Computer'), findsNothing, reason: kind);
       }
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Singles and EPs'));
+      await tester.pumpAndSettle();
       expect(find.text('Single'), findsNothing);
       expect(find.text('2017 · Single'), findsOneWidget);
+    });
+
+    testWidgets('a kind of release shows whole, as a grid, and back', (
+      tester,
+    ) async {
+      await _openRadiohead(tester);
+      await tester.scrollUntilVisible(
+        find.text('Discography'),
+        200,
+        scrollable: _page,
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Show all'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CoverGrid), findsOneWidget);
+      expect(find.text('Show less'), findsOneWidget);
+      await scrollTo(tester, find.text('Pablo Honey'));
+      expect(find.text('Pablo Honey'), findsOneWidget);
+
+      await scrollTo(tester, find.text('Show less'), up: true);
+      await tester.tap(find.text('Show less'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CoverGrid), findsNothing);
+    });
+
+    testWidgets('more of their popular songs show on asking', (tester) async {
+      final album =
+          jsonDecode(fixture('album_ok_computer.json')) as Map<String, dynamic>;
+      final tracks = [
+        for (final item in album['tracks'] as List<dynamic>)
+          item as Map<String, dynamic>,
+      ].take(7).toList();
+      final server = FakeServer();
+      for (final (index, track) in tracks.indexed) {
+        server.playCounts[track['id'] as String] = 10 - index;
+      }
+      await _openRadiohead(tester, server: server);
+      final fifth = tracks[4]['title'] as String;
+      final sixth = tracks[5]['title'] as String;
+
+      expect(find.text(fifth), findsOneWidget);
+      expect(find.text(sixth), findsNothing);
+      await scrollTo(tester, find.text('Show more'));
+      await tester.tap(find.text('Show more'));
+      await tester.pumpAndSettle();
+      await scrollTo(tester, find.text(sixth));
+      expect(find.text(sixth), findsOneWidget);
     });
 
     testWidgets('its photo comes with whom to credit for it', (tester) async {

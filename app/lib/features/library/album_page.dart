@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/artist/more_by.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/favourite_button.dart';
@@ -72,6 +73,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
             ),
           ],
           data: (album) => [
+            const SliverToBoxAdapter(child: TrackListHeader()),
             SliverList.list(
               children: rowsByDisc(
                 album.tracks,
@@ -79,6 +81,22 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                 (_, entry) => _TrackTile(album: album, entry: entry),
               ),
             ),
+            SliverToBoxAdapter(
+              child: ReleaseFooter(
+                date: album.album.firstReleaseDate ?? album.album.year,
+              ),
+            ),
+            // In a lazy list, so the artist's page is asked for only once
+            // the shelf is near.
+            if (moreByCredit(album.album.artists) case final credit?)
+              SliverList.list(
+                children: [
+                  MoreByArtist(
+                    credit: credit,
+                    except: album.album.musicbrainzId,
+                  ),
+                ],
+              ),
             const SliverToBoxAdapter(child: SizedBox(height: 32)),
           ],
         ),

@@ -46,9 +46,17 @@ class Shelf extends StatefulWidget {
     required this.tile,
     this.tileWidth = 168,
     this.tileHeight,
+    this.action,
+    this.header,
   });
 
   final String title;
+
+  /// Beside the title: "Show all".
+  final Widget? action;
+
+  /// Between the title and the covers: chips choosing what they are.
+  final Widget? header;
   final int count;
   final Widget Function(int index) tile;
   final double tileWidth;
@@ -98,8 +106,12 @@ class _ShelfState extends State<Shelf> {
       children: [
         SectionTitle(
           widget.title,
-          trailing: wide
-              ? ListenableBuilder(
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ?widget.action,
+              if (wide)
+                ListenableBuilder(
                   listenable: _scroll,
                   builder: (context, _) {
                     final position = _scroll.hasClients
@@ -134,9 +146,11 @@ class _ShelfState extends State<Shelf> {
                       ],
                     );
                   },
-                )
-              : null,
+                ),
+            ],
+          ),
         ),
+        ?widget.header,
         SizedBox(
           height: height,
           child: ListView.separated(

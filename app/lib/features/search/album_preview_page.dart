@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/artist/more_by.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -65,6 +66,7 @@ class AlbumPreviewPage extends ConsumerWidget {
               ),
             ],
             data: (album) => [
+              const SliverToBoxAdapter(child: TrackListHeader()),
               SliverList.list(
                 children: rowsByDisc(
                   album.tracks,
@@ -72,6 +74,17 @@ class AlbumPreviewPage extends ConsumerWidget {
                   (index, _) => _TrackTile(album: album, index: index),
                 ),
               ),
+              SliverToBoxAdapter(
+                child: ReleaseFooter(
+                  date: album.firstReleaseDate ?? album.year,
+                ),
+              ),
+              if (moreByCredit(album.artists) case final credit?)
+                SliverList.list(
+                  children: [
+                    MoreByArtist(credit: credit, except: musicbrainzId),
+                  ],
+                ),
               const SliverToBoxAdapter(child: SizedBox(height: 32)),
             ],
           ),

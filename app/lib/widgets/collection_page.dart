@@ -8,6 +8,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
 
@@ -531,6 +532,27 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Under an album's tracks: the day it came out, in words.
+class ReleaseFooter extends StatelessWidget {
+  const ReleaseFooter({super.key, required this.date});
+
+  /// As MusicBrainz gives it; nothing is shown without one.
+  final String? date;
+
+  @override
+  Widget build(BuildContext context) {
+    final date = this.date;
+    if (date == null || date.isEmpty) return const SizedBox(height: Space.lg);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, 0),
+      child: Text(
+        'Released ${formatReleaseDate(date)}',
+        style: Theme.of(context).textTheme.bodySmall,
       ),
     );
   }

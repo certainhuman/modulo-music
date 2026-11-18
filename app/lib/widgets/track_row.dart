@@ -271,7 +271,9 @@ class _TrackRowState extends State<TrackRow> {
                     ),
                   ),
                 ?widget.menu,
-                ?widget.handle,
+                // On a desktop, waiting to be pointed at, as the heart does.
+                if (widget.handle case final handle?)
+                  RevealOnRowHover(child: handle),
               ],
             ),
             onTap: widget.onTap,
@@ -327,4 +329,49 @@ List<Widget> rowsByDisc<T>(
     rows.add(row(index, item));
   }
   return rows;
+}
+
+/// The heads of a track list's columns, on a wide screen: the number, the
+/// title, and how long. Nothing on a narrow one, where the rows say it all.
+class TrackListHeader extends StatelessWidget {
+  const TrackListHeader({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final style = theme.textTheme.labelMedium?.copyWith(
+      color: colors.textSecondary,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 600) return const SizedBox.shrink();
+        return ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 28,
+                      child: Center(child: Text('#', style: style)),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text('Title', style: style)),
+                    Icon(Icons.schedule, size: 16, color: colors.textSecondary),
+                    // Over the lengths, before the menu.
+                    const SizedBox(width: 52),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Divider(),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }

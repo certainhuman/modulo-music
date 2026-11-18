@@ -73,6 +73,10 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   `queue_test.dart` and `lyrics_test.dart` all passed. Home showed again in
   47 ms and its first cover 0.16 s after; an artist page seen before in
   0.36 s, with its covers 0.12 s after that.
+- The redesigned album and artist pages, the same day: `home_test.dart`
+  and `getting_around_test.dart` passed, the artist's page in 0.31 s, with
+  the discography as a shelf under chips, and "More by Radiohead" under OK
+  Computer's tracks, asked for once it came on screen.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

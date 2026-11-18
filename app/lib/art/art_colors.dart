@@ -89,7 +89,15 @@ class ArtColorCache {
       _remember(key, known);
       return known;
     }
-    final bytes = await _ref.read(artCacheProvider).load(source, size);
+    // Any size already in memory will do: a colour does not need many
+    // pixels. Otherwise the smallest, which is quickest to come.
+    final art = _ref.read(artCacheProvider);
+    final bytes =
+        [
+          for (final known in const [size, 500, 1200])
+            art.peek(source, known)?.bytes,
+        ].nonNulls.firstOrNull ??
+        await art.load(source, size);
     if (bytes == null) return null;
     final ArtColors colors;
     try {

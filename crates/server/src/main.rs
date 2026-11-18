@@ -8,11 +8,12 @@ use modulo_server::config::Config;
 use modulo_server::discover::Discovery;
 use modulo_server::fetch::Fetcher;
 use modulo_server::listen::ListenCache;
-use modulo_server::listenbrainz::ListenBrainz;
+use modulo_server::listenbrainz::{ListenBrainz, ListenBrainzApi};
 use modulo_server::local::LocalLibrary;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
 use modulo_server::lyrics::Lyrics;
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
+use modulo_server::radio::Radio;
 use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::storage::AudioStore;
 use modulo_server::stream::StreamResolver;
@@ -100,6 +101,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
+    let listenbrainz_api = match &config.listenbrainz_api_url {
+        Some(url) => Some(ListenBrainzApi::new(url, &config.user_agent())?),
+        None => {
+            tracing::info!(
+                "MODULO_LISTENBRAINZ_API_URL is off, so radio plays only from the library"
+            );
+            None
+        }
+    };
     let musicbrainz = Arc::new(musicbrainz);
     let lrclib = match &config.lrclib_url {
         Some(url) => Some(
@@ -144,6 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listening: Arc::new(ListenCache::new()),
         art,
         artists: Arc::new(ArtistPages::new()),
+        radio: Arc::new(Radio::new(listenbrainz_api)),
         lyrics,
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),

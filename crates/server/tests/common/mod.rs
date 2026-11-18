@@ -11,10 +11,12 @@ use modulo_server::art::{Art, Services};
 use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
 use modulo_server::listen::ListenCache;
+use modulo_server::listenbrainz::ListenBrainzApi;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
 use modulo_server::lyrics::Lyrics;
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
 use modulo_server::proxy::TrustedProxies;
+use modulo_server::radio::Radio;
 use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::storage::AudioStore;
 use modulo_server::stream::StreamResolver;
@@ -121,6 +123,14 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         )),
         art,
         artists: Arc::new(ArtistPages::new()),
+        // ListenBrainz's API for radio, under its own path on the mock.
+        radio: Arc::new(Radio::new(Some(
+            ListenBrainzApi::new(
+                &format!("{}/listenbrainz", server.uri()),
+                "modulo-server tests",
+            )
+            .unwrap(),
+        ))),
         lyrics: Arc::new(Lyrics::new(
             db.clone(),
             Some(lrclib_url(server)),

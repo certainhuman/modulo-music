@@ -55,6 +55,26 @@ const RENDITION_HEADER: HeaderName = HeaderName::from_static("x-modulo-rendition
 pub struct StreamQuery {
     /// A particular rendition, rather than the best.
     rendition: Option<Uuid>,
+    /// Played by radio: see [`Keeping`].
+    #[serde(default)]
+    radio: bool,
+}
+
+/// Whether the server keeps its own copy of a track it streams from a
+/// source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keeping {
+    /// Always: someone chose to play it.
+    Always,
+    /// Only if someone has it among their favourites or on an album in
+    /// their library: radio plays a great many songs, most heard once.
+    IfWanted,
+}
+
+impl Keeping {
+    pub fn for_radio(radio: bool) -> Self {
+        if radio { Self::IfWanted } else { Self::Always }
+    }
 }
 
 /// Streams the best available rendition of a track, or the one asked for.
@@ -69,7 +89,14 @@ pub async fn stream_track(
     Query(query): Query<StreamQuery>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    stream_by_id(&state, id, query.rendition, request).await
+    stream_by_id(
+        &state,
+        id,
+        query.rendition,
+        Keeping::for_radio(query.radio),
+        request,
+    )
+    .await
 }
 
 /// Streams track `id`: the rendition asked for, or else the best; or, with
@@ -78,6 +105,7 @@ pub async fn stream_by_id(
     state: &AppState,
     id: Uuid,
     asked: Option<Uuid>,
+    keeping: Keeping,
     request: Request,
 ) -> Result<Response, ApiError> {
     let chosen = match asked {
@@ -90,7 +118,7 @@ pub async fn stream_by_id(
             && state.streams.can_stream()
             && let Some(track) = store::get_track(&state.db, id).await?
         {
-            return stream_from_source(state, &track, request).await;
+            return stream_from_source(state, &track, keeping, request).await;
         }
         return Err(if !store::track_exists(&state.db, id).await? {
             ApiError::NotFound("track")
@@ -131,10 +159,11 @@ pub async fn stream_by_id(
 }
 
 /// Streams a track the server has no audio for from a source that can, and
-/// has the server keep its own copy of it.
+/// has the server keep its own copy of it, as `keeping` says.
 pub async fn stream_from_source(
     state: &AppState,
     track: &Track,
+    keeping: Keeping,
     request: Request,
 ) -> Result<Response, ApiError> {
     let fetcher = state.streams.fetcher().ok_or(ApiError::NoAudio)?;
@@ -187,7 +216,13 @@ pub async fn stream_from_source(
             "The source of the stream answered with HTTP {status}."
         )));
     }
-    state.streams.keep(track.id, &found).await;
+    let keep = match keeping {
+        Keeping::Always => true,
+        Keeping::IfWanted => store::wanted_by_anyone(&state.db, track.id).await?,
+    };
+    if keep {
+        state.streams.keep(track.id, &found).await;
+    }
 
     if !asked_for_part && status == 206 {
         // The part asked for in its place was the whole.

@@ -8,6 +8,8 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/start_radio.dart';
 
 /// What can be done with an album in the library, as a menu's entries:
 /// playing it, shuffled or not, saving it on the device, going to its
@@ -37,6 +39,7 @@ List<PopupMenuEntry<VoidCallback>> albumMenu(
       value: () => queueAlbum(context, ref, album, next: false),
       child: const Text('Add to queue'),
     ),
+    radioMenuItem(context, ref, AlbumSeed(album.id), title: album.title),
     if (download.isWanted)
       PopupMenuItem(
         value: () => ref.read(downloadsProvider.notifier).removeAlbum(album.id),

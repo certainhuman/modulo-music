@@ -19,8 +19,9 @@ use crate::musicbrainz::MusicBrainz;
 use crate::musicbrainz::model::{Credit, Recording, Release, credits, display_credit};
 use crate::stream::{StreamKey, StreamResolver};
 
-/// Recordings kept from searches and album lists.
-const KEPT_RECORDINGS: usize = 500;
+/// Recordings kept from searches, album lists and radio: radio brings in
+/// many, and one forgotten before it plays costs a MusicBrainz lookup.
+const KEPT_RECORDINGS: usize = 2000;
 /// How long an album's track list is kept.
 const KEEP_ALBUMS_FOR: Duration = Duration::from_secs(60 * 60);
 /// Songs of a search got ready to stream before anyone taps them.
@@ -38,7 +39,7 @@ pub struct Upcoming {
 }
 
 impl Upcoming {
-    fn of(recording: &Recording) -> Self {
+    pub(crate) fn of(recording: &Recording) -> Self {
         Self {
             musicbrainz_id: recording.id,
             title: recording.title.clone(),

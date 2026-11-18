@@ -20,6 +20,7 @@ pub mod lyrics;
 pub mod musicbrainz;
 pub mod plays;
 pub mod proxy;
+pub mod radio;
 pub mod sources;
 pub mod storage;
 pub mod stream;
@@ -38,6 +39,7 @@ use loudness::LoudnessWorker;
 use lyrics::Lyrics;
 use musicbrainz::MusicBrainz;
 use proxy::TrustedProxies;
+use radio::Radio;
 use sources::SourceManager;
 use storage::AudioStore;
 use stream::StreamResolver;
@@ -64,6 +66,8 @@ pub struct AppState {
     pub art: Arc<Art>,
     /// Artists' pages, as MusicBrainz lately said.
     pub artists: Arc<ArtistPages>,
+    /// Stations of songs like a song, an album, an artist or a playlist.
+    pub radio: Arc<Radio>,
     /// Tracks' lyrics.
     pub lyrics: Arc<Lyrics>,
     /// Measures how loud each rendition is.

@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::Items;
 use super::error::ApiError;
-use super::library::stream_by_id;
+use super::library::{Keeping, stream_by_id};
 use crate::AppState;
 use crate::catalog::{Track, store};
 use crate::listen::{self, Upcoming};
@@ -37,14 +37,22 @@ pub async fn listen(
         .ok_or(ApiError::NotFound("track"))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ListenStreamQuery {
+    /// Played by radio, so kept only if wanted: see [`Keeping`].
+    #[serde(default)]
+    radio: bool,
+}
+
 /// Streams a recording, adding it as a song as it starts to play.
 pub async fn stream(
     State(state): State<AppState>,
     Path(recording): Path<Uuid>,
+    Query(query): Query<ListenStreamQuery>,
     request: Request,
 ) -> Result<Response, ApiError> {
     let id = track_for(&state, recording).await?;
-    stream_by_id(&state, id, None, request).await
+    stream_by_id(&state, id, None, Keeping::for_radio(query.radio), request).await
 }
 
 /// Whether a recording can be played now: 204 if the catalog has audio for

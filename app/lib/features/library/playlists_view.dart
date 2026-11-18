@@ -21,6 +21,8 @@ import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/start_radio.dart';
 
 /// Runs a change to a playlist and says so if the server refuses it.
 Future<void> _attempt(
@@ -310,7 +312,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
   }
 }
 
-enum _PlaylistAction { rename, share, delete, copy, leave }
+enum _PlaylistAction { radio, rename, share, delete, copy, leave }
 
 class _Header extends ConsumerWidget {
   const _Header({
@@ -423,6 +425,12 @@ class _Header extends ConsumerWidget {
             // All of these are changes on the server.
             enabled: ref.watch(onlineProvider),
             onSelected: (action) => switch (action) {
+              _PlaylistAction.radio => startRadioAndSay(
+                context,
+                ref,
+                PlaylistSeed(playlistId),
+                title: playlist.name,
+              ),
               _PlaylistAction.rename => _rename(context, ref, playlist.name),
               _PlaylistAction.share => showShareDialog(context, playlist),
               _PlaylistAction.delete => _delete(context, ref, playlist.name),
@@ -430,6 +438,11 @@ class _Header extends ConsumerWidget {
               _PlaylistAction.leave => _leave(context, ref),
             },
             itemBuilder: (context) => [
+              if (onPlay != null)
+                const PopupMenuItem(
+                  value: _PlaylistAction.radio,
+                  child: Text('Start radio'),
+                ),
               if (playlist.isOwner) ...const [
                 PopupMenuItem(
                   value: _PlaylistAction.rename,

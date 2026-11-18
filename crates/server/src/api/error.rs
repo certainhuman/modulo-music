@@ -67,6 +67,9 @@ pub enum ApiError {
     /// what it was about.
     #[error("{0}")]
     StreamFailed(String),
+    /// Radio found nothing, and could not ask ListenBrainz; says why.
+    #[error("{0}")]
+    RadioUnavailable(String),
     #[error("internal error")]
     Database(#[from] sqlx::Error),
     /// Something went wrong that the caller cannot do anything about.
@@ -99,6 +102,7 @@ impl ApiError {
             Self::FetchDisabled => (StatusCode::CONFLICT, "fetch_disabled"),
             Self::UpgradesDisabled => (StatusCode::CONFLICT, "upgrades_disabled"),
             Self::StreamFailed(_) => (StatusCode::BAD_GATEWAY, "stream_failed"),
+            Self::RadioUnavailable(_) => (StatusCode::BAD_GATEWAY, "radio_unavailable"),
             Self::Conflict { code, .. } => (StatusCode::CONFLICT, code),
             Self::Import(ImportError::NoTrackList) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "no_track_list")

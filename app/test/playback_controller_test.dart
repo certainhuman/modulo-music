@@ -5,6 +5,7 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -236,6 +237,8 @@ void main() {
     });
 
     test('follow playback to the next track', () async {
+      // Without songs like these following once the album is done.
+      await container.read(autoplayProvider.notifier).set(false);
       await controller().playAlbum(_album, startTrackId: 'b');
       engine.reportPosition(const Duration(seconds: 50));
       await settle();

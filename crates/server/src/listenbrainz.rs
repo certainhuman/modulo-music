@@ -1,11 +1,16 @@
-//! ListenBrainz (<https://listenbrainz.org>), for artists like a given one.
+//! ListenBrainz (<https://listenbrainz.org>), for artists like a given one,
+//! and for radio: songs by an artist and by artists like them.
 //!
-//! Only artists' MusicBrainz IDs are sent; nothing about who listens to
-//! them. The similar-artists data comes from ListenBrainz Labs, which is not
-//! an officially documented API, so the server copes without it: with it
-//! gone, recommendations leave out what they would have drawn from it.
+//! Only artists' and recordings' MusicBrainz IDs are sent; nothing about
+//! who listens to them. The similar-artists data comes from ListenBrainz
+//! Labs, which is not an officially documented API, so the server copes
+//! without it: with it gone, recommendations leave out what they would have
+//! drawn from it. Radio uses ListenBrainz's own API ([`ListenBrainzApi`]),
+//! which does without a token for what is asked of it here.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use reqwest::Url;
 use serde::Deserialize;
@@ -36,6 +41,10 @@ pub enum Error {
     Status(u16),
     #[error("ListenBrainz answered in a way the server did not understand: {0}")]
     Decode(#[source] reqwest::Error),
+    /// ListenBrainz asked for fewer requests lately, and the time it gave
+    /// has not yet passed.
+    #[error("ListenBrainz asked to be asked less often, and is being left alone a while")]
+    Busy,
 }
 
 pub struct ListenBrainz {
@@ -79,5 +88,215 @@ impl ListenBrainz {
         similar.retain(|other| other.musicbrainz_id != artist);
         similar.sort_by_key(|other| std::cmp::Reverse(other.score));
         Ok(similar)
+    }
+}
+
+/// ListenBrainz's own API, where radio is served.
+pub const DEFAULT_API_URL: &str = "https://api.listenbrainz.org";
+/// Radio is asked for while someone waits for it to start playing.
+const API_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long to leave ListenBrainz alone after it asks for that without
+/// saying how long.
+const BUSY_FOR: Duration = Duration::from_secs(60);
+/// How many recordings are described in one request.
+const DESCRIBED_AT_ONCE: usize = 25;
+
+/// How far a radio strays from its artist, as ListenBrainz has it: from
+/// the artist and those most like them, to artists further afield.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mode {
+    Easy,
+    Medium,
+    Hard,
+}
+
+impl Mode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Easy => "easy",
+            Self::Medium => "medium",
+            Self::Hard => "hard",
+        }
+    }
+}
+
+/// A recording for a radio, by the artist asked about or by one like them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RadioRecording {
+    pub recording_mbid: Uuid,
+    /// Whose recording it is: the artist asked about, or one like them.
+    pub similar_artist_mbid: Uuid,
+    pub similar_artist_name: String,
+    /// How often it has been listened to on ListenBrainz.
+    #[serde(default)]
+    pub total_listen_count: i64,
+}
+
+/// What a recording is, as ListenBrainz describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RecordingMetadata {
+    #[serde(default)]
+    pub recording: MetadataRecording,
+    #[serde(default)]
+    pub artist: MetadataCredit,
+    #[serde(default)]
+    pub release: Option<MetadataRelease>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct MetadataRecording {
+    #[serde(default)]
+    pub name: String,
+    /// In milliseconds, when known.
+    #[serde(default)]
+    pub length: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct MetadataCredit {
+    /// The credit as printed, as "Blur & Khyam Allami".
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub artists: Vec<MetadataArtist>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MetadataArtist {
+    pub artist_mbid: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub join_phrase: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MetadataRelease {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mbid: Option<Uuid>,
+    #[serde(default)]
+    pub release_group_mbid: Option<Uuid>,
+    #[serde(default)]
+    pub year: Option<i32>,
+}
+
+/// ListenBrainz's own API, for radio.
+pub struct ListenBrainzApi {
+    http: reqwest::Client,
+    base: Url,
+    /// Until when ListenBrainz asked not to be asked.
+    busy_until: Mutex<Option<Instant>>,
+}
+
+impl ListenBrainzApi {
+    pub fn new(base: &str, user_agent: &str) -> Result<Self, String> {
+        let base = Url::parse(&format!("{}/", base.trim_end_matches('/')))
+            .map_err(|_| format!("{base} is not an address"))?;
+        let http = reqwest::Client::builder()
+            .user_agent(user_agent)
+            .timeout(API_TIMEOUT)
+            .build()
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            http,
+            base,
+            busy_until: Mutex::new(None),
+        })
+    }
+
+    /// Recordings by `artist` and by artists like them, `per_artist` each
+    /// from at most `similar` others, among those listened to at least
+    /// somewhat (`popularity` percent and up, of each artist's own).
+    pub async fn artist_radio(
+        &self,
+        artist: Uuid,
+        mode: Mode,
+        similar: u32,
+        per_artist: u32,
+        popularity: u32,
+    ) -> Result<Vec<RadioRecording>, Error> {
+        let url = self
+            .base
+            .join(&format!("1/lb-radio/artist/{artist}"))
+            .expect("a path of an ID joins");
+        let by_artist: HashMap<Uuid, Vec<RadioRecording>> = self
+            .get(
+                url,
+                &[
+                    ("mode", mode.as_str().to_owned()),
+                    ("max_similar_artists", similar.to_string()),
+                    ("max_recordings_per_artist", per_artist.to_string()),
+                    ("pop_begin", popularity.min(100).to_string()),
+                    ("pop_end", "100".to_owned()),
+                ],
+            )
+            .await?;
+        Ok(by_artist.into_values().flatten().collect())
+    }
+
+    /// What each of `recordings` is. Those ListenBrainz does not know are
+    /// left out.
+    pub async fn recording_metadata(
+        &self,
+        recordings: &[Uuid],
+    ) -> Result<HashMap<Uuid, RecordingMetadata>, Error> {
+        let mut described = HashMap::new();
+        for chunk in recordings.chunks(DESCRIBED_AT_ONCE) {
+            let ids: Vec<String> = chunk.iter().map(Uuid::to_string).collect();
+            let url = self
+                .base
+                .join("1/metadata/recording/")
+                .expect("a fixed path joins");
+            let answer: HashMap<Uuid, RecordingMetadata> = self
+                .get(
+                    url,
+                    &[
+                        ("recording_mbids", ids.join(",")),
+                        ("inc", "artist release".to_owned()),
+                    ],
+                )
+                .await?;
+            described.extend(answer);
+        }
+        Ok(described)
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(
+        &self,
+        url: Url,
+        query: &[(&str, String)],
+    ) -> Result<T, Error> {
+        {
+            let mut busy = self.busy_until.lock().expect("not poisoned");
+            match *busy {
+                Some(until) if Instant::now() < until => return Err(Error::Busy),
+                Some(_) => *busy = None,
+                None => {}
+            }
+        }
+        let response = self
+            .http
+            .get(url)
+            .query(query)
+            .send()
+            .await
+            .map_err(Error::Transport)?;
+        let status = response.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let wait = response
+                .headers()
+                .get("X-RateLimit-Reset-In")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .map(Duration::from_secs)
+                .unwrap_or(BUSY_FOR);
+            *self.busy_until.lock().expect("not poisoned") = Some(Instant::now() + wait);
+            return Err(Error::Status(status.as_u16()));
+        }
+        if !status.is_success() {
+            return Err(Error::Status(status.as_u16()));
+        }
+        response.json().await.map_err(Error::Decode)
     }
 }

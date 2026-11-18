@@ -13,6 +13,8 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/start_radio.dart';
 
 /// Something else that can be done with a track, offered in its menu.
 class TrackAction {
@@ -87,6 +89,13 @@ class TrackMenu extends ConsumerWidget {
           },
           child: Text(next ? 'Play next' : 'Add to queue'),
         ),
+      radioMenuItem(
+        context,
+        ref,
+        TrackSeed(track.track.id),
+        title: track.track.title,
+        first: QueueItem.listed(track),
+      ),
       PopupMenuItem(
         enabled: online,
         value: () => showAddToPlaylist(context, track: track),

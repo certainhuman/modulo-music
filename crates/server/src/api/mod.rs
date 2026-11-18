@@ -11,6 +11,7 @@ mod listen;
 mod me;
 mod metadata;
 mod plays;
+mod radio;
 mod recommend;
 mod sources;
 mod upgrade;
@@ -101,6 +102,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/library/loudness", get(library::loudness_status))
         .route("/recommendations", get(recommend::recommendations))
+        .route("/radio", post(radio::radio))
         .route("/capabilities", get(listen::capabilities))
         .route("/listen", post(listen::listen))
         .route("/listen/{recording}/stream", get(listen::stream))

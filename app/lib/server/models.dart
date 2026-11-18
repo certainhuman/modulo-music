@@ -963,6 +963,39 @@ class Capabilities {
 }
 
 /// A song to play after another, which may not be in the catalog yet.
+/// One song of a radio station.
+sealed class RadioItem {
+  const RadioItem();
+
+  factory RadioItem.fromJson(Json json) => switch (json['kind']) {
+    'track' => RadioTrack(ListedTrack.fromJson(json['track'] as Json)),
+    _ => RadioUpcoming(
+      Upcoming.fromJson(json),
+      album: switch (json['album']) {
+        final Json album => TrackSearchAlbum.fromJson(album),
+        _ => null,
+      },
+    ),
+  };
+}
+
+/// A track in the catalog.
+final class RadioTrack extends RadioItem {
+  const RadioTrack(this.listed);
+
+  final ListedTrack listed;
+}
+
+/// A song not in the catalog, which the server adds as it starts to play.
+final class RadioUpcoming extends RadioItem {
+  const RadioUpcoming(this.upcoming, {this.album});
+
+  final Upcoming upcoming;
+
+  /// The album it is from, as far as is known.
+  final TrackSearchAlbum? album;
+}
+
 class Upcoming {
   const Upcoming({
     required this.musicbrainzId,

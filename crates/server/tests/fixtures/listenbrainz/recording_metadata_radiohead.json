@@ -1,0 +1,913 @@
+{
+ "03500b15-f5e5-45c2-bef7-bcdcab112e17": {
+  "artist": {
+   "artist_credit_id": 255826,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "ada7a83c-e3e1-40f1-93f9-3e73dbc9298a",
+     "begin_year": 2002,
+     "join_phrase": "",
+     "name": "Arctic Monkeys",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/1182",
+      "lyrics": "https://www.musixmatch.com/artist/Arctic-Monkeys",
+      "official homepage": "https://www.arcticmonkeys.com/",
+      "purchase for download": "https://www.qobuz.com/gb-en/interpreter/arctic-monkeys/download-streaming-albums",
+      "purchase for mail-order": "https://www.cdjapan.co.jp/person/700239373",
+      "social network": "https://www.instagram.com/arcticmonkeys/",
+      "streaming": "https://www.qobuz.com/gb-en/interpreter/arctic-monkeys/download-streaming-albums",
+      "wikidata": "https://www.wikidata.org/wiki/Q170599",
+      "youtube": "https://www.youtube.com/channel/UC-KTRBl9_6AX10-Y7IKwKdw"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Arctic Monkeys"
+  },
+  "recording": {
+   "first_release_date": "2020-12-04",
+   "isrcs": [
+    "GBCEL2000425"
+   ],
+   "length": 183680,
+   "name": "Why’d You Only Call Me When You’re High?",
+   "rels": [
+    {
+     "artist_mbid": "09627985-79e0-409b-b84e-0b49a027edbe",
+     "artist_name": "Tom Rowley",
+     "instrument": "lap steel guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "9955ae5e-e2e4-4116-ab6f-5b36cd4a58ee",
+     "artist_name": "Davey Latter",
+     "instrument": "percussion",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "09627985-79e0-409b-b84e-0b49a027edbe",
+     "artist_name": "Tom Rowley",
+     "instrument": "percussion",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "21ace711-b665-4094-9b3d-247a8838084d",
+     "artist_name": "Cameron Avery",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "e7ae3e08-43f5-4c19-81e9-34f16b00fbc2",
+     "artist_name": "Matt Helders",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "bce3d50f-714d-4dd7-ba7b-3179830fdbd3",
+     "artist_name": "Jamie Cook",
+     "instrument": "lap steel guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "ee953029-6de8-4c50-8d0f-215a1e4e8dd6",
+     "artist_name": "Alex Turner",
+     "instrument": "keyboard",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "09627985-79e0-409b-b84e-0b49a027edbe",
+     "artist_name": "Tom Rowley",
+     "instrument": "keyboard",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "fc1f6824-6245-4feb-a3fc-f704867dfa8e",
+     "artist_name": "Tyler Parkford",
+     "instrument": "keyboard",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "bce3d50f-714d-4dd7-ba7b-3179830fdbd3",
+     "artist_name": "Jamie Cook",
+     "instrument": "keyboard",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "21ace711-b665-4094-9b3d-247a8838084d",
+     "artist_name": "Cameron Avery",
+     "instrument": "keyboard",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "ee953029-6de8-4c50-8d0f-215a1e4e8dd6",
+     "artist_name": "Alex Turner",
+     "instrument": "guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "c24c68b3-abcd-4fd3-9173-296c46a699bd",
+     "artist_name": "Nick O’Malley",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "fc1f6824-6245-4feb-a3fc-f704867dfa8e",
+     "artist_name": "Tyler Parkford",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "21ace711-b665-4094-9b3d-247a8838084d",
+     "artist_name": "Cameron Avery",
+     "instrument": "acoustic guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "09627985-79e0-409b-b84e-0b49a027edbe",
+     "artist_name": "Tom Rowley",
+     "instrument": "guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "91cc234d-5020-42f1-a7cd-a0ee17b03503",
+     "artist_name": "Scott Gillies",
+     "instrument": "12 string guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "09627985-79e0-409b-b84e-0b49a027edbe",
+     "artist_name": "Tom Rowley",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "c24c68b3-abcd-4fd3-9173-296c46a699bd",
+     "artist_name": "Nick O’Malley",
+     "instrument": "bass",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "e7ae3e08-43f5-4c19-81e9-34f16b00fbc2",
+     "artist_name": "Matt Helders",
+     "instrument": "drums (drum set)",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "91cc234d-5020-42f1-a7cd-a0ee17b03503",
+     "artist_name": "Scott Gillies",
+     "instrument": "lap steel guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "ee953029-6de8-4c50-8d0f-215a1e4e8dd6",
+     "artist_name": "Alex Turner",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "bce3d50f-714d-4dd7-ba7b-3179830fdbd3",
+     "artist_name": "Jamie Cook",
+     "instrument": "guitar",
+     "type": "instrument"
+    }
+   ],
+   "url_rels": [
+    {
+     "type": "streaming",
+     "url": "https://music.apple.com/fr/song/1536004522"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://open.spotify.com/track/1VUcb7Ik5bYw0SzXBH9rLr"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://www.deezer.com/track/1120498742"
+    },
+    {
+     "type": "purchase for download",
+     "url": "https://www.beatport.com/track/-/14615212"
+    },
+    {
+     "type": "streaming",
+     "url": "https://tidal.com/track/164324716"
+    }
+   ]
+  },
+  "release": {
+   "album_artist_name": "Arctic Monkeys",
+   "caa_id": 11863856066,
+   "caa_release_mbid": "c7858e6b-9232-4c01-a703-35e60d3f7ec3",
+   "mbid": "55171afe-440e-4c63-947c-e49074f3d5b5",
+   "name": "AM",
+   "release_group_mbid": "a348ba2f-f8b3-4686-b928-e63d8d94d543",
+   "year": 2013
+  }
+ },
+ "076ccc39-ce4f-41c8-b777-a7c6646651e0": {
+  "artist": {
+   "artist_credit_id": 66,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+     "begin_year": 1991,
+     "join_phrase": "",
+     "name": "Radiohead",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/399",
+      "lyrics": "https://genius.com/artists/Radiohead",
+      "official homepage": "http://www.radiohead.com/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+      "social network": "https://www.tiktok.com/@radiohead",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+      "wikidata": "https://www.wikidata.org/wiki/Q44190"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Radiohead"
+  },
+  "recording": {
+   "first_release_date": "2012-01-11",
+   "isrcs": null,
+   "name": "Pyramid Song (Zeds Dead remix)",
+   "rels": []
+  },
+  "release": {
+   "album_artist_name": "Zeds Dead",
+   "mbid": "d23bc69e-d1f2-46f6-888d-cc907c68f108",
+   "name": "Zeads Deds",
+   "release_group_mbid": "ab059390-c73e-4edd-a761-570ea3dd02ff",
+   "year": 2012
+  }
+ },
+ "0f28b595-8e41-4e02-95f6-26d9cb638320": {
+  "artist": {
+   "artist_credit_id": 249,
+   "artists": [
+    {
+     "area": "United States",
+     "artist_mbid": "b6b2bb8d-54a9-491f-9607-7b546023b433",
+     "begin_year": 1986,
+     "join_phrase": "",
+     "name": "Pixies",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/652",
+      "lyrics": "https://genius.com/artists/Pixies",
+      "official homepage": "https://www.pixiesmusic.com/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/pixies/384655",
+      "social network": "https://www.instagram.com/pixiesofficial/",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/pixies/384655",
+      "wikidata": "https://www.wikidata.org/wiki/Q188464",
+      "youtube": "https://www.youtube.com/user/PixiesOfficialTV"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Pixies"
+  },
+  "recording": {
+   "first_release_date": "2013-09-03",
+   "isrcs": [
+    "UK3SA1300007"
+   ],
+   "length": 226000,
+   "name": "Another Toe in the Ocean",
+   "rels": [
+    {
+     "artist_mbid": "7913e27b-f5e1-4000-91c4-53b0ca5e9f90",
+     "artist_name": "Simon Archer",
+     "instrument": "electric bass guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "211dc1cc-2d75-4413-8e65-ef0501e1a356",
+     "artist_name": "Dave Lovering",
+     "instrument": "drums (drum set)",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "789f6768-5830-4b08-8b4f-f38566b2eb1d",
+     "artist_name": "Black Francis",
+     "instrument": "electric guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "a51cfe50-b22b-4d01-8720-b3cacfeb3c58",
+     "artist_name": "Joey Santiago",
+     "instrument": "electric guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "789f6768-5830-4b08-8b4f-f38566b2eb1d",
+     "artist_name": "Black Francis",
+     "instrument": "lead vocals",
+     "type": "vocal"
+    }
+   ],
+   "url_rels": [
+    {
+     "type": "free streaming",
+     "url": "https://open.spotify.com/track/1WgOCgXtZbKvhg8BScmsYZ"
+    }
+   ]
+  },
+  "release": {
+   "album_artist_name": "Pixies",
+   "caa_id": 7117017633,
+   "caa_release_mbid": "d49a4347-6cc9-4cec-abdc-8d35154c5536",
+   "mbid": "01eb5a4b-6c88-41b4-8d71-5e0d200562ea",
+   "name": "Indie Cindy",
+   "release_group_mbid": "1eaaba95-ba84-48f3-bfa8-e7f404f91d55",
+   "year": 2014
+  }
+ },
+ "18add61b-7611-4c15-8185-9064bf4f5722": {
+  "artist": {
+   "artist_credit_id": 66,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+     "begin_year": 1991,
+     "join_phrase": "",
+     "name": "Radiohead",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/399",
+      "lyrics": "https://genius.com/artists/Radiohead",
+      "official homepage": "http://www.radiohead.com/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+      "social network": "https://www.tiktok.com/@radiohead",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+      "wikidata": "https://www.wikidata.org/wiki/Q44190"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Radiohead"
+  },
+  "recording": {
+   "first_release_date": "2019-06-11",
+   "isrcs": null,
+   "name": "Fitter Happier < Finished Mix Without Segue >",
+   "rels": []
+  },
+  "release": {
+   "album_artist_name": "Radiohead",
+   "caa_id": 23346086447,
+   "caa_release_mbid": "0c282baf-5d74-4485-aa4e-cc8d65ae5713",
+   "mbid": "ddbf1fc9-2993-4bac-a488-e542f38cdd20",
+   "name": "MINIDISCS [HACKED]",
+   "release_group_mbid": "1af3fda4-4281-4ed9-ba38-389ed83d9ab2",
+   "year": 2019
+  }
+ },
+ "1e8aad32-49a9-42de-a1df-339eb6d99806": {
+  "artist": {
+   "artist_credit_id": 66,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+     "begin_year": 1991,
+     "join_phrase": "",
+     "name": "Radiohead",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/399",
+      "lyrics": "https://genius.com/artists/Radiohead",
+      "official homepage": "http://www.radiohead.com/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+      "social network": "https://www.tiktok.com/@radiohead",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+      "wikidata": "https://www.wikidata.org/wiki/Q44190"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Radiohead"
+  },
+  "recording": {
+   "isrcs": null,
+   "length": 257853,
+   "name": "High and Dry",
+   "rels": []
+  },
+  "release": {
+   "album_artist_name": "Radiohead",
+   "caa_id": 32251121765,
+   "caa_release_mbid": "8af759be-1495-4cc4-85a7-47edc21fa348",
+   "mbid": "b3b28d75-e474-43b8-a9ec-4c6856fc10b2",
+   "name": "The Bends",
+   "release_group_mbid": "b8048f24-c026-3398-b23a-b5e50716cbc7",
+   "year": 1995
+  }
+ },
+ "2c459cb8-c0ce-41d0-8ea5-f7290ccdd252": {
+  "artist": {
+   "artist_credit_id": 249,
+   "artists": [
+    {
+     "area": "United States",
+     "artist_mbid": "b6b2bb8d-54a9-491f-9607-7b546023b433",
+     "begin_year": 1986,
+     "join_phrase": "",
+     "name": "Pixies",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/652",
+      "lyrics": "https://genius.com/artists/Pixies",
+      "official homepage": "https://www.pixiesmusic.com/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/pixies/384655",
+      "social network": "https://www.instagram.com/pixiesofficial/",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/pixies/384655",
+      "wikidata": "https://www.wikidata.org/wiki/Q188464",
+      "youtube": "https://www.youtube.com/user/PixiesOfficialTV"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Pixies"
+  },
+  "recording": {
+   "first_release_date": "2024-10-25",
+   "isrcs": [
+    "GB5KW2400801"
+   ],
+   "length": 223866,
+   "name": "The Vegas Suite",
+   "rels": [
+    {
+     "artist_mbid": "789f6768-5830-4b08-8b4f-f38566b2eb1d",
+     "artist_name": "Black Francis",
+     "instrument": "guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "2b188648-083b-49c1-b702-a9f129df0135",
+     "artist_name": "Emma Richardson",
+     "instrument": "background vocals",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "211dc1cc-2d75-4413-8e65-ef0501e1a356",
+     "artist_name": "Dave Lovering",
+     "instrument": "percussion",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "211dc1cc-2d75-4413-8e65-ef0501e1a356",
+     "artist_name": "Dave Lovering",
+     "instrument": "drums (drum set)",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "2b188648-083b-49c1-b702-a9f129df0135",
+     "artist_name": "Emma Richardson",
+     "instrument": "electric bass guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "a51cfe50-b22b-4d01-8720-b3cacfeb3c58",
+     "artist_name": "Joey Santiago",
+     "instrument": "guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "789f6768-5830-4b08-8b4f-f38566b2eb1d",
+     "artist_name": "Black Francis",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "211dc1cc-2d75-4413-8e65-ef0501e1a356",
+     "artist_name": "Dave Lovering",
+     "instrument": "background vocals",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "a51cfe50-b22b-4d01-8720-b3cacfeb3c58",
+     "artist_name": "Joey Santiago",
+     "instrument": "background vocals",
+     "type": "vocal"
+    }
+   ],
+   "url_rels": [
+    {
+     "type": "free streaming",
+     "url": "https://open.spotify.com/track/304fddzE78zrBtZv42biyB"
+    }
+   ]
+  },
+  "release": {
+   "album_artist_name": "Pixies",
+   "caa_id": 40398678061,
+   "caa_release_mbid": "4b39ffa6-c499-455c-9612-f2522aaf709c",
+   "mbid": "4b39ffa6-c499-455c-9612-f2522aaf709c",
+   "name": "The Night the Zombies Came",
+   "release_group_mbid": "29d10b6a-e912-4820-a26a-29f1410c85e6",
+   "year": 2024
+  }
+ },
+ "4056c630-0842-4868-bccf-824c79683008": {
+  "artist": {
+   "artist_credit_id": 255826,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "ada7a83c-e3e1-40f1-93f9-3e73dbc9298a",
+     "begin_year": 2002,
+     "join_phrase": "",
+     "name": "Arctic Monkeys",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/1182",
+      "lyrics": "https://www.musixmatch.com/artist/Arctic-Monkeys",
+      "official homepage": "https://www.arcticmonkeys.com/",
+      "purchase for download": "https://www.qobuz.com/gb-en/interpreter/arctic-monkeys/download-streaming-albums",
+      "purchase for mail-order": "https://www.cdjapan.co.jp/person/700239373",
+      "social network": "https://www.instagram.com/arcticmonkeys/",
+      "streaming": "https://www.qobuz.com/gb-en/interpreter/arctic-monkeys/download-streaming-albums",
+      "wikidata": "https://www.wikidata.org/wiki/Q170599",
+      "youtube": "https://www.youtube.com/channel/UC-KTRBl9_6AX10-Y7IKwKdw"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Arctic Monkeys"
+  },
+  "recording": {
+   "isrcs": null,
+   "length": 211223,
+   "name": "Choo Choo (live at the Forum)",
+   "rels": []
+  },
+  "release": {
+   "album_artist_name": "Arctic Monkeys",
+   "mbid": "aab3442e-997c-4505-a755-4f710ec4a82f",
+   "name": "Beneath the Boardwalk (Live versions)",
+   "release_group_mbid": "bd7d5aac-e440-4c3a-a41e-ceb8889ef36f"
+  }
+ },
+ "42f81b9d-4b96-4480-ab22-31ab3d602d42": {
+  "artist": {
+   "artist_credit_id": 255826,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "ada7a83c-e3e1-40f1-93f9-3e73dbc9298a",
+     "begin_year": 2002,
+     "join_phrase": "",
+     "name": "Arctic Monkeys",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/1182",
+      "lyrics": "https://www.musixmatch.com/artist/Arctic-Monkeys",
+      "official homepage": "https://www.arcticmonkeys.com/",
+      "purchase for download": "https://www.qobuz.com/gb-en/interpreter/arctic-monkeys/download-streaming-albums",
+      "purchase for mail-order": "https://www.cdjapan.co.jp/person/700239373",
+      "social network": "https://www.instagram.com/arcticmonkeys/",
+      "streaming": "https://www.qobuz.com/gb-en/interpreter/arctic-monkeys/download-streaming-albums",
+      "wikidata": "https://www.wikidata.org/wiki/Q170599",
+      "youtube": "https://www.youtube.com/channel/UC-KTRBl9_6AX10-Y7IKwKdw"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Arctic Monkeys"
+  },
+  "recording": {
+   "first_release_date": "2013-08-01",
+   "isrcs": [
+    "GBCEL1300364"
+   ],
+   "length": 206000,
+   "name": "One for the Road",
+   "rels": [
+    {
+     "artist_mbid": "aada989a-7ece-4198-8565-4d2f87d1ab4c",
+     "artist_name": "James Ellis Ford",
+     "instrument": "keyboard",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "dbecd515-aac9-4e7b-808e-bca22809c316",
+     "artist_name": "Josh Homme",
+     "instrument": "background vocals",
+     "type": "vocal"
+    }
+   ],
+   "url_rels": [
+    {
+     "type": "streaming",
+     "url": "https://music.apple.com/gb/song/663097967"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://open.spotify.com/track/6wNUBZNWFxdUGof6vkaykE"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://www.deezer.com/track/70322133"
+    },
+    {
+     "type": "streaming",
+     "url": "https://tidal.com/track/22248420"
+    },
+    {
+     "type": "streaming",
+     "url": "https://soundcloud.com/arcticmonkeys/one-for-the-road"
+    },
+    {
+     "type": "free streaming",
+     "url": "http://music.youtube.com/watch?v=C4qJ4y-rDgs"
+    }
+   ]
+  },
+  "release": {
+   "album_artist_name": "Arctic Monkeys",
+   "caa_id": 11863856066,
+   "caa_release_mbid": "c7858e6b-9232-4c01-a703-35e60d3f7ec3",
+   "mbid": "55171afe-440e-4c63-947c-e49074f3d5b5",
+   "name": "AM",
+   "release_group_mbid": "a348ba2f-f8b3-4686-b928-e63d8d94d543",
+   "year": 2013
+  }
+ },
+ "51b1fd9a-4ef1-4421-8b46-3799f4dff3dc": {
+  "artist": {
+   "artist_credit_id": 361,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "ba853904-ae25-4ebb-89d6-c44cfbd71bd2",
+     "begin_year": 1990,
+     "join_phrase": "",
+     "name": "Blur",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/743",
+      "lyrics": "https://genius.com/artists/Blur",
+      "official homepage": "http://www.blur.co.uk/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/blur/38319",
+      "social network": "https://www.instagram.com/blurofficial/",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/blur/38319",
+      "wikidata": "https://www.wikidata.org/wiki/Q485820",
+      "youtube": "https://www.youtube.com/channel/UCLWtClAPLK7uy8us5jxvrMA"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Blur"
+  },
+  "recording": {
+   "first_release_date": "1993-05-10",
+   "isrcs": [
+    "GBAYF9300019",
+    "GBAYE1200391",
+    "GBAYE1200930"
+   ],
+   "length": 158226,
+   "name": "Sunday Sunday",
+   "rels": [
+    {
+     "artist_mbid": "0be4c438-bbaa-40ad-853f-691b60d4c7b5",
+     "artist_name": "Kick Horns",
+     "type": "performer"
+    },
+    {
+     "artist_mbid": "0be4c438-bbaa-40ad-853f-691b60d4c7b5",
+     "artist_name": "Kick Horns",
+     "instrument": "trumpet",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "0be4c438-bbaa-40ad-853f-691b60d4c7b5",
+     "artist_name": "Kick Horns",
+     "instrument": "trombone",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "0be4c438-bbaa-40ad-853f-691b60d4c7b5",
+     "artist_name": "Kick Horns",
+     "instrument": "cornet",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "0be4c438-bbaa-40ad-853f-691b60d4c7b5",
+     "artist_name": "Kick Horns",
+     "instrument": "baritone saxophone",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "0be4c438-bbaa-40ad-853f-691b60d4c7b5",
+     "artist_name": "Kick Horns",
+     "instrument": "tenor saxophone",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "0be4c438-bbaa-40ad-853f-691b60d4c7b5",
+     "artist_name": "Kick Horns",
+     "instrument": "alto saxophone",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "7d7a5fdd-0d04-4c36-8bee-906feeae239c",
+     "artist_name": "Damon Albarn",
+     "instrument": "organ",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "fb56cc34-2ab1-4621-ac18-9bf2895e5f4f",
+     "artist_name": "Graham Coxon",
+     "instrument": "background vocals",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "6fca9aa3-8e72-40c0-bac9-7c4b73c9786e",
+     "artist_name": "Dave Rowntree",
+     "instrument": "drums (drum set)",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "03f8ade0-201a-43ee-90b4-96c36dc591b0",
+     "artist_name": "Alex James",
+     "instrument": "bass guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "fb56cc34-2ab1-4621-ac18-9bf2895e5f4f",
+     "artist_name": "Graham Coxon",
+     "instrument": "slide guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "fb56cc34-2ab1-4621-ac18-9bf2895e5f4f",
+     "artist_name": "Graham Coxon",
+     "instrument": "electric guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "fb56cc34-2ab1-4621-ac18-9bf2895e5f4f",
+     "artist_name": "Graham Coxon",
+     "instrument": "acoustic guitar",
+     "type": "instrument"
+    },
+    {
+     "artist_mbid": "7d7a5fdd-0d04-4c36-8bee-906feeae239c",
+     "artist_name": "Damon Albarn",
+     "type": "vocal"
+    },
+    {
+     "artist_mbid": "0be4c438-bbaa-40ad-853f-691b60d4c7b5",
+     "artist_name": "Kick Horns",
+     "instrument": "guest",
+     "type": "performer"
+    }
+   ],
+   "url_rels": [
+    {
+     "type": "free streaming",
+     "url": "https://open.spotify.com/track/127M7vBbwxeCHO6AEQkMNx"
+    }
+   ]
+  },
+  "release": {
+   "album_artist_name": "Blur",
+   "caa_id": 4454732800,
+   "caa_release_mbid": "10f5fd34-470d-46f8-b364-7e2ddfc765e5",
+   "mbid": "32716c59-9347-4a32-aadb-ac46bdf27ead",
+   "name": "Modern Life Is Rubbish",
+   "release_group_mbid": "e7affd78-d157-4772-a468-675fa4309c61",
+   "year": 1993
+  }
+ },
+ "51f2a484-9701-4517-be65-1690de6ae1f3": {
+  "artist": {
+   "artist_credit_id": 2781183,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "ba853904-ae25-4ebb-89d6-c44cfbd71bd2",
+     "begin_year": 1990,
+     "join_phrase": " with ",
+     "name": "Blur",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/743",
+      "lyrics": "https://genius.com/artists/Blur",
+      "official homepage": "http://www.blur.co.uk/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/blur/38319",
+      "social network": "https://www.instagram.com/blurofficial/",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/blur/38319",
+      "wikidata": "https://www.wikidata.org/wiki/Q485820",
+      "youtube": "https://www.youtube.com/channel/UCLWtClAPLK7uy8us5jxvrMA"
+     },
+     "type": "Group"
+    },
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "a2d6c3ee-10e0-4bd9-b5fe-f5bd196e9911",
+     "begin_year": 1981,
+     "gender": "Male",
+     "join_phrase": "",
+     "name": "Khyam Allami",
+     "rels": {
+      "free streaming": "https://open.spotify.com/artist/1W2M1Lu0xG7NTtNX2gCxHW",
+      "official homepage": "https://khyamallami.com/",
+      "social network": "https://www.instagram.com/khyamallami/",
+      "youtube": "https://www.youtube.com/channel/UCGrw_xqd3kVz3nb0T1SlzAw"
+     },
+     "type": "Person"
+    }
+   ],
+   "name": "Blur with Khyam Allami"
+  },
+  "recording": {
+   "first_release_date": "2012-12-03",
+   "isrcs": null,
+   "length": 289000,
+   "name": "Out of Time",
+   "rels": []
+  },
+  "release": {
+   "album_artist_name": "Blur",
+   "caa_id": 30644120311,
+   "caa_release_mbid": "dd28382d-d9a6-425a-83f9-b7e0a91f1270",
+   "mbid": "b76c45be-a12b-4409-b8f7-5ec06b9a0ea7",
+   "name": "Parklive",
+   "release_group_mbid": "be88e6a6-fdec-4439-b050-425d60260145",
+   "year": 2012
+  }
+ },
+ "a7779aed-28c7-4f34-a100-cf4f774423ac": {
+  "artist": {
+   "artist_credit_id": 361,
+   "artists": [
+    {
+     "area": "United Kingdom",
+     "artist_mbid": "ba853904-ae25-4ebb-89d6-c44cfbd71bd2",
+     "begin_year": 1990,
+     "join_phrase": "",
+     "name": "Blur",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/743",
+      "lyrics": "https://genius.com/artists/Blur",
+      "official homepage": "http://www.blur.co.uk/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/blur/38319",
+      "social network": "https://www.instagram.com/blurofficial/",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/blur/38319",
+      "wikidata": "https://www.wikidata.org/wiki/Q485820",
+      "youtube": "https://www.youtube.com/channel/UCLWtClAPLK7uy8us5jxvrMA"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Blur"
+  },
+  "recording": {
+   "isrcs": null,
+   "length": 179000,
+   "name": "Jubilee (live)",
+   "rels": []
+  },
+  "release": {
+   "album_artist_name": "Blur",
+   "mbid": "22a7a748-d74b-40dd-86b3-af7f865c9dcb",
+   "name": "Live at Glastonbury Festival",
+   "release_group_mbid": "c1865ac1-9a43-4479-98c4-bc521d6b9e25",
+   "year": 2018
+  }
+ },
+ "eb91bf94-037e-4e18-8ee6-779ac7455a79": {
+  "artist": {
+   "artist_credit_id": 249,
+   "artists": [
+    {
+     "area": "United States",
+     "artist_mbid": "b6b2bb8d-54a9-491f-9607-7b546023b433",
+     "begin_year": 1986,
+     "join_phrase": "",
+     "name": "Pixies",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/652",
+      "lyrics": "https://genius.com/artists/Pixies",
+      "official homepage": "https://www.pixiesmusic.com/",
+      "purchase for download": "https://www.qobuz.com/us-en/interpreter/pixies/384655",
+      "social network": "https://www.instagram.com/pixiesofficial/",
+      "streaming": "https://www.qobuz.com/us-en/interpreter/pixies/384655",
+      "wikidata": "https://www.wikidata.org/wiki/Q188464",
+      "youtube": "https://www.youtube.com/user/PixiesOfficialTV"
+     },
+     "type": "Group"
+    }
+   ],
+   "name": "Pixies"
+  },
+  "recording": {
+   "first_release_date": "2021-10-29",
+   "isrcs": null,
+   "length": 182597,
+   "name": "Bone Machine (live From Red Rocks Amphitheatre, Denver, CO. June 5th, 2005)",
+   "rels": []
+  },
+  "release": {
+   "album_artist_name": "Pixies",
+   "caa_id": 37994735059,
+   "caa_release_mbid": "35ce863e-9fba-43de-86e5-e1e6cf2fc843",
+   "mbid": "35ce863e-9fba-43de-86e5-e1e6cf2fc843",
+   "name": "Live from Red Rocks Amphitheatre, Denver, CO. June 5th, 2005",
+   "release_group_mbid": "facae05e-565a-43ed-bb39-700c55c5fb8d",
+   "year": 2021
+  }
+ }
+}

@@ -18,6 +18,8 @@ import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/start_radio.dart';
 
 /// An artist's page, from MusicBrainz, by their MusicBrainz ID.
 final artistPageProvider = FutureProvider.family<ArtistPage, String>(
@@ -170,7 +172,7 @@ class _DiscographyState extends ConsumerState<_Discography> {
               onPressed: () => playPopular(0),
             ),
           _FollowButton(page: page),
-          if (page.popular.isNotEmpty) _ArtistMenu(page: page),
+          _ArtistMenu(page: page),
         ],
         details: [
           ?page.kind,
@@ -485,30 +487,37 @@ class _ArtistMenu extends ConsumerWidget {
       iconSize: 28,
       onSelected: (run) => run(),
       itemBuilder: (context) => [
-        for (final next in [true, false])
-          PopupMenuItem(
-            value: () {
-              final messenger = ScaffoldMessenger.of(context);
-              ref
-                  .read(playbackProvider.notifier)
-                  .enqueueAndSay(
-                    [
-                      for (final listed in page.popular)
-                        QueueItem.listed(listed),
-                    ],
-                    next: next,
-                    what: 'Popular songs by ${page.name}',
-                    say: (message) => messenger
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(SnackBar(content: Text(message))),
-                  );
-            },
-            child: Text(
-              next
-                  ? 'Play their popular songs next'
-                  : 'Add their popular songs to the queue',
+        radioMenuItem(
+          context,
+          ref,
+          ArtistSeed(musicbrainzId: page.musicbrainzId),
+          title: page.name,
+        ),
+        if (page.popular.isNotEmpty)
+          for (final next in [true, false])
+            PopupMenuItem(
+              value: () {
+                final messenger = ScaffoldMessenger.of(context);
+                ref
+                    .read(playbackProvider.notifier)
+                    .enqueueAndSay(
+                      [
+                        for (final listed in page.popular)
+                          QueueItem.listed(listed),
+                      ],
+                      next: next,
+                      what: 'Popular songs by ${page.name}',
+                      say: (message) => messenger
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(SnackBar(content: Text(message))),
+                    );
+              },
+              child: Text(
+                next
+                    ? 'Play their popular songs next'
+                    : 'Add their popular songs to the queue',
+              ),
             ),
-          ),
       ],
     );
   }

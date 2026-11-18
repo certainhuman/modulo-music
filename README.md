@@ -41,6 +41,7 @@ Configuration is by environment variable:
 | `MODULO_CONTACT` | none | A URL or email address sent to MusicBrainz in the User-Agent. MusicBrainz asks every client for one and may throttle clients without it. |
 | `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. |
 | `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See Recommendations. |
+| `MODULO_LISTENBRAINZ_API_URL` | `https://api.listenbrainz.org` | Where radio asks for songs by an artist and by artists like them. `off` asks nobody, and radio plays from the library alone; off too when `MODULO_LISTENBRAINZ_URL` is `off` and this is not set. See Radio. |
 | `MODULO_LRCLIB_URL` | `https://lrclib.net/` | Where lyrics are looked up. `off` looks up none; lyrics in the music folder are found all the same. See Lyrics. |
 | `MODULO_YOUTUBE_DIRECT` | `on` | Whether YouTube Music is asked directly, before yt-dlp, when searching and streaming. `off` asks only yt-dlp. See Asking YouTube Music directly. |
 | `MODULO_TRUSTED_PROXIES` | none | Reverse proxies in front of the server, as addresses or CIDR ranges separated by commas, such as `127.0.0.1`. Only these are believed when they say, in `X-Forwarded-For`, who a request comes from. See HTTPS. |
@@ -383,6 +384,43 @@ The similar-artists data comes from ListenBrainz Labs, which is not an
 officially documented API; if it stops answering, that kind of
 recommendation is simply left out.
 
+### Radio
+
+`POST /api/v1/radio` gives the next songs of a station built around a
+song, an album, an artist, a playlist, or what was just played, a batch
+at a time, leaving out what the app says is queued or played already, and
+what the person played in the last three hours. The songs come from:
+
+- ListenBrainz's artist radio (`/1/lb-radio/artist`): songs by the seed's
+  artists, at most three, and by artists like them, among the better known
+  of each artist's songs. Live takes, remixes, demos and recordings of
+  concerts are left out by their titles and releases. What each song is,
+  ListenBrainz says too (`/1/metadata/recording`), in one request, so
+  starting one asks MusicBrainz nothing. ListenBrainz picks the artists
+  like an artist afresh each time it is asked, so the server asks again
+  for each batch, using an answer again only within ten minutes and while
+  most of its songs are still unheard. An older answer, up to six hours
+  old, serves while ListenBrainz cannot be reached. Once a station has
+  queued a few dozen songs it reaches further: to artists less like the
+  seed's, and to their less known songs.
+- The person's own library: songs on albums in it, and favourites, by the
+  same artists and artists like them, about one song in three. Never
+  anyone else's.
+
+No artist plays twice running, or more than their share of a batch. A song the
+catalog has comes as it is there; one it has not comes to stream (where
+the server can stream), and joins the catalog as a song on its own when it
+starts to play. Nothing is added to anyone's library. Only artists' and
+recordings' MusicBrainz IDs are sent to ListenBrainz. Its other radio
+endpoints now want an account's token, and are not used. If ListenBrainz
+cannot be reached, radio plays from the library alone, and says so when
+that finds nothing.
+
+The server keeps its own copy of a song it streams, except one radio
+plays (`?radio=true` on the stream), which it keeps only if someone has it
+among their favourites or on an album in their library. Hearting a song
+that has no copy has the server fetch one.
+
 ### Fetching audio
 
 With `MODULO_YTDLP` set, the server can fetch audio for catalog tracks that
@@ -711,6 +749,16 @@ The queue:
   Lyrics, under the server). Lyrics once shown are kept on the device, and
   downloading an album keeps the lyrics of each of its tracks, so they show
   offline.
+
+**Start radio**, in the menu of a song, an album, an artist or a playlist,
+and of what is playing in the full player (a song found by a search has it
+on a right click or a long press), plays it, or what is in it, and then
+songs like it, more coming as the queue runs low. The player says it plays
+from radio, and the queue says what the station is based on, with a button
+that stops it; what it queued stays. Songs added to the queue while it
+plays go in before radio's. With **Keep playing similar music** on in
+Settings, as it is unless turned off, songs like the last few played
+follow once the queue is done, unless repeating. Radio needs the server.
 
 The menu of a track, and of an album (on its cover, in its row, or on its
 page), has **Play next**, which puts it right after what is playing, and

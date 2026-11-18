@@ -17,6 +17,7 @@ import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
+import 'package:modulo/playback/radio.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -62,7 +63,7 @@ class SettingsPage extends ConsumerWidget {
                       ),
                       const SettingsGroup(
                         title: 'Playback',
-                        children: [_LevelingTile()],
+                        children: [_LevelingTile(), _AutoplayTile()],
                       ),
                       const SettingsGroup(
                         title: 'On this device',
@@ -229,6 +230,23 @@ class _LevelingTile extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Whether songs like what just played follow once the queue is done.
+class _AutoplayTile extends ConsumerWidget {
+  const _AutoplayTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
+    secondary: const Icon(Icons.all_inclusive),
+    title: const Text('Keep playing similar music'),
+    subtitle: const Text(
+      'When the queue ends, songs like what just played follow, found by '
+      'the server.',
+    ),
+    value: ref.watch(autoplayProvider),
+    onChanged: ref.read(autoplayProvider.notifier).set,
+  );
 }
 
 /// Which server the app is signed in to. Changing it means signing out.

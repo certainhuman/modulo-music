@@ -27,6 +27,11 @@ pub struct Artist {
     /// Search relevance from 0 to 100. Only present in search results.
     #[serde(default)]
     pub score: Option<u8>,
+    /// Known only in part, as from ListenBrainz, which gives no sort name or
+    /// disambiguation: the catalog adds such an artist when it lacks them,
+    /// but does not overwrite what it already knows with this.
+    #[serde(skip)]
+    pub provisional: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

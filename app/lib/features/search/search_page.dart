@@ -22,6 +22,8 @@ import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/start_radio.dart';
 
 /// Finds albums, songs and artists on MusicBrainz, to look at, play and add
 /// to the library.
@@ -388,6 +390,28 @@ class _TrackTile extends ConsumerWidget {
               title: album.title,
               catalogId: albumId,
             ),
+      // Radio of songs like it, where they can stream.
+      contextMenu: streaming
+          ? (context) => [
+              radioMenuItem(
+                context,
+                ref,
+                RecordingSeed(track.musicbrainzId),
+                title: track.title,
+                first: QueueItem.upcoming(
+                  Upcoming(
+                    musicbrainzId: track.musicbrainzId,
+                    title: track.title,
+                    artist: track.artist,
+                    artists: track.artists,
+                    duration: track.duration,
+                  ),
+                  albumTitle: album?.title ?? '',
+                  albumMusicbrainzId: album?.musicbrainzId,
+                ),
+              ),
+            ]
+          : null,
       // Plays straight away where the server can stream; otherwise the
       // song is reached through its album.
       onTap: streaming

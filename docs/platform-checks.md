@@ -123,6 +123,15 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   only yt-dlp, the same three took 0.7, 0.5 and 10.5 s: a lookup takes
   yt-dlp about 5 s alone on that machine, and about 10 s while other
   lookups or fetches run.
+- Radio, on 2026-11-18, with `radio_test.dart` against a throwaway server
+  started with `MODULO_YTDLP`, asking ListenBrainz and YouTube Music live:
+  a station started from Nine Inch Nails had 24 songs queued 1.9 s later,
+  by more than two artists, and the first was heard 5.0 s after starting.
+  Skipping to near the end of the queue brought 20 more songs in 1.4 s, by
+  ten artists, Incubus, Depeche Mode and Pearl Jam among them. (Before the
+  server asked ListenBrainz again for each batch, a refill brought 3.) No
+  album joined the library, and no copy was kept of a radio song after
+  20 s; a radio song hearted had its copy 6 s later.
 
 ## Android
 

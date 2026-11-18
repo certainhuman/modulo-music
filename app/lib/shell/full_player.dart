@@ -21,6 +21,8 @@ import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/linked_text.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/start_radio.dart';
 
 /// Opens the full player over everything else.
 ///
@@ -225,27 +227,32 @@ class _AddToPlaylist extends ConsumerWidget {
 }
 
 /// "Playing from" the album, over the top of the player.
-class _PlayingFrom extends StatelessWidget {
+class _PlayingFrom extends ConsumerWidget {
   const _PlayingFrom({required this.current});
 
   final QueueItem current;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    if (current.albumTitle.isEmpty) return const SizedBox.shrink();
+    final station = ref.watch(playbackProvider.select((state) => state.radio));
+    final (from, name) = switch (station) {
+      final station? => ('PLAYING FROM RADIO', stationName(station)),
+      null => ('PLAYING FROM ALBUM', current.albumTitle),
+    };
+    if (name.isEmpty) return const SizedBox.shrink();
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'PLAYING FROM ALBUM',
+          from,
           style: theme.textTheme.labelSmall?.copyWith(
             color: ModuloColors.of(context).textSecondary,
             letterSpacing: 1,
           ),
         ),
         Text(
-          current.albumTitle,
+          name,
           style: theme.textTheme.titleSmall?.copyWith(
             fontWeight: FontWeight.w700,
           ),
@@ -253,6 +260,43 @@ class _PlayingFrom extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
         ),
+      ],
+    );
+  }
+}
+
+/// What can be done with what is playing, beyond the buttons: radio of
+/// songs like it, or stopping the radio playing.
+class _PlayerMenu extends ConsumerWidget {
+  const _PlayerMenu();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current = ref.watch(
+      playbackProvider.select((state) => state.current),
+    );
+    final radio = ref.watch(playbackProvider.select((state) => state.radio));
+    if (current == null) return const SizedBox(width: 48);
+    final recording = current.recording;
+    return PopupMenuButton<VoidCallback>(
+      tooltip: 'More',
+      icon: const Icon(Icons.more_horiz),
+      onSelected: (run) => run(),
+      itemBuilder: (context) => [
+        radioMenuItem(
+          context,
+          ref,
+          recording != null
+              ? RecordingSeed(recording)
+              : TrackSeed(current.track.id),
+          title: current.track.title,
+          first: current,
+        ),
+        if (radio != null)
+          PopupMenuItem(
+            value: ref.read(playbackProvider.notifier).stopRadio,
+            child: const Text('Stop radio'),
+          ),
       ],
     );
   }
@@ -279,7 +323,7 @@ class _WidePlayer extends StatelessWidget {
               Expanded(
                 child: Center(child: _PlayingFrom(current: current)),
               ),
-              const SizedBox(width: 48),
+              const _PlayerMenu(),
             ],
           ),
         ),
@@ -483,7 +527,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
               Expanded(
                 child: Center(child: _PlayingFrom(current: current)),
               ),
-              const SizedBox(width: 48),
+              const _PlayerMenu(),
             ],
           ),
         ),
@@ -575,6 +619,42 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
   }
 }
 
+/// Says that a radio station keeps the queue going, with a way to stop it.
+class _StationLine extends StatelessWidget {
+  const _StationLine({required this.station, required this.onStop});
+
+  final RadioStation station;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+      child: Row(
+        children: [
+          Icon(Icons.radio, size: 20, color: colors.accent),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              station.autoplay
+                  ? 'Autoplay · ${stationName(station)}'
+                  : 'Radio · based on ${station.title}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.textSecondary,
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          TextButton(onPressed: onStop, child: const Text('Stop')),
+        ],
+      ),
+    );
+  }
+}
+
 /// What is playing and what plays after it, which can be reordered by
 /// dragging, taken out, jumped to, or cleared.
 class QueueView extends ConsumerWidget {
@@ -612,6 +692,8 @@ class QueueView extends ConsumerWidget {
             heading('Now playing'),
             _QueueTile(item: current, playing: true),
           ],
+          if (playback.radio case final station?)
+            _StationLine(station: station, onStop: controller.stopRadio),
           heading(
             'Up next',
             action: upNext.isEmpty
@@ -629,8 +711,11 @@ class QueueView extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Text(
-                'Nothing. "Play next" and "Add to queue", in the menu of a '
-                'track or an album, put music here.',
+                playback.radio != null
+                    ? 'More songs from the radio are on their way.'
+                    : 'Nothing. "Play next" and "Add to queue", in the menu '
+                          'of a track or an album, put music here; "Start '
+                          'radio" plays on and on.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

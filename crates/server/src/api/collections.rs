@@ -15,6 +15,7 @@ use super::Items;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
+use crate::catalog::store;
 use crate::collections::{
     self, Added, ListedTrack, NameError, Person, Playlist, PlaylistDetail, PlaylistError, Share,
 };
@@ -59,11 +60,19 @@ pub async fn add_favourite(
     Extension(session): Extension<CurrentSession>,
     Path(track_id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if collections::add_favourite(&state.db, session.user.id, track_id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::NotFound("track"))
+    if !collections::add_favourite(&state.db, session.user.id, track_id).await? {
+        return Err(ApiError::NotFound("track"));
     }
+    // A song heard on radio has no copy of its own: one is wanted now.
+    if state.streams.can_stream()
+        && let Some(fetcher) = state.streams.fetcher()
+        && store::best_rendition(&state.db, track_id).await?.is_none()
+    {
+        fetcher
+            .request_track(track_id, Some(session.user.id), None)
+            .await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Makes a track no longer a favourite, whether or not it was one.

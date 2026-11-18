@@ -721,6 +721,54 @@ class FakeServer {
   /// When set, asking what comes after a song fails.
   bool upNextBroken = false;
 
+  /// What each request for radio asked: its seed, what to leave out, and
+  /// how many songs.
+  final radioRequests = <Map<String, dynamic>>[];
+
+  /// When set, radio fails as it would with ListenBrainz unreachable and
+  /// nothing in the library like the seed.
+  bool radioBroken = false;
+
+  /// When set, radio does not answer until this completes.
+  Completer<void>? holdRadio;
+
+  /// What radio answers with, unless set: the songs of Fixtures, then two
+  /// songs from the recorded search, not yet added.
+  List<Map<String, dynamic>>? radioItems;
+
+  List<Map<String, dynamic>> get _defaultRadio {
+    final search =
+        jsonDecode(fixture('search_tracks.json')) as Map<String, dynamic>;
+    final songs = (search['items'] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .where((song) => song['artist'] != 'Radiohead')
+        .take(2);
+    final fixtures = _album(fixturesAlbumId)!;
+    return [
+      for (final item in fixtures['tracks'] as List<dynamic>)
+        {'kind': 'track', 'track': _listed((item as Map)['id'] as String)},
+      for (final song in songs)
+        {
+          'kind': 'upcoming',
+          'musicbrainz_id': song['musicbrainz_id'],
+          'title': song['title'],
+          'artist': song['artist'],
+          'artists': song['artists'],
+          'duration_ms': song['duration_ms'],
+          'album': song['album'],
+        },
+    ];
+  }
+
+  /// What a radio item is known by: its track, its recording.
+  static Set<String?> _idsOfRadioItem(Map<String, dynamic> item) =>
+      item['kind'] == 'track'
+      ? {
+          (item['track'] as Map)['id'] as String?,
+          (item['track'] as Map)['musicbrainz_id'] as String?,
+        }
+      : {item['musicbrainz_id'] as String?};
+
   /// The track for a MusicBrainz recording, from an album or listened to.
   Map<String, dynamic>? _trackByRecording(String musicbrainzId) {
     for (final albumId in [fixturesAlbumId, okComputerAlbumId]) {
@@ -1423,6 +1471,24 @@ class FakeServer {
           200,
           headers: {'content-type': 'audio/webm', 'x-modulo-streamed': 'true'},
         );
+      case ('POST', ['api', 'v1', 'radio']):
+        radioRequests.add(body);
+        await holdRadio?.future;
+        if (radioBroken) {
+          return _error(
+            502,
+            'radio_unavailable',
+            'ListenBrainz, which radio asks for songs, could not be reached just now',
+          );
+        }
+        final exclude = {...(body['exclude'] as List<dynamic>? ?? const [])};
+        final count = body['count'] as int? ?? 25;
+        return _json({
+          'items': [
+            for (final item in radioItems ?? _defaultRadio)
+              if (!_idsOfRadioItem(item).any(exclude.contains)) item,
+          ].take(count).toList(),
+        });
       case ('GET', ['api', 'v1', 'listen', final musicbrainzId, 'next']):
         upNextRequests.add(musicbrainzId);
         if (upNextBroken) return _busy;

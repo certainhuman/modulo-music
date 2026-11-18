@@ -206,16 +206,17 @@ async fn store_credits<'a>(
     let mut stored = Vec::with_capacity(credits.len());
     for credit in credits {
         let artist = &credit.artist;
-        let artist_id = store::upsert_artist(
-            conn,
-            &ArtistInput {
-                musicbrainz_id: artist.id,
-                name: &artist.name,
-                sort_name: &artist.sort_name,
-                disambiguation: artist.disambiguation.as_deref(),
-            },
-        )
-        .await?;
+        let input = ArtistInput {
+            musicbrainz_id: artist.id,
+            name: &artist.name,
+            sort_name: &artist.sort_name,
+            disambiguation: artist.disambiguation.as_deref(),
+        };
+        let artist_id = if artist.provisional {
+            store::ensure_artist(conn, &input).await?
+        } else {
+            store::upsert_artist(conn, &input).await?
+        };
         stored.push(CreditInput {
             artist_id,
             credited_name: &credit.name,

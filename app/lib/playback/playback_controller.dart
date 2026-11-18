@@ -11,6 +11,7 @@ import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_engine.dart';
+import 'package:modulo/playback/radio.dart';
 
 export 'package:modulo/playback/playback_engine.dart' show Repeat;
 import 'package:modulo/server/models.dart';
@@ -26,6 +27,7 @@ class QueueItem {
     this.albumId,
     this.recording,
     this.albumMusicbrainzId,
+    this.fromRadio = false,
   });
 
   /// A song to play next that the server may not have added yet: it adds
@@ -35,6 +37,7 @@ class QueueItem {
     Upcoming upcoming, {
     required this.albumTitle,
     this.albumMusicbrainzId,
+    this.fromRadio = false,
   }) : track = Track(
          id: 'recording:${upcoming.musicbrainzId}',
          title: upcoming.title,
@@ -48,7 +51,7 @@ class QueueItem {
        recording = upcoming.musicbrainzId;
 
   /// From a track in a list of the person's own, such as a playlist.
-  QueueItem.listed(ListedTrack listed)
+  QueueItem.listed(ListedTrack listed, {this.fromRadio = false})
     : track = listed.track,
       albumTitle = listed.album?.title ?? '',
       albumId = listed.album?.id,
@@ -67,6 +70,9 @@ class QueueItem {
   /// The album's MusicBrainz release group, for an album not in the
   /// catalog: what its cover is found by.
   final String? albumMusicbrainzId;
+
+  /// Put in the queue by a radio station rather than by the person.
+  final bool fromRadio;
 
   /// The cover of its album.
   ArtSource? get art => switch ((albumId, albumMusicbrainzId)) {
@@ -97,6 +103,7 @@ class PlaybackState {
     this.error,
     this.repeat = Repeat.off,
     this.shuffled = false,
+    this.radio,
   });
 
   final List<QueueItem> queue;
@@ -114,6 +121,9 @@ class PlaybackState {
 
   /// The most recent playback failure, until something else is played.
   final String? error;
+
+  /// The radio station that keeps the queue going, if one is on.
+  final RadioStation? radio;
 
   QueueItem? get current =>
       index >= 0 && index < queue.length ? queue[index] : null;
@@ -138,6 +148,8 @@ class PlaybackState {
     bool clearError = false,
     Repeat? repeat,
     bool? shuffled,
+    RadioStation? radio,
+    bool clearRadio = false,
   }) => PlaybackState(
     queue: queue ?? this.queue,
     index: index ?? this.index,
@@ -146,6 +158,7 @@ class PlaybackState {
     error: clearError ? null : error ?? this.error,
     repeat: repeat ?? this.repeat,
     shuffled: shuffled ?? this.shuffled,
+    radio: clearRadio ? null : radio ?? this.radio,
   );
 }
 
@@ -273,6 +286,7 @@ class PlaybackController extends Notifier<PlaybackState> {
           _startListening();
           unawaited(_level());
           unawaited(_settleUpcoming(index));
+          _keepGoing();
         }
       }),
       _engine.position.listen(_heard),
@@ -367,7 +381,13 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// from there. The rest are streamed, so they are only queued while the
   /// server can be reached, and tracks the server has no audio for are
   /// never queued. If the one at [startAt] cannot be played, nothing is.
-  Future<void> playList(List<QueueItem> items, {required int startAt}) async {
+  ///
+  /// A radio station playing stops, unless [radio] is the one to play on.
+  Future<void> playList(
+    List<QueueItem> items, {
+    required int startAt,
+    RadioStation? radio,
+  }) async {
     if (startAt < 0 || startAt >= items.length) return;
     final canPlay = _canPlay();
     if (!canPlay(items[startAt])) return;
@@ -380,7 +400,13 @@ class PlaybackController extends Notifier<PlaybackState> {
     _position = Duration.zero;
     _stopped = false;
     _unshuffled = null;
-    state = PlaybackState(queue: queue, index: startAt, repeat: state.repeat);
+    _keptGoingFor = null;
+    state = PlaybackState(
+      queue: queue,
+      index: startAt,
+      repeat: state.repeat,
+      radio: radio,
+    );
     _startListening();
     // Before opening, so the first track starts at its own level.
     await _level();
@@ -428,7 +454,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       await playList(playable, startAt: 0);
       return playable.length;
     }
-    final at = next ? state.index + 1 : state.queue.length;
+    final at = next ? state.index + 1 : _endOfWhatWasChosen();
     state = state.copyWith(
       queue: [...state.queue.take(at), ...playable, ...state.queue.skip(at)],
     );
@@ -438,6 +464,17 @@ class PlaybackController extends Notifier<PlaybackState> {
       await _engine.insert(at + offset, _urlOf(item), headers: headers);
     }
     return playable.length;
+  }
+
+  /// Where songs added to the end of the queue go: before radio's, if a
+  /// station is playing, so they are not kept waiting behind it.
+  int _endOfWhatWasChosen() {
+    if (state.radio == null) return state.queue.length;
+    final firstFromRadio = state.queue.indexWhere(
+      (item) => item.fromRadio,
+      state.index + 1,
+    );
+    return firstFromRadio < 0 ? state.queue.length : firstFromRadio;
   }
 
   /// Moves the track at [from] in the queue to [to], as
@@ -574,8 +611,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     final recording = item.recording;
     return ref.read(downloadsProvider).saved[item.track.id] ??
         (recording != null
-            ? server.listenUrl(recording)
-            : server.streamUrl(item.track.id));
+            ? server.listenUrl(recording, radio: item.fromRadio)
+            : server.streamUrl(item.track.id, radio: item.fromRadio));
   }
 
   /// Plays a song found in a search at once, the server adding it as a
@@ -692,13 +729,15 @@ class PlaybackController extends Notifier<PlaybackState> {
       final track = await ref.read(serverApiProvider).listen(recording);
       if (!ref.mounted) return;
       final queue = [...state.queue];
-      if (index >= queue.length || queue[index].recording != recording) return;
+      final at = queue.indexWhere((queued) => identical(queued, item));
+      if (at < 0) return;
       final settled = QueueItem(
         track: track,
         albumTitle: item.albumTitle,
         albumMusicbrainzId: item.albumMusicbrainzId,
+        fromRadio: item.fromRadio,
       );
-      queue[index] = settled;
+      queue[at] = settled;
       final unshuffled = _unshuffled;
       if (unshuffled != null) {
         final at = unshuffled.indexWhere((was) => identical(was, item));
@@ -713,6 +752,202 @@ class PlaybackController extends Notifier<PlaybackState> {
       );
     }
   }
+
+  // --- Radio -----------------------------------------------------------------
+
+  /// Fewer songs than this up next, and radio asks for more.
+  static const _refillBelow = 4;
+
+  /// Songs asked of a station at once.
+  static const _batch = 25;
+
+  /// Songs played that stay in the queue, to go back to; older ones go as
+  /// radio adds more.
+  static const _keptBehind = 50;
+
+  /// Songs whose IDs are sent as already heard or queued, at most.
+  static const _excludedAtMost = 200;
+
+  /// How near its end a song is when radio makes sure something follows,
+  /// in case the queue was only that song.
+  static const _nearTheEnd = Duration(seconds: 45);
+
+  /// Whether a station is being asked for more just now.
+  bool _refilling = false;
+
+  /// The song near whose end [_keepGoing] last ran, so it runs once each.
+  QueueItem? _keptGoingFor;
+
+  /// Plays a station built around [seed], named [title]: [first], if
+  /// given, then songs like it, more coming as the queue runs low. With
+  /// [first] already playing, it plays on and the station follows it.
+  ///
+  /// Throws, saying why, if nothing like it could be found.
+  Future<void> startRadio(
+    RadioSeed seed, {
+    required String title,
+    QueueItem? first,
+  }) async {
+    final server = ref.read(serverApiProvider);
+    final station = RadioStation(seed: seed, title: title);
+    final recording = first?.recording;
+    final starting = ref.read(startingProvider.notifier);
+    if (recording != null) starting.start(recording);
+    try {
+      final items = await server.radio(
+        seed.toJson(),
+        exclude: [if (first != null) ..._idsOf(first)],
+        count: _batch,
+      );
+      await _learnWhetherTheServerStreams();
+      if (!ref.mounted) return;
+      final canPlay = _canPlay();
+      final queued = [for (final item in items) _queueItemOf(item)]
+          .where(canPlay)
+          .toList();
+      final current = state.current;
+      if (first != null && current != null && _same(current, first)) {
+        // Playing already: what follows becomes the station.
+        await clearUpNext();
+        state = state.copyWith(radio: station);
+        await append(queued);
+        return;
+      }
+      if (queued.isEmpty && first == null) {
+        throw const ServerException('Radio found nothing like it just now.');
+      }
+      if (recording != null) await server.ready(recording);
+      await playList([?first, ...queued], startAt: 0, radio: station);
+      // The first is added as it starts, like the rest.
+      if (state.current?.isUpcoming ?? false) {
+        unawaited(_settleUpcoming(state.index));
+      }
+    } finally {
+      if (recording != null) starting.done(recording);
+    }
+  }
+
+  /// Stops adding songs from the station. What it queued stays.
+  void stopRadio() {
+    if (state.radio != null) state = state.copyWith(clearRadio: true);
+  }
+
+  /// Makes sure music goes on: a station playing is asked for more as the
+  /// queue runs low, and with none, and nothing up next, songs like what
+  /// just played follow, if autoplay is on.
+  void _keepGoing() {
+    if (!ref.mounted) return;
+    final station = state.radio;
+    if (station != null) {
+      if (state.upNext.length < _refillBelow) unawaited(_refill(station));
+      return;
+    }
+    if (state.queue.isEmpty ||
+        state.upNext.isNotEmpty ||
+        state.repeat != Repeat.off ||
+        !ref.read(autoplayProvider) ||
+        !ref.read(onlineProvider)) {
+      return;
+    }
+    final recent = state.queue.take(state.index + 1).toList().reversed.take(5);
+    final autoplay = RadioStation(
+      seed: RecentSeed([
+        for (final item in recent.toList().reversed)
+          item.recording ?? item.track.id,
+      ]),
+      title: 'What you just played',
+      autoplay: true,
+    );
+    state = state.copyWith(radio: autoplay);
+    unawaited(_refill(autoplay));
+  }
+
+  /// Adds the next songs of [station] to the end of the queue, unless
+  /// something else is playing by the time they come.
+  Future<void> _refill(RadioStation station) async {
+    if (_refilling || !ref.read(onlineProvider)) return;
+    _refilling = true;
+    try {
+      final items = await ref
+          .read(serverApiProvider)
+          .radio(station.seed.toJson(), exclude: _excluded(), count: _batch);
+      await _learnWhetherTheServerStreams();
+      if (!ref.mounted ||
+          !identical(state.radio, station) ||
+          !ref.read(onlineProvider)) {
+        return;
+      }
+      final queued = [for (final item in items) _queueItemOf(item)]
+          .where(_canPlay())
+          .toList();
+      if (queued.isEmpty) return;
+      await _trimPlayed();
+      await append(queued);
+    } on ServerException catch (error) {
+      developer.log(
+        'Could not get more songs for the radio',
+        name: 'modulo.playback',
+        error: error,
+      );
+    } finally {
+      _refilling = false;
+    }
+  }
+
+  /// Radio's songs mostly stream: whether the server can stream is asked
+  /// once, by whatever needs it first, and radio may be first.
+  Future<void> _learnWhetherTheServerStreams() async {
+    try {
+      await ref.read(capabilitiesProvider.future);
+    } on Object catch (error) {
+      developer.log(
+        'Could not ask what the server can do',
+        name: 'modulo.playback',
+        error: error,
+      );
+    }
+  }
+
+  /// Lets go of songs played long ago, so the queue does not grow forever.
+  Future<void> _trimPlayed() async {
+    final excess = state.index - _keptBehind;
+    for (var removed = 0; removed < excess; removed++) {
+      await removeFromQueue(0);
+    }
+  }
+
+  /// What a station should not play again: the queue's songs, the latest
+  /// first.
+  List<String> _excluded() {
+    final ids = <String>{};
+    for (final item in state.queue.reversed) {
+      ids.addAll(_idsOf(item));
+      if (ids.length >= _excludedAtMost) break;
+    }
+    return ids.take(_excludedAtMost).toList();
+  }
+
+  /// What the server knows [item] by: its catalog track and recording.
+  static Iterable<String> _idsOf(QueueItem item) => {
+    if (!item.isUpcoming) item.track.id,
+    ?item.recording,
+    ?item.track.musicbrainzId,
+  };
+
+  static bool _same(QueueItem a, QueueItem b) =>
+      identical(a, b) ||
+      (!a.isUpcoming && !b.isUpcoming && a.track.id == b.track.id) ||
+      (a.recording != null && a.recording == b.recording);
+
+  static QueueItem _queueItemOf(RadioItem item) => switch (item) {
+    RadioTrack(:final listed) => QueueItem.listed(listed, fromRadio: true),
+    RadioUpcoming(:final upcoming, :final album) => QueueItem.upcoming(
+      upcoming,
+      albumTitle: album?.title ?? '',
+      albumMusicbrainzId: album?.musicbrainzId,
+      fromRadio: true,
+    ),
+  };
 
   /// Stops playing and empties the queue, as when signing out.
   Future<void> stop() async {
@@ -794,10 +1029,24 @@ class PlaybackController extends Notifier<PlaybackState> {
     }
     final step = position - _position;
     _position = position;
+    _keepGoingNearTheEnd(position);
     if (!state.playing || step <= Duration.zero) return;
     if (step > const Duration(seconds: 2)) return;
     _listened += step;
     _countIfHeardEnough();
+  }
+
+  /// Once per song, near its end, makes sure something follows it: the
+  /// engine says nothing when the last song starts if it was the first.
+  void _keepGoingNearTheEnd(Duration position) {
+    final current = state.current;
+    if (current == null || identical(_keptGoingFor, current)) return;
+    final length = state.duration > Duration.zero
+        ? state.duration
+        : current.track.duration;
+    if (length == null || length - position > _nearTheEnd) return;
+    _keptGoingFor = current;
+    _keepGoing();
   }
 
   void _countIfHeardEnough() {

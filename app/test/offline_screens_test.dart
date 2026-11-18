@@ -194,6 +194,7 @@ void main() {
       await openSettings(tester);
       expect(find.text('1 track'), findsOneWidget);
 
+      await scrollTo(tester, find.text('Remove all'));
       await tester.tap(find.text('Remove all'));
       await tester.pumpAndSettle();
 

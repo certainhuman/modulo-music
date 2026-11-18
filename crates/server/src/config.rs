@@ -12,6 +12,7 @@ const DEFAULT_DATA_DIR: &str = "data";
 const DEFAULT_MUSICBRAINZ_URL: &str = "https://musicbrainz.org";
 const DEFAULT_FFMPEG: &str = "ffmpeg";
 const DEFAULT_LISTENBRAINZ_URL: &str = crate::listenbrainz::DEFAULT_URL;
+const DEFAULT_LISTENBRAINZ_API_URL: &str = crate::listenbrainz::DEFAULT_API_URL;
 const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,11 @@ pub struct Config {
     /// `MODULO_LISTENBRAINZ_URL`: where artists like a given one are asked
     /// for. `off` asks nobody.
     pub listenbrainz_url: Option<String>,
+    /// `MODULO_LISTENBRAINZ_API_URL`: where radio is asked for: songs by an
+    /// artist and by artists like them. `off` asks nobody, and radio draws
+    /// on the library alone. Off too when `MODULO_LISTENBRAINZ_URL` is off
+    /// and this is not set.
+    pub listenbrainz_api_url: Option<String>,
     /// `MODULO_YOUTUBE_DIRECT`: whether YouTube Music is asked directly
     /// before yt-dlp, which is much quicker. `off` asks only yt-dlp.
     pub youtube_direct: bool,
@@ -107,6 +113,14 @@ impl Config {
             None => Some(DEFAULT_LISTENBRAINZ_URL.to_owned()),
         };
 
+        let listenbrainz_api_url = match get("MODULO_LISTENBRAINZ_API_URL") {
+            Some(off) if off.eq_ignore_ascii_case("off") => None,
+            Some(url) => Some(url),
+            // Whoever turned ListenBrainz off meant all of it.
+            None if listenbrainz_url.is_none() => None,
+            None => Some(DEFAULT_LISTENBRAINZ_API_URL.to_owned()),
+        };
+
         let lrclib_url = match get("MODULO_LRCLIB_URL") {
             Some(off) if off.eq_ignore_ascii_case("off") => None,
             Some(url) => Some(url),
@@ -117,6 +131,7 @@ impl Config {
             bind,
             trusted_proxies,
             listenbrainz_url,
+            listenbrainz_api_url,
             lrclib_url,
             youtube_direct,
             data_dir: get("MODULO_DATA_DIR")
@@ -187,8 +202,38 @@ mod tests {
             config.listenbrainz_url.as_deref(),
             Some("https://labs.api.listenbrainz.org")
         );
+        assert_eq!(
+            config.listenbrainz_api_url.as_deref(),
+            Some("https://api.listenbrainz.org")
+        );
         assert_eq!(config.audio_dir(), PathBuf::from("data").join("audio"));
         assert_eq!(config.lrclib_url.as_deref(), Some("https://lrclib.net/"));
+    }
+
+    #[test]
+    fn radio_asks_listenbrainz_unless_it_is_turned_off() {
+        let mirror = config(&[("MODULO_LISTENBRAINZ_API_URL", "http://lb.lan")]).unwrap();
+        assert_eq!(
+            mirror.listenbrainz_api_url.as_deref(),
+            Some("http://lb.lan")
+        );
+        let off = config(&[("MODULO_LISTENBRAINZ_API_URL", "off")]).unwrap();
+        assert_eq!(off.listenbrainz_api_url, None);
+        assert!(off.listenbrainz_url.is_some());
+        // Turning ListenBrainz off turns radio's use of it off too...
+        let all_off = config(&[("MODULO_LISTENBRAINZ_URL", "Off")]).unwrap();
+        assert_eq!(all_off.listenbrainz_api_url, None);
+        // ...unless radio's is set by itself.
+        let radio_only = config(&[
+            ("MODULO_LISTENBRAINZ_URL", "off"),
+            (
+                "MODULO_LISTENBRAINZ_API_URL",
+                "https://api.listenbrainz.org",
+            ),
+        ])
+        .unwrap();
+        assert_eq!(radio_only.listenbrainz_url, None);
+        assert!(radio_only.listenbrainz_api_url.is_some());
     }
 
     #[test]

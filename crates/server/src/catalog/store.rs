@@ -69,6 +69,27 @@ pub async fn upsert_artist(
     .await
 }
 
+/// The catalog's artist for `artist`, added if the catalog lacks them but
+/// left as it is if not: for an artist known only in part.
+pub async fn ensure_artist(
+    conn: &mut SqliteConnection,
+    artist: &ArtistInput<'_>,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO artist (id, mb_artist_id, name, sort_name, disambiguation)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (mb_artist_id) DO UPDATE SET mb_artist_id = mb_artist_id
+         RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(artist.musicbrainz_id)
+    .bind(artist.name)
+    .bind(artist.sort_name)
+    .bind(artist.disambiguation)
+    .fetch_one(conn)
+    .await
+}
+
 pub async fn upsert_album(
     conn: &mut SqliteConnection,
     album: &AlbumInput<'_>,
@@ -867,6 +888,40 @@ pub async fn track_id_by_recording(db: &SqlitePool, recording: Uuid) -> sqlx::Re
         .bind(recording)
         .fetch_optional(db)
         .await
+}
+
+/// The catalog's tracks for `recordings`, by recording. Those it does not
+/// have are left out.
+pub async fn tracks_by_recording(
+    db: &SqlitePool,
+    recordings: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, Uuid>> {
+    if recordings.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut query =
+        sqlx::QueryBuilder::new("SELECT mb_recording_id, id FROM track WHERE mb_recording_id IN (");
+    let mut ids = query.separated(", ");
+    for id in recordings {
+        ids.push_bind(*id);
+    }
+    query.push(")");
+    let rows: Vec<(Uuid, Uuid)> = query.build_query_as().fetch_all(db).await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Whether anyone has the track among their favourites, or on an album in
+/// their library.
+pub async fn wanted_by_anyone(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM favourite_track WHERE track_id = ?1)
+             OR EXISTS (SELECT 1 FROM album_track t
+                        JOIN library_album l ON l.album_id = t.album_id
+                        WHERE t.track_id = ?1)",
+    )
+    .bind(track)
+    .fetch_one(db)
+    .await
 }
 
 pub async fn album_exists(db: &SqlitePool, id: Uuid) -> sqlx::Result<bool> {

@@ -338,11 +338,17 @@ class ServerApi {
 
   /// Where a track's audio streams from: its best rendition, or the one
   /// named. The request must carry [authHeaders].
-  Uri streamUrl(String trackId, {String? rendition}) => _url(
-    ['api', 'v1', 'catalog', 'tracks', trackId, 'stream'],
-    // No query at all without one: an empty one still adds a "?".
-    query: rendition == null ? null : {'rendition': rendition},
-  );
+  ///
+  /// Played by [radio], the server keeps no copy of a track it streams from
+  /// a source unless someone wants it.
+  Uri streamUrl(String trackId, {String? rendition, bool radio = false}) {
+    final query = {'rendition': ?rendition, if (radio) 'radio': 'true'};
+    return _url(
+      ['api', 'v1', 'catalog', 'tracks', trackId, 'stream'],
+      // No query at all without one: an empty one still adds a "?".
+      query: query.isEmpty ? null : query,
+    );
+  }
 
   /// A track's lyrics as the server sent them, or `null` if it found none.
   Future<Json?> lyricsDocument(String trackId) async {
@@ -512,9 +518,36 @@ class ServerApi {
   );
 
   /// Where a recording streams from. The server adds it as a song when it
-  /// is asked for.
-  Uri listenUrl(String musicbrainzId) =>
-      _url(['api', 'v1', 'listen', musicbrainzId, 'stream']);
+  /// is asked for. Played by [radio], the server keeps no copy of it unless
+  /// someone wants it.
+  Uri listenUrl(String musicbrainzId, {bool radio = false}) => _url([
+    'api',
+    'v1',
+    'listen',
+    musicbrainzId,
+    'stream',
+  ], query: radio ? const {'radio': 'true'} : null);
+
+  /// The next [count] songs of a radio station built around [seed],
+  /// leaving out [exclude]: catalog tracks or recordings already queued or
+  /// played. Nothing is added to anyone's library.
+  Future<List<RadioItem>> radio(
+    Json seed, {
+    List<String> exclude = const [],
+    int count = 25,
+  }) async {
+    final body = await _send(
+      'POST',
+      ['api', 'v1', 'radio'],
+      body: {'seed': seed, 'exclude': exclude, 'count': count},
+      // ListenBrainz is asked, and can be slow.
+      timeout: _musicBrainzTimeout,
+    );
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        RadioItem.fromJson(item as Json),
+    ];
+  }
 
   /// The songs after a recording on the album [albumMusicbrainzId].
   Future<List<Upcoming>> upNext(

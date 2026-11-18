@@ -6,25 +6,34 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/widgets/art_image.dart';
 
+import 'package:modulo/shell/sidebar.dart';
+
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
 
 /// "OK Computer", by its release group.
 const _okComputerMusicbrainzId = 'b1392450-e666-3926-a536-22c65f834433';
 
-/// The pictures on screen showing [bytes].
-Finder _showing(Uint8List bytes) => find.byWidgetPredicate((widget) {
-  if (widget is! Image) return false;
+/// Whether [element] is in the sidebar's list of the library, which shows
+/// the covers of everything in it.
+bool _inSidebar(Element element) =>
+    element.findAncestorWidgetOfExactType<Sidebar>() != null;
+
+/// The pictures on screen showing [bytes], apart from the sidebar's.
+Finder _showing(Uint8List bytes) => find.byElementPredicate((element) {
+  final widget = element.widget;
+  if (widget is! Image || _inSidebar(element)) return false;
   var image = widget.image;
   // Decoded at the size it is shown.
   if (image is ResizeImage) image = image.imageProvider;
   return image is MemoryImage && listEquals(image.bytes, bytes);
 });
 
-/// What the pictures on screen are of, leaving out empty places.
+/// What the pictures on screen are of, apart from the sidebar's, leaving
+/// out empty places.
 List<ArtSource> _sources(WidgetTester tester) => [
-  for (final art in tester.widgetList<ArtImage>(find.byType(ArtImage)))
-    ?art.source,
+  for (final element in find.byType(ArtImage).evaluate())
+    if (!_inSidebar(element)) ?(element.widget as ArtImage).source,
 ];
 
 FakeServer _withCovers() => FakeServer()
@@ -117,7 +126,7 @@ void main() {
 
   testWidgets('search results show their albums covers', (tester) async {
     final app = await pumpApp(tester, desktop, server: _withCovers());
-    await tester.tap(inRail('Search'));
+    await tester.tap(inNavigation('Search'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'radiohead');
     await tester.testTextInput.receiveAction(TextInputAction.search);

@@ -109,7 +109,6 @@ class _Playing extends ConsumerWidget {
     final playback = ref.watch(playbackProvider);
     final current = playback.current;
     if (current == null) return const SizedBox.shrink();
-    final controller = ref.read(playbackProvider.notifier);
     final muted = theme.colorScheme.onSurfaceVariant;
     final error = playback.error;
 
@@ -175,16 +174,7 @@ class _Playing extends ConsumerWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        IconButton(
-                          tooltip: playback.shuffled
-                              ? 'Put up next back in order'
-                              : 'Shuffle up next',
-                          isSelected: playback.shuffled,
-                          iconSize: 28,
-                          icon: const Icon(Icons.shuffle),
-                          selectedIcon: const Icon(Icons.shuffle_on_outlined),
-                          onPressed: controller.toggleShuffle,
-                        ),
+                        const ShuffleButton(size: 28),
                         const SizedBox(width: 16),
                         FavouriteButton(track: current.listed, iconSize: 28),
                         const SizedBox(width: 16),
@@ -201,21 +191,7 @@ class _Playing extends ConsumerWidget {
                               : null,
                         ),
                         const SizedBox(width: 16),
-                        IconButton(
-                          tooltip: switch (playback.repeat) {
-                            Repeat.off => 'Repeat: off',
-                            Repeat.all => 'Repeat: everything',
-                            Repeat.one => 'Repeat: this track',
-                          },
-                          isSelected: playback.repeat != Repeat.off,
-                          iconSize: 28,
-                          icon: Icon(
-                            playback.repeat == Repeat.one
-                                ? Icons.repeat_one
-                                : Icons.repeat,
-                          ),
-                          onPressed: controller.cycleRepeat,
-                        ),
+                        const RepeatButton(size: 28),
                       ],
                     ),
                   ],

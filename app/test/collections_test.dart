@@ -581,9 +581,9 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await _show(tester, 'Playlists');
 
-      await tester.tap(inRail('Settings'));
+      await tester.tap(inNavigation('Home'));
       await tester.pumpAndSettle();
-      await tester.tap(inRail('Library'));
+      await tester.tap(inNavigation('Library'));
       await tester.pumpAndSettle();
 
       expect(_titles(tester), ['Favourite songs', 'New playlist', 'Mix']);
@@ -595,7 +595,7 @@ void main() {
       await _show(tester, 'Playlists');
       await _open(tester, 'Mix');
 
-      await tester.tap(inRail('Search'));
+      await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -605,13 +605,13 @@ void main() {
       expect(inHeader('Radiohead · 1997'), findsOneWidget);
 
       // The library still has its playlist open.
-      await tester.tap(inRail('Library'));
+      await tester.tap(inNavigation('Library'));
       await tester.pumpAndSettle();
       expect(find.text('Mix'), findsOneWidget);
       expect(find.text('Nothing in this playlist yet'), findsOneWidget);
 
       // And search its album, which going back from leads to the results.
-      await tester.tap(inRail('Search'));
+      await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       expect(inHeader('Radiohead · 1997'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
@@ -628,7 +628,7 @@ void main() {
       await _show(tester, 'Playlists');
       await _open(tester, 'Mix');
 
-      await tester.tap(inRail('Library'));
+      await tester.tap(inNavigation('Library'));
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Back'), findsNothing);

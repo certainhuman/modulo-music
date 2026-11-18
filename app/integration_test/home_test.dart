@@ -25,6 +25,7 @@ import 'package:modulo/core/core_info.dart';
 import 'package:modulo/features/home/home_page.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/destination.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -98,7 +99,6 @@ void main() {
       );
       final homeCame = DateTime.now().difference(asked);
       expect(find.text('Recently added'), findsOneWidget);
-      expect(find.text('New from artists you follow'), findsOneWidget);
 
       // Covers come in as they are fetched; what was played lately is from
       // the catalog, which has its cover.
@@ -115,7 +115,9 @@ void main() {
       final drawnCovers = _drawn(tester, home);
       await saveScreenshot(tester, 'home-1');
 
-      // A new release opens in Home without being added.
+      // A new release opens in Home without being added. Its row is below
+      // the fold.
+      await _scrollTo(tester, find.text('New from artists you follow'));
       final release = find
           .descendant(
             of: _row('New from artists you follow'),
@@ -135,16 +137,18 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await saveScreenshot(tester, 'home-3-new-release');
       expect(
-        tester
-            .widget<NavigationRail>(find.byType(NavigationRail))
-            .selectedIndex,
-        0,
+        ProviderScope.containerOf(
+          // Kept, out of sight, under the page opened over it.
+          tester.element(find.byType(HomePage, skipOffstage: false)),
+        ).read(selectedDestinationProvider),
+        Destination.home,
       );
       await tester.tap(find.byTooltip('Back'));
       await tester.pump(const Duration(milliseconds: 300));
 
       // An artist to try opens their page.
       const toTry = 'Artists you might like';
+      await _scrollTo(tester, find.text(toTry));
       final artist = find
           .descendant(of: _row(toTry), matching: find.byType(CoverTile))
           .first;

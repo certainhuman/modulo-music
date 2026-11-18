@@ -77,7 +77,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(NowPlayingBar),
-          matching: find.byTooltip('Up next'),
+          matching: find.byTooltip('Open the player'),
         ),
       );
       await tester.pump(const Duration(milliseconds: 500));

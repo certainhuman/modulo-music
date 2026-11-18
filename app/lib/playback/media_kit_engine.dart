@@ -123,23 +123,51 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Future<void> previous() => _player.previous();
 
+  /// The gain and volume set last, which share mpv's `volume` where it
+  /// has no `volume-gain`.
+  double _gain = 0;
+  double _level = 1;
+
+  /// Whether libmpv has `volume-gain`, finding out the first time.
+  Future<bool> _volumeGain(NativePlayer mpv) async {
+    if (_hasVolumeGain case final known?) return known;
+    final has = (await mpv.getProperty('volume-gain')).isNotEmpty;
+    if (!has) {
+      // Room for the largest boost leveling asks for, 12 dB.
+      await mpv.setProperty('volume-max', '400');
+    }
+    return _hasVolumeGain = has;
+  }
+
   @override
   Future<void> setGain(double decibels) async {
+    _gain = decibels;
     final mpv = _player.platform;
     if (mpv is! NativePlayer) return;
-    if (_hasVolumeGain == null) {
-      _hasVolumeGain = (await mpv.getProperty('volume-gain')).isNotEmpty;
-      if (!_hasVolumeGain!) {
-        // Room for the largest boost leveling asks for, 12 dB.
-        await mpv.setProperty('volume-max', '400');
-      }
-    }
-    if (_hasVolumeGain!) {
+    if (await _volumeGain(mpv)) {
       await mpv.setProperty('volume-gain', decibels.toStringAsFixed(2));
     } else {
-      await mpv.setProperty('volume', volumeFor(decibels).toStringAsFixed(3));
+      await _setSharedVolume(mpv);
     }
   }
+
+  @override
+  Future<void> setVolume(double level) async {
+    _level = level.clamp(0.0, 1.0);
+    final mpv = _player.platform;
+    if (mpv is! NativePlayer) return;
+    if (await _volumeGain(mpv)) {
+      // mpv's volume is on a cubic scale already, which is how loudness is
+      // heard: halfway along sounds about half as loud.
+      await mpv.setProperty('volume', (_level * 100).toStringAsFixed(3));
+    } else {
+      await _setSharedVolume(mpv);
+    }
+  }
+
+  /// Both the gain and the volume, through `volume` alone.
+  Future<void> _setSharedVolume(NativePlayer mpv) =>
+      mpv.setProperty('volume', (volumeFor(_gain) * _level).toStringAsFixed(3));
 
   /// The gain libmpv is applying now, in dB, for tests.
   Future<double?> appliedGain() async {

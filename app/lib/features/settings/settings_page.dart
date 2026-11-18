@@ -11,6 +11,7 @@ import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/collection_page.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -18,23 +19,43 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(sessionProvider).value?.user;
-    return ListView(
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _AccountTile(),
-        const _ServerTile(),
-        const _DownloadsTile(),
-        const _LevelingTile(),
-        if (user != null && user.isAdmin) ...[
-          const Divider(),
-          const UsersSection(),
-          const Divider(),
-          const SourcesSection(),
-        ],
-        const Divider(),
-        ListTile(
-          leading: const Icon(Icons.memory),
-          title: const Text('Core version'),
-          subtitle: Text(ref.watch(coreVersionProvider)),
+        const PageTopBar(),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Settings',
+                    style: theme.textTheme.headlineMedium,
+                  ),
+                ),
+              ),
+              const _AccountTile(),
+              const _ServerTile(),
+              const _DownloadsTile(),
+              const _LevelingTile(),
+              if (user != null && user.isAdmin) ...[
+                const Divider(),
+                const UsersSection(),
+                const Divider(),
+                const SourcesSection(),
+              ],
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.memory),
+                title: const Text('Core version'),
+                subtitle: Text(ref.watch(coreVersionProvider)),
+              ),
+            ],
+          ),
         ),
       ],
     );

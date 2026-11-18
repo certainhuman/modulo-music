@@ -80,11 +80,7 @@ List<String> _rows(WidgetTester tester) => [
 
 /// Scrolls Home until [finder] is on screen.
 Future<void> _scrollTo(WidgetTester tester, Finder finder) async {
-  await tester.scrollUntilVisible(
-    finder,
-    200,
-    scrollable: find.byType(Scrollable).first,
-  );
+  await tester.scrollUntilVisible(finder, 200, scrollable: pageList);
   await tester.pumpAndSettle();
 }
 
@@ -95,10 +91,7 @@ void main() {
   testWidgets('the app opens on Home', (tester) async {
     await pumpApp(tester, desktop, start: Destination.home);
 
-    expect(
-      tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex,
-      Destination.home.index,
-    );
+    expect(currentSection(tester).index, Destination.home.index);
     expect(find.text('Recently added'), findsOneWidget);
   });
 
@@ -145,10 +138,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Paranoid Android'), findsOneWidget);
     expect(server.previews, isEmpty);
-    expect(
-      tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex,
-      Destination.home.index,
-    );
+    expect(currentSection(tester).index, Destination.home.index);
 
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();

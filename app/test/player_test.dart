@@ -52,12 +52,12 @@ Future<void> _fromTrackMenu(
   await tester.pumpAndSettle();
 }
 
-/// Opens the full player from the bar.
+/// Opens the full player from the cover in the bar.
 Future<void> _openPlayer(WidgetTester tester) async {
   await tester.tap(
     find.descendant(
       of: find.byType(NowPlayingBar),
-      matching: find.byTooltip('Up next'),
+      matching: find.byTooltip('Open the player'),
     ),
   );
   await tester.pumpAndSettle();

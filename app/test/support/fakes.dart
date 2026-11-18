@@ -1713,6 +1713,14 @@ class FakeEngine implements PlaybackEngine {
     gain = decibels;
   }
 
+  /// The volume set last, from 0 to 1.
+  double volume = 1;
+
+  @override
+  Future<void> setVolume(double level) async {
+    volume = level;
+  }
+
   @override
   Future<void> stop() async {
     calls.add('stop');

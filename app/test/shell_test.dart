@@ -6,6 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/widgets/bits.dart';
 
+import 'package:modulo/shell/sidebar.dart';
+
+import 'package:modulo/shell/seek_bar.dart';
+
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
 
@@ -29,19 +33,25 @@ void main() {
   testWidgets('a wide window gets the desktop shell', (tester) async {
     await pumpApp(tester, desktop);
 
-    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(Sidebar), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.byTooltip('Previous'), findsOneWidget);
-    expect(find.byType(Slider), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(SeekBar), matching: find.byType(Slider)),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a narrow window gets the mobile shell', (tester) async {
     await pumpApp(tester, phone);
 
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.byType(Sidebar), findsNothing);
     expect(find.byTooltip('Previous'), findsNothing);
-    expect(find.byType(Slider), findsNothing);
+    expect(
+      find.descendant(of: find.byType(SeekBar), matching: find.byType(Slider)),
+      findsNothing,
+    );
   });
 
   testWidgets('the library lists the albums on the server', (tester) async {
@@ -71,7 +81,11 @@ void main() {
     expect(tile('Airbag').enabled, isFalse);
 
     // The last track is below the fold until the list is scrolled.
-    await tester.scrollUntilVisible(find.text('The Tourist'), 200);
+    await tester.scrollUntilVisible(
+      find.text('The Tourist'),
+      200,
+      scrollable: pageList,
+    );
     expect(find.text('The Tourist'), findsOneWidget);
   });
 
@@ -121,7 +135,9 @@ void main() {
     expect(app.engine.calls, ['pause', 'play']);
 
     // The track is 6:24 long; tapping the middle of the bar seeks there.
-    await tester.tap(find.byType(Slider));
+    await tester.tap(
+      find.descendant(of: find.byType(SeekBar), matching: find.byType(Slider)),
+    );
     await tester.pumpAndSettle();
     final seek = app.engine.calls.last;
     expect(seek, startsWith('seek '));
@@ -170,13 +186,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Radiohead · OK Computer'), findsOneWidget);
-    expect(find.byType(Slider), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(SeekBar), matching: find.byType(Slider)),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Previous'), findsOneWidget);
 
     // Every control sits in the lower half of the screen, within reach of
     // the thumb of the hand holding the phone.
     final controls = [
-      find.byType(Slider),
+      find.descendant(of: find.byType(SeekBar), matching: find.byType(Slider)),
       find.byTooltip('Previous'),
       find.byTooltip('Pause').last,
       find.byTooltip('Next').last,

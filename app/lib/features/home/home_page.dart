@@ -11,6 +11,7 @@ import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/shelf.dart';
+import 'package:modulo/shell/page_title.dart';
 
 /// What the server suggests to the signed-in person. From the server when
 /// it can be reached, and otherwise as it last said.
@@ -69,7 +70,7 @@ class HomePage extends ConsumerWidget {
           _SuggestionRow(section: section),
     ];
 
-    return RefreshIndicator(
+    final content = RefreshIndicator(
       onRefresh: () {
         ref.invalidate(albumsProvider);
         return ref.refresh(recommendationsProvider.future);
@@ -100,6 +101,13 @@ class HomePage extends ConsumerWidget {
           children: rows,
         ),
       },
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PageTitle(greetingAt(DateTime.now())),
+        Expanded(child: content),
+      ],
     );
   }
 }

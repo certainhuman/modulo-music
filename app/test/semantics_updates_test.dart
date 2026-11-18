@@ -11,6 +11,8 @@ import 'dart:ui' show SemanticsAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:modulo/shell/seek_bar.dart';
+
 import 'support/app_harness.dart';
 import 'support/semantics_contract.dart';
 
@@ -190,10 +192,30 @@ void main() {
     testWidgets('when the first track starts', (tester) async {
       final app = await pumpApp(tester, desktop);
       // The bar is there from the start, with its slider switched off.
-      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
+      expect(
+        tester
+            .widget<Slider>(
+              find.descendant(
+                of: find.byType(SeekBar),
+                matching: find.byType(Slider),
+              ),
+            )
+            .onChanged,
+        isNull,
+      );
 
       await play(tester);
-      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNotNull);
+      expect(
+        tester
+            .widget<Slider>(
+              find.descendant(
+                of: find.byType(SeekBar),
+                matching: find.byType(Slider),
+              ),
+            )
+            .onChanged,
+        isNotNull,
+      );
       app.engine.reportDuration(const Duration(minutes: 3));
       for (var second = 1; second <= 3; second++) {
         app.engine.reportPosition(Duration(seconds: second));
@@ -216,12 +238,24 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       await tester.pumpAndSettle();
-      expect(find.byType(Slider), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SeekBar),
+          matching: find.byType(Slider),
+        ),
+        findsOneWidget,
+      );
 
       // And away again.
       await tester.tap(find.byTooltip('Close the player'));
       await tester.pumpAndSettle();
-      expect(find.byType(Slider), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(SeekBar),
+          matching: find.byType(Slider),
+        ),
+        findsNothing,
+      );
 
       expect(binding.tree.violations, isEmpty);
     });
@@ -237,7 +271,13 @@ void main() {
       resize(tester, desktop);
       await tester.pumpAndSettle();
 
-      expect(find.byType(Slider), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SeekBar),
+          matching: find.byType(Slider),
+        ),
+        findsOneWidget,
+      );
       expect(binding.tree.violations, isEmpty);
     });
 
@@ -250,8 +290,13 @@ void main() {
       app.engine.reportPosition(const Duration(seconds: 75));
       await tester.pumpAndSettle();
 
+      // The seek bar's, not the volume's, which is told in per cent.
       final slider = find.semantics
-          .byPredicate((node) => node.flagsCollection.isSlider)
+          .byPredicate(
+            (node) =>
+                node.flagsCollection.isSlider &&
+                !node.getSemanticsData().value.endsWith('%'),
+          )
           .evaluate()
           .single;
       expect(slider.value, '1:15');

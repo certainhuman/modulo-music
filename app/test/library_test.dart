@@ -112,7 +112,7 @@ void main() {
 
     testWidgets('one added is first', (tester) async {
       await pumpApp(tester, desktop);
-      await tester.tap(inRail('Search'));
+      await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -128,7 +128,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(inRail('Library'));
+      await tester.tap(inNavigation('Library'));
       await tester.pumpAndSettle();
 
       expect(_shown(tester), ['Pablo Honey', 'Fixtures', 'OK Computer']);
@@ -334,7 +334,7 @@ void main() {
     testWidgets('are added from a search at once', (tester) async {
       final server = withoutOkComputer();
       await pumpApp(tester, desktop, server: server);
-      await tester.tap(inRail('Search'));
+      await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -361,7 +361,7 @@ void main() {
     testWidgets('are added from their page', (tester) async {
       final server = withoutOkComputer();
       await pumpApp(tester, desktop, server: server);
-      await tester.tap(inRail('Search'));
+      await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -386,7 +386,7 @@ void main() {
     ) async {
       final server = withoutOkComputer();
       await pumpApp(tester, desktop, server: server);
-      await tester.tap(inRail('Search'));
+      await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);

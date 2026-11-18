@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 
-/// Mobile-first chrome: an app bar, the page, and a mini player stacked on a
-/// bottom navigation bar.
+/// Mobile-first chrome: the page, edge to edge, with the mini player
+/// floating over the tabs at the foot. Each page carries its own title.
 class MobileShell extends StatelessWidget {
   const MobileShell({
     super.key,
@@ -18,27 +19,39 @@ class MobileShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ModuloColors.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(selected.label)),
-      body: child,
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const NowPlayingBar(compact: true),
-          NavigationBar(
-            selectedIndex: selected.index,
-            onDestinationSelected: (index) =>
-                onSelected(Destination.values[index]),
-            destinations: [
-              for (final destination in Destination.values)
-                NavigationDestination(
-                  icon: Icon(destination.icon),
-                  selectedIcon: Icon(destination.selectedIcon),
-                  label: destination.label,
-                ),
-            ],
+      backgroundColor: colors.panel,
+      body: SafeArea(bottom: false, child: child),
+      bottomNavigationBar: DecoratedBox(
+        // The page fades into the tabs rather than stopping at a line.
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [colors.panel, colors.canvas],
           ),
-        ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const NowPlayingBar(compact: true),
+            NavigationBar(
+              backgroundColor: Colors.transparent,
+              selectedIndex: selected.index,
+              onDestinationSelected: (index) =>
+                  onSelected(Destination.values[index]),
+              destinations: [
+                for (final destination in Destination.values)
+                  NavigationDestination(
+                    icon: Icon(destination.icon),
+                    selectedIcon: Icon(destination.selectedIcon),
+                    label: destination.label,
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

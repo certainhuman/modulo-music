@@ -4,6 +4,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:modulo/shell/sidebar.dart';
+
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
 
@@ -34,7 +36,7 @@ void main() {
 
       expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
       expect(field('Server address'), findsOneWidget);
-      expect(find.byType(NavigationRail), findsNothing);
+      expect(find.byType(Sidebar), findsNothing);
       expect(find.text('OK Computer'), findsNothing);
       // Nothing was asked of the server beyond whether it is set up.
       expect(
@@ -52,7 +54,7 @@ void main() {
       await _press(tester, 'Sign in');
 
       expect(find.text('The username or password is wrong.'), findsOneWidget);
-      expect(find.byType(NavigationRail), findsNothing);
+      expect(find.byType(Sidebar), findsNothing);
       expect(app.tokens.tokens, isEmpty);
     });
 
@@ -140,7 +142,7 @@ void main() {
       );
       await _press(tester, 'Create account');
 
-      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(find.byType(Sidebar), findsOneWidget);
       expect(app.server.accounts['sam']?.isAdmin, isTrue);
       expect(app.tokens.tokens[defaultServer], isNotNull);
     });
@@ -199,7 +201,7 @@ void main() {
       final app = await pumpApp(tester, desktop, server: server);
 
       // Straight into the app, not back to the sign-in page.
-      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(find.byType(Sidebar), findsOneWidget);
       expect(
         find.textContaining('Offline. Showing what is saved on this device'),
         findsOneWidget,
@@ -227,7 +229,7 @@ void main() {
         rememberUser: false,
       );
 
-      expect(find.byType(NavigationRail), findsNothing);
+      expect(find.byType(Sidebar), findsNothing);
       expect(
         find.text('Could not reach the server at http://127.0.0.1:4650.'),
         findsOneWidget,
@@ -278,7 +280,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('9.9.9-test'),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: pageList,
       );
       expect(find.text('9.9.9-test'), findsOneWidget);
     });

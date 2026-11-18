@@ -1,10 +1,17 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/now_playing_panel.dart';
+import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 
-/// Desktop-first chrome: a persistent sidebar, the page, and a full-width
-/// now-playing bar along the bottom.
-class DesktopShell extends StatelessWidget {
+/// Desktop-first chrome: the sidebar with the library, the page in a panel
+/// beside it, what is playing in a panel at the right when open, and the
+/// player bar along the foot.
+class DesktopShell extends ConsumerWidget {
   const DesktopShell({
     super.key,
     required this.selected,
@@ -17,50 +24,57 @@ class DesktopShell extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = ModuloColors.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    // Below this width the panel waits, leaving the page room; it comes
+    // back in a wider window.
+    final panel = width >= DesktopPanels.from
+        ? ref.watch(rightPanelProvider)
+        : null;
+    // Material rather than a plain colour: rows' ink shows on it.
+    Widget rounded(Widget child) => Material(
+      color: colors.panel,
+      borderRadius: BorderRadius.circular(Radii.panel),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
     return Scaffold(
-      body: Row(
-        children: [
-          NavigationRail(
-            extended: true,
-            minExtendedWidth: 220,
-            selectedIndex: selected.index,
-            onDestinationSelected: (index) =>
-                onSelected(Destination.values[index]),
-            destinations: [
-              for (final destination in Destination.values)
-                NavigationRailDestination(
-                  icon: Icon(destination.icon),
-                  selectedIcon: Icon(destination.selectedIcon),
-                  label: Text(destination.label),
+      backgroundColor: colors.canvas,
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Sidebar(selected: selected, onSelected: onSelected),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: rounded(
+                Stack(
+                  children: [
+                    Positioned.fill(child: child),
+                    const Positioned(
+                      top: Space.sm,
+                      right: Space.md,
+                      child: AccountButton(),
+                    ),
+                  ],
                 ),
-            ],
-          ),
-          const VerticalDivider(width: 1),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-                  child: Text(
-                    selected.label,
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                ),
-                Expanded(child: child),
-              ],
+              ),
             ),
-          ),
-        ],
+            if (panel != null) ...[
+              const SizedBox(width: Space.sm),
+              SizedBox(
+                width: 340,
+                child: rounded(NowPlayingPanel(panel: panel)),
+              ),
+            ],
+          ],
+        ),
       ),
       // In this slot rather than in the body so that passing messages
       // appear above the player, not over its controls.
-      bottomNavigationBar: const Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [Divider(height: 1), NowPlayingBar()],
-      ),
+      bottomNavigationBar: const NowPlayingBar(),
     );
   }
 }

@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/address_safety.dart';
 
+import 'package:modulo/shell/sidebar.dart';
+
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
 
@@ -65,7 +67,7 @@ void main() {
       expect(find.text('Your current password is not right.'), findsOneWidget);
       expect(app.server.accounts['admin']!.password, FakeServer.adminPassword);
       // Still signed in: a wrong password is not a lost session.
-      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(find.byType(Sidebar), findsOneWidget);
     });
 
     testWidgets('the new password has to be typed the same twice', (

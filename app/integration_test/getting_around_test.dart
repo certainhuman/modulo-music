@@ -115,8 +115,15 @@ void main() {
       );
       final coversCame = DateTime.now().difference(grid);
       await saveScreenshot(tester, 'around-2-artist');
-      expect(find.text('Albums'), findsOneWidget);
       expect(find.textContaining('Group · GB'), findsOneWidget);
+      // Their albums are under the header and their popular songs.
+      await tester.dragUntilVisible(
+        find.text('Albums'),
+        find.byType(CustomScrollView),
+        const Offset(0, -200),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Albums'), findsOneWidget);
 
       // An album of theirs, looked at without adding it.
       final okComputer = find.text('OK Computer');
@@ -124,6 +131,11 @@ void main() {
         okComputer,
         find.byType(CustomScrollView),
         const Offset(0, -200),
+      );
+      // Clear of the bar floating over the top of the page.
+      await Scrollable.ensureVisible(
+        tester.element(okComputer),
+        alignment: 0.5,
       );
       await tester.pumpAndSettle();
       await tester.tap(okComputer);

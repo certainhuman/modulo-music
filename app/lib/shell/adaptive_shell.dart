@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/home/home_page.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/search/search_page.dart';
-import 'package:modulo/features/settings/settings_page.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/shell/desktop_shell.dart';
 import 'package:modulo/shell/destination.dart';
@@ -44,33 +43,34 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
       }
     }
 
-    final page = Column(
-      children: [
-        const OfflineBanner(),
-        Expanded(
-          child: KeyedSubtree(
-            key: _pageKey,
-            child: switch (selected) {
-              Destination.library => const SectionHost(
-                key: ValueKey(Destination.library),
-                section: Destination.library,
-                root: LibraryPage(),
-              ),
-              Destination.home => const SectionHost(
-                key: ValueKey(Destination.home),
-                section: Destination.home,
-                root: HomePage(),
-              ),
-              Destination.search => const SectionHost(
-                key: ValueKey(Destination.search),
-                section: Destination.search,
-                root: SearchPage(),
-              ),
-              Destination.settings => const SettingsPage(),
-            },
+    final page = CurrentPage(
+      child: Column(
+        children: [
+          const OfflineBanner(),
+          Expanded(
+            child: KeyedSubtree(
+              key: _pageKey,
+              child: switch (selected) {
+                Destination.home => const SectionHost(
+                  key: ValueKey(Destination.home),
+                  section: Destination.home,
+                  root: HomePage(),
+                ),
+                Destination.search => const SectionHost(
+                  key: ValueKey(Destination.search),
+                  section: Destination.search,
+                  root: SearchPage(),
+                ),
+                Destination.library => const SectionHost(
+                  key: ValueKey(Destination.library),
+                  section: Destination.library,
+                  root: LibraryPage(),
+                ),
+              },
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
 
     final isDesktop = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
@@ -78,4 +78,15 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
         ? DesktopShell(selected: selected, onSelected: select, child: page)
         : MobileShell(selected: selected, onSelected: select, child: page);
   }
+}
+
+/// The page on screen, apart from the shell around it: the sidebar, the
+/// player and the panels.
+class CurrentPage extends StatelessWidget {
+  const CurrentPage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
 }

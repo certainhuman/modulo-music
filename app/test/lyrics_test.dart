@@ -48,7 +48,7 @@ Future<TestApp> _showLyrics(
     await tester.tap(
       find.descendant(
         of: find.byType(NowPlayingBar),
-        matching: find.byTooltip('Up next'),
+        matching: find.byTooltip('Open the player'),
       ),
     );
   } else {
@@ -156,7 +156,7 @@ void main() {
     server.unreachable = true;
     _container(tester).read(onlineProvider.notifier).set(online: false);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Up next'));
+    await tester.tap(find.byTooltip('Open the player'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lyrics'));
     await tester.pumpAndSettle();

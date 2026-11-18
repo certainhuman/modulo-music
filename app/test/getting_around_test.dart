@@ -31,7 +31,7 @@ Finder _markOn(String title) => find.descendant(
 );
 
 /// The scrolling list on screen.
-final _page = find.byType(Scrollable).first;
+Finder get _page => pageList;
 
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(ModuloApp)));
@@ -46,7 +46,7 @@ Future<void> _follow(WidgetTester tester, String link, {Finder? where}) async {
 }
 
 Future<void> _searchFor(WidgetTester tester, String words, String kind) async {
-  await tester.tap(inRail('Search'));
+  await tester.tap(inNavigation('Search'));
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), words);
   await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -68,8 +68,7 @@ Future<TestApp> _openRadiohead(
 }
 
 /// The section on screen, by its place in the sidebar.
-int _section(WidgetTester tester) =>
-    tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex!;
+int _section(WidgetTester tester) => currentSection(tester).index;
 
 void main() {
   group('artists', () {
@@ -293,7 +292,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Paranoid Android'));
       await tester.pumpAndSettle();
-      await tester.tap(inRail('Home'));
+      await tester.tap(inNavigation('Home'));
       await tester.pumpAndSettle();
 
       final player = find.byType(NowPlayingBar);

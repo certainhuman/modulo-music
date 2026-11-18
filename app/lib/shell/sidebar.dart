@@ -1,0 +1,790 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/add_to_playlist.dart';
+import 'package:modulo/features/library/collections.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/server/server_api.dart';
+import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/destination.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/collection_page.dart';
+
+/// Which of the library the sidebar lists; everything when none is chosen.
+enum SidebarShows {
+  playlists('Playlists'),
+  albums('Albums'),
+  artists('Artists'),
+
+  /// Albums saved on this device.
+  downloaded('Saved');
+
+  const SidebarShows(this.label);
+
+  final String label;
+}
+
+/// How the sidebar's list is put in order.
+enum SidebarOrder {
+  recent('Recently added'),
+  alphabetical('Alphabetical');
+
+  const SidebarOrder(this.label);
+
+  final String label;
+}
+
+/// How the sidebar is laid out, as the person left it on this device.
+@immutable
+class SidebarLayout {
+  const SidebarLayout({
+    this.width = defaultWidth,
+    this.collapsed = false,
+    this.order = SidebarOrder.recent,
+  });
+
+  static const defaultWidth = 300.0;
+  static const narrowest = 240.0;
+  static const widest = 440.0;
+
+  /// The width when collapsed to covers.
+  static const collapsedWidth = 72.0;
+
+  final double width;
+  final bool collapsed;
+  final SidebarOrder order;
+
+  SidebarLayout copyWith({
+    double? width,
+    bool? collapsed,
+    SidebarOrder? order,
+  }) => SidebarLayout(
+    width: width ?? this.width,
+    collapsed: collapsed ?? this.collapsed,
+    order: order ?? this.order,
+  );
+}
+
+class SidebarLayoutNotifier extends Notifier<SidebarLayout> {
+  static const _width = 'sidebar_width';
+  static const _collapsed = 'sidebar_collapsed';
+  static const _order = 'sidebar_order';
+
+  @override
+  SidebarLayout build() {
+    final preferences = ref.read(sharedPreferencesProvider);
+    return SidebarLayout(
+      width: (preferences.getDouble(_width) ?? SidebarLayout.defaultWidth)
+          .clamp(SidebarLayout.narrowest, SidebarLayout.widest),
+      collapsed: preferences.getBool(_collapsed) ?? false,
+      order:
+          SidebarOrder.values.asNameMap()[preferences.getString(_order)] ??
+          SidebarOrder.recent,
+    );
+  }
+
+  /// While dragging: not saved until [save].
+  void resize(double width) => state = state.copyWith(
+    width: width.clamp(SidebarLayout.narrowest, SidebarLayout.widest),
+  );
+
+  void save() => unawaited(
+    ref.read(sharedPreferencesProvider).setDouble(_width, state.width),
+  );
+
+  void collapse({required bool collapsed}) {
+    state = state.copyWith(collapsed: collapsed);
+    unawaited(
+      ref.read(sharedPreferencesProvider).setBool(_collapsed, collapsed),
+    );
+  }
+
+  void order(SidebarOrder order) {
+    state = state.copyWith(order: order);
+    unawaited(
+      ref.read(sharedPreferencesProvider).setString(_order, order.name),
+    );
+  }
+}
+
+final sidebarLayoutProvider =
+    NotifierProvider<SidebarLayoutNotifier, SidebarLayout>(
+      SidebarLayoutNotifier.new,
+    );
+
+/// One thing in the library, as the sidebar lists it.
+class _Item {
+  const _Item({
+    required this.title,
+    required this.detail,
+    required this.art,
+    required this.place,
+    required this.kind,
+    this.added,
+    this.albumId,
+    this.pinned = false,
+  });
+
+  final String title;
+  final String detail;
+  final CollectionArt art;
+  final Place place;
+  final SidebarShows kind;
+  final DateTime? added;
+
+  /// For an album: what the player has playing from it.
+  final String? albumId;
+
+  /// Favourite songs, which stay at the top.
+  final bool pinned;
+}
+
+/// The desktop's left side: where to go, and the library itself, always at
+/// hand.
+class Sidebar extends ConsumerStatefulWidget {
+  const Sidebar({super.key, required this.selected, required this.onSelected});
+
+  /// The window width below which the sidebar shows covers only.
+  static const foldBelow = 1000.0;
+
+  final Destination selected;
+  final ValueChanged<Destination> onSelected;
+
+  @override
+  ConsumerState<Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends ConsumerState<Sidebar> {
+  SidebarShows? _shows;
+  final _filter = TextEditingController();
+  bool _filtering = false;
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  List<_Item> _items() {
+    final favourites = ref.watch(favouritesProvider).value;
+    final playlists = ref.watch(playlistsProvider).value ?? const [];
+    final albums = ref.watch(albumsProvider).value ?? const [];
+    final artists = ref.watch(libraryArtistsProvider).value ?? const [];
+    final downloads = ref.watch(downloadsProvider);
+    final shows = _shows;
+    bool showing(SidebarShows kind) => shows == null || shows == kind;
+
+    final items = <_Item>[
+      if (showing(SidebarShows.playlists))
+        _Item(
+          title: 'Favourite songs',
+          detail: favourites == null
+              ? 'Playlist'
+              : 'Playlist · ${trackCount(favourites.length)}',
+          art: const FavouritesArt(),
+          place: const FavouritesPlace(),
+          kind: SidebarShows.playlists,
+          pinned: true,
+        ),
+      if (showing(SidebarShows.playlists))
+        for (final playlist in playlists)
+          _Item(
+            title: playlist.name,
+            detail: playlist.isOwner
+                ? 'Playlist'
+                : 'Playlist · ${playlist.owner}',
+            art: const MosaicArt([]),
+            place: PlaylistPlace(playlist.id),
+            kind: SidebarShows.playlists,
+          ),
+      for (final album in albums)
+        if (showing(SidebarShows.albums) ||
+            (shows == SidebarShows.downloaded &&
+                downloads.album(album.id).isComplete))
+          _Item(
+            title: album.title,
+            detail: 'Album · ${album.artist}',
+            art: CoverArt(ArtSource.album(album.id)),
+            place: AlbumPlace(
+              catalogId: album.id,
+              musicbrainzId: album.musicbrainzId,
+            ),
+            kind: SidebarShows.albums,
+            added: album.addedAt,
+            albumId: album.id,
+          ),
+      if (showing(SidebarShows.artists))
+        for (final artist in artists)
+          if (artist.following)
+            _Item(
+              title: artist.name,
+              detail: 'Artist',
+              art: PhotoArt(switch (artist.musicbrainzId) {
+                final id? => ArtSource.artist(id),
+                null => null,
+              }),
+              place: ArtistPlace(
+                name: artist.name,
+                catalogId: artist.id,
+                musicbrainzId: artist.musicbrainzId,
+              ),
+              kind: SidebarShows.artists,
+            ),
+    ];
+
+    final words = _filter.text.trim().toLowerCase();
+    final shown = [
+      for (final item in items)
+        if (words.isEmpty ||
+            item.title.toLowerCase().contains(words) ||
+            item.detail.toLowerCase().contains(words))
+          item,
+    ];
+    final pinned = [
+      for (final item in shown)
+        if (item.pinned) item,
+    ];
+    final rest = [
+      for (final item in shown)
+        if (!item.pinned) item,
+    ];
+    switch (ref.watch(sidebarLayoutProvider).order) {
+      case SidebarOrder.alphabetical:
+        rest.sort(
+          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+        );
+      case SidebarOrder.recent:
+        // Playlists as the server lists them, then albums newest first,
+        // then artists.
+        rest.sort((a, b) {
+          if (a.kind != b.kind) return a.kind.index.compareTo(b.kind.index);
+          return (b.added ?? DateTime(0)).compareTo(a.added ?? DateTime(0));
+        });
+    }
+    return [...pinned, ...rest];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = ref.watch(sidebarLayoutProvider);
+    final change = ref.read(sidebarLayoutProvider.notifier);
+    // In a narrow window it folds to covers whatever was chosen, leaving the
+    // page room.
+    final collapsed =
+        layout.collapsed ||
+        MediaQuery.sizeOf(context).width < Sidebar.foldBelow;
+    final width = collapsed ? SidebarLayout.collapsedWidth : layout.width;
+    return SizedBox(
+      width: width,
+      child: Stack(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Panel(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: Space.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!collapsed) const _Wordmark(),
+                      for (final destination in [
+                        Destination.home,
+                        Destination.search,
+                      ])
+                        _NavItem(
+                          destination: destination,
+                          selected: widget.selected == destination,
+                          collapsed: collapsed,
+                          onTap: () => widget.onSelected(destination),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: Space.sm),
+              Expanded(
+                child: _Panel(
+                  child: _Library(
+                    collapsed: collapsed,
+                    selected: widget.selected == Destination.library,
+                    onLibrary: () => widget.onSelected(Destination.library),
+                    onCollapse: collapsed && !layout.collapsed
+                        ? null
+                        : () => change.collapse(collapsed: !collapsed),
+                    shows: _shows,
+                    onShows: (shows) =>
+                        setState(() => _shows = shows == _shows ? null : shows),
+                    filter: _filter,
+                    filtering: _filtering,
+                    onFiltering: () => setState(() {
+                      _filtering = !_filtering;
+                      if (!_filtering) _filter.clear();
+                    }),
+                    onFilterChanged: () => setState(() {}),
+                    items: _items(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (!collapsed)
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: -4,
+              width: 8,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.resizeColumn,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragUpdate: (details) {
+                    final wanted = layout.width + details.delta.dx;
+                    // Dragged right in, it folds away to covers.
+                    if (wanted < SidebarLayout.narrowest - 80) {
+                      change.collapse(collapsed: true);
+                    } else {
+                      change.resize(wanted);
+                    }
+                  },
+                  onHorizontalDragEnd: (_) => change.save(),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A rounded panel, as the sidebar's parts and the page sit in.
+class _Panel extends StatelessWidget {
+  const _Panel({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: ModuloColors.of(context).panel,
+    borderRadius: BorderRadius.circular(Radii.panel),
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+}
+
+class _Wordmark extends StatelessWidget {
+  const _Wordmark();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 6, 16, 10),
+    child: ExcludeSemantics(
+      child: Text(
+        'modulo',
+        style: Theme.of(context).textTheme.headlineSmall
+            ?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5),
+      ),
+    ),
+  );
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.destination,
+    required this.selected,
+    required this.collapsed,
+    required this.onTap,
+  });
+
+  final Destination destination;
+  final bool selected;
+  final bool collapsed;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final color = selected ? theme.colorScheme.onSurface : colors.textSecondary;
+    final icon = Icon(
+      selected ? destination.selectedIcon : destination.icon,
+      color: color,
+      size: 26,
+    );
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Radii.cover),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: collapsed ? 0 : 20,
+            vertical: 10,
+          ),
+          child: collapsed
+              ? Tooltip(
+                  message: destination.label,
+                  child: Center(child: icon),
+                )
+              : Row(
+                  children: [
+                    icon,
+                    const SizedBox(width: Space.lg),
+                    Text(
+                      destination.label,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The library, in the sidebar: what to show of it, and the list.
+class _Library extends ConsumerWidget {
+  const _Library({
+    required this.collapsed,
+    required this.selected,
+    required this.onLibrary,
+    required this.onCollapse,
+    required this.shows,
+    required this.onShows,
+    required this.filter,
+    required this.filtering,
+    required this.onFiltering,
+    required this.onFilterChanged,
+    required this.items,
+  });
+
+  final bool collapsed;
+
+  /// Whether the library's own page is on screen.
+  final bool selected;
+  final VoidCallback onLibrary;
+
+  /// Folds the library away or back; `null` where the window is too
+  /// narrow to unfold it.
+  final VoidCallback? onCollapse;
+  final SidebarShows? shows;
+  final ValueChanged<SidebarShows> onShows;
+  final TextEditingController filter;
+  final bool filtering;
+  final VoidCallback onFiltering;
+  final VoidCallback onFilterChanged;
+  final List<_Item> items;
+
+  Future<void> _newPlaylist(BuildContext context, WidgetRef ref) async {
+    final name = await askPlaylistName(
+      context,
+      title: 'New playlist',
+      action: 'Create',
+    );
+    if (name == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final playlist = await ref.read(playlistEditorProvider).create(name);
+      openInLibrary(ref, PlaylistPlace(playlist.id));
+    } on ServerException catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final playingAlbum = ref.watch(
+      playbackProvider.select((state) => state.current?.albumId),
+    );
+    final order = ref.watch(sidebarLayoutProvider).order;
+    final libraryIcon = Icon(
+      selected ? Icons.library_music : Icons.library_music_outlined,
+      color: selected ? theme.colorScheme.onSurface : colors.textSecondary,
+    );
+    final heading = Row(
+      children: [
+        if (collapsed)
+          // Folded, the icon is the way to the library's page.
+          IconButton(
+            tooltip: 'Your library',
+            onPressed: onLibrary,
+            icon: libraryIcon,
+          )
+        else
+          IconButton(
+            tooltip: 'Fold your library away',
+            onPressed: onCollapse,
+            icon: libraryIcon,
+          ),
+        if (!collapsed) ...[
+          Expanded(
+            child: InkWell(
+              onTap: onLibrary,
+              borderRadius: BorderRadius.circular(Radii.cover),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Your library',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: selected
+                        ? theme.colorScheme.onSurface
+                        : colors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'New playlist',
+            // Playlists are kept on the server.
+            onPressed: ref.watch(onlineProvider)
+                ? () => _newPlaylist(context, ref)
+                : null,
+            icon: const Icon(Icons.add),
+          ),
+        ],
+      ],
+    );
+    if (collapsed) {
+      return Column(
+        children: [
+          Padding(padding: const EdgeInsets.all(Space.sm), child: heading),
+          if (onCollapse case final unfold?)
+            IconButton(
+              tooltip: 'Show your library',
+              iconSize: 20,
+              onPressed: unfold,
+              icon: const Icon(Icons.chevron_right),
+            ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: Space.sm),
+              children: [
+                for (final item in items)
+                  Tooltip(
+                    message: item.title,
+                    child: InkWell(
+                      onTap: () => openInLibrary(ref, item.place),
+                      borderRadius: BorderRadius.circular(Radii.cover),
+                      child: Padding(
+                        padding: const EdgeInsets.all(Space.sm),
+                        child: Center(
+                          child: CollectionArtView(art: item.art, size: 48),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
+          child: heading,
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.lg,
+            vertical: Space.sm,
+          ),
+          child: Row(
+            children: [
+              for (final kind in SidebarShows.values) ...[
+                ChoiceChip(
+                  label: Text(kind.label),
+                  selected: shows == kind,
+                  labelStyle: theme.textTheme.labelMedium?.copyWith(
+                    fontSize: 13,
+                    color: shows == kind ? Palette.panel : Palette.text,
+                  ),
+                  selectedColor: Palette.text,
+                  backgroundColor: Palette.selected,
+                  onSelected: (_) => onShows(kind),
+                ),
+                const SizedBox(width: Space.sm),
+              ],
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: filtering ? 'Stop filtering' : 'Filter your library',
+                isSelected: filtering,
+                iconSize: 20,
+                onPressed: onFiltering,
+                icon: const Icon(Icons.search),
+                selectedIcon: const Icon(Icons.search_off),
+              ),
+              if (filtering)
+                Expanded(
+                  child: Shortcuts(
+                    shortcuts: const {
+                      SingleActivator(LogicalKeyboardKey.escape):
+                          DismissIntent(),
+                    },
+                    child: Actions(
+                      actions: {
+                        DismissIntent: CallbackAction<DismissIntent>(
+                          onInvoke: (_) {
+                            onFiltering();
+                            return null;
+                          },
+                        ),
+                      },
+                      child: TextField(
+                        controller: filter,
+                        autofocus: true,
+                        onChanged: (_) => onFilterChanged(),
+                        style: theme.textTheme.bodyMedium,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          hintText: 'Filter your library',
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: Space.md,
+                            vertical: Space.sm,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                const Spacer(),
+              PopupMenuButton<SidebarOrder>(
+                tooltip: 'Order your library',
+                initialValue: order,
+                onSelected: ref.read(sidebarLayoutProvider.notifier).order,
+                itemBuilder: (context) => [
+                  for (final option in SidebarOrder.values)
+                    CheckedPopupMenuItem(
+                      value: option,
+                      checked: option == order,
+                      child: Text(option.label),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!filtering)
+                        Text(order.label, style: theme.textTheme.bodySmall),
+                      const SizedBox(width: Space.xs),
+                      Icon(Icons.sort, size: 18, color: colors.textSecondary),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: items.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(Space.lg),
+                  child: Text(
+                    filter.text.isEmpty
+                        ? 'Nothing here yet. Albums you add, playlists you '
+                              'make and artists you follow are listed here.'
+                        : 'Nothing in your library matches.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.sm,
+                    0,
+                    Space.sm,
+                    Space.sm,
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) => _LibraryRow(
+                    item: items[index],
+                    playing:
+                        playingAlbum != null &&
+                        items[index].albumId == playingAlbum,
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LibraryRow extends ConsumerWidget {
+  const _LibraryRow({required this.item, required this.playing});
+
+  final _Item item;
+
+  /// Whether what is playing is from it.
+  final bool playing;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    return InkWell(
+      onTap: () => openInLibrary(ref, item.place),
+      borderRadius: BorderRadius.circular(Radii.cover),
+      child: Padding(
+        padding: const EdgeInsets.all(Space.sm),
+        child: Row(
+          children: [
+            CollectionArtView(art: item.art, size: 48),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: playing ? colors.accent : null,
+                    ),
+                  ),
+                  Text(
+                    item.detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            if (playing)
+              Icon(
+                Icons.volume_up,
+                size: 18,
+                color: colors.accent,
+                semanticLabel: 'Playing',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -31,7 +31,7 @@ Future<TestApp> _lookAtPabloHoney(
 }) async {
   final server = FakeServer()..streamingAvailable = streaming;
   final app = await pumpApp(tester, desktop, server: server);
-  await tester.tap(inRail('Search'));
+  await tester.tap(inNavigation('Search'));
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), 'radiohead');
   await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -134,7 +134,7 @@ void main() {
     testWidgets('an album that cannot be looked up says why', (tester) async {
       final server = FakeServer();
       final app = await pumpApp(tester, desktop, server: server);
-      await tester.tap(inRail('Search'));
+      await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'karma police');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -184,7 +184,7 @@ void main() {
     ) async {
       final server = FakeServer()..recommendations = suggestions();
       await pumpApp(tester, desktop, server: server);
-      await tester.tap(inRail('Home'));
+      await tester.tap(inNavigation('Home'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Pablo Honey'));
@@ -193,10 +193,10 @@ void main() {
       expect(server.previews, [pabloHoneyMusicbrainzId]);
       expect(find.text('Creep'), findsOneWidget);
       // Still in Discover, and other sections are as they were.
-      await tester.tap(inRail('Search'));
+      await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       expect(find.text('Find music to add'), findsOneWidget);
-      await tester.tap(inRail('Home'));
+      await tester.tap(inNavigation('Home'));
       await tester.pumpAndSettle();
       expect(find.text('Creep'), findsOneWidget);
 
@@ -213,7 +213,7 @@ void main() {
         ..recommendations = suggestions()
         ..streamingAvailable = true;
       await pumpApp(tester, desktop, server: server);
-      await tester.tap(inRail('Home'));
+      await tester.tap(inNavigation('Home'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Pablo Honey'));
       await tester.pumpAndSettle();

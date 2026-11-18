@@ -7,6 +7,7 @@ import 'package:modulo/features/library/favourites_view.dart';
 import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/features/search/album_preview_page.dart';
 import 'package:modulo/features/search/search_page.dart';
+import 'package:modulo/features/settings/settings_page.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/destination.dart';
 
@@ -84,6 +85,18 @@ final class FavouritesPlace extends Place {
   int get hashCode => (FavouritesPlace).hashCode;
 }
 
+/// Settings: the account, the server, downloads, and for administrators,
+/// accounts and where audio comes from.
+final class SettingsPlace extends Place {
+  const SettingsPlace();
+
+  @override
+  bool operator ==(Object other) => other is SettingsPlace;
+
+  @override
+  int get hashCode => (SettingsPlace).hashCode;
+}
+
 final class PlaylistPlace extends Place {
   const PlaylistPlace(this.id);
 
@@ -147,20 +160,17 @@ class PageStacks extends Notifier<Map<Destination, List<Place>>> {
 final pageStacksProvider =
     NotifierProvider<PageStacks, Map<Destination, List<Place>>>(PageStacks.new);
 
-/// The section a place opened from [ref]'s page goes on top of: the one on
-/// screen, except Settings, which has no music of its own, so it goes to the
-/// library.
-Destination _sectionFor(WidgetRef ref) =>
-    switch (ref.read(selectedDestinationProvider)) {
-      Destination.settings => Destination.library,
-      final section => section,
-    };
-
 /// Opens [place] on top of the section on screen.
 void openPlace(WidgetRef ref, Place place) {
-  final section = _sectionFor(ref);
+  final section = ref.read(selectedDestinationProvider);
   ref.read(pageStacksProvider.notifier).push(section, place);
-  ref.read(selectedDestinationProvider.notifier).select(section);
+}
+
+/// Opens [place] in the library, whatever is on screen: what the sidebar's
+/// list of the library opens.
+void openInLibrary(WidgetRef ref, Place place) {
+  ref.read(pageStacksProvider.notifier).push(Destination.library, place);
+  ref.read(selectedDestinationProvider.notifier).select(Destination.library);
 }
 
 /// Goes back from the page on top of the section on screen.
@@ -216,6 +226,7 @@ class PlaceView extends StatelessWidget {
     final ArtistPlace artist => ArtistScreen(place: artist),
     PlaylistPlace(:final id) => PlaylistPage(playlistId: id),
     FavouritesPlace() => const FavouritesPage(),
+    SettingsPlace() => const SettingsPage(),
   };
 }
 

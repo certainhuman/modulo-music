@@ -46,7 +46,7 @@ Future<TestApp> _searchForSongs(
 }) async {
   final server = FakeServer()..streamingAvailable = streaming;
   final app = await pumpApp(tester, desktop, server: server);
-  await tester.tap(inRail('Search'));
+  await tester.tap(inNavigation('Search'));
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), 'karma police');
   await tester.testTextInput.receiveAction(TextInputAction.search);

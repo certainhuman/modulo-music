@@ -1,11 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 
 /// Previous, play or pause, and next.
 ///
 /// [large] is for the full-screen player, where the buttons are thumb-sized.
-/// [showPrevious] is off in the mobile mini player, which has no room for it.
+/// [showPrevious] is off where there is no room for it.
 class TransportControls extends ConsumerWidget {
   const TransportControls({
     super.key,
@@ -21,7 +22,9 @@ class TransportControls extends ConsumerWidget {
     final playback = ref.watch(playbackProvider);
     final controller = ref.read(playbackProvider.notifier);
     final hasTrack = playback.current != null;
-    final size = large ? 40.0 : 24.0;
+    final colors = ModuloColors.of(context);
+    final size = large ? 40.0 : 26.0;
+    final play = large ? 72.0 : 36.0;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -31,24 +34,97 @@ class TransportControls extends ConsumerWidget {
           IconButton(
             tooltip: 'Previous',
             iconSize: size,
-            icon: const Icon(Icons.skip_previous),
+            icon: const Icon(Icons.skip_previous_rounded),
             onPressed: hasTrack ? controller.previous : null,
           ),
-        if (large) const SizedBox(width: 16),
-        IconButton.filledTonal(
+        SizedBox(width: large ? 16 : 4),
+        // Light on dark, the one thing that stands out in the bar.
+        IconButton.filled(
           tooltip: playback.playing ? 'Pause' : 'Play',
-          iconSize: large ? 56 : size,
-          icon: Icon(playback.playing ? Icons.pause : Icons.play_arrow),
+          iconSize: play * 0.6,
+          style: IconButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.onSurface,
+            foregroundColor: colors.panel,
+            disabledBackgroundColor: colors.selected,
+            fixedSize: Size.square(play),
+            minimumSize: Size.square(play),
+          ),
+          icon: Icon(
+            playback.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          ),
           onPressed: hasTrack ? controller.togglePlaying : null,
         ),
-        if (large) const SizedBox(width: 16),
+        SizedBox(width: large ? 16 : 4),
         IconButton(
           tooltip: 'Next',
           iconSize: size,
-          icon: const Icon(Icons.skip_next),
+          icon: const Icon(Icons.skip_next_rounded),
           onPressed: playback.hasNext ? controller.next : null,
         ),
       ],
+    );
+  }
+}
+
+/// Shuffles what is up next, or puts it back in order.
+class ShuffleButton extends ConsumerWidget {
+  const ShuffleButton({super.key, this.size = 22});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final shuffled = ref.watch(
+      playbackProvider.select((state) => state.shuffled),
+    );
+    final hasTrack = ref.watch(
+      playbackProvider.select((state) => state.current != null),
+    );
+    final colors = ModuloColors.of(context);
+    return IconButton(
+      tooltip: shuffled ? 'Put up next back in order' : 'Shuffle up next',
+      isSelected: shuffled,
+      iconSize: size,
+      color: colors.textSecondary,
+      selectedIcon: Icon(Icons.shuffle, color: colors.accent),
+      icon: const Icon(Icons.shuffle),
+      onPressed: hasTrack
+          ? ref.read(playbackProvider.notifier).toggleShuffle
+          : null,
+    );
+  }
+}
+
+/// Goes from not repeating, to repeating everything, to this track.
+class RepeatButton extends ConsumerWidget {
+  const RepeatButton({super.key, this.size = 22});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repeat = ref.watch(playbackProvider.select((state) => state.repeat));
+    final hasTrack = ref.watch(
+      playbackProvider.select((state) => state.current != null),
+    );
+    final colors = ModuloColors.of(context);
+    return IconButton(
+      tooltip: switch (repeat) {
+        Repeat.off => 'Repeat: off',
+        Repeat.all => 'Repeat: everything',
+        Repeat.one => 'Repeat: this track',
+      },
+      isSelected: repeat != Repeat.off,
+      iconSize: size,
+      color: colors.textSecondary,
+      selectedIcon: Icon(
+        repeat == Repeat.one ? Icons.repeat_one : Icons.repeat,
+        color: colors.accent,
+      ),
+      icon: const Icon(Icons.repeat),
+      onPressed: hasTrack
+          ? ref.read(playbackProvider.notifier).cycleRepeat
+          : null,
     );
   }
 }

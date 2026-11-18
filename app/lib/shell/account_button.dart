@@ -1,0 +1,61 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/auth/session.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+
+/// The signed-in person's initial, in a circle: opens Settings, or signs
+/// them out.
+class AccountButton extends ConsumerWidget {
+  const AccountButton({super.key, this.size = 32});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final user = ref.watch(sessionProvider).value?.user;
+    final name = user?.username ?? '';
+    return PopupMenuButton<VoidCallback>(
+      tooltip: 'Account',
+      position: PopupMenuPosition.under,
+      onSelected: (run) => run(),
+      itemBuilder: (context) => [
+        if (user != null)
+          PopupMenuItem(
+            enabled: false,
+            child: Text(
+              user.isAdmin ? '$name, administrator' : name,
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        PopupMenuItem(
+          value: () => openPlace(ref, const SettingsPlace()),
+          child: const Text('Settings'),
+        ),
+        PopupMenuItem(
+          value: () async {
+            // Stop the music first: it belongs to the account being left.
+            await ref.read(playbackProvider.notifier).stop();
+            await ref.read(sessionProvider.notifier).signOut();
+          },
+          child: const Text('Sign out'),
+        ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: CircleAvatar(
+          radius: size / 2,
+          backgroundColor: colors.accent,
+          foregroundColor: colors.onAccent,
+          child: Text(
+            name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+            style: theme.textTheme.labelLarge?.copyWith(color: colors.onAccent),
+          ),
+        ),
+      ),
+    );
+  }
+}

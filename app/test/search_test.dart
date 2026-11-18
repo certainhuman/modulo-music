@@ -12,7 +12,7 @@ import 'support/app_harness.dart';
 import 'support/fakes.dart';
 
 Future<void> _openSearch(WidgetTester tester) async {
-  await tester.tap(inRail('Search'));
+  await tester.tap(inNavigation('Search'));
   await tester.pumpAndSettle();
 }
 
@@ -32,13 +32,11 @@ Finder _inRow(String text, Finder what) =>
 
 /// Whether the sidebar shows the library as the section on screen.
 bool _onLibrary(WidgetTester tester) =>
-    tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex ==
-    Destination.library.index;
+    currentSection(tester).index == Destination.library.index;
 
 /// Whether the sidebar shows search as the section on screen.
 bool _onSearch(WidgetTester tester) =>
-    tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex ==
-    Destination.search.index;
+    currentSection(tester).index == Destination.search.index;
 
 void main() {
   testWidgets('search starts by saying what it is for', (tester) async {
@@ -143,7 +141,7 @@ void main() {
     expect(trackStatus('No audio  3:57'), findsOneWidget);
 
     // And it is in the album list, without the list being asked for by hand.
-    await tester.tap(inRail('Library'));
+    await tester.tap(inNavigation('Library'));
     await tester.pumpAndSettle();
     expect(find.text('Pablo Honey'), findsOneWidget);
     expect(find.text('OK Computer'), findsOneWidget);
@@ -241,7 +239,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.server.searches, hasLength(2));
 
-    await tester.tap(inRail('Library'));
+    await tester.tap(inNavigation('Library'));
     await tester.pumpAndSettle();
     await _openSearch(tester);
 
@@ -375,7 +373,7 @@ void main() {
     expect(app.server.imports, [pabloHoneyMusicbrainzId]);
     expect(
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      2,
+      Destination.search.index,
     );
     expect(find.text('Creep'), findsOneWidget);
   });

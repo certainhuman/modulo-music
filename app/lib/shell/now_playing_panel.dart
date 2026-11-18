@@ -1,0 +1,401 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
+import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/lyrics_view.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/linked_text.dart';
+import 'package:modulo/widgets/play_button.dart';
+
+/// Where the panel at the desktop's right has room.
+abstract final class DesktopPanels {
+  /// The window width from which it opens; below, the page has the room.
+  static const from = 1100.0;
+}
+
+/// What the panel at the desktop's right shows, when it is open.
+enum RightPanel {
+  nowPlaying('Now playing'),
+  queue('Up next'),
+  lyrics('Lyrics');
+
+  const RightPanel(this.title);
+
+  final String title;
+}
+
+/// Which panel is open at the right, if any, as left on this device.
+class RightPanelNotifier extends Notifier<RightPanel?> {
+  static const _key = 'right_panel';
+
+  @override
+  RightPanel? build() => RightPanel.values
+      .asNameMap()[ref.read(sharedPreferencesProvider).getString(_key)];
+
+  /// Opens [panel], or closes it if it is the one open.
+  void toggle(RightPanel panel) => _set(state == panel ? null : panel);
+
+  void show(RightPanel panel) => _set(panel);
+
+  void close() => _set(null);
+
+  void _set(RightPanel? panel) {
+    state = panel;
+    final preferences = ref.read(sharedPreferencesProvider);
+    unawaited(
+      panel == null
+          ? preferences.remove(_key)
+          : preferences.setString(_key, panel.name),
+    );
+  }
+}
+
+final rightPanelProvider = NotifierProvider<RightPanelNotifier, RightPanel?>(
+  RightPanelNotifier.new,
+);
+
+/// The panel at the desktop's right: what is playing, large, with its
+/// artist, a look at the lyrics and what is next; or the whole queue, or
+/// the lyrics, from the buttons in the player bar.
+class NowPlayingPanel extends ConsumerWidget {
+  const NowPlayingPanel({super.key, required this.panel});
+
+  final RightPanel panel;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final current = ref.watch(
+      playbackProvider.select((state) => state.current),
+    );
+    final title = switch (panel) {
+      RightPanel.nowPlaying when current != null => current.albumTitle,
+      _ => panel.title,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.xs, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title.isEmpty ? panel.title : title,
+                    style: theme.textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Close the panel',
+                icon: const Icon(Icons.close),
+                onPressed: ref.read(rightPanelProvider.notifier).close,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: switch (panel) {
+            _ when current == null => Center(
+              child: Text('Nothing playing', style: theme.textTheme.bodySmall),
+            ),
+            RightPanel.queue => const QueueView(),
+            RightPanel.lyrics => const LyricsView(),
+            RightPanel.nowPlaying => _NowPlaying(current: current),
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _NowPlaying extends ConsumerWidget {
+  const _NowPlaying({required this.current});
+
+  final QueueItem current;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = current.art == null
+        ? null
+        : ref.watch(artColorsProvider(current.art!)).value;
+    final artist = current.track.artists
+        .where((credit) => credit.musicbrainzId != null)
+        .firstOrNull;
+    return ArtColorsScope(
+      colors: colors,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, 24),
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) => Tooltip(
+              message: 'Open the full-screen player',
+              child: InkWell(
+                onTap: () => showFullPlayer(context),
+                child: ArtImage(
+                  source: current.art,
+                  size: constraints.maxWidth,
+                  icon: Icons.music_note,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: Space.lg),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      current.track.title,
+                      style: theme.textTheme.titleLarge,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    LinkedText(
+                      creditParts(
+                        current.track.artists,
+                        printed: current.track.artist,
+                      ),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: ModuloColors.of(context).textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              FavouriteButton(track: current.listed),
+            ],
+          ),
+          if (artist != null) ...[
+            const SizedBox(height: Space.lg),
+            _ArtistCard(credit: artist),
+          ],
+          const SizedBox(height: Space.md),
+          _LyricsCard(current: current, tint: colors?.tint),
+          const SizedBox(height: Space.md),
+          const _NextCard(),
+        ],
+      ),
+    );
+  }
+}
+
+/// A card in the panel, opening something more when tapped.
+class _Card extends StatelessWidget {
+  const _Card({required this.child, this.onTap, this.color});
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: color ?? ModuloColors.of(context).raised,
+    borderRadius: BorderRadius.circular(Radii.card),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(padding: const EdgeInsets.all(Space.lg), child: child),
+    ),
+  );
+}
+
+/// Who made what is playing: their photo, and their page a tap away.
+class _ArtistCard extends ConsumerWidget {
+  const _ArtistCard({required this.credit});
+
+  final ArtistCredit credit;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final place = ArtistPlace.of(credit);
+    final photo = ArtSource.artist(credit.musicbrainzId!);
+    return _Card(
+      onTap: place == null ? null : () => openPlace(ref, place),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('About the artist', style: theme.textTheme.labelMedium),
+          const SizedBox(height: Space.md),
+          Row(
+            children: [
+              ArtImage(
+                source: photo,
+                size: 56,
+                circle: true,
+                icon: Icons.person,
+              ),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Text(
+                  credit.name,
+                  style: theme.textTheme.titleMedium,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A few lines of the lyrics, the ones being sung if they are timed; the
+/// rest a tap away.
+class _LyricsCard extends ConsumerWidget {
+  const _LyricsCard({required this.current, required this.tint});
+
+  final QueueItem current;
+  final Color? tint;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final lyrics = ref.watch(lyricsProvider(current.track.id)).value;
+    final position = ref.watch(playbackPositionProvider).value ?? Duration.zero;
+    final List<String> lines;
+    if (lyrics?.lines case final synced? when synced.isNotEmpty) {
+      final now = synced.lastIndexWhere((line) => line.time <= position);
+      final from = now < 0 ? 0 : now;
+      lines = [
+        for (final line in synced.skip(from).take(3))
+          if (line.text.trim().isNotEmpty) line.text,
+      ];
+    } else {
+      lines = [
+        for (final line in (lyrics?.plain ?? '').split('\n').take(4))
+          if (line.trim().isNotEmpty) line,
+      ];
+    }
+    if (lines.isEmpty) return const SizedBox.shrink();
+    return _Card(
+      color: tint,
+      onTap: () =>
+          ref.read(rightPanelProvider.notifier).show(RightPanel.lyrics),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Lyrics', style: theme.textTheme.labelMedium),
+          const SizedBox(height: Space.sm),
+          for (final (index, line) in lines.indexed)
+            Text(
+              line,
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: index == 0
+                    ? theme.colorScheme.onSurface
+                    : ModuloColors.of(context).textSecondary,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The next few tracks; the whole queue a tap away.
+class _NextCard extends ConsumerWidget {
+  const _NextCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final next = ref.watch(
+      playbackProvider.select((state) => state.upNext.take(3).toList()),
+    );
+    return _Card(
+      onTap: () => ref.read(rightPanelProvider.notifier).show(RightPanel.queue),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Next in the queue', style: theme.textTheme.labelMedium),
+          const SizedBox(height: Space.sm),
+          if (next.isEmpty)
+            Text('Nothing after this.', style: theme.textTheme.bodySmall)
+          else
+            for (final item in next)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                child: Row(
+                  children: [
+                    ArtImage(
+                      source: item.art,
+                      size: 40,
+                      icon: Icons.music_note,
+                    ),
+                    const SizedBox(width: Space.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.track.title,
+                            style: theme.textTheme.titleSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            item.track.artist,
+                            style: theme.textTheme.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The buttons in the player bar that open the panels.
+class PanelButton extends ConsumerWidget {
+  const PanelButton({super.key, required this.panel, required this.icon});
+
+  final RightPanel panel;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final open = ref.watch(rightPanelProvider) == panel;
+    final colors = ModuloColors.of(context);
+    return IconButton(
+      tooltip: switch (panel) {
+        RightPanel.nowPlaying => 'Now playing view',
+        RightPanel.queue => 'Up next',
+        RightPanel.lyrics => 'Lyrics',
+      },
+      isSelected: open,
+      iconSize: 20,
+      visualDensity: VisualDensity.compact,
+      color: colors.textSecondary,
+      selectedIcon: Icon(icon, color: colors.accent),
+      icon: Icon(icon),
+      onPressed: () => ref.read(rightPanelProvider.notifier).toggle(panel),
+    );
+  }
+}

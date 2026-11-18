@@ -8,7 +8,9 @@ import 'package:modulo/core/core_info.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -56,6 +58,7 @@ Future<TestApp> pumpApp(
   bool rememberUser = true,
   Future<void> Function(TestApp app)? prepare,
   Destination start = Destination.library,
+  bool sidebarFolded = true,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -92,6 +95,11 @@ Future<TestApp> pumpApp(
         // Most tests are about the library, so they start there; the app
         // itself starts at Home.
         startingDestinationProvider.overrideWithValue(start),
+        // The desktop sidebar folded to covers, as in a narrower window, so
+        // that what it lists of the library does not stand beside every
+        // page's titles; the sidebar's own tests unfold it.
+        if (sidebarFolded)
+          sidebarLayoutProvider.overrideWith(_FoldedSidebar.new),
       ],
       child: const ModuloApp(),
     ),
@@ -103,14 +111,35 @@ Future<TestApp> pumpApp(
 /// A text field, found by its label.
 Finder field(String label) => find.widgetWithText(TextField, label);
 
-/// A destination in the desktop sidebar, found by its label.
-Finder inRail(String label) => find.descendant(
-  of: find.byType(NavigationRail),
-  matching: find.text(label),
-);
+/// A section, found by its label, in whichever navigation the window's
+/// size gives: the desktop's sidebar, folded or not, or a phone's tabs.
+Finder inNavigation(String label) {
+  // The sidebar calls the library "Your library".
+  final names = {label, if (label == 'Library') 'Your library'};
+  return find
+      .descendant(
+        of: find.byWidgetPredicate(
+          (widget) => widget is Sidebar || widget is NavigationBar,
+        ),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              (widget is Text && names.contains(widget.data)) ||
+              (widget is Tooltip && names.contains(widget.message)),
+        ),
+      )
+      .first;
+}
 
+/// The section on screen.
+Destination currentSection(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(AdaptiveShell)))
+        .read(selectedDestinationProvider);
+
+/// Opens Settings from the account button.
 Future<void> openSettings(WidgetTester tester) async {
-  await tester.tap(inRail('Settings'));
+  await tester.tap(find.byTooltip('Account').first);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Settings').last);
   await tester.pumpAndSettle();
 }
 
@@ -151,16 +180,26 @@ Future<void> scrollTo(
   await tester.scrollUntilVisible(
     finder,
     up ? -200 : 200,
-    // The page's own list, which runs down; shelves of covers run across.
-    scrollable: find
-        .byWidgetPredicate(
-          (widget) =>
-              widget is Scrollable &&
-              widget.axisDirection == AxisDirection.down,
-        )
-        .first,
+    scrollable: pageList,
   );
   await tester.pumpAndSettle();
   await Scrollable.ensureVisible(tester.element(finder.first), alignment: 0.5);
   await tester.pumpAndSettle();
+}
+
+/// The page's own list, which runs down; not the sidebar's, and not the
+/// shelves of covers, which run across.
+Finder get pageList => find
+    .descendant(
+      of: find.byType(CurrentPage),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    )
+    .first;
+
+class _FoldedSidebar extends SidebarLayoutNotifier {
+  @override
+  SidebarLayout build() => super.build().copyWith(collapsed: true);
 }

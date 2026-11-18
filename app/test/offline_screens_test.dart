@@ -188,7 +188,7 @@ void main() {
       await openSettings(tester);
       expect(find.textContaining('Nothing yet.'), findsOneWidget);
 
-      await tester.tap(inRail('Library'));
+      await tester.tap(inNavigation('Library'));
       await tester.pumpAndSettle();
       await _downloadOkComputer(tester);
       await openSettings(tester);

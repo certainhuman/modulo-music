@@ -18,6 +18,7 @@ import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/shell/page_title.dart';
 
 /// Finds albums, songs and artists on MusicBrainz, to look at, play and add
 /// to the library.
@@ -55,8 +56,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const PageTitle('Search'),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
             child: TextField(

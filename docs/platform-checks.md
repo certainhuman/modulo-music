@@ -67,6 +67,12 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   to 28 ms. With `home_test.dart`, the rows showed with their covers, a new
   release opened in Home with "Add to library", and an artist to try opened
   their page, with photo and credit, and led back to Home.
+- The redesigned shell (sidebar with the library, the player bar with its
+  volume and panels, Settings as a page), on 2026-11-18, against the same
+  throwaway server: `home_test.dart`, `getting_around_test.dart`,
+  `queue_test.dart` and `lyrics_test.dart` all passed. Home showed again in
+  47 ms and its first cover 0.16 s after; an artist page seen before in
+  0.36 s, with its covers 0.12 s after that.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

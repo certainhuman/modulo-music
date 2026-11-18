@@ -9,11 +9,7 @@ import 'support/fakes.dart';
 Finder _tile(String name) => find.widgetWithText(ListTile, name);
 
 Future<void> _scrollTo(WidgetTester tester, Finder finder) async {
-  await tester.scrollUntilVisible(
-    finder,
-    200,
-    scrollable: find.byType(Scrollable).first,
-  );
+  await tester.scrollUntilVisible(finder, 200, scrollable: pageList);
   await tester.pumpAndSettle();
 }
 

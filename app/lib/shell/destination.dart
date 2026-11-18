@@ -3,11 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 
 /// Top-level sections of the app, shared by the desktop and mobile shells.
+/// Settings is not one: it opens over whichever is on screen.
 enum Destination {
   home('Home', Icons.home_outlined, Icons.home),
-  library('Library', Icons.library_music_outlined, Icons.library_music),
   search('Search', Icons.search_outlined, Icons.search),
-  settings('Settings', Icons.settings_outlined, Icons.settings);
+  library('Library', Icons.library_music_outlined, Icons.library_music);
 
   const Destination(this.label, this.icon, this.selectedIcon);
 

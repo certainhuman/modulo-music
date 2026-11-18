@@ -4,7 +4,9 @@ import 'dart:ui' show ImageByteFormat;
 import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/widgets/cover_grid.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// The account the end-to-end tests use on their test server. It is created
 /// through the app's first-time setup if the server is new, so these tests
@@ -31,13 +33,24 @@ Future<void> waitFor(
 
 bool shown(Finder finder) => finder.evaluate().isNotEmpty;
 
-/// A section's entry in whichever navigation the window's size gives.
-Finder section(String label) => find.descendant(
-  of: find.byWidgetPredicate(
-    (widget) => widget is NavigationRail || widget is NavigationBar,
-  ),
-  matching: find.text(label),
-);
+/// A section's entry in whichever navigation the window's size gives: the
+/// desktop's sidebar, folded or not, or a phone's tabs.
+Finder section(String label) {
+  // The sidebar calls the library "Your library".
+  final names = {label, if (label == 'Library') 'Your library'};
+  return find
+      .descendant(
+        of: find.byWidgetPredicate(
+          (widget) => widget is Sidebar || widget is NavigationBar,
+        ),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              (widget is Text && names.contains(widget.data)) ||
+              (widget is Tooltip && names.contains(widget.message)),
+        ),
+      )
+      .first;
+}
 
 /// Waits for [wanted] to show, pressing "Try again" (or [pressAgain])
 /// whenever it is offered in the meantime.
@@ -153,13 +166,17 @@ Future<void> signInThroughTheApp(
     );
   }
   await tester.pump();
+  // The desktop sidebar folded to covers, so that what it lists of the
+  // library does not stand beside every page's titles. Read when the shell
+  // first shows, just after this.
+  final preferences = await SharedPreferences.getInstance();
+  await preferences.setBool('sidebar_collapsed', true);
   await tester.tap(firstAccount ? createAccount : signIn);
 
   await waitFor(
     tester,
     'the library after signing in',
-    () =>
-        shown(find.byType(NavigationRail)) || shown(find.byType(NavigationBar)),
+    () => shown(find.byType(Sidebar)) || shown(find.byType(NavigationBar)),
   );
   // The app opens on Home; these tests start from the library.
   await tester.tap(section('Library'));

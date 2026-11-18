@@ -17,6 +17,7 @@ import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/shell/page_title.dart';
 
 /// Where the library is looking stays put through switching sections and
 /// resizing between the desktop and mobile shells, which is why it is held
@@ -206,6 +207,7 @@ class LibraryPage extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const PageTitle('Your library'),
         FilterChips<LibraryView>(
           values: LibraryView.values,
           selected: view,

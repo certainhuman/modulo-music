@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead",
+      "sort_name": "Radiohead",
+      "disambiguation": null,
+      "kind": "Group",
+      "country": "GB",
+      "score": 100
+    },
+    {
+      "musicbrainz_id": "c74f4726-2671-4011-81b6-f70da905c05a",
+      "name": "On a Friday",
+      "sort_name": "On a Friday",
+      "disambiguation": "pre‐Radiohead group, until 1991",
+      "kind": "Group",
+      "country": null,
+      "score": 65
+    },
+    {
+      "musicbrainz_id": "3ecaa799-94ae-45cd-9ad1-bcabae4073e1",
+      "name": "radiohead 3",
+      "sort_name": "radiohead 3",
+      "disambiguation": "Capsmusic LTD. artist",
+      "kind": null,
+      "country": null,
+      "score": 63
+    }
+  ],
+  "partial": false
+}

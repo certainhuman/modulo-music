@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -21,30 +22,35 @@ class QueueItem {
     required this.albumTitle,
     this.albumId,
     this.recording,
+    this.albumMusicbrainzId,
   });
 
   /// A song to play next that the server may not have added yet: it adds
   /// it when it starts to stream, and the controller then swaps in the
   /// real track.
-  QueueItem.upcoming(Upcoming upcoming, {required this.albumTitle})
-    : track = Track(
-        id: 'recording:${upcoming.musicbrainzId}',
-        title: upcoming.title,
-        duration: upcoming.duration,
-        artists: [
-          ArtistCredit(artistId: '', name: upcoming.artist, joinPhrase: ''),
-        ],
-        renditions: const [],
-      ),
-      albumId = null,
-      recording = upcoming.musicbrainzId;
+  QueueItem.upcoming(
+    Upcoming upcoming, {
+    required this.albumTitle,
+    this.albumMusicbrainzId,
+  }) : track = Track(
+         id: 'recording:${upcoming.musicbrainzId}',
+         title: upcoming.title,
+         duration: upcoming.duration,
+         artists: upcoming.artists.isNotEmpty
+             ? upcoming.artists
+             : [ArtistCredit(name: upcoming.artist)],
+         renditions: const [],
+       ),
+       albumId = null,
+       recording = upcoming.musicbrainzId;
 
   /// From a track in a list of the person's own, such as a playlist.
   QueueItem.listed(ListedTrack listed)
     : track = listed.track,
       albumTitle = listed.album?.title ?? '',
       albumId = listed.album?.id,
-      recording = null;
+      recording = null,
+      albumMusicbrainzId = null;
 
   final Track track;
 
@@ -54,6 +60,17 @@ class QueueItem {
 
   /// For a song not yet added: its MusicBrainz recording.
   final String? recording;
+
+  /// The album's MusicBrainz release group, for an album not in the
+  /// catalog: what its cover is found by.
+  final String? albumMusicbrainzId;
+
+  /// The cover of its album.
+  ArtSource? get art => switch ((albumId, albumMusicbrainzId)) {
+    (final id?, _) => ArtSource.album(id),
+    (null, final musicbrainzId?) => ArtSource.releaseGroup(musicbrainzId),
+    _ => null,
+  };
 
   /// Whether [track] only stands in for a song not yet added.
   bool get isUpcoming => recording != null;
@@ -347,6 +364,7 @@ class PlaybackController extends Notifier<PlaybackState> {
           track: track,
           albumTitle: album?.title ?? '',
           albumId: album?.catalogId,
+          albumMusicbrainzId: album?.musicbrainzId,
         ),
       ], startAt: 0);
       // Finding the rest takes MusicBrainz a moment, so the song is not
@@ -376,7 +394,11 @@ class PlaybackController extends Notifier<PlaybackState> {
       }
       await append([
         for (final upcoming in rest)
-          QueueItem.upcoming(upcoming, albumTitle: album.title),
+          QueueItem.upcoming(
+            upcoming,
+            albumTitle: album.title,
+            albumMusicbrainzId: album.musicbrainzId,
+          ),
       ]);
     } on ServerException catch (error, stackTrace) {
       developer.log(
@@ -403,7 +425,11 @@ class PlaybackController extends Notifier<PlaybackState> {
       await ref.read(serverApiProvider).ready(tapped.musicbrainzId);
       await playList([
         for (final track in album.tracks)
-          QueueItem.upcoming(track.upcoming, albumTitle: album.title),
+          QueueItem.upcoming(
+            track.upcoming,
+            albumTitle: album.title,
+            albumMusicbrainzId: album.musicbrainzId,
+          ),
       ], startAt: startAt);
       // The one it starts with is added as it starts, like the rest.
       if (state.current?.recording == tapped.musicbrainzId) {
@@ -435,7 +461,11 @@ class PlaybackController extends Notifier<PlaybackState> {
       if (!ref.mounted) return;
       final queue = [...state.queue];
       if (index >= queue.length || queue[index].recording != recording) return;
-      queue[index] = QueueItem(track: track, albumTitle: item.albumTitle);
+      queue[index] = QueueItem(
+        track: track,
+        albumTitle: item.albumTitle,
+        albumMusicbrainzId: item.albumMusicbrainzId,
+      );
       state = state.copyWith(queue: queue);
     } on ServerException catch (error) {
       developer.log(

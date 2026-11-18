@@ -23,6 +23,19 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   playlists, the credential store, Windows' media controls, and the volume
   levelling (that a gain set in libmpv comes out at the expected level).
 - That the server measures the loudness of the music folder.
+- Pictures, against a throwaway server: the covers of "OK Computer" (1.1 s
+  the first time, 0.02 s after) and "The Slip" (2.1 s); none for D☆DATE's
+  "GLORY DAYS", which the Cover Art Archive does not have; and photos of
+  Radiohead (5.4 s) and the Russian band Kino (4.1 s), each with its
+  credit.
+- Getting around, with `getting_around_test.dart` against a throwaway
+  server: Radiohead found under Artists, their page with photo, credit and
+  discography, an album of theirs opened from it and its artist's name
+  leading back, back a page at a time, and a song's album opened from its
+  row. On a fresh server, on an evening when MusicBrainz turned the server
+  away 5 to 9 times (it was not given `MODULO_CONTACT`), the page took 9.6
+  and 12.8 s and its first covers 5 s more; seen again, 0.3 s, with the
+  covers on screen 0.2 s after.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

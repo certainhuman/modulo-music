@@ -2,7 +2,7 @@
 //!
 //! MusicBrainz sends far more fields than these; unknown ones are ignored.
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 /// MusicBrainz uses `""` for "no value" in several text fields.
@@ -38,6 +38,28 @@ pub struct ArtistCredit {
     pub artist: Artist,
 }
 
+/// A credit as the API shows one for music that may not be in the catalog:
+/// the artist's MusicBrainz ID is what their page is found by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Credit {
+    pub musicbrainz_id: Uuid,
+    /// The name as credited.
+    pub name: String,
+    pub join_phrase: String,
+}
+
+/// `credits` as the API shows them.
+pub fn credits(credits: &[ArtistCredit]) -> Vec<Credit> {
+    credits
+        .iter()
+        .map(|credit| Credit {
+            musicbrainz_id: credit.artist.id,
+            name: credit.name.clone(),
+            join_phrase: credit.joinphrase.clone(),
+        })
+        .collect()
+}
+
 /// Renders a credit list the way it is printed, e.g. "A feat. B".
 pub fn display_credit(credits: &[ArtistCredit]) -> String {
     credits
@@ -68,6 +90,15 @@ pub struct ReleaseGroup {
     /// Compilation, Live, Remix, ... Empty for a studio album.
     #[serde(default)]
     pub secondary_types: Vec<String>,
+}
+
+/// An artist's release groups, a page at a time.
+#[derive(Debug, Deserialize)]
+pub(super) struct ReleaseGroupBrowse {
+    #[serde(rename = "release-group-count", default)]
+    pub count: u32,
+    #[serde(rename = "release-groups", default)]
+    pub items: Vec<ReleaseGroup>,
 }
 
 /// One edition of a release group, as listed when browsing: enough to choose
@@ -124,6 +155,69 @@ pub struct MediumTrack {
     #[serde(default)]
     pub length: Option<u64>,
     pub recording: Recording,
+}
+
+/// One artist looked up on their own, with what MusicBrainz links them to.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct ArtistLookup {
+    pub id: Uuid,
+    pub name: String,
+    pub sort_name: String,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub disambiguation: Option<String>,
+    /// Person, Group, Orchestra, ...
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub life_span: Option<LifeSpan>,
+    /// Links to other sites, with `inc=url-rels`.
+    #[serde(default)]
+    pub relations: Vec<Relation>,
+}
+
+impl ArtistLookup {
+    /// The artist's Wikidata entity, such as `Q44190`, if MusicBrainz links
+    /// to one.
+    pub fn wikidata(&self) -> Option<&str> {
+        self.relations
+            .iter()
+            .filter(|relation| relation.kind == "wikidata")
+            .filter_map(|relation| relation.url.as_ref())
+            .filter_map(|url| url.resource.trim_end_matches('/').rsplit('/').next())
+            .find(|entity| {
+                entity.len() > 1
+                    && entity.starts_with('Q')
+                    && entity[1..].chars().all(|c| c.is_ascii_digit())
+            })
+    }
+}
+
+/// When an artist was born or formed, and died or split up.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LifeSpan {
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub begin: Option<String>,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub end: Option<String>,
+    #[serde(default)]
+    pub ended: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Relation {
+    /// Such as `wikidata` or `official homepage`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub url: Option<RelationUrl>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RelationUrl {
+    pub resource: String,
 }
 
 /// A distinct piece of recorded audio, which can appear on many releases.

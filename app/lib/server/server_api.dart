@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:modulo/server/models.dart';
@@ -31,6 +32,9 @@ class SignedOutException extends ServerException {
 class ServerUnreachableException extends ServerException {
   const ServerUnreachableException(super.message);
 }
+
+/// A picture, and whom its licence asks to be credited, if anyone.
+typedef Picture = ({Uint8List bytes, String? credit});
 
 /// Client for the Modulo server's HTTP API.
 class ServerApi {
@@ -230,10 +234,61 @@ class ServerApi {
       Album.fromJson(item as Json),
   ];
 
-  /// Where the audio of a track's best rendition can be streamed from. The
-  /// request must carry [authHeaders].
+  /// Where the cover of a catalog album is, [size] pixels wide or more.
+  Uri albumArtUrl(String albumId, int size) => _url(
+    ['api', 'v1', 'catalog', 'albums', albumId, 'art'],
+    query: {'size': '$size'},
+  );
+
+  /// Where the cover of a MusicBrainz release group is.
+  Uri releaseGroupArtUrl(String musicbrainzId, int size) => _url(
+    ['api', 'v1', 'art', 'release-groups', musicbrainzId],
+    query: {'size': '$size'},
+  );
+
+  /// Where a photo of a MusicBrainz artist is.
+  Uri artistArtUrl(String musicbrainzId, int size) => _url(
+    ['api', 'v1', 'art', 'artists', musicbrainzId],
+    query: {'size': '$size'},
+  );
+
+  /// The picture at [url], with whom to credit for it, or `null` if the
+  /// server has none. Throws if the server cannot be reached, or could not
+  /// get it just now.
+  Future<Picture?> picture(Uri url) async {
+    final http.Response response;
+    try {
+      response = await _client
+          .get(url, headers: authHeaders)
+          .timeout(_pictureTimeout);
+    } on TimeoutException {
+      throw const ServerUnreachableException('The picture took too long.');
+    } on http.ClientException {
+      _onUnreachable?.call();
+      throw ServerUnreachableException(
+        'Could not reach the server at $baseUrl.',
+      );
+    }
+    return switch (response.statusCode) {
+      200 => (
+        bytes: response.bodyBytes,
+        credit: switch (response.headers['x-modulo-credit']) {
+          final credit? when credit.isNotEmpty => Uri.decodeComponent(credit),
+          _ => null,
+        },
+      ),
+      404 => null,
+      final status => throw ServerException(
+        'The server could not send the picture (HTTP $status).',
+      ),
+    };
+  }
+
+  /// The server may have to fetch a picture before it can send it.
+  static const _pictureTimeout = Duration(seconds: 30);
+
   /// Where a track's audio streams from: its best rendition, or the one
-  /// named.
+  /// named. The request must carry [authHeaders].
   Uri streamUrl(String trackId, {String? rendition}) => _url(
     ['api', 'v1', 'catalog', 'tracks', trackId, 'stream'],
     // No query at all without one: an empty one still adds a "?".
@@ -256,6 +311,29 @@ class ServerApi {
           timeout: _musicBrainzTimeout,
         ),
         AlbumSearchResult.fromJson,
+      );
+
+  /// Searches MusicBrainz for artists by name.
+  Future<SearchResults<ArtistSearchResult>> searchArtists(String text) async =>
+      SearchResults.fromJson(
+        await _get(
+          ['api', 'v1', 'metadata', 'artists'],
+          query: {'q': text},
+          timeout: _musicBrainzTimeout,
+        ),
+        ArtistSearchResult.fromJson,
+      );
+
+  /// An artist's page, from MusicBrainz, with what the library has marked.
+  Future<ArtistPage> artistPage(String musicbrainzId) async =>
+      ArtistPage.fromJson(
+        await _get([
+          'api',
+          'v1',
+          'metadata',
+          'artists',
+          musicbrainzId,
+        ], timeout: _musicBrainzTimeout),
       );
 
   /// Searches MusicBrainz for songs. [text] is as for [searchAlbums].

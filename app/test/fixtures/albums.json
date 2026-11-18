@@ -9,6 +9,7 @@
       "artists": [
         {
           "artist_id": "01a1e33e-1a8a-70e4-b070-701bc08324a5",
+          "musicbrainz_id": null,
           "name": "The Placeholders",
           "join_phrase": ""
         }
@@ -23,6 +24,7 @@
       "artists": [
         {
           "artist_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+          "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
           "name": "Radiohead",
           "join_phrase": ""
         }

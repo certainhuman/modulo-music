@@ -1,0 +1,87 @@
+{
+ "release-group-count": 11,
+ "release-group-offset": 0,
+ "release-groups": [
+  {
+   "id": "03031fcb-cbcd-47f1-bae7-27582757120f",
+   "title": "Man of War",
+   "primary-type": "Single",
+   "secondary-types": [],
+   "first-release-date": "2017-06-22"
+  },
+  {
+   "id": "033e0907-9071-46af-b927-97584eb2c8b7",
+   "title": "These Are My Twisted Words",
+   "primary-type": "Single",
+   "secondary-types": [],
+   "first-release-date": "2009-08-17"
+  },
+  {
+   "id": "0cbdd06c-f3e1-4ea4-960e-634332c8708c",
+   "title": "Live at The Astoria, London, 27/05/1994",
+   "primary-type": "Album",
+   "secondary-types": [
+    "Live"
+   ],
+   "first-release-date": "1995-03-13"
+  },
+  {
+   "id": "1626bbb8-05bd-3621-a0c7-9278e3b79dca",
+   "title": "No Surprises / Running From Demons",
+   "primary-type": "EP",
+   "secondary-types": [],
+   "first-release-date": "1997-12-10"
+  },
+  {
+   "id": "30eb21a4-b9df-435f-b779-590617fe9b44",
+   "title": "In Rainbows Disk 2",
+   "primary-type": "EP",
+   "secondary-types": [],
+   "first-release-date": "2009-06-09"
+  },
+  {
+   "id": "30f765ef-d7f0-4cce-8a3b-d6e1069f1dda",
+   "title": "5 Album Set",
+   "primary-type": "Album",
+   "secondary-types": [
+    "Compilation"
+   ],
+   "first-release-date": "2012-10-12"
+  },
+  {
+   "id": "5c14fd50-a2f1-3672-9537-b0dad91bea2f",
+   "title": "Hail to the Thief",
+   "primary-type": "Album",
+   "secondary-types": [],
+   "first-release-date": "2003-05-26"
+  },
+  {
+   "id": "6e335887-60ba-38f0-95af-fae7774336bf",
+   "title": "In Rainbows",
+   "primary-type": "Album",
+   "secondary-types": [],
+   "first-release-date": "2007-10-10"
+  },
+  {
+   "id": "899b6d09-807e-4c18-a6d4-3642e00d6a3d",
+   "title": "The King of Limbs",
+   "primary-type": "Album",
+   "secondary-types": [],
+   "first-release-date": "2011-02-18"
+  },
+  {
+   "id": "b1392450-e666-3926-a536-22c65f834433",
+   "title": "OK Computer",
+   "primary-type": "Album",
+   "secondary-types": [],
+   "first-release-date": "1997-05-21"
+  },
+  {
+   "id": "b8048f24-c026-3398-b23a-b5e50716cbc7",
+   "title": "The Bends",
+   "primary-type": "Album",
+   "secondary-types": [],
+   "first-release-date": "1994-11-29"
+  }
+ ]
+}

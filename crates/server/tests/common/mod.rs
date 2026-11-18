@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use modulo_server::art::{Art, Services};
+use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
 use modulo_server::listen::ListenCache;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
@@ -44,6 +46,17 @@ pub fn not_found() -> ResponseTemplate {
 }
 
 /// A client for the fake server that does not slow tests down.
+/// The picture services, stood in for by `server` under `/caa/`,
+/// `/wikidata/` and `/commons/`.
+pub fn art_services(server: &MockServer) -> Services {
+    let at = |path: &str| reqwest::Url::parse(&format!("{}/{path}/", server.uri())).unwrap();
+    Services {
+        cover_art: at("caa"),
+        wikidata: at("wikidata"),
+        commons: at("commons"),
+    }
+}
+
 pub fn client(server: &MockServer) -> MusicBrainz {
     let pacing = Pacing {
         min_interval: Duration::ZERO,
@@ -81,6 +94,15 @@ pub async fn state(server: &MockServer) -> AppState {
 pub async fn state_without_accounts(server: &MockServer) -> AppState {
     let db = db::open_in_memory().await.unwrap();
     let audio = Arc::new(AudioStore::new(PathBuf::from("no audio folder")));
+    let musicbrainz = Arc::new(client(server));
+    let art = Arc::new(Art::new(
+        db.clone(),
+        PathBuf::from("no art folder"),
+        "modulo-server tests",
+        Arc::clone(&musicbrainz),
+        None,
+        art_services(server),
+    ));
     let mut state = AppState {
         sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
         streams: Arc::new(StreamResolver::new(None)),
@@ -91,8 +113,10 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
             Arc::clone(&audio),
             Analyser::new("ffmpeg".into()),
         )),
+        art,
+        artists: Arc::new(ArtistPages::new()),
         db,
-        musicbrainz: Arc::new(client(server)),
+        musicbrainz,
         local: None,
         audio,
         fetcher: None,

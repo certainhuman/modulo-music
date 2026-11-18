@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/favourite_button.dart';
-import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/offline/connection.dart';
@@ -12,8 +12,10 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/widgets/album_heading.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
+import 'package:modulo/widgets/linked_text.dart';
 
 /// One album's track list. Tapping a track plays the album from there.
 class AlbumPage extends ConsumerStatefulWidget {
@@ -70,46 +72,23 @@ class _Header extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final detail = album;
     final album_ = detail?.album;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Back to albums',
-            icon: const Icon(Icons.arrow_back),
-            onPressed: () => ref.read(openAlbumProvider.notifier).close(),
-          ),
-          const SizedBox(width: 4),
-          if (album_ != null)
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    album_.title,
-                    style: theme.textTheme.titleLarge,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    [album_.artist, ?album_.year, ?album_.kind].join(' · '),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-          if (detail != null) _FetchControl(album: detail),
-          if (detail != null) _DownloadControl(album: detail),
-          if (detail != null) _AlbumMenu(album: detail),
-        ],
-      ),
+    return AlbumHeading(
+      art: album_ == null ? null : ArtSource.album(album_.id),
+      title: album_?.title,
+      subtitle: album_ == null
+          ? null
+          : joinParts([
+              creditParts(album_.artists, printed: album_.artist),
+              [if (album_.year case final year?) LinkPart(year)],
+              [if (album_.kind case final kind?) LinkPart(kind)],
+            ]),
+      actions: [
+        if (detail != null) _FetchControl(album: detail),
+        if (detail != null) _DownloadControl(album: detail),
+        if (detail != null) _AlbumMenu(album: detail),
+      ],
     );
   }
 }
@@ -408,10 +387,8 @@ class _TrackTile extends ConsumerWidget {
           style: TextStyle(color: theme.colorScheme.error),
         ),
         // The artist is only worth a line when it differs from the album's.
-        _ when track.artist != album.album.artist => Text(
-          track.artist,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        _ when track.artist != album.album.artist => LinkedText(
+          creditParts(track.artists, printed: track.artist),
         ),
         _ => null,
       },
@@ -435,7 +412,7 @@ class _TrackTile extends ConsumerWidget {
             ].join('  '),
           ),
           FavouriteButton(track: listed),
-          TrackMenu(track: listed),
+          TrackMenu(track: listed, onAlbum: true),
         ],
       ),
       onTap: () => ref

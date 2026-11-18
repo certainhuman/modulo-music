@@ -72,6 +72,11 @@ async fn album_search_returns_importable_results_with_the_best_known_first() {
             "musicbrainz_id": ALBUM,
             "title": "OK Computer",
             "artist": "Radiohead",
+            "artists": [{
+                "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+                "name": "Radiohead",
+                "join_phrase": "",
+            }],
             "kind": "Album",
             "first_release_date": "1997-05-21",
             "catalog_id": null,
@@ -129,6 +134,24 @@ async fn track_search_names_an_album_the_track_is_on() {
             "musicbrainz_id": RECORDING,
             "title": "Paranoid Android",
             "artist": "Valcke, Van Laethem & Wampers",
+            // Each artist, to open their page by.
+            "artists": [
+                {
+                    "musicbrainz_id": "059ec46a-4cf4-4bd8-83dd-d694aea33a2d",
+                    "name": "Valcke",
+                    "join_phrase": ", ",
+                },
+                {
+                    "musicbrainz_id": "ee164ea8-72ca-4bfd-a13d-8e22322bac18",
+                    "name": "Van Laethem",
+                    "join_phrase": " & ",
+                },
+                {
+                    "musicbrainz_id": "bbc37401-b12c-4cd2-8c63-4f717870f74f",
+                    "name": "Wampers",
+                    "join_phrase": "",
+                },
+            ],
             "duration_ms": null,
             "first_release_date": "2001",
             "album": {

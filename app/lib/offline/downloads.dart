@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_transport.dart';
@@ -245,6 +246,10 @@ class Downloads extends Notifier<DownloadsState> {
       for (final entry in album.tracks) ?DownloadJob.best(entry.track),
     ];
     if (jobs.isEmpty) return;
+    // Its cover too, so the album looks the same offline.
+    unawaited(
+      ref.read(artCacheProvider).keep(ArtSource.album(album.album.id), 500),
+    );
     await _ready;
 
     final tracks = [for (final job in jobs) job.trackId];

@@ -1,6 +1,8 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use modulo_server::art::{Art, Services};
+use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
 use modulo_server::config::Config;
 use modulo_server::discover::Discovery;
@@ -98,6 +100,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let musicbrainz = Arc::new(musicbrainz);
+    let art = Arc::new(Art::new(
+        db.clone(),
+        config.art_dir(),
+        &config.user_agent(),
+        Arc::clone(&musicbrainz),
+        local.clone(),
+        Services::default(),
+    ));
     Arc::new(Discovery::new(
         db.clone(),
         Arc::clone(&musicbrainz),
@@ -115,6 +125,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sources,
         streams,
         listening: Arc::new(ListenCache::new()),
+        art,
+        artists: Arc::new(ArtistPages::new()),
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
     };

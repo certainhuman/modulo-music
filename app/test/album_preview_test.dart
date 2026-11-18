@@ -57,7 +57,7 @@ void main() {
       expect(app.server.imports, isEmpty);
 
       // Back to the results, as they were.
-      await tester.tap(find.byTooltip('Back to search'));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.text('Pablo Honey'), findsOneWidget);
       expect(find.text('OK Computer'), findsOneWidget);
@@ -110,19 +110,25 @@ void main() {
     });
 
     testWidgets('without streaming its tracks cannot play, but it can be '
-        'added and opened in the library', (tester) async {
+        'added, and becomes the library\'s', (tester) async {
       final app = await _lookAtPabloHoney(tester);
       expect(find.text('No audio  3:57'), findsOneWidget);
       expect(tester.widget<ListTile>(_row('Creep')).enabled, isFalse);
+      expect(find.byTooltip('Album options'), findsNothing);
 
       await tester.tap(find.widgetWithText(FilledButton, 'Add to library'));
       await tester.pumpAndSettle();
       expect(app.server.imports, [pabloHoneyMusicbrainzId]);
-      await tester.tap(find.widgetWithText(TextButton, 'Open'));
-      await tester.pumpAndSettle();
 
-      expect(find.byTooltip('Back to albums'), findsOneWidget);
+      // The library's page for it, in its place.
+      expect(find.text('Add to library'), findsNothing);
+      expect(find.byTooltip('Album options'), findsOneWidget);
       expect(find.text('Radiohead · 1993 · Album'), findsOneWidget);
+      expect(find.text('No audio  3:57'), findsOneWidget);
+      // And going back leads to the results it was opened from.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(_row('Pablo Honey'), findsOneWidget);
     });
 
     testWidgets('an album that cannot be looked up says why', (tester) async {
@@ -194,7 +200,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Creep'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Back to suggestions'));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.text('Artists like Radiohead'), findsOneWidget);
       expect(server.imports, isEmpty);

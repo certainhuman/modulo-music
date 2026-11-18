@@ -4,6 +4,13 @@
       "musicbrainz_id": "b1392450-e666-3926-a536-22c65f834433",
       "title": "OK Computer",
       "artist": "Radiohead",
+      "artists": [
+        {
+          "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
       "kind": "Album",
       "first_release_date": "1997-05-21",
       "catalog_id": "01a1e33e-1a88-7148-9dac-88eb92c7c10a"
@@ -12,6 +19,13 @@
       "musicbrainz_id": "cd76f76b-ff15-3784-a71d-4da3078a6851",
       "title": "Pablo Honey",
       "artist": "Radiohead",
+      "artists": [
+        {
+          "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
       "kind": "Album",
       "first_release_date": "1993-02-22",
       "catalog_id": null
@@ -20,6 +34,13 @@
       "musicbrainz_id": "b8048f24-c026-3398-b23a-b5e50716cbc7",
       "title": "The Bends",
       "artist": "Radiohead",
+      "artists": [
+        {
+          "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
       "kind": "Album",
       "first_release_date": "1994-11-29",
       "catalog_id": null
@@ -28,6 +49,13 @@
       "musicbrainz_id": "e75c0549-ad55-39e3-8025-c72c5d4a3c5d",
       "title": "Kid A",
       "artist": "Radiohead",
+      "artists": [
+        {
+          "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
       "kind": "Album",
       "first_release_date": "2000-08-03",
       "catalog_id": null

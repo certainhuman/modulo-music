@@ -9,6 +9,7 @@ import 'package:modulo/shell/desktop_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/mobile_shell.dart';
 import 'package:modulo/shell/offline_banner.dart';
+import 'package:modulo/shell/page_stack.dart';
 
 /// Window width at which the desktop-first shell replaces the mobile-first
 /// one. Matches the start of Material's "expanded" window size class.
@@ -34,7 +35,14 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     // signed in and showing the library.
     ref.watch(connectionMonitorProvider);
     final selected = ref.watch(selectedDestinationProvider);
-    final select = ref.read(selectedDestinationProvider.notifier).select;
+    void select(Destination destination) {
+      // Choosing the section already on screen goes back to its own page.
+      if (destination == selected) {
+        ref.read(pageStacksProvider.notifier).popToRoot(destination);
+      } else {
+        ref.read(selectedDestinationProvider.notifier).select(destination);
+      }
+    }
 
     final page = Column(
       children: [
@@ -43,9 +51,21 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
           child: KeyedSubtree(
             key: _pageKey,
             child: switch (selected) {
-              Destination.library => const LibraryPage(),
-              Destination.discover => const DiscoverPage(),
-              Destination.search => const SearchPage(),
+              Destination.library => const SectionHost(
+                key: ValueKey(Destination.library),
+                section: Destination.library,
+                root: LibraryPage(),
+              ),
+              Destination.discover => const SectionHost(
+                key: ValueKey(Destination.discover),
+                section: Destination.discover,
+                root: DiscoverPage(),
+              ),
+              Destination.search => const SectionHost(
+                key: ValueKey(Destination.search),
+                section: Destination.search,
+                root: SearchPage(),
+              ),
               Destination.settings => const SettingsPage(),
             },
           ),

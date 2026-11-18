@@ -131,6 +131,11 @@ impl Config {
         self.data_dir.join("audio")
     }
 
+    /// Where pictures of albums and artists are kept.
+    pub fn art_dir(&self) -> PathBuf {
+        self.data_dir.join("art")
+    }
+
     /// The User-Agent sent to metadata services.
     pub fn user_agent(&self) -> String {
         let name = concat!("modulo-server/", env!("CARGO_PKG_VERSION"));

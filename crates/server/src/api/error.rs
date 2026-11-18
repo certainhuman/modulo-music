@@ -33,6 +33,11 @@ pub enum ApiError {
     NotFound(&'static str),
     #[error("no audio is available for this track")]
     NoAudio,
+    #[error("no picture of this was found")]
+    NoArt,
+    /// A picture could not be fetched; says why.
+    #[error("{0}")]
+    ArtUnavailable(String),
     #[error("no music folder is configured (set MODULO_MUSIC_DIR)")]
     LocalFilesDisabled,
     #[error(
@@ -81,6 +86,8 @@ impl ApiError {
             Self::TooManyAttempts(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             Self::NoAudio => (StatusCode::NOT_FOUND, "no_audio"),
+            Self::NoArt => (StatusCode::NOT_FOUND, "no_art"),
+            Self::ArtUnavailable(_) => (StatusCode::BAD_GATEWAY, "art_unavailable"),
             Self::LocalFilesDisabled => (StatusCode::CONFLICT, "local_files_disabled"),
             Self::FetchDisabled => (StatusCode::CONFLICT, "fetch_disabled"),
             Self::UpgradesDisabled => (StatusCode::CONFLICT, "upgrades_disabled"),

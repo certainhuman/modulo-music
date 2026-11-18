@@ -14,27 +14,47 @@ String _displayCredit(List<ArtistCredit> artists) =>
 /// One entry in an artist credit such as "A feat. B".
 class ArtistCredit {
   const ArtistCredit({
-    required this.artistId,
     required this.name,
-    required this.joinPhrase,
+    this.joinPhrase = '',
+    this.artistId,
+    this.musicbrainzId,
   });
 
   factory ArtistCredit.fromJson(Json json) => ArtistCredit(
-    artistId: json['artist_id'] as String,
+    artistId: json['artist_id'] as String?,
+    musicbrainzId: json['musicbrainz_id'] as String?,
     name: json['name'] as String,
-    joinPhrase: json['join_phrase'] as String,
+    joinPhrase: json['join_phrase'] as String? ?? '',
   );
 
-  final String artistId;
+  /// The artist in the catalog; `null` for music not added yet.
+  final String? artistId;
+
+  /// The artist in MusicBrainz, when known: what their page is found by.
+  final String? musicbrainzId;
+
+  /// The name as credited.
   final String name;
+
+  /// Text between this credit and the next, e.g. `" feat. "`.
   final String joinPhrase;
 
+  /// Whether there is a page to open for this artist.
+  bool get canOpen => artistId != null || musicbrainzId != null;
+
   Json toJson() => {
-    'artist_id': artistId,
+    'artist_id': ?artistId,
+    'musicbrainz_id': ?musicbrainzId,
     'name': name,
     'join_phrase': joinPhrase,
   };
 }
+
+/// Credits as a list of one, for when only the printed credit is known.
+List<ArtistCredit> _creditsOf(Json json) => switch (json['artists']) {
+  final List<dynamic> artists => _list(artists, ArtistCredit.fromJson),
+  _ => [ArtistCredit(name: json['artist'] as String)],
+};
 
 /// One playable version of a track.
 class Rendition {
@@ -170,6 +190,7 @@ class Album {
     required this.artists,
     this.kind,
     this.firstReleaseDate,
+    this.musicbrainzId,
   });
 
   factory Album.fromJson(Json json) => Album(
@@ -178,10 +199,14 @@ class Album {
     kind: json['kind'] as String?,
     firstReleaseDate: json['first_release_date'] as String?,
     artists: _list(json['artists'], ArtistCredit.fromJson),
+    musicbrainzId: json['musicbrainz_id'] as String?,
   );
 
   final String id;
   final String title;
+
+  /// Its MusicBrainz release group, when known.
+  final String? musicbrainzId;
 
   /// Album, Single, EP, ... when known.
   final String? kind;
@@ -332,6 +357,7 @@ class AlbumSearchResult {
     required this.musicbrainzId,
     required this.title,
     required this.artist,
+    this.artists = const [],
     this.kind,
     this.firstReleaseDate,
     this.catalogId,
@@ -341,6 +367,7 @@ class AlbumSearchResult {
     musicbrainzId: json['musicbrainz_id'] as String,
     title: json['title'] as String,
     artist: json['artist'] as String,
+    artists: _creditsOf(json),
     kind: json['kind'] as String?,
     firstReleaseDate: json['first_release_date'] as String?,
     catalogId: json['catalog_id'] as String?,
@@ -350,6 +377,9 @@ class AlbumSearchResult {
   final String musicbrainzId;
   final String title;
   final String artist;
+
+  /// Each artist credited, to open their page by.
+  final List<ArtistCredit> artists;
 
   /// Album, Single, EP, ... when known.
   final String? kind;
@@ -372,6 +402,7 @@ class TrackSearchResult {
     required this.musicbrainzId,
     required this.title,
     required this.artist,
+    this.artists = const [],
     this.duration,
     this.album,
   });
@@ -383,6 +414,7 @@ class TrackSearchResult {
       musicbrainzId: json['musicbrainz_id'] as String,
       title: json['title'] as String,
       artist: json['artist'] as String,
+      artists: _creditsOf(json),
       duration: durationMs == null ? null : Duration(milliseconds: durationMs),
       album: album == null ? null : TrackSearchAlbum.fromJson(album),
     );
@@ -391,6 +423,9 @@ class TrackSearchResult {
   final String musicbrainzId;
   final String title;
   final String artist;
+
+  /// Each artist credited, to open their page by.
+  final List<ArtistCredit> artists;
   final Duration? duration;
 
   /// `null` when MusicBrainz lists the song on no album.
@@ -834,6 +869,7 @@ class Upcoming {
     required this.musicbrainzId,
     required this.title,
     required this.artist,
+    this.artists = const [],
     this.duration,
   });
 
@@ -843,6 +879,7 @@ class Upcoming {
       musicbrainzId: json['musicbrainz_id'] as String,
       title: json['title'] as String,
       artist: json['artist'] as String,
+      artists: _creditsOf(json),
       duration: durationMs == null ? null : Duration(milliseconds: durationMs),
     );
   }
@@ -850,6 +887,9 @@ class Upcoming {
   final String musicbrainzId;
   final String title;
   final String artist;
+
+  /// Each artist credited, to open their page by.
+  final List<ArtistCredit> artists;
   final Duration? duration;
 }
 
@@ -860,6 +900,7 @@ class AlbumPreview {
     required this.title,
     required this.artist,
     required this.tracks,
+    this.artists = const [],
     this.kind,
     this.firstReleaseDate,
     this.catalogId,
@@ -869,6 +910,7 @@ class AlbumPreview {
     musicbrainzId: json['musicbrainz_id'] as String,
     title: json['title'] as String,
     artist: json['artist'] as String,
+    artists: _creditsOf(json),
     kind: json['kind'] as String?,
     firstReleaseDate: json['first_release_date'] as String?,
     catalogId: json['catalog_id'] as String?,
@@ -879,6 +921,9 @@ class AlbumPreview {
   final String musicbrainzId;
   final String title;
   final String artist;
+
+  /// Each artist credited, to open their page by.
+  final List<ArtistCredit> artists;
 
   /// Album, Single, EP, ... when known.
   final String? kind;
@@ -904,6 +949,7 @@ class PreviewTrack {
     required this.artist,
     required this.disc,
     required this.position,
+    this.artists = const [],
     this.duration,
   });
 
@@ -913,6 +959,7 @@ class PreviewTrack {
       musicbrainzId: json['musicbrainz_id'] as String,
       title: json['title'] as String,
       artist: json['artist'] as String,
+      artists: _creditsOf(json),
       disc: json['disc'] as int,
       position: json['position'] as int,
       duration: durationMs == null ? null : Duration(milliseconds: durationMs),
@@ -923,6 +970,9 @@ class PreviewTrack {
   final String musicbrainzId;
   final String title;
   final String artist;
+
+  /// Each artist credited, to open their page by.
+  final List<ArtistCredit> artists;
   final int disc;
   final int position;
   final Duration? duration;
@@ -932,6 +982,137 @@ class PreviewTrack {
     musicbrainzId: musicbrainzId,
     title: title,
     artist: artist,
+    artists: artists,
     duration: duration,
   );
+}
+
+/// An artist MusicBrainz knows.
+class ArtistSearchResult {
+  const ArtistSearchResult({
+    required this.musicbrainzId,
+    required this.name,
+    this.disambiguation,
+    this.kind,
+    this.country,
+  });
+
+  factory ArtistSearchResult.fromJson(Json json) => ArtistSearchResult(
+    musicbrainzId: json['musicbrainz_id'] as String,
+    name: json['name'] as String,
+    disambiguation: json['disambiguation'] as String?,
+    kind: json['kind'] as String?,
+    country: json['country'] as String?,
+  );
+
+  final String musicbrainzId;
+  final String name;
+
+  /// What tells them apart from others of the same name.
+  final String? disambiguation;
+
+  /// Person, Group, Orchestra, ...
+  final String? kind;
+
+  /// An ISO 3166 code, such as `GB`.
+  final String? country;
+}
+
+/// One release of an artist's, as their page lists it.
+class ArtistRelease {
+  const ArtistRelease({
+    required this.musicbrainzId,
+    required this.title,
+    this.kind,
+    this.secondaryKinds = const [],
+    this.firstReleaseDate,
+    this.catalogId,
+  });
+
+  factory ArtistRelease.fromJson(Json json) => ArtistRelease(
+    musicbrainzId: json['musicbrainz_id'] as String,
+    title: json['title'] as String,
+    kind: json['kind'] as String?,
+    secondaryKinds: [
+      for (final kind in json['secondary_kinds'] as List<dynamic>? ?? const [])
+        kind as String,
+    ],
+    firstReleaseDate: json['first_release_date'] as String?,
+    catalogId: json['catalog_id'] as String?,
+  );
+
+  final String musicbrainzId;
+  final String title;
+
+  /// Album, Single, EP, ...
+  final String? kind;
+
+  /// Compilation, Live, Remix, ...; none for a studio release.
+  final List<String> secondaryKinds;
+
+  /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, when known.
+  final String? firstReleaseDate;
+
+  /// The album's ID in the library, when it is there.
+  final String? catalogId;
+
+  String? get year {
+    final date = firstReleaseDate;
+    return date == null || date.length < 4 ? null : date.substring(0, 4);
+  }
+}
+
+/// An artist's page: who they are, what they have released, and their
+/// songs most played on the server.
+class ArtistPage {
+  const ArtistPage({
+    required this.musicbrainzId,
+    required this.name,
+    this.disambiguation,
+    this.kind,
+    this.country,
+    this.begin,
+    this.end,
+    this.catalogId,
+    this.releases = const [],
+    this.popular = const [],
+  });
+
+  factory ArtistPage.fromJson(Json json) => ArtistPage(
+    musicbrainzId: json['musicbrainz_id'] as String,
+    name: json['name'] as String,
+    disambiguation: json['disambiguation'] as String?,
+    kind: json['kind'] as String?,
+    country: json['country'] as String?,
+    begin: json['begin'] as String?,
+    end: json['end'] as String?,
+    catalogId: json['catalog_id'] as String?,
+    releases: _list(json['releases'], ArtistRelease.fromJson),
+    popular: _list(json['popular'], ListedTrack.fromJson),
+  );
+
+  final String musicbrainzId;
+  final String name;
+
+  /// What tells them apart from others of the same name.
+  final String? disambiguation;
+
+  /// Person, Group, Orchestra, ...
+  final String? kind;
+
+  /// An ISO 3166 code, such as `GB`.
+  final String? country;
+
+  /// When they were born or formed, and died or split up.
+  final String? begin;
+  final String? end;
+
+  /// The artist's ID in the catalog, when it has them.
+  final String? catalogId;
+
+  /// Everything they have released, newest first.
+  final List<ArtistRelease> releases;
+
+  /// Their songs most played on the server, most first.
+  final List<ListedTrack> popular;
 }

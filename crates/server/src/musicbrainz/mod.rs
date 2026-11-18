@@ -2,7 +2,7 @@
 
 pub mod model;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::time::Duration;
 
@@ -14,12 +14,17 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use model::{
-    Artist, ArtistSearch, Recording, RecordingSearch, Release, ReleaseBrowse, ReleaseGroup,
-    ReleaseGroupSearch, ReleaseSummary,
+    Artist, ArtistLookup, ArtistSearch, Recording, RecordingSearch, Release, ReleaseBrowse,
+    ReleaseGroup, ReleaseGroupBrowse, ReleaseGroupSearch, ReleaseSummary,
 };
 
 /// The most editions MusicBrainz returns for one browse request.
 const BROWSE_LIMIT: u32 = 100;
+/// How long an artist looked up is remembered: an artist's photo and page
+/// each need them, often one right after the other.
+const KEEP_ARTISTS_FOR: Duration = Duration::from_secs(60 * 60);
+/// The most artists remembered.
+const KEPT_ARTISTS: usize = 1000;
 /// The most results MusicBrainz returns for one search request.
 const SEARCH_PAGE: u32 = 100;
 /// A search that matches no more than this is fetched whole, a page at a
@@ -140,6 +145,8 @@ pub struct MusicBrainz {
     /// Earliest time the next request may start. Holding the lock while
     /// waiting makes concurrent callers queue up in order.
     next_slot: Mutex<Instant>,
+    /// Artists looked up lately, and when.
+    artists: std::sync::Mutex<HashMap<Uuid, (ArtistLookup, Instant)>>,
 }
 
 impl MusicBrainz {
@@ -165,6 +172,7 @@ impl MusicBrainz {
             root,
             pacing,
             next_slot: Mutex::new(Instant::now()),
+            artists: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -207,8 +215,6 @@ impl MusicBrainz {
             .await
     }
 
-    /// Lists the editions of a release group, without their track lists.
-    /// Very large release groups are cut off at 100 editions.
     /// An artist's studio albums with an official release, the best known
     /// (the most editions) first.
     pub async fn artist_albums(&self, artist: Uuid) -> Result<Vec<ReleaseGroup>, Error> {
@@ -221,6 +227,8 @@ impl MusicBrainz {
         Ok(albums)
     }
 
+    /// Lists the editions of a release group, without their track lists.
+    /// Very large release groups are cut off at 100 editions.
     pub async fn releases_of_release_group(
         &self,
         release_group_id: Uuid,
@@ -247,6 +255,90 @@ impl MusicBrainz {
             &[("inc", "recordings artist-credits release-groups".to_owned())],
         )
         .await
+    }
+
+    /// What an artist has released, up to `most` release groups, in
+    /// MusicBrainz's order, which is by ID and so tells nothing.
+    ///
+    /// As on MusicBrainz's own artist pages, release groups with no
+    /// official release, such as bootlegs, are left out, which for a band
+    /// with many is most of them; unless the artist has nothing else.
+    pub async fn release_groups_by_artist(
+        &self,
+        artist: Uuid,
+        most: u32,
+    ) -> Result<Vec<ReleaseGroup>, Error> {
+        let found = self
+            .browse_release_groups(artist, "website-default", most)
+            .await?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        self.browse_release_groups(artist, "all", most).await
+    }
+
+    async fn browse_release_groups(
+        &self,
+        artist: Uuid,
+        status: &str,
+        most: u32,
+    ) -> Result<Vec<ReleaseGroup>, Error> {
+        let mut found: Vec<ReleaseGroup> = Vec::new();
+        loop {
+            let page: ReleaseGroupBrowse = self
+                .get(
+                    "release-group",
+                    &[
+                        ("artist", artist.to_string()),
+                        ("release-group-status", status.to_owned()),
+                        ("limit", BROWSE_LIMIT.to_string()),
+                        ("offset", found.len().to_string()),
+                    ],
+                )
+                .await?;
+            let got = page.items.len();
+            found.extend(page.items);
+            if got == 0 || found.len() as u32 >= page.count.min(most) {
+                break;
+            }
+        }
+        found.truncate(most as usize);
+        Ok(found)
+    }
+
+    /// One artist, with the links MusicBrainz keeps for them. Remembered
+    /// for a while.
+    pub async fn artist(&self, artist_id: Uuid) -> Result<ArtistLookup, Error> {
+        let remembered = {
+            let artists = self.artists.lock().unwrap_or_else(|p| p.into_inner());
+            artists
+                .get(&artist_id)
+                .filter(|(_, at)| at.elapsed() < KEEP_ARTISTS_FOR)
+                .map(|(artist, _)| artist.clone())
+        };
+        if let Some(artist) = remembered {
+            return Ok(artist);
+        }
+        let artist: ArtistLookup = self
+            .get(
+                &format!("artist/{artist_id}"),
+                &[("inc", "url-rels".to_owned())],
+            )
+            .await?;
+        let mut artists = self.artists.lock().unwrap_or_else(|p| p.into_inner());
+        artists.retain(|_, (_, at)| at.elapsed() < KEEP_ARTISTS_FOR);
+        if artists.len() >= KEPT_ARTISTS {
+            // The one looked up longest ago makes room.
+            if let Some(oldest) = artists
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(id, _)| *id)
+            {
+                artists.remove(&oldest);
+            }
+        }
+        artists.insert(artist_id, (artist.clone(), Instant::now()));
+        Ok(artist)
     }
 
     pub async fn recording(&self, recording_id: Uuid) -> Result<Recording, Error> {

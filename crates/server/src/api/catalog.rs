@@ -75,6 +75,13 @@ pub async fn import_album(
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<AlbumDetail>, ApiError> {
     let id = import::import_album(&state.db, &state.musicbrainz, request.musicbrainz_id).await?;
+    // Its cover, ready by the time the album is looked at.
+    let art = std::sync::Arc::clone(&state.art);
+    tokio::spawn(async move {
+        if let Err(error) = art.album(id, crate::art::Size::Medium).await {
+            tracing::debug!(%error, "could not get an album's cover");
+        }
+    });
     let album = store::get_album(&state.db, id).await?;
     album.map(Json).ok_or(ApiError::NotFound("album"))
 }

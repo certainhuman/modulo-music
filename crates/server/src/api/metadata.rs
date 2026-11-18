@@ -10,10 +10,11 @@ use uuid::Uuid;
 use super::Items;
 use super::error::ApiError;
 use crate::AppState;
+use crate::artists::{ArtistPage, PageError};
 use crate::catalog::import::date_sort_key;
 use crate::catalog::store;
 use crate::listen;
-use crate::musicbrainz::model::{RecordingRelease, display_credit};
+use crate::musicbrainz::model::{Credit, RecordingRelease, credits, display_credit};
 use crate::musicbrainz::{Found, Matching};
 use crate::stream::StreamKey;
 
@@ -75,6 +76,8 @@ pub struct AlbumResult {
     musicbrainz_id: Uuid,
     title: String,
     artist: String,
+    /// Each artist credited, to open their page by.
+    artists: Vec<Credit>,
     /// Album, Single, EP, ...
     kind: Option<String>,
     first_release_date: Option<String>,
@@ -88,6 +91,8 @@ pub struct TrackResult {
     musicbrainz_id: Uuid,
     title: String,
     artist: String,
+    /// Each artist credited, to open their page by.
+    artists: Vec<Credit>,
     duration_ms: Option<u64>,
     first_release_date: Option<String>,
     /// The album to add in order to get this track, when MusicBrainz lists
@@ -212,6 +217,23 @@ pub async fn search_artists(
     Ok(Json(Items { items }))
 }
 
+/// An artist's page: who they are, everything they have released, and their
+/// songs most played here.
+pub async fn artist(
+    State(state): State<AppState>,
+    Path(mbid): Path<Uuid>,
+) -> Result<Json<ArtistPage>, ApiError> {
+    state
+        .artists
+        .page(&state.db, &state.musicbrainz, mbid)
+        .await
+        .map(Json)
+        .map_err(|error| match error {
+            PageError::MusicBrainz(error) => ApiError::MusicBrainz(error),
+            PageError::Database(error) => ApiError::Database(error),
+        })
+}
+
 /// An album (a release group) as adding it would bring it in, its tracks
 /// and all, without adding it.
 pub async fn album(
@@ -252,6 +274,7 @@ pub async fn search_albums(
         .map(|group| AlbumResult {
             musicbrainz_id: group.id,
             artist: display_credit(&group.artist_credit),
+            artists: credits(&group.artist_credit),
             title: group.title,
             kind: group.primary_type,
             first_release_date: group.first_release_date,
@@ -318,6 +341,7 @@ pub async fn search_tracks(
         .into_iter()
         .map(|(recording, artist, album)| TrackResult {
             musicbrainz_id: recording.id,
+            artists: credits(&recording.artist_credit),
             title: recording.title,
             artist,
             duration_ms: recording.length,

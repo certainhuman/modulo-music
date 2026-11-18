@@ -77,7 +77,7 @@ void main() {
     await pumpApp(tester, desktop);
     await _openOkComputer(tester);
 
-    await tester.tap(find.byTooltip('Back to albums'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
     expect(find.text('Fixtures'), findsOneWidget);

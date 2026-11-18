@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
-import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/playlist_sharing.dart';
@@ -120,7 +120,7 @@ class _PlaylistTile extends ConsumerWidget {
           trackCount(playlist.trackCount),
         ].join(' · '),
       ),
-      onTap: () => ref.read(openPlaylistProvider.notifier).open(playlist.id),
+      onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
     );
   }
 }
@@ -309,7 +309,7 @@ class _Header extends ConsumerWidget {
     if (sure != true || !context.mounted) return;
     await _attempt(context, () async {
       await ref.read(playlistEditorProvider).delete(playlistId);
-      ref.read(openPlaylistProvider.notifier).close();
+      ref.read(pageStacksProvider.notifier).forget(PlaylistPlace(playlistId));
     });
   }
 
@@ -335,7 +335,7 @@ class _Header extends ConsumerWidget {
     if (me == null) return;
     await _attempt(context, () async {
       await ref.read(playlistEditorProvider).leave(playlistId, me);
-      ref.read(openPlaylistProvider.notifier).close();
+      ref.read(pageStacksProvider.notifier).forget(PlaylistPlace(playlistId));
     });
   }
 
@@ -348,9 +348,9 @@ class _Header extends ConsumerWidget {
       child: Row(
         children: [
           IconButton(
-            tooltip: 'Back to playlists',
+            tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
-            onPressed: () => ref.read(openPlaylistProvider.notifier).close(),
+            onPressed: () => goBack(ref),
           ),
           const SizedBox(width: 4),
           if (playlist != null) ...[

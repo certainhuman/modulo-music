@@ -25,6 +25,8 @@ pub struct Artist {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtistCredit {
     pub artist_id: Uuid,
+    /// The artist's MusicBrainz ID, when known: what their page is found by.
+    pub musicbrainz_id: Option<Uuid>,
     /// The name as credited, which can differ from the artist's own name.
     pub name: String,
     /// Text between this credit and the next, e.g. `" feat. "`.

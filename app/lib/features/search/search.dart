@@ -6,7 +6,8 @@ import 'package:modulo/server/server_providers.dart';
 /// What a search looks for.
 enum SearchKind {
   albums('Albums'),
-  tracks('Songs');
+  tracks('Songs'),
+  artists('Artists');
 
   const SearchKind(this.label);
 
@@ -42,6 +43,7 @@ class Search extends Notifier<SearchRequest> {
     if (words == state.text) {
       ref.invalidate(albumSearchProvider(words));
       ref.invalidate(trackSearchProvider(words));
+      ref.invalidate(artistSearchProvider(words));
     }
     state = SearchRequest(text: words, kind: state.kind);
   }
@@ -65,6 +67,11 @@ final albumSearchProvider =
 final trackSearchProvider =
     FutureProvider.family<SearchResults<TrackSearchResult>, String>(
       (ref, text) => ref.watch(serverApiProvider).searchTracks(text),
+    );
+
+final artistSearchProvider =
+    FutureProvider.family<SearchResults<ArtistSearchResult>, String>(
+      (ref, text) => ref.watch(serverApiProvider).searchArtists(text),
     );
 
 /// Where adding an album to the library has got to.

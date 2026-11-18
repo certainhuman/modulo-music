@@ -7,6 +7,7 @@
   "artists": [
     {
       "artist_id": "01a1e33e-1a8a-70e4-b070-701bc08324a5",
+      "musicbrainz_id": null,
       "name": "The Placeholders",
       "join_phrase": ""
     }
@@ -23,6 +24,7 @@
       "artists": [
         {
           "artist_id": "01a1e33e-1a8a-70e4-b070-701bc08324a5",
+          "musicbrainz_id": null,
           "name": "The Placeholders",
           "join_phrase": ""
         }

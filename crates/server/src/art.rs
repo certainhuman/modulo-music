@@ -1,0 +1,747 @@
+//! Pictures of albums and artists.
+//!
+//! Album covers come from the Cover Art Archive, by MusicBrainz release
+//! group or edition, or from the music folder: a `cover.jpg` beside the
+//! files, or a picture inside one. Artist photos come from Wikimedia
+//! Commons, found through the artist's Wikidata entry, which MusicBrainz
+//! links to; their licences ask for their authors to be named, so each
+//! carries a credit.
+//!
+//! Each picture is fetched once, kept in the data folder's `art/` folder
+//! and served from there. That none could be found is remembered too, and
+//! asked about again after a month. A failure to reach a service is
+//! remembered for a few minutes, so a screen full of covers does not ask
+//! again for each.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use reqwest::{StatusCode, Url};
+use serde_json::Value;
+use sqlx::SqlitePool;
+use tokio::sync::{OnceCell, Semaphore};
+use uuid::Uuid;
+
+use crate::local::{self, LocalLibrary};
+use crate::musicbrainz::{self, MusicBrainz};
+
+/// What could not be found is asked about again after this long.
+const RETRY_MISSING_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// What could not be reached is not asked again for this long.
+const RETRY_FAILED_AFTER: Duration = Duration::from_secs(5 * 60);
+/// Requests to the Cover Art Archive at once. It sets no rate limit but
+/// can answer 503.
+const COVER_ART_AT_ONCE: usize = 4;
+/// Wikimedia asks for no more than two at once.
+const WIKIMEDIA_AT_ONCE: usize = 2;
+/// Artist lookups waiting in MusicBrainz's one-a-second queue at once, so
+/// photos never hold up searches for long.
+const ARTIST_LOOKUPS_AT_ONCE: usize = 1;
+const REQUEST_LIMIT: Duration = Duration::from_secs(20);
+/// Pictures larger than this are not kept.
+const LARGEST: usize = 15 * 1024 * 1024;
+/// File names a music folder's cover goes by, without extension.
+const FOLDER_COVERS: [&str; 4] = ["cover", "folder", "front", "album"];
+const FOLDER_COVER_EXTENSIONS: [&str; 3] = ["jpg", "jpeg", "png"];
+
+/// The sizes pictures come in, by width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Size {
+    Small,
+    Medium,
+    Large,
+}
+
+impl Size {
+    /// The smallest size at least `pixels` wide; medium if not said.
+    pub fn at_least(pixels: Option<u32>) -> Self {
+        match pixels {
+            None => Self::Medium,
+            Some(pixels) if pixels <= 250 => Self::Small,
+            Some(pixels) if pixels <= 500 => Self::Medium,
+            Some(_) => Self::Large,
+        }
+    }
+
+    /// As the Cover Art Archive makes them.
+    fn cover_art(self) -> u32 {
+        match self {
+            Self::Small => 250,
+            Self::Medium => 500,
+            Self::Large => 1200,
+        }
+    }
+
+    /// As Wikimedia makes them: only some widths are served.
+    fn commons(self) -> u32 {
+        match self {
+            Self::Small => 250,
+            Self::Medium => 500,
+            Self::Large => 960,
+        }
+    }
+}
+
+/// Where pictures are asked for: the real services, or stand-ins in tests.
+#[derive(Debug, Clone)]
+pub struct Services {
+    pub cover_art: Url,
+    pub wikidata: Url,
+    pub commons: Url,
+}
+
+impl Default for Services {
+    fn default() -> Self {
+        Self {
+            cover_art: Url::parse("https://coverartarchive.org/").expect("a fixed address"),
+            wikidata: Url::parse("https://www.wikidata.org/").expect("a fixed address"),
+            commons: Url::parse("https://commons.wikimedia.org/").expect("a fixed address"),
+        }
+    }
+}
+
+/// A picture kept in the art folder, ready to serve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub path: PathBuf,
+    pub mime_type: String,
+    /// Who to thank, where the licence asks for it.
+    pub credit: Option<String>,
+}
+
+/// A picture just fetched.
+struct Fetched {
+    data: Vec<u8>,
+    mime_type: &'static str,
+    credit: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    ReleaseGroup,
+    Release,
+    Album,
+    Artist,
+}
+
+impl Kind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::ReleaseGroup => "release_group",
+            Self::Release => "release",
+            Self::Album => "album",
+            Self::Artist => "artist",
+        }
+    }
+}
+
+type Key = (Kind, Uuid, u32);
+/// An `artwork` row: file, media type, credit, and when it was fetched.
+type Row = (Option<String>, Option<String>, Option<String>, i64);
+type Lookup = Arc<OnceCell<Result<Option<Picture>, String>>>;
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Finds, keeps and hands out pictures.
+pub struct Art {
+    db: SqlitePool,
+    folder: PathBuf,
+    http: reqwest::Client,
+    services: Services,
+    musicbrainz: Arc<MusicBrainz>,
+    local: Option<Arc<LocalLibrary>>,
+    cover_art: Semaphore,
+    wikimedia: Semaphore,
+    artist_lookups: Semaphore,
+    /// Lookups under way, so several asking for one picture share one.
+    looking: Mutex<HashMap<Key, Lookup>>,
+    /// Why lookups failed lately, and when.
+    failed: Mutex<HashMap<Key, (String, Instant)>>,
+}
+
+impl Art {
+    /// `user_agent` names the server and how to reach whoever runs it, as
+    /// Wikimedia asks of everyone using its services.
+    pub fn new(
+        db: SqlitePool,
+        folder: PathBuf,
+        user_agent: &str,
+        musicbrainz: Arc<MusicBrainz>,
+        local: Option<Arc<LocalLibrary>>,
+        services: Services,
+    ) -> Self {
+        Self {
+            db,
+            folder,
+            http: reqwest::Client::builder()
+                .user_agent(user_agent)
+                .timeout(REQUEST_LIMIT)
+                .build()
+                .expect("a plain client can be built"),
+            services,
+            musicbrainz,
+            local,
+            cover_art: Semaphore::new(COVER_ART_AT_ONCE),
+            wikimedia: Semaphore::new(WIKIMEDIA_AT_ONCE),
+            artist_lookups: Semaphore::new(ARTIST_LOOKUPS_AT_ONCE),
+            looking: Mutex::new(HashMap::new()),
+            failed: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The cover of a MusicBrainz release group: the one the Cover Art
+    /// Archive picks for it.
+    pub async fn release_group(&self, mbid: Uuid, size: Size) -> Result<Option<Picture>, String> {
+        let px = size.cover_art();
+        self.kept_or((Kind::ReleaseGroup, mbid, px), || {
+            self.fetch_cover_art("release-group", mbid, px)
+        })
+        .await
+    }
+
+    /// The cover of a catalog album: its release group's, or its edition's,
+    /// or failing those the music folder's own. `None` for an album the
+    /// catalog does not have, or that has no cover anywhere.
+    pub async fn album(&self, id: Uuid, size: Size) -> Result<Option<Picture>, String> {
+        let row: Option<(Option<Uuid>, Option<Uuid>)> =
+            sqlx::query_as("SELECT mb_release_group_id, mb_release_id FROM album WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(|error| error.to_string())?;
+        let Some((release_group, release)) = row else {
+            return Ok(None);
+        };
+        // A failure to reach the Cover Art Archive is only reported if the
+        // music folder has nothing either.
+        let mut failure = None;
+        if let Some(release_group) = release_group {
+            match self.release_group(release_group, size).await {
+                Ok(Some(picture)) => return Ok(Some(picture)),
+                Ok(None) => {}
+                Err(error) => failure = Some(error),
+            }
+        }
+        if let Some(release) = release {
+            let px = size.cover_art();
+            match self
+                .kept_or((Kind::Release, release, px), || {
+                    self.fetch_cover_art("release", release, px)
+                })
+                .await
+            {
+                Ok(Some(picture)) => return Ok(Some(picture)),
+                Ok(None) => {}
+                Err(error) => failure = failure.or(Some(error)),
+            }
+        }
+        match self
+            .kept_or((Kind::Album, id, 0), || self.find_in_music_folder(id))
+            .await?
+        {
+            Some(picture) => Ok(Some(picture)),
+            None => failure.map_or(Ok(None), Err),
+        }
+    }
+
+    /// A photo of a MusicBrainz artist, from Wikimedia Commons, with its
+    /// credit.
+    pub async fn artist(&self, mbid: Uuid, size: Size) -> Result<Option<Picture>, String> {
+        let px = size.commons();
+        self.kept_or((Kind::Artist, mbid, px), || {
+            self.fetch_from_commons(mbid, px)
+        })
+        .await
+    }
+
+    /// What is kept for `key`, or else what `fetch` finds, which is then
+    /// kept.
+    async fn kept_or<F, Fut>(&self, key: Key, fetch: F) -> Result<Option<Picture>, String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Option<Fetched>, String>>,
+    {
+        if let Some(kept) = self.kept(key).await? {
+            return Ok(kept);
+        }
+        if let Some((reason, at)) = lock(&self.failed).get(&key)
+            && at.elapsed() < RETRY_FAILED_AFTER
+        {
+            return Err(reason.clone());
+        }
+        let lookup = Arc::clone(lock(&self.looking).entry(key).or_default());
+        let result = lookup
+            .get_or_init(|| async {
+                let fetched = fetch().await?;
+                self.keep(key, fetched).await
+            })
+            .await
+            .clone();
+        lock(&self.looking).remove(&key);
+        if let Err(reason) = &result {
+            let mut failed = lock(&self.failed);
+            failed.retain(|_, (_, at)| at.elapsed() < RETRY_FAILED_AFTER);
+            failed.insert(key, (reason.clone(), Instant::now()));
+        }
+        result
+    }
+
+    /// What is kept for `key`: `Some(Some(_))` for a picture,
+    /// `Some(None)` for knowing lately that there is none, and `None` for
+    /// not knowing.
+    async fn kept(&self, (kind, id, size): Key) -> Result<Option<Option<Picture>>, String> {
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT file, mime_type, credit, fetched_at FROM artwork \
+             WHERE kind = ? AND key = ? AND size = ?",
+        )
+        .bind(kind.as_str())
+        .bind(id)
+        .bind(i64::from(size))
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
+        Ok(match row {
+            Some((Some(file), mime_type, credit, _)) => {
+                let path = self.folder.join(&file);
+                // A file that has gone is fetched again.
+                path.is_file().then(|| {
+                    Some(Picture {
+                        path,
+                        mime_type: mime_type.unwrap_or_else(|| "image/jpeg".to_owned()),
+                        credit,
+                    })
+                })
+            }
+            Some((None, _, _, fetched_at))
+                if unix_now() - fetched_at < RETRY_MISSING_AFTER.as_secs() as i64 =>
+            {
+                Some(None)
+            }
+            _ => None,
+        })
+    }
+
+    /// Keeps what was fetched for `key`, or that there was nothing.
+    async fn keep(
+        &self,
+        (kind, id, size): Key,
+        fetched: Option<Fetched>,
+    ) -> Result<Option<Picture>, String> {
+        let picture = match fetched {
+            Some(fetched) => {
+                let extension = match fetched.mime_type {
+                    "image/png" => "png",
+                    "image/webp" => "webp",
+                    "image/gif" => "gif",
+                    _ => "jpg",
+                };
+                let file = format!("{}/{id}-{size}.{extension}", kind.as_str());
+                let path = self.folder.join(&file);
+                write_atomically(&path, &fetched.data)
+                    .await
+                    .map_err(|error| format!("could not keep a picture: {error}"))?;
+                Some((
+                    file,
+                    Picture {
+                        path,
+                        mime_type: fetched.mime_type.to_owned(),
+                        credit: fetched.credit,
+                    },
+                ))
+            }
+            None => None,
+        };
+        sqlx::query(
+            "INSERT INTO artwork (kind, key, size, file, mime_type, credit, fetched_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (kind, key, size) DO UPDATE SET file = excluded.file, \
+             mime_type = excluded.mime_type, credit = excluded.credit, \
+             fetched_at = excluded.fetched_at",
+        )
+        .bind(kind.as_str())
+        .bind(id)
+        .bind(i64::from(size))
+        .bind(picture.as_ref().map(|(file, _)| file.clone()))
+        .bind(
+            picture
+                .as_ref()
+                .map(|(_, picture)| picture.mime_type.clone()),
+        )
+        .bind(
+            picture
+                .as_ref()
+                .and_then(|(_, picture)| picture.credit.clone()),
+        )
+        .bind(unix_now())
+        .execute(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
+        Ok(picture.map(|(_, picture)| picture))
+    }
+
+    /// A front cover from the Cover Art Archive. `what` is
+    /// `release-group` or `release`.
+    async fn fetch_cover_art(
+        &self,
+        what: &str,
+        mbid: Uuid,
+        px: u32,
+    ) -> Result<Option<Fetched>, String> {
+        let url = self
+            .services
+            .cover_art
+            .join(&format!("{what}/{mbid}/front-{px}"))
+            .map_err(|error| error.to_string())?;
+        let _permit = self
+            .cover_art
+            .acquire()
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut wait = Duration::from_secs(1);
+        for attempt in 0..3 {
+            let response = self
+                .http
+                .get(url.clone())
+                .send()
+                .await
+                .map_err(|_| "The Cover Art Archive could not be reached.".to_owned())?;
+            match response.status() {
+                status if status.is_success() => {
+                    return Ok(picture_of(read_limited(response).await?, None));
+                }
+                // No such release, or no front cover chosen for it.
+                StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST => return Ok(None),
+                StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS if attempt < 2 => {
+                    tokio::time::sleep(retry_after(&response).unwrap_or(wait)).await;
+                    wait *= 2;
+                }
+                status => {
+                    return Err(format!(
+                        "The Cover Art Archive answered HTTP {}.",
+                        status.as_u16()
+                    ));
+                }
+            }
+        }
+        Err("The Cover Art Archive is busy.".to_owned())
+    }
+
+    /// A cover from the music folder: a `cover.jpg` or the like beside the
+    /// album's files, or else a picture inside one of them.
+    async fn find_in_music_folder(&self, album: Uuid) -> Result<Option<Fetched>, String> {
+        let Some(library) = self.local.clone() else {
+            return Ok(None);
+        };
+        let references: Vec<String> = sqlx::query_scalar(
+            "SELECT r.provider_ref FROM rendition r \
+             JOIN album_track at ON at.track_id = r.track_id \
+             WHERE at.album_id = ? AND r.provider = ? \
+             ORDER BY at.disc, at.position LIMIT 5",
+        )
+        .bind(album)
+        .bind(local::PROVIDER)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
+        let files: Vec<PathBuf> = references
+            .iter()
+            .filter_map(|reference| library.path_of(reference))
+            .collect();
+        tokio::task::spawn_blocking(move || {
+            files
+                .first()
+                .and_then(|file| folder_cover(file))
+                .or_else(|| {
+                    files.iter().find_map(|file| {
+                        let picture = modulo_core::picture::front_cover(file).ok()??;
+                        Some(Fetched {
+                            data: picture.data,
+                            mime_type: picture.mime_type,
+                            credit: None,
+                        })
+                    })
+                })
+        })
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    /// A photo of an artist: MusicBrainz names their Wikidata entry, whose
+    /// "image" is a file on Wikimedia Commons.
+    async fn fetch_from_commons(&self, artist: Uuid, px: u32) -> Result<Option<Fetched>, String> {
+        let lookup = {
+            let _permit = self
+                .artist_lookups
+                .acquire()
+                .await
+                .map_err(|error| error.to_string())?;
+            match self.musicbrainz.artist(artist).await {
+                Ok(lookup) => lookup,
+                Err(musicbrainz::Error::NotFound) => return Ok(None),
+                Err(error) => return Err(error.to_string()),
+            }
+        };
+        let Some(entity) = lookup.wikidata() else {
+            return Ok(None);
+        };
+        let _permit = self
+            .wikimedia
+            .acquire()
+            .await
+            .map_err(|error| error.to_string())?;
+
+        let mut claims = self
+            .services
+            .wikidata
+            .join("w/api.php")
+            .map_err(|e| e.to_string())?;
+        claims
+            .query_pairs_mut()
+            .append_pair("action", "wbgetclaims")
+            .append_pair("entity", entity)
+            .append_pair("property", "P18")
+            .append_pair("format", "json");
+        let claims = self.json(claims, "Wikidata").await?;
+        let Some(file) = claims["claims"]["P18"][0]["mainsnak"]["datavalue"]["value"].as_str()
+        else {
+            return Ok(None);
+        };
+
+        let mut info = self
+            .services
+            .commons
+            .join("w/api.php")
+            .map_err(|e| e.to_string())?;
+        info.query_pairs_mut()
+            .append_pair("action", "query")
+            .append_pair("prop", "imageinfo")
+            .append_pair("iiprop", "url|extmetadata")
+            .append_pair("iiurlwidth", &px.to_string())
+            .append_pair("titles", &format!("File:{file}"))
+            .append_pair("format", "json");
+        let info = self.json(info, "Wikimedia Commons").await?;
+        let Some(image) = info["query"]["pages"]
+            .as_object()
+            .and_then(|pages| pages.values().next())
+            .map(|page| &page["imageinfo"][0])
+        else {
+            return Ok(None);
+        };
+        let Some(address) = image["thumburl"].as_str().or(image["url"].as_str()) else {
+            return Ok(None);
+        };
+        let address = Url::parse(address).map_err(|error| error.to_string())?;
+        if !self.is_wikimedia(&address) {
+            return Err("Wikimedia Commons gave an address elsewhere.".to_owned());
+        }
+        let response = self
+            .http
+            .get(address)
+            .send()
+            .await
+            .map_err(|_| "Wikimedia Commons could not be reached.".to_owned())?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "Wikimedia Commons answered HTTP {}.",
+                response.status().as_u16()
+            ));
+        }
+        let metadata = &image["extmetadata"];
+        let author = metadata["Artist"]["value"].as_str().map(plain_text);
+        let licence = metadata["LicenseShortName"]["value"]
+            .as_str()
+            .map(plain_text);
+        let credit = match (
+            author.filter(|a| !a.is_empty()),
+            licence.filter(|l| !l.is_empty()),
+        ) {
+            (Some(author), Some(licence)) => {
+                format!("Photo: {author}, {licence}, via Wikimedia Commons")
+            }
+            (Some(author), None) => format!("Photo: {author}, via Wikimedia Commons"),
+            (None, Some(licence)) => format!("Photo: {licence}, via Wikimedia Commons"),
+            (None, None) => "Photo via Wikimedia Commons".to_owned(),
+        };
+        Ok(picture_of(read_limited(response).await?, Some(credit)))
+    }
+
+    async fn json(&self, url: Url, service: &str) -> Result<Value, String> {
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| format!("{service} could not be reached."))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "{service} answered HTTP {}.",
+                response.status().as_u16()
+            ));
+        }
+        response
+            .json()
+            .await
+            .map_err(|_| format!("{service}'s answer was not understood."))
+    }
+
+    /// Whether `url` is one of Wikimedia's, or the stand-in for Commons.
+    fn is_wikimedia(&self, url: &Url) -> bool {
+        let host = url.host_str().unwrap_or_default();
+        host == self.services.commons.host_str().unwrap_or_default()
+            || host == "wikimedia.org"
+            || host.ends_with(".wikimedia.org")
+    }
+}
+
+/// A `cover.jpg` or the like in the folder `file` is in.
+fn folder_cover(file: &Path) -> Option<Fetched> {
+    let folder = file.parent()?;
+    let entries = std::fs::read_dir(folder).ok()?;
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            let extension = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            FOLDER_COVERS.contains(&stem.as_str())
+                && FOLDER_COVER_EXTENSIONS.contains(&extension.as_str())
+        })
+        .collect();
+    // In the order of FOLDER_COVERS, so "cover" wins over "album".
+    found.sort_by_key(|path| {
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
+        FOLDER_COVERS.iter().position(|name| *name == stem)
+    });
+    found.into_iter().find_map(|path| {
+        let data = std::fs::read(path).ok()?;
+        (data.len() <= LARGEST).then_some(())?;
+        picture_of(data, None)
+    })
+}
+
+/// The picture in `data`, if it is one of the kinds every platform shows.
+fn picture_of(data: Vec<u8>, credit: Option<String>) -> Option<Fetched> {
+    let mime_type = modulo_core::picture::image_type(&data)?;
+    Some(Fetched {
+        data,
+        mime_type,
+        credit,
+    })
+}
+
+async fn read_limited(response: reqwest::Response) -> Result<Vec<u8>, String> {
+    if response
+        .content_length()
+        .is_some_and(|length| length as usize > LARGEST)
+    {
+        return Err("The picture is too large to keep.".to_owned());
+    }
+    let data = response
+        .bytes()
+        .await
+        .map_err(|_| "The picture could not be read.".to_owned())?;
+    if data.len() > LARGEST {
+        return Err("The picture is too large to keep.".to_owned());
+    }
+    Ok(data.to_vec())
+}
+
+fn retry_after(response: &reqwest::Response) -> Option<Duration> {
+    let seconds: u64 = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(Duration::from_secs(seconds.min(10)))
+}
+
+/// Writes `data` to `path` so that nobody ever reads half of it.
+async fn write_atomically(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        tokio::fs::create_dir_all(folder).await?;
+    }
+    let part = path.with_extension("part");
+    tokio::fs::write(&part, data).await?;
+    tokio::fs::rename(&part, path).await
+}
+
+/// Text from Commons' metadata, which comes as HTML: without its tags, and
+/// with the few character references it uses.
+fn plain_text(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for character in html.chars() {
+        match character {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => text.push(character),
+            _ => {}
+        }
+    }
+    let text = text
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_the_smallest_big_enough() {
+        assert_eq!(Size::at_least(None), Size::Medium);
+        assert_eq!(Size::at_least(Some(48)), Size::Small);
+        assert_eq!(Size::at_least(Some(250)), Size::Small);
+        assert_eq!(Size::at_least(Some(251)), Size::Medium);
+        assert_eq!(Size::at_least(Some(900)), Size::Large);
+        assert_eq!(Size::Large.cover_art(), 1200);
+        assert_eq!(Size::Large.commons(), 960);
+    }
+
+    #[test]
+    fn credits_are_plain_text() {
+        assert_eq!(
+            plain_text(
+                r#"<a rel="nofollow" class="external text" href="https://www.flickr.com/photos/raph_ph/">Raph_PH</a>"#
+            ),
+            "Raph_PH"
+        );
+        assert_eq!(
+            plain_text("Tom &amp; Jerry\n <b>Smith</b>"),
+            "Tom & Jerry Smith"
+        );
+    }
+}

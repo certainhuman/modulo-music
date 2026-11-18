@@ -1,0 +1,348 @@
+//! Pictures of albums and artists: fetched once from stand-ins for the
+//! Cover Art Archive, MusicBrainz, Wikidata and Wikimedia Commons, kept,
+//! and served from then on.
+
+mod common;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use common::{ALBUM, ALBUM_EDITION, MusicFolder, Song, art_services, fixture, mount_album, post};
+use modulo_server::art::Art;
+use modulo_server::{AppState, api};
+use serde_json::json;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const RADIOHEAD: &str = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
+/// Bytes that read as a JPEG.
+const COVER: &[u8] = b"\xFF\xD8\xFF\xE0 a cover";
+const PHOTO: &[u8] = b"\xFF\xD8\xFF\xE0 a photo";
+
+struct Setup {
+    app: Router,
+    server: MockServer,
+    _art: tempfile::TempDir,
+}
+
+/// A server whose pictures are kept in a folder of their own.
+async fn setup() -> Setup {
+    let server = MockServer::start().await;
+    let state = common::state(&server).await;
+    with_art(state, server, None).await
+}
+
+async fn with_art(
+    mut state: AppState,
+    server: MockServer,
+    local: Option<Arc<modulo_server::local::LocalLibrary>>,
+) -> Setup {
+    let folder = tempfile::tempdir().unwrap();
+    state.art = Arc::new(Art::new(
+        state.db.clone(),
+        folder.path().to_owned(),
+        "modulo-server tests",
+        Arc::clone(&state.musicbrainz),
+        local,
+        art_services(&server),
+    ));
+    Setup {
+        app: api::router(state),
+        server,
+        _art: folder,
+    }
+}
+
+impl Setup {
+    async fn get(&self, uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let request = Request::get(uri)
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", common::ADMIN_TOKEN),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let (status, headers, body) = common::send_raw_as_is(&self.app, request).await;
+        (status, headers, body.to_vec())
+    }
+
+    async fn asked(&self, at: &str) -> usize {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == at)
+            .count()
+    }
+}
+
+fn picture(bytes: &[u8]) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "image/jpeg")
+        .set_body_bytes(bytes.to_vec())
+}
+
+#[tokio::test]
+async fn a_cover_is_fetched_once_and_kept() {
+    let setup = setup().await;
+    let at = format!("/caa/release-group/{ALBUM}/front-500");
+    Mock::given(method("GET"))
+        .and(path(at.as_str()))
+        .respond_with(picture(COVER))
+        .mount(&setup.server)
+        .await;
+
+    let (status, headers, body) = setup
+        .get(&format!("/api/v1/art/release-groups/{ALBUM}?size=400"))
+        .await;
+    let (again, _, body_again) = setup
+        .get(&format!("/api/v1/art/release-groups/{ALBUM}?size=400"))
+        .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, COVER);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("max-age")
+    );
+    assert_eq!((again, body_again), (StatusCode::OK, COVER.to_vec()));
+    assert_eq!(setup.asked(&at).await, 1);
+}
+
+#[tokio::test]
+async fn sizes_are_the_smallest_big_enough() {
+    let setup = setup().await;
+    for size in [250, 1200] {
+        Mock::given(method("GET"))
+            .and(path(format!("/caa/release-group/{ALBUM}/front-{size}")))
+            .respond_with(picture(COVER))
+            .expect(1)
+            .mount(&setup.server)
+            .await;
+    }
+
+    let (small, _, _) = setup
+        .get(&format!("/api/v1/art/release-groups/{ALBUM}?size=64"))
+        .await;
+    let (large, _, _) = setup
+        .get(&format!("/api/v1/art/release-groups/{ALBUM}?size=900"))
+        .await;
+
+    assert_eq!((small, large), (StatusCode::OK, StatusCode::OK));
+}
+
+#[tokio::test]
+async fn an_album_without_a_cover_is_remembered() {
+    let setup = setup().await;
+    let at = format!("/caa/release-group/{ALBUM}/front-500");
+
+    let (status, _, body) = setup
+        .get(&format!("/api/v1/art/release-groups/{ALBUM}"))
+        .await;
+    let (again, _, _) = setup
+        .get(&format!("/api/v1/art/release-groups/{ALBUM}"))
+        .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["code"], "no_art");
+    assert_eq!(again, StatusCode::NOT_FOUND);
+    assert_eq!(setup.asked(&at).await, 1);
+}
+
+#[tokio::test]
+async fn a_service_that_fails_is_not_asked_again_at_once() {
+    let setup = setup().await;
+    let at = format!("/caa/release-group/{ALBUM}/front-500");
+    Mock::given(method("GET"))
+        .and(path(at.as_str()))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&setup.server)
+        .await;
+
+    let (status, _, body) = setup
+        .get(&format!("/api/v1/art/release-groups/{ALBUM}"))
+        .await;
+    let (again, _, _) = setup
+        .get(&format!("/api/v1/art/release-groups/{ALBUM}"))
+        .await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["code"], "art_unavailable");
+    assert_eq!(again, StatusCode::BAD_GATEWAY);
+    assert_eq!(setup.asked(&at).await, 1);
+}
+
+#[tokio::test]
+async fn an_album_without_a_group_cover_has_its_editions() {
+    let setup = setup().await;
+    mount_album(&setup.server).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/caa/release/{ALBUM_EDITION}/front-500")))
+        .respond_with(picture(COVER))
+        .mount(&setup.server)
+        .await;
+    let (_, album) = post(
+        &setup.app,
+        "/api/v1/catalog/albums",
+        json!({ "musicbrainz_id": ALBUM }),
+    )
+    .await;
+    let id = album["id"].as_str().unwrap();
+
+    let (status, _, body) = setup.get(&format!("/api/v1/catalog/albums/{id}/art")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, COVER);
+    assert_eq!(
+        setup
+            .asked(&format!("/caa/release-group/{ALBUM}/front-500"))
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_album_from_the_music_folder_has_its_folders_cover() {
+    let server = MockServer::start().await;
+    let folder = MusicFolder::new();
+    folder.write_song(
+        "Fixtures/01 Night Drive.wav",
+        Song {
+            title: Some("Night Drive"),
+            artist: Some("The Placeholders"),
+            album: Some("Fixtures"),
+            track: Some(1),
+            ..Song::default()
+        },
+    );
+    folder.write("Fixtures/Cover.JPG", COVER);
+    let state = common::state_with_music(&server, &folder).await;
+    state.local.as_ref().unwrap().scan().await.unwrap();
+    let local = state.local.clone();
+    let setup = with_art(state, server, local).await;
+    let (_, albums) = common::get(&setup.app, "/api/v1/catalog/albums").await;
+    let id = albums["items"][0]["id"].as_str().unwrap().to_owned();
+
+    let (status, headers, body) = setup.get(&format!("/api/v1/catalog/albums/{id}/art")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, COVER);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+}
+
+/// MusicBrainz, Wikidata and Commons as they answered about Radiohead,
+/// with the photo's address moved to the stand-in.
+async fn mount_radiohead(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("/ws/2/artist/{RADIOHEAD}")))
+        .and(query_param("inc", "url-rels"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(fixture_art("artist_radiohead.json"), "application/json"),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/wikidata/w/api.php"))
+        .and(query_param("action", "wbgetclaims"))
+        .and(query_param("entity", "Q44190"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            fixture_art("wikidata_claims_radiohead.json"),
+            "application/json",
+        ))
+        .mount(server)
+        .await;
+    let info = fixture_art("commons_imageinfo_radiohead.json").replace(
+        "https://thumb.wikimedia.org/",
+        &format!("{}/", server.uri()),
+    );
+    Mock::given(method("GET"))
+        .and(path("/commons/w/api.php"))
+        .and(query_param(
+            "titles",
+            "File:RadioheadO2211125 composite.jpg",
+        ))
+        .and(query_param("iiurlwidth", "500"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(info, "application/json"))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/wikipedia/commons/thumb/a/a1/RadioheadO2211125_composite.jpg/500px-RadioheadO2211125_composite.jpg",
+        ))
+        .respond_with(picture(PHOTO))
+        .mount(server)
+        .await;
+}
+
+fn fixture_art(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/art")
+        .join(name);
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[tokio::test]
+async fn an_artists_photo_comes_with_its_credit() {
+    let setup = setup().await;
+    mount_radiohead(&setup.server).await;
+
+    let (status, headers, body) = setup
+        .get(&format!("/api/v1/art/artists/{RADIOHEAD}?size=500"))
+        .await;
+    let (again, headers_again, _) = setup
+        .get(&format!("/api/v1/art/artists/{RADIOHEAD}?size=500"))
+        .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, PHOTO);
+    assert_eq!(
+        headers["x-modulo-credit"],
+        "Photo: Raph_PH, CC BY 4.0, via Wikimedia Commons"
+    );
+    assert_eq!(again, StatusCode::OK);
+    assert_eq!(headers_again["x-modulo-credit"], headers["x-modulo-credit"]);
+    assert_eq!(setup.asked(&format!("/ws/2/artist/{RADIOHEAD}")).await, 1);
+}
+
+#[tokio::test]
+async fn an_artist_without_a_wikidata_entry_has_no_photo() {
+    let setup = setup().await;
+    let mut artist: serde_json::Value =
+        serde_json::from_str(&fixture_art("artist_radiohead.json")).unwrap();
+    artist["relations"] = json!([]);
+    Mock::given(method("GET"))
+        .and(path(format!("/ws/2/artist/{RADIOHEAD}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(artist))
+        .mount(&setup.server)
+        .await;
+
+    let (status, _, _) = setup.get(&format!("/api/v1/art/artists/{RADIOHEAD}")).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(setup.asked("/wikidata/w/api.php").await, 0);
+}
+
+#[tokio::test]
+async fn an_artist_musicbrainz_does_not_know_has_no_photo() {
+    let setup = setup().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/ws/2/artist/{RADIOHEAD}")))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_raw(fixture("not_found.json"), "application/json"),
+        )
+        .mount(&setup.server)
+        .await;
+
+    let (status, _, _) = setup.get(&format!("/api/v1/art/artists/{RADIOHEAD}")).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

@@ -34,6 +34,11 @@ bool _onLibrary(WidgetTester tester) =>
     tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex ==
     0;
 
+/// Whether the sidebar shows search as the section on screen.
+bool _onSearch(WidgetTester tester) =>
+    tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex ==
+    2;
+
 void main() {
   testWidgets('search starts by saying what it is for', (tester) async {
     final app = await pumpApp(tester, desktop);
@@ -72,7 +77,9 @@ void main() {
     expect(find.text('Find music to add'), findsOneWidget);
   });
 
-  testWidgets('an album already in the library opens there', (tester) async {
+  testWidgets('an album already in the library opens as it is there', (
+    tester,
+  ) async {
     final app = await pumpApp(tester, desktop);
     await _openSearch(tester);
     await _searchFor(tester, 'radiohead');
@@ -85,10 +92,18 @@ void main() {
     await tester.tap(_inRow('OK Computer', find.text('Open')));
     await tester.pumpAndSettle();
 
-    expect(_onLibrary(tester), isTrue);
+    // The library's page for it, without leaving search.
+    expect(_onSearch(tester), isTrue);
     expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
     expect(find.text('Paranoid Android'), findsOneWidget);
     expect(app.server.imports, isEmpty);
+    expect(app.server.previews, isEmpty);
+
+    // Back to the results, as they were.
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pablo Honey'), findsOneWidget);
+    expect(app.server.searches, ['albums: radiohead']);
   });
 
   testWidgets('adding an album puts it in the library', (tester) async {
@@ -121,13 +136,13 @@ void main() {
     await tester.tap(_inRow('Pablo Honey', find.text('Open')));
     await tester.pumpAndSettle();
 
-    expect(_onLibrary(tester), isTrue);
+    expect(_onSearch(tester), isTrue);
     expect(find.text('Radiohead · 1993 · Album'), findsOneWidget);
     expect(find.text('Creep'), findsOneWidget);
     expect(find.text('No audio  3:57'), findsOneWidget);
 
     // And it is in the album list, without the list being asked for by hand.
-    await tester.tap(find.byTooltip('Back to albums'));
+    await tester.tap(inRail('Library'));
     await tester.pumpAndSettle();
     expect(find.text('Pablo Honey'), findsOneWidget);
     expect(find.text('OK Computer'), findsOneWidget);
@@ -211,7 +226,7 @@ void main() {
     await tester.tap(_inRow(radiohead, find.text('Open')));
     await tester.pumpAndSettle();
 
-    expect(_onLibrary(tester), isTrue);
+    expect(_onSearch(tester), isTrue);
     expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
   });
 
@@ -359,7 +374,7 @@ void main() {
     expect(app.server.imports, [pabloHoneyMusicbrainzId]);
     expect(
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      0,
+      2,
     );
     expect(find.text('Creep'), findsOneWidget);
   });

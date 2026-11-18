@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/upgrade.dart';
@@ -8,7 +9,10 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/format.dart';
+import 'package:modulo/widgets/linked_text.dart';
 
 /// Something else that can be done with a track, offered in its menu.
 class TrackAction {
@@ -18,34 +22,67 @@ class TrackAction {
   final VoidCallback run;
 }
 
-/// The menu at the end of a track's row: adding it to a playlist, and
-/// whatever [more] the place it is shown in has to offer.
+/// The menu at the end of a track's row: going to its album and artists,
+/// adding it to a playlist, and whatever [more] the place it is shown in
+/// has to offer.
 class TrackMenu extends ConsumerWidget {
-  const TrackMenu({super.key, required this.track, this.more = const []});
+  const TrackMenu({
+    super.key,
+    required this.track,
+    this.more = const [],
+    this.onAlbum = false,
+  });
 
   final ListedTrack track;
+
+  /// Changes kept on the server, so offered only while it can be reached.
   final List<TrackAction> more;
+
+  /// Whether it is shown on its album's page, so going there is no use.
+  final bool onAlbum;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Playlists are kept on the server, so all of this needs it.
+    // Playlists are kept on the server, as is all but going elsewhere.
     final online = ref.watch(onlineProvider);
+    final album = track.album;
+    final artists = [
+      for (final credit in track.track.artists) ?ArtistPlace.of(credit),
+    ];
     return PopupMenuButton<VoidCallback>(
       tooltip: 'More',
-      enabled: online,
       padding: EdgeInsets.zero,
       onSelected: (run) => run(),
       itemBuilder: (context) => [
+        if (album != null && !onAlbum)
+          PopupMenuItem(
+            value: () => openPlace(ref, AlbumPlace(catalogId: album.id)),
+            child: const Text('Go to album'),
+          ),
+        for (final artist in artists)
+          PopupMenuItem(
+            value: () => openPlace(ref, artist),
+            // Which, when there are several.
+            child: Text(
+              artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
+            ),
+          ),
         PopupMenuItem(
+          enabled: online,
           value: () => showAddToPlaylist(context, track: track),
           child: const Text('Add to playlist'),
         ),
         PopupMenuItem(
+          enabled: online,
           value: () => showUpgradeSheet(context, track),
           child: const Text('Find better audio'),
         ),
         for (final action in more)
-          PopupMenuItem(value: action.run, child: Text(action.label)),
+          PopupMenuItem(
+            enabled: online,
+            value: action.run,
+            child: Text(action.label),
+          ),
       ],
     );
   }
@@ -98,13 +135,24 @@ class ListedTrackTile extends ConsumerWidget {
       enabled: saved || (online && (track.isPlayable || streaming)),
       selected: isCurrent,
       leading: isCurrent
-          ? Icon(Icons.graphic_eq, color: theme.colorScheme.primary)
-          : const Icon(Icons.music_note),
+          ? SizedBox.square(
+              dimension: 48,
+              child: Icon(Icons.graphic_eq, color: theme.colorScheme.primary),
+            )
+          : ArtImage(
+              source: switch (listed.album) {
+                final album? => ArtSource.album(album.id),
+                null => null,
+              },
+              icon: Icons.music_note,
+            ),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        [track.artist, ?listed.album?.title].join(' · '),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      subtitle: LinkedText(
+        joinParts([
+          creditParts(track.artists, printed: track.artist),
+          if (listed.album case final album?)
+            [LinkPart(album.title, AlbumPlace(catalogId: album.id))],
+        ]),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,

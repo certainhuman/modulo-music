@@ -70,7 +70,7 @@ void main() {
 
     // In the library, on the album's page.
     expect(find.text('Night Drive'), findsOneWidget);
-    expect(find.byTooltip('Back to albums'), findsOneWidget);
+    expect(find.byTooltip('Back'), findsOneWidget);
   });
 
   testWidgets('an album not in the library can be added from there', (

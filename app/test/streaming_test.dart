@@ -24,6 +24,11 @@ const _cover = 'Pierce the Veil · on The Jaws of Life · 4:28';
 Finder _row(String text) =>
     find.ancestor(of: find.text(text), matching: find.byType(ListTile));
 
+/// The title of the song in the row showing [text], to tap it by: its
+/// artist and album are links of their own.
+Finder _song(String text) =>
+    find.descendant(of: _row(text), matching: find.text('Karma Police'));
+
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(ModuloApp)));
 
@@ -58,7 +63,7 @@ void main() {
     ) async {
       final app = await _searchForSongs(tester);
 
-      await tester.tap(find.text(_radiohead));
+      await tester.tap(_song(_radiohead));
       await tester.pumpAndSettle();
 
       expect(app.server.listens, [_karmaPolice]);
@@ -83,7 +88,7 @@ void main() {
     ) async {
       final app = await _searchForSongs(tester);
 
-      await tester.tap(find.text(_cover));
+      await tester.tap(_song(_cover));
       await tester.pumpAndSettle();
 
       expect(app.server.listens, [_karmaPoliceCover]);
@@ -105,7 +110,7 @@ void main() {
       tester,
     ) async {
       final app = await _searchForSongs(tester);
-      await tester.tap(find.text(_radiohead));
+      await tester.tap(_song(_radiohead));
       await tester.pumpAndSettle();
 
       final waiting = _playback(tester).queue[1];
@@ -136,7 +141,7 @@ void main() {
       final app = await _searchForSongs(tester);
       app.server.upNextBroken = true;
 
-      await tester.tap(find.text(_radiohead));
+      await tester.tap(_song(_radiohead));
       await tester.pumpAndSettle();
 
       expect(_playback(tester).queue, hasLength(1));
@@ -147,13 +152,13 @@ void main() {
     testWidgets('a song nothing can be found for says why, and what plays '
         'carries on', (tester) async {
       final app = await _searchForSongs(tester);
-      await tester.tap(find.text(_radiohead));
+      await tester.tap(_song(_radiohead));
       await tester.pumpAndSettle();
       final playing = _queued(app);
       app.server.unstreamable[_karmaPoliceCover] =
           'Nothing on YouTube Music matches this track.';
 
-      await tester.tap(find.text(_cover));
+      await tester.tap(_song(_cover));
       await tester.pumpAndSettle();
 
       expect(
@@ -175,7 +180,7 @@ void main() {
       final app = await _searchForSongs(tester);
       app.server.musicBrainzBusy = true;
 
-      await tester.tap(find.text(_radiohead));
+      await tester.tap(_song(_radiohead));
       await tester.pumpAndSettle();
 
       expect(app.engine.queue, isEmpty);
@@ -188,7 +193,7 @@ void main() {
       );
       // It can be tapped again.
       app.server.musicBrainzBusy = false;
-      await tester.tap(find.text(_radiohead));
+      await tester.tap(_song(_radiohead));
       await tester.pumpAndSettle();
       expect(_queued(app), hasLength(7));
     });
@@ -198,7 +203,7 @@ void main() {
     ) async {
       final app = await _searchForSongs(tester, streaming: false);
 
-      await tester.tap(find.text(_radiohead));
+      await tester.tap(_song(_radiohead));
       await tester.pumpAndSettle();
 
       expect(app.server.listens, isEmpty);

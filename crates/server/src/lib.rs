@@ -2,6 +2,8 @@
 //! and streaming.
 
 pub mod api;
+pub mod art;
+pub mod artists;
 pub mod auth;
 pub mod catalog;
 pub mod collections;
@@ -24,6 +26,8 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use art::Art;
+use artists::ArtistPages;
 use auth::limit::SignInLimiter;
 use fetch::Fetcher;
 use listen::ListenCache;
@@ -53,6 +57,10 @@ pub struct AppState {
     pub streams: Arc<StreamResolver>,
     /// Songs searches found, to play without asking MusicBrainz again.
     pub listening: Arc<ListenCache>,
+    /// Pictures of albums and artists.
+    pub art: Arc<Art>,
+    /// Artists' pages, as MusicBrainz lately said.
+    pub artists: Arc<ArtistPages>,
     /// Measures how loud each rendition is.
     pub loudness: Arc<LoudnessWorker>,
     /// Slows down password guessing.

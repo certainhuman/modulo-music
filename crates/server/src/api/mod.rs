@@ -1,5 +1,6 @@
 //! The HTTP API.
 
+mod art;
 mod auth;
 mod catalog;
 mod collections;
@@ -61,9 +62,13 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/sources/order", put(sources::reorder))
         .route("/admin/sources/{key}", put(sources::update))
         .route("/admin/sources/{key}/check", post(sources::check))
+        .route("/art/release-groups/{id}", get(art::release_group))
+        .route("/art/artists/{id}", get(art::artist))
+        .route("/catalog/albums/{id}/art", get(art::album))
         .route("/metadata/artists", get(metadata::search_artists))
         .route("/metadata/albums", get(metadata::search_albums))
         .route("/metadata/albums/{id}", get(metadata::album))
+        .route("/metadata/artists/{id}", get(metadata::artist))
         .route("/metadata/tracks", get(metadata::search_tracks))
         .route("/catalog/artists", get(catalog::list_artists))
         .route("/catalog/artists/{id}", get(catalog::get_artist))

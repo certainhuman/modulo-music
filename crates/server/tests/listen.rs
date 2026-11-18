@@ -243,6 +243,10 @@ async fn the_rest_of_the_album_comes_next() {
     assert_eq!(items.len(), 10);
     assert_eq!(items[0]["title"], "Subterranean Homesick Alien");
     assert_eq!(items[0]["artist"], "Radiohead");
+    assert_eq!(
+        items[0]["artists"][0]["musicbrainz_id"],
+        "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+    );
     assert!(items[0]["duration_ms"].as_u64().unwrap() > 0);
     // The next song is got ready, and nothing was added to the catalog.
     setup.wait_for_streamed(1).await;

@@ -1,14 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
-import 'package:modulo/features/library/album_page.dart';
 import 'package:modulo/features/library/favourites_view.dart';
 import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/server/models.dart';
-import 'package:modulo/widgets/art_placeholder.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 
@@ -18,38 +19,6 @@ import 'package:modulo/widgets/error_state.dart';
 /// in next.
 void _startAfreshOnSignIn(Ref ref) =>
     ref.watch(sessionProvider.select((session) => session.value?.token));
-
-/// The album open in the library, or `null` while none is.
-class OpenAlbum extends Notifier<String?> {
-  @override
-  String? build() {
-    _startAfreshOnSignIn(ref);
-    return null;
-  }
-
-  void open(String albumId) => state = albumId;
-
-  void close() => state = null;
-}
-
-final openAlbumProvider = NotifierProvider<OpenAlbum, String?>(OpenAlbum.new);
-
-/// The playlist open in the library, or `null` while none is.
-class OpenPlaylist extends Notifier<String?> {
-  @override
-  String? build() {
-    _startAfreshOnSignIn(ref);
-    return null;
-  }
-
-  void open(String playlistId) => state = playlistId;
-
-  void close() => state = null;
-}
-
-final openPlaylistProvider = NotifierProvider<OpenPlaylist, String?>(
-  OpenPlaylist.new,
-);
 
 /// The lists the library can show.
 enum LibraryView {
@@ -76,41 +45,9 @@ final libraryViewProvider = NotifierProvider<SelectedLibraryView, LibraryView>(
   SelectedLibraryView.new,
 );
 
+/// The library's lists, with a switch between them.
 class LibraryPage extends ConsumerWidget {
   const LibraryPage({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final openAlbum = ref.watch(openAlbumProvider);
-    final openPlaylist = ref.watch(openPlaylistProvider);
-    return PopScope(
-      // The system back gesture closes what is open before it leaves.
-      canPop: openAlbum == null && openPlaylist == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (openAlbum != null) {
-          ref.read(openAlbumProvider.notifier).close();
-        } else {
-          ref.read(openPlaylistProvider.notifier).close();
-        }
-      },
-      child: switch ((openAlbum, openPlaylist)) {
-        // Keyed so that going straight from one album to another, as
-        // search does, starts a fresh page.
-        (final album?, _) => AlbumPage(key: ValueKey(album), albumId: album),
-        (null, final playlist?) => PlaylistPage(
-          key: ValueKey(playlist),
-          playlistId: playlist,
-        ),
-        (null, null) => const _Lists(),
-      },
-    );
-  }
-}
-
-/// The library's lists, with a switch between them.
-class _Lists extends ConsumerWidget {
-  const _Lists();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -233,7 +170,7 @@ class _AlbumTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return ListTile(
-      leading: const ArtPlaceholder(icon: Icons.album),
+      leading: ArtImage(source: ArtSource.album(album.id)),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [album.artist, ?album.year].join(' · '),
@@ -255,7 +192,10 @@ class _AlbumTile extends ConsumerWidget {
         ),
         _ => null,
       },
-      onTap: () => ref.read(openAlbumProvider.notifier).open(album.id),
+      onTap: () => openPlace(
+        ref,
+        AlbumPlace(catalogId: album.id, musicbrainzId: album.musicbrainzId),
+      ),
     );
   }
 }

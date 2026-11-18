@@ -1,21 +1,21 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/features/library/library_page.dart';
-import 'package:modulo/features/search/album_preview_page.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/features/search/search.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
-import 'package:modulo/shell/destination.dart';
-import 'package:modulo/widgets/art_placeholder.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
+import 'package:modulo/widgets/linked_text.dart';
 
-/// Finds albums and songs on MusicBrainz, to look at, play and add to the
-/// library.
+/// Finds albums, songs and artists on MusicBrainz, to look at, play and add
+/// to the library.
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
 
@@ -42,19 +42,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         message:
             'Music is found and added on the server. What is saved on this '
             'device is in the library.',
-      );
-    }
-
-    // An album found, looked at without adding it, in place of the results.
-    final preview = ref.watch(
-      openPreviewsProvider.select((open) => open[Destination.search]),
-    );
-    if (preview != null) {
-      return AlbumPreviewPage(
-        key: ValueKey(preview),
-        musicbrainzId: preview,
-        section: Destination.search,
-        backTooltip: 'Back to search',
       );
     }
 
@@ -126,6 +113,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     onRetry: () =>
                         ref.invalidate(trackSearchProvider(request.text)),
                     tile: (track) => _TrackTile(track: track),
+                  ),
+                  SearchKind.artists => _Results(
+                    results: ref.watch(artistSearchProvider(request.text)),
+                    onRetry: () =>
+                        ref.invalidate(artistSearchProvider(request.text)),
+                    tile: (artist) => _ArtistTile(artist: artist),
                   ),
                 },
         ),
@@ -233,12 +226,14 @@ class _AlbumTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final albumId = libraryIdOf(ref, album.musicbrainzId, album.catalogId);
     return ListTile(
-      leading: const ArtPlaceholder(icon: Icons.album),
+      leading: ArtImage(source: ArtSource.releaseGroup(album.musicbrainzId)),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        [album.artist, ?album.year, ?album.kind].join(' · '),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      subtitle: LinkedText(
+        joinParts([
+          creditParts(album.artists, printed: album.artist),
+          [if (album.year case final year?) LinkPart(year)],
+          [if (album.kind case final kind?) LinkPart(kind)],
+        ]),
       ),
       trailing: AddOrOpen(
         musicbrainzId: album.musicbrainzId,
@@ -246,12 +241,11 @@ class _AlbumTile extends ConsumerWidget {
         albumId: albumId,
         addLabel: 'Add',
       ),
-      // In the library if it is there, and otherwise without adding it.
-      onTap: () => openAlbum(
+      // The library's page for it if it is there, and otherwise as adding
+      // it would bring it in.
+      onTap: () => openPlace(
         ref,
-        Destination.search,
-        musicbrainzId: album.musicbrainzId,
-        libraryId: albumId,
+        AlbumPlace(catalogId: albumId, musicbrainzId: album.musicbrainzId),
       ),
     );
   }
@@ -312,16 +306,30 @@ class _TrackTile extends ConsumerWidget {
                 ),
               ),
             )
-          : const ArtPlaceholder(icon: Icons.music_note),
+          : ArtImage(
+              source: switch (album) {
+                final album? => ArtSource.releaseGroup(album.musicbrainzId),
+                null => null,
+              },
+              icon: Icons.music_note,
+            ),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        [
-          track.artist,
-          if (album != null) 'on ${album.title}',
-          if (duration != null) formatDuration(duration),
-        ].join(' · '),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      subtitle: LinkedText(
+        joinParts([
+          creditParts(track.artists, printed: track.artist),
+          if (album != null)
+            [
+              const LinkPart('on '),
+              LinkPart(
+                album.title,
+                AlbumPlace(
+                  catalogId: albumId,
+                  musicbrainzId: album.musicbrainzId,
+                ),
+              ),
+            ],
+          if (duration != null) [LinkPart(formatDuration(duration))],
+        ]),
       ),
       // A song comes with its album: that is what gets added.
       trailing: album == null
@@ -338,12 +346,52 @@ class _TrackTile extends ConsumerWidget {
           ? () => _play(context, ref)
           : album == null
           ? null
-          : () => openAlbum(
+          : () => openPlace(
               ref,
-              Destination.search,
-              musicbrainzId: album.musicbrainzId,
-              libraryId: albumId,
+              AlbumPlace(
+                catalogId: albumId,
+                musicbrainzId: album.musicbrainzId,
+              ),
             ),
+    );
+  }
+}
+
+class _ArtistTile extends ConsumerWidget {
+  const _ArtistTile({required this.artist});
+
+  final ArtistSearchResult artist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final about = [
+      if (artist.disambiguation case final words? when words.isNotEmpty) words,
+      ?artist.kind,
+      ?artist.country,
+    ].join(' · ');
+    // A photo takes a lookup on the server, where MusicBrainz is asked one
+    // question a second, so only the likeliest few matches have one.
+    final likely = ref.watch(
+      artistSearchProvider(ref.watch(searchProvider).text).select(
+        (results) => results.value?.items.take(3).contains(artist) ?? false,
+      ),
+    );
+    return ListTile(
+      leading: ArtImage(
+        source: likely ? ArtSource.artist(artist.musicbrainzId) : null,
+        // A one-line row is too short for the covers' 48 to leave a gap.
+        size: 40,
+        icon: Icons.person,
+        circle: true,
+      ),
+      title: Text(artist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: about.isEmpty
+          ? null
+          : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
+      onTap: () => openPlace(
+        ref,
+        ArtistPlace(name: artist.name, musicbrainzId: artist.musicbrainzId),
+      ),
     );
   }
 }
@@ -357,16 +405,8 @@ String? libraryIdOf(WidgetRef ref, String musicbrainzId, String? catalogId) {
   return import is ImportDone ? import.albumId : catalogId;
 }
 
-void openInLibrary(WidgetRef ref, String albumId) {
-  // Among the albums, so that going back from it leads to them.
-  ref.read(libraryViewProvider.notifier).show(LibraryView.albums);
-  ref.read(openPlaylistProvider.notifier).close();
-  ref.read(openAlbumProvider.notifier).open(albumId);
-  ref.read(selectedDestinationProvider.notifier).select(Destination.library);
-}
-
 /// The button at the end of a result: adds its album to the library, shows
-/// that going on, and afterwards opens the album there.
+/// that going on, and afterwards opens it.
 class AddOrOpen extends ConsumerWidget {
   const AddOrOpen({
     super.key,
@@ -428,9 +468,12 @@ class AddOrOpen extends ConsumerWidget {
     final albumId = this.albumId;
     if (albumId != null) {
       return Tooltip(
-        message: 'Open "$title" in the library',
+        message: 'Open "$title"',
         child: TextButton(
-          onPressed: () => openInLibrary(ref, albumId),
+          onPressed: () => openPlace(
+            ref,
+            AlbumPlace(catalogId: albumId, musicbrainzId: musicbrainzId),
+          ),
           child: const Text('Open'),
         ),
       );

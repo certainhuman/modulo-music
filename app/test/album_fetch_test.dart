@@ -87,7 +87,7 @@ void main() {
     await tester.tap(find.text('Fixtures'));
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Back to albums'), findsOneWidget);
+    expect(find.byTooltip('Back'), findsOneWidget);
     expect(find.text('Get audio'), findsNothing);
     // It is not even asked about.
     expect(
@@ -226,7 +226,7 @@ void main() {
     await _nextLook(tester);
     expect(_looks(app), greaterThan(whileOpen));
 
-    await tester.tap(find.byTooltip('Back to albums'));
+    await tester.tap(find.byTooltip('Back'));
     await _redraw(tester);
     final afterLeaving = _looks(app);
     await tester.pump(fetchPollInterval * 3);
@@ -252,7 +252,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Offline.'), findsOneWidget);
-    expect(find.byTooltip('Back to albums'), findsOneWidget);
+    expect(find.byTooltip('Back'), findsOneWidget);
     expect(find.text('Get audio'), findsNothing);
   });
 

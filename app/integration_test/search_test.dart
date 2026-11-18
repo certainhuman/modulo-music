@@ -74,7 +74,13 @@ void main() {
       // The album itself comes before its singles and tributes.
       final best = tester.widget<ListTile>(find.byType(ListTile).first);
       expect((best.title! as Text).data, 'Kid A');
-      expect((best.subtitle! as Text).data, startsWith('Radiohead · 2000'));
+      expect(
+        find.descendant(
+          of: find.byType(ListTile).first,
+          matching: find.textContaining('Radiohead · 2000'),
+        ),
+        findsOneWidget,
+      );
 
       // Add it, unless an earlier run already has.
       final row = find.byType(ListTile).first;
@@ -99,14 +105,20 @@ void main() {
       await saveScreenshot(tester, 'search-4-songs');
       final song = tester.widget<ListTile>(find.byType(ListTile).first);
       expect((song.title! as Text).data, 'Kid A');
-      expect((song.subtitle! as Text).data, startsWith('Radiohead · on Kid A'));
+      expect(
+        find.descendant(
+          of: find.byType(ListTile).first,
+          matching: find.textContaining('Radiohead · on Kid A'),
+        ),
+        findsOneWidget,
+      );
       final songRow = find.byType(ListTile).first;
       expect(
         find.descendant(of: songRow, matching: find.text('Open')),
         findsOneWidget,
       );
 
-      // Open it: the library shows the album with its tracks.
+      // Open it: the library's page for the album, with its tracks.
       await tester.tap(
         find.descendant(of: songRow, matching: find.text('Open')),
       );
@@ -114,14 +126,14 @@ void main() {
         tester,
         'the album in the library',
         () =>
-            shown(find.byTooltip('Back to albums')) &&
+            shown(find.byTooltip('Back')) &&
             shown(find.text('Everything in Its Right Place')),
       );
       await saveScreenshot(tester, 'search-5-in-library');
       expect(find.text('Idioteque'), findsOneWidget);
 
       // And the album list has it.
-      await tester.tap(find.byTooltip('Back to albums'));
+      await tester.tap(section('Library'));
       await waitFor(
         tester,
         'the album list',

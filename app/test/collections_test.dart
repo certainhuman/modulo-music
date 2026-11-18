@@ -93,7 +93,7 @@ void main() {
       // Only that one.
       expect(_inRow('Airbag', find.byTooltip(_favourite)), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Back to albums'));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       await _show(tester, 'Favourites');
 
@@ -111,7 +111,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(app.server.favourites, [airbagTrackId]);
-      await tester.tap(find.byTooltip('Back to albums'));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       await _show(tester, 'Favourites');
       expect(find.text('No audio'), findsOneWidget);
@@ -168,7 +168,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_inRow('Karma Police', find.byTooltip(_favourite)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Back to albums'));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       await _show(tester, 'Favourites');
 
@@ -259,7 +259,7 @@ void main() {
 
       await _open(tester, 'Running');
       expect(find.text('Nothing in this playlist yet'), findsOneWidget);
-      expect(find.byTooltip('Back to playlists'), findsOneWidget);
+      expect(find.byTooltip('Back'), findsOneWidget);
     });
 
     testWidgets('a name that is taken is refused with the reason', (
@@ -304,7 +304,7 @@ void main() {
       );
       // The sheet has gone and the album is still there.
       expect(find.text('Add "Paranoid Android" to'), findsNothing);
-      expect(find.byTooltip('Back to albums'), findsOneWidget);
+      expect(find.byTooltip('Back'), findsOneWidget);
     });
 
     testWidgets('a track goes into a playlist made on the spot', (
@@ -523,7 +523,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(server.playlists, hasLength(2));
-      expect(find.byTooltip('Back to playlists'), findsOneWidget);
+      expect(find.byTooltip('Back'), findsOneWidget);
 
       await askToDelete();
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
@@ -542,7 +542,7 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await _show(tester, 'Playlists');
       await _open(tester, 'Mix');
-      await tester.tap(find.byTooltip('Back to playlists'));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
 
       // Another device adds a track.
@@ -567,8 +567,7 @@ void main() {
       expect(_titles(tester), ['New playlist', 'Mix']);
     });
 
-    testWidgets('an album opened from search shows whatever the library '
-        'was on', (tester) async {
+    testWidgets('each section keeps the pages opened in it', (tester) async {
       final server = FakeServer()..addPlaylist('Mix');
       await pumpApp(tester, desktop, server: server);
       await _show(tester, 'Playlists');
@@ -581,13 +580,37 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_inRow('OK Computer', find.text('Open')));
       await tester.pumpAndSettle();
-
       expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
-      // And going back from it leads to the albums.
-      await tester.tap(find.byTooltip('Back to albums'));
+
+      // The library still has its playlist open.
+      await tester.tap(inRail('Library'));
       await tester.pumpAndSettle();
-      expect(find.text('Fixtures'), findsOneWidget);
-      expect(find.byTooltip('Back to playlists'), findsNothing);
+      expect(find.text('Mix'), findsOneWidget);
+      expect(find.text('Nothing in this playlist yet'), findsOneWidget);
+
+      // And search its album, which going back from leads to the results.
+      await tester.tap(inRail('Search'));
+      await tester.pumpAndSettle();
+      expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pablo Honey'), findsOneWidget);
+      expect(find.byTooltip('Back'), findsNothing);
+    });
+
+    testWidgets('choosing the section on screen goes back to its top', (
+      tester,
+    ) async {
+      final server = FakeServer()..addPlaylist('Mix');
+      await pumpApp(tester, desktop, server: server);
+      await _show(tester, 'Playlists');
+      await _open(tester, 'Mix');
+
+      await tester.tap(inRail('Library'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Back'), findsNothing);
+      expect(_titles(tester), ['New playlist', 'Mix']);
     });
 
     testWidgets('whoever signs in next starts at the albums', (tester) async {
@@ -604,7 +627,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await tester.pumpAndSettle();
 
-      expect(find.byTooltip('Back to playlists'), findsNothing);
+      expect(find.byTooltip('Back'), findsNothing);
       expect(find.text('OK Computer'), findsOneWidget);
     });
   });

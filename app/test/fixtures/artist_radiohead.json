@@ -1,0 +1,114 @@
+{
+  "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+  "name": "Radiohead",
+  "sort_name": "Radiohead",
+  "disambiguation": null,
+  "kind": "Group",
+  "country": "GB",
+  "begin": "1991",
+  "end": null,
+  "catalog_id": "01a1e33e-1a88-7148-9dac-88ea9fe7ae78",
+  "releases": [
+    {
+      "musicbrainz_id": "03031fcb-cbcd-47f1-bae7-27582757120f",
+      "title": "Man of War",
+      "kind": "Single",
+      "secondary_kinds": [],
+      "first_release_date": "2017-06-22",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "30f765ef-d7f0-4cce-8a3b-d6e1069f1dda",
+      "title": "5 Album Set",
+      "kind": "Album",
+      "secondary_kinds": [
+        "Compilation"
+      ],
+      "first_release_date": "2012-10-12",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "899b6d09-807e-4c18-a6d4-3642e00d6a3d",
+      "title": "The King of Limbs",
+      "kind": "Album",
+      "secondary_kinds": [],
+      "first_release_date": "2011-02-18",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "033e0907-9071-46af-b927-97584eb2c8b7",
+      "title": "These Are My Twisted Words",
+      "kind": "Single",
+      "secondary_kinds": [],
+      "first_release_date": "2009-08-17",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "30eb21a4-b9df-435f-b779-590617fe9b44",
+      "title": "In Rainbows Disk 2",
+      "kind": "EP",
+      "secondary_kinds": [],
+      "first_release_date": "2009-06-09",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "6e335887-60ba-38f0-95af-fae7774336bf",
+      "title": "In Rainbows",
+      "kind": "Album",
+      "secondary_kinds": [],
+      "first_release_date": "2007-10-10",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "5c14fd50-a2f1-3672-9537-b0dad91bea2f",
+      "title": "Hail to the Thief",
+      "kind": "Album",
+      "secondary_kinds": [],
+      "first_release_date": "2003-05-26",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "1626bbb8-05bd-3621-a0c7-9278e3b79dca",
+      "title": "No Surprises / Running From Demons",
+      "kind": "EP",
+      "secondary_kinds": [],
+      "first_release_date": "1997-12-10",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "b1392450-e666-3926-a536-22c65f834433",
+      "title": "OK Computer",
+      "kind": "Album",
+      "secondary_kinds": [],
+      "first_release_date": "1997-05-21",
+      "catalog_id": "01a1e33e-1a88-7148-9dac-88eb92c7c10a"
+    },
+    {
+      "musicbrainz_id": "0cbdd06c-f3e1-4ea4-960e-634332c8708c",
+      "title": "Live at The Astoria, London, 27/05/1994",
+      "kind": "Album",
+      "secondary_kinds": [
+        "Live"
+      ],
+      "first_release_date": "1995-03-13",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "b8048f24-c026-3398-b23a-b5e50716cbc7",
+      "title": "The Bends",
+      "kind": "Album",
+      "secondary_kinds": [],
+      "first_release_date": "1994-11-29",
+      "catalog_id": null
+    },
+    {
+      "musicbrainz_id": "cd76f76b-ff15-3784-a71d-4da3078a6851",
+      "title": "Pablo Honey",
+      "kind": "Album",
+      "secondary_kinds": [],
+      "first_release_date": "1993-02-22",
+      "catalog_id": null
+    }
+  ],
+  "popular": []
+}

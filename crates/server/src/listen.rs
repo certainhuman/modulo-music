@@ -16,7 +16,7 @@ use crate::catalog::import::{self, ImportError};
 use crate::catalog::store;
 use crate::fetch::Wanted;
 use crate::musicbrainz::MusicBrainz;
-use crate::musicbrainz::model::{Recording, Release, display_credit};
+use crate::musicbrainz::model::{Credit, Recording, Release, credits, display_credit};
 use crate::stream::{StreamKey, StreamResolver};
 
 /// Recordings kept from searches and album lists.
@@ -32,6 +32,8 @@ pub struct Upcoming {
     pub musicbrainz_id: Uuid,
     pub title: String,
     pub artist: String,
+    /// Each artist credited, to open their page by.
+    pub artists: Vec<Credit>,
     pub duration_ms: Option<u64>,
 }
 
@@ -41,6 +43,7 @@ impl Upcoming {
             musicbrainz_id: recording.id,
             title: recording.title.clone(),
             artist: display_credit(&recording.artist_credit),
+            artists: credits(&recording.artist_credit),
             duration_ms: recording.length,
         }
     }
@@ -181,6 +184,8 @@ pub struct AlbumPreview {
     pub musicbrainz_id: Uuid,
     pub title: String,
     pub artist: String,
+    /// Each artist credited, to open their page by.
+    pub artists: Vec<Credit>,
     /// Album, Single, EP, ...
     pub kind: Option<String>,
     pub first_release_date: Option<String>,
@@ -197,6 +202,7 @@ pub struct PreviewTrack {
     pub musicbrainz_id: Uuid,
     pub title: String,
     pub artist: String,
+    pub artists: Vec<Credit>,
     /// On this edition, or the recording's own.
     pub duration_ms: Option<u64>,
     /// Disc and place on it, counted from 1.
@@ -226,15 +232,18 @@ pub async fn preview(
         .await?
         .get(&release_group)
         .copied();
-    let artist = if group.artist_credit.is_empty() {
-        display_credit(&release.artist_credit)
+    let credited = if group.artist_credit.is_empty() {
+        &release.artist_credit
     } else {
-        display_credit(&group.artist_credit)
+        &group.artist_credit
     };
+    let artist = display_credit(credited);
+    let artists = credits(credited);
     Ok(AlbumPreview {
         musicbrainz_id: release_group,
         title: group.title.clone(),
         artist,
+        artists,
         kind: group.primary_type.clone(),
         first_release_date: group.first_release_date.clone(),
         catalog_id,
@@ -246,6 +255,7 @@ pub async fn preview(
                     musicbrainz_id: track.recording.id,
                     title: track.recording.title.clone(),
                     artist: display_credit(&track.recording.artist_credit),
+                    artists: credits(&track.recording.artist_credit),
                     duration_ms: track.length.or(track.recording.length),
                     disc: medium.position,
                     position: track.position,

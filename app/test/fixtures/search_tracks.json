@@ -4,6 +4,13 @@
       "musicbrainz_id": "9e2ad5bc-c6f9-40d2-a36f-3122ee2072a3",
       "title": "Karma Police",
       "artist": "Radiohead",
+      "artists": [
+        {
+          "musicbrainz_id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead",
+          "join_phrase": ""
+        }
+      ],
       "duration_ms": 262426,
       "first_release_date": "1997-05-21",
       "album": {
@@ -16,6 +23,13 @@
       "musicbrainz_id": "06b3d902-e913-4ba5-bc65-d1f77c43ed3e",
       "title": "Karma Police",
       "artist": "Pierce the Veil",
+      "artists": [
+        {
+          "musicbrainz_id": "8ed919fb-eaee-45a1-ba99-b3ede9ca5f1d",
+          "name": "Pierce the Veil",
+          "join_phrase": ""
+        }
+      ],
       "duration_ms": 268000,
       "first_release_date": "2024-04-19",
       "album": {
@@ -28,6 +42,18 @@
       "musicbrainz_id": "77282331-44f3-4ef8-b14b-037fbd73fc36",
       "title": "Karma Police",
       "artist": "Easy Star All-Stars feat. Citizen Cope",
+      "artists": [
+        {
+          "musicbrainz_id": "0cee95e3-a61d-4cd1-a39c-75464a05b606",
+          "name": "Easy Star All-Stars",
+          "join_phrase": " feat. "
+        },
+        {
+          "musicbrainz_id": "9b21f670-8359-4e11-be1d-bf75b649a719",
+          "name": "Citizen Cope",
+          "join_phrase": ""
+        }
+      ],
       "duration_ms": 288093,
       "first_release_date": "2006-08-22",
       "album": {

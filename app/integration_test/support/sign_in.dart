@@ -62,8 +62,8 @@ Future<void> waitThroughBusyAnswers(
 }
 
 /// Finds an album by searching MusicBrainz for [words], adds it to the
-/// library unless it is there already, and opens it. [title] is the album's
-/// title, which must be the first result.
+/// library unless it is there already, and opens it, in Search. [title] is
+/// the album's title, which must be the first result.
 Future<void> addAndOpenAlbum(
   WidgetTester tester, {
   required String words,
@@ -97,9 +97,8 @@ Future<void> addAndOpenAlbum(
   await tester.tap(inRow('Open'));
   await waitFor(
     tester,
-    'the album in the library',
-    () =>
-        shown(find.byTooltip('Back to albums')) && shown(find.byType(ListTile)),
+    'the album',
+    () => shown(find.byTooltip('Back')) && shown(find.byType(ListTile)),
   );
 }
 

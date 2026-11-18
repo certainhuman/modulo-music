@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/server/models.dart' show Json;
@@ -64,8 +65,19 @@ abstract interface class OfflineStore {
   /// Removes a track's saved audio and any parts of it.
   Future<void> removeTrack(String trackId);
 
-  /// Removes everything: documents and audio alike.
+  /// Removes everything: documents, audio and pictures alike.
   Future<void> clear();
+
+  /// A picture kept under [key], or `null`.
+  Future<Uint8List?> readArt(String key);
+
+  /// Keeps a picture under [key]. A [kept] one is never trimmed away: the
+  /// cover of an album saved on the device, say.
+  Future<void> writeArt(String key, Uint8List bytes, {bool kept = false});
+
+  /// Removes the pictures read least lately, other than kept ones, until
+  /// the rest take up no more than [maxBytes].
+  Future<void> trimArt(int maxBytes);
 }
 
 /// Keeps everything in plain files under one folder.
@@ -82,6 +94,12 @@ class FileOfflineStore implements OfflineStore {
 
   Directory get _documents => Directory('${root.path}/documents');
   Directory get _audio => Directory('${root.path}/audio');
+
+  /// Pictures read lately, trimmed now and then.
+  Directory get _art => Directory('${root.path}/art/cache');
+
+  /// Pictures of what is saved on the device, never trimmed.
+  Directory get _keptArt => Directory('${root.path}/art/kept');
 
   /// IDs come from the server, so they are not trusted to be file names.
   static String _fileName(String id) => Uri.encodeComponent(id);
@@ -258,6 +276,56 @@ class FileOfflineStore implements OfflineStore {
       // Already gone, or still open; there is nothing more to do about it.
     }
   }
+
+  @override
+  Future<Uint8List?> readArt(String key) async {
+    for (final folder in [_keptArt, _art]) {
+      final file = File('${folder.path}/${_fileName(key)}');
+      try {
+        final bytes = await file.readAsBytes();
+        if (folder == _art) {
+          // Marks it as read lately, which trimming goes by.
+          await file.setLastModified(DateTime.now());
+        }
+        return bytes;
+      } on FileSystemException {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<void> writeArt(
+    String key,
+    Uint8List bytes, {
+    bool kept = false,
+  }) async {
+    final folder = kept ? _keptArt : _art;
+    await folder.create(recursive: true);
+    final target = File('${folder.path}/${_fileName(key)}');
+    final scratch = File('${target.path}.tmp');
+    await scratch.writeAsBytes(bytes, flush: true);
+    await scratch.rename(target.path);
+    if (kept) await _delete(File('${_art.path}/${_fileName(key)}'));
+  }
+
+  @override
+  Future<void> trimArt(int maxBytes) async {
+    if (!await _art.exists()) return;
+    final files = <(File, FileStat)>[];
+    await for (final entity in _art.list()) {
+      if (entity is File) files.add((entity, await entity.stat()));
+    }
+    var total = files.fold<int>(0, (sum, file) => sum + file.$2.size);
+    if (total <= maxBytes) return;
+    files.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
+    for (final (file, stat) in files) {
+      if (total <= maxBytes) break;
+      await _delete(file);
+      total -= stat.size;
+    }
+  }
 }
 
 /// Keeps everything in memory. Used in tests that must not touch the disk.
@@ -272,6 +340,10 @@ class MemoryOfflineStore implements OfflineStore {
 
   /// Files "downloaded elsewhere", by path, for [adoptAudio].
   final elsewhere = <String, List<int>>{};
+
+  /// Pictures by key, and which of them are kept for good.
+  final art = <String, Uint8List>{};
+  final keptArt = <String>{};
   final _locations = <String, Uri>{};
 
   @override
@@ -358,7 +430,25 @@ class MemoryOfflineStore implements OfflineStore {
     audio.clear();
     parts.clear();
     _locations.clear();
+    art.clear();
+    keptArt.clear();
   }
+
+  @override
+  Future<Uint8List?> readArt(String key) async => art[key];
+
+  @override
+  Future<void> writeArt(
+    String key,
+    Uint8List bytes, {
+    bool kept = false,
+  }) async {
+    art[key] = bytes;
+    if (kept) keptArt.add(key);
+  }
+
+  @override
+  Future<void> trimArt(int maxBytes) async {}
 }
 
 /// Replaced in `main` with a store under the app's own data folder.

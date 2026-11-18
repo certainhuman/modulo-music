@@ -1,0 +1,16 @@
+{
+ "claims": {
+  "P18": [
+   {
+    "mainsnak": {
+     "snaktype": "value",
+     "property": "P18",
+     "datavalue": {
+      "value": "RadioheadO2211125 composite.jpg",
+      "type": "string"
+     }
+    }
+   }
+  ]
+ }
+}

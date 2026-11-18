@@ -34,7 +34,7 @@ Configuration is by environment variable:
 | Variable | Default | Purpose |
 |---|---|---|
 | `MODULO_BIND` | `127.0.0.1:4650` | Address the server listens on. |
-| `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`). |
+| `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`), fetched audio (`audio/`) and pictures (`art/`). |
 | `MODULO_MUSIC_DIR` | none | Folder of audio files to serve. Without it, no local files are served. |
 | `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See Fetching audio and Streaming. |
 | `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
@@ -148,8 +148,12 @@ a plain `http://` address that is not on the local network.
 | `PUT /admin/sources/order` | The order sources are asked in. Body: `{"keys": [...]}`, naming every source once. Administrators only. |
 | `POST /admin/sources/{key}/check` | Try a source as it is set up. Answers `{"ok", "message"}`. Administrators only. |
 | `GET /metadata/artists?q=` | Search MusicBrainz for artists. |
+| `GET /metadata/artists/{id}` | An artist's page: who they are (`kind`, `country`, `begin`, `end`), their `catalog_id` if the catalog has them, everything they have released (`releases`, up to 300 release groups, newest first, leaving out those with no official release, such as bootlegs, unless that is all there is; each with its `kind`, `secondary_kinds` such as `Live` or `Compilation`, and `catalog_id` if it is in the catalog), and their songs most played on this server (`popular`, up to 10). What MusicBrainz says is kept for an hour. |
 | `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. |
 | `GET /metadata/tracks?q=` | Search MusicBrainz for tracks (recordings), best match first. Each names the `album` to import to get it. |
+| `GET /art/release-groups/{id}?size=` | The cover of a MusicBrainz release group, at least `size` pixels wide (250, 500 or 1200; 500 if not said). 404 `no_art` when there is none, 502 `art_unavailable` when it could not be fetched just now. See Pictures. |
+| `GET /catalog/albums/{id}/art?size=` | The cover of a catalog album: its release group's, its edition's, or the music folder's own. |
+| `GET /art/artists/{id}?size=` | A photo of a MusicBrainz artist (250, 500 or 960 wide), with whom to credit in `X-Modulo-Credit`, percent-encoded. |
 | `GET /metadata/albums/{id}` | An album (release group) as adding it would bring it in, without adding it: the same edition, with its `tracks` in order, each with its recording's `musicbrainz_id`, `disc` and `position`. `catalog_id` says if it is in the catalog already. Its tracks stream at `/listen/{recording}/stream`, and the first is got ready to stream. |
 | `POST /catalog/albums` | Import an album with its artists and tracks. Body: `{"musicbrainz_id": "<release group>"}`. |
 | `POST /catalog/tracks` | Import a single track. Body: `{"musicbrainz_id": "<recording>"}`. |
@@ -167,8 +171,15 @@ a plain `http://` address that is not on the local network.
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
 | `GET /listen/{recording}/ready` | Whether a recording can be played now: 204 if the catalog has audio for it or a source can stream it, which is then found and kept so the stream asked for next starts at once. Otherwise 502 `stream_failed` with why, as "Nothing on YouTube Music matches this track.", or 404 `no_audio` on a server that cannot stream. Adds nothing. |
-| `GET /listen/{recording}/next?album=<release group>` | The songs after the recording on that album, as `{"items": [{"musicbrainz_id", "title", "artist", "duration_ms"}]}`. They are not added until they are played. |
+| `GET /listen/{recording}/next?album=<release group>` | The songs after the recording on that album, as `{"items": [{"musicbrainz_id", "title", "artist", "artists", "duration_ms"}]}`. They are not added until they are played. |
 | `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result. |
+
+Who made something comes two ways: `artist`, the credit as printed ("Easy
+Star All-Stars feat. Citizen Cope"), and `artists`, each artist credited
+with their `name` as credited, the `join_phrase` that follows it, and their
+MusicBrainz `musicbrainz_id`, which their page is found by. In the catalog's
+albums and tracks each also has its `artist_id` there; an artist known only
+from the music folder has no `musicbrainz_id`.
 | `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`). |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
 | `GET /recommendations` | Albums you may like, in `sections`, each with a `kind` (`your_artists`, `others_playing`, `similar_artists`), a `title` and `albums`. An album has a `catalog_id` if the library has it, and a `musicbrainz_id` to add it by if not. |
@@ -480,6 +491,31 @@ more, such as those of tracks that left the catalog. An upgrade cut short by
 a restart is taken up again with the copy it had chosen, which slskd or
 qBittorrent may have half done already.
 
+### Pictures
+
+Albums have covers and artists have photos, fetched once by the server,
+kept in the data folder's `art/` folder, and sent from there:
+
+- **Album covers** come from the [Cover Art Archive](https://coverartarchive.org/),
+  which has them for about seven albums in ten: the cover it picks for the
+  album, or failing that the one of the edition the catalog has. An album
+  from the music folder can also have a `cover.jpg`, `folder.jpg`,
+  `front.jpg` or `album.jpg` beside its files (or `.jpeg`, `.png`), or a
+  picture inside one of them. The Cover Art Archive makes them 250, 500 and
+  1200 pixels wide; the music folder's are sent as they are.
+- **Artist photos** come from Wikimedia Commons: MusicBrainz names the
+  artist's Wikidata entry, whose image is a file on Commons, fetched 250,
+  500 or 960 pixels wide. Their licences ask for their authors to be named,
+  so each comes with a credit, such as "Photo: Raph_PH, CC BY 4.0, via
+  Wikimedia Commons", which the app shows beside it. Requests carry the
+  User-Agent with `MODULO_CONTACT`, as Wikimedia asks.
+
+Asking is gentle: at most four requests to the Cover Art Archive and two
+to Wikimedia at once, and one artist lookup waiting in MusicBrainz's queue
+at a time, so photos never hold up searches for long. That there is no
+picture is remembered for a month, and that a service could not be reached
+for five minutes. Adding an album fetches its cover at once.
+
 ### Loudness
 
 Every rendition's loudness is measured in the background, as EBU R 128
@@ -528,20 +564,55 @@ Keychain, Secret Service) through the Rust bridge. On Android it goes into the
 app's private storage, which other apps cannot read and which is excluded
 from backups.
 
+### Covers
+
+Albums show their covers wherever they appear: the library, search
+results, Discover, the album's own page (large), favourites and playlists,
+and the player. The app keeps the pictures it has shown on the device, up
+to about 300 MB, dropping those not shown for longest, so they show offline
+too. Downloading an album keeps its cover for good, beside its audio.
+
+### Getting around
+
+Each section (Library, Discover, Search) keeps its own trail of pages:
+an album, an artist, another album of theirs. The back button at the top
+of each page, and the system's back gesture, go back one page at a time;
+choosing the section you are already in goes back to its top. Going to
+another section and back finds each trail as it was left.
+
+Wherever a song or an album shows, the names in it lead somewhere: each
+credited artist opens their page, and an album's title opens the album, on
+top of the section you are in. That goes for album pages, search results,
+favourites and playlists, and the player; on a phone, the full player gets
+out of the way first. The menu at the end of a track's row also has "Go to
+album" and "Go to artist" (or one entry per artist, by name, when there are
+several), which work offline too.
+
+An artist's page has their photo, with the credit its licence asks for;
+what they are, where from and since when; their songs most played on the
+server, under "Popular here"; and everything they have released, from
+MusicBrainz, as covers: albums, singles and EPs, live albums,
+compilations, and other releases, each newest first. What the library has
+is marked with a tick. Any of them opens like an album found in Search.
+An artist known only from the server's music folder, or any artist while
+the server cannot be reached, has a page of the library's albums of
+theirs.
+
 ### Finding and adding music
 
-The Search section looks albums and songs up on MusicBrainz, through the
-server. It searches when Enter is pressed rather than as you type, because
-the server may ask MusicBrainz only one question a second and an answer can
-take several. Results already in the library open there; the rest have an Add
-button.
+The Search section looks albums, songs and artists up on MusicBrainz,
+through the server. It searches when Enter is pressed rather than as you
+type, because the server may ask MusicBrainz only one question a second and
+an answer can take several. Results already in the library open as the
+library has them; the rest have an Add button. Artists open their page; the
+first three found have photos, which each cost the server a lookup.
 
-Tapping an album that is not in the library opens it there in Search, as
-adding it would bring it in, without adding it: the same edition, with its
-tracks. Where the server can stream, its tracks play from the one tapped,
-each added to the library as a song on its own as it starts, as songs from
-a search are. "Add to library" adds the whole album. Going back returns to
-the results as they were.
+Tapping an album that is not in the library opens it in Search, as adding
+it would bring it in, without adding it: the same edition, with its tracks.
+Where the server can stream, its tracks play from the one tapped, each
+added to the library as a song on its own as it starts, as songs from a
+search are. "Add to library" adds the whole album, and the page becomes the
+library's page for it. Going back returns to the results as they were.
 
 On a server that can stream (see Streaming), tapping a song plays it at
 once, with a spinner on its row until it starts, and the rest of its album
@@ -571,10 +642,10 @@ track plays once the server has audio for it, which comes one of two ways:
 
 ### Discover
 
-**Discover** shows the server's recommendations. An album in the library
-opens there; one that is not opens in Discover without being added, as in
-Search, and has an Add button, which adds it as the Search section does.
-Without the server, Discover shows what it last suggested.
+**Discover** shows the server's recommendations. Each opens in Discover: an
+album in the library as the library has it, and one that is not without
+being added, as in Search, with an Add button, which adds it as the Search
+section does. Without the server, Discover shows what it last suggested.
 
 ### Better audio
 

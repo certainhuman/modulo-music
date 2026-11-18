@@ -1,11 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/features/search/album_preview_page.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/server/models.dart';
-import 'package:modulo/shell/destination.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/error_state.dart';
 
 /// Albums the signed-in person may like. From the server when it can be
@@ -21,18 +22,6 @@ class DiscoverPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // A suggestion, looked at without adding it, in place of the list.
-    final preview = ref.watch(
-      openPreviewsProvider.select((open) => open[Destination.discover]),
-    );
-    if (preview != null) {
-      return AlbumPreviewPage(
-        key: ValueKey(preview),
-        musicbrainzId: preview,
-        section: Destination.discover,
-        backTooltip: 'Back to suggestions',
-      );
-    }
     final theme = Theme.of(context);
     final recommendations = ref.watch(recommendationsProvider);
     return RefreshIndicator(
@@ -92,20 +81,25 @@ class _SuggestionTile extends ConsumerWidget {
       if (libraryId != null && !album.playable) 'no audio yet',
     ].join(' · ');
     return ListTile(
-      leading: Icon(
-        libraryId == null ? Icons.album_outlined : Icons.album,
-        semanticLabel: libraryId == null ? 'Not in the library' : null,
+      leading: ArtImage(
+        source: switch ((libraryId, musicbrainzId)) {
+          (final id?, _) => ArtSource.album(id),
+          (null, final id?) => ArtSource.releaseGroup(id),
+          _ => null,
+        },
       ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-      // In the library if it is there, and otherwise without adding it.
+      // The library's page for it if it is there, and otherwise as adding
+      // it would bring it in, which needs the server.
       onTap: switch ((libraryId, musicbrainzId)) {
-        (final id?, _) => () => openInLibrary(ref, id),
-        (null, final id?) when online => () => openAlbum(
+        (final id?, _) => () => openPlace(
           ref,
-          Destination.discover,
-          musicbrainzId: id,
-          libraryId: null,
+          AlbumPlace(catalogId: id, musicbrainzId: musicbrainzId),
+        ),
+        (null, final id?) when online => () => openPlace(
+          ref,
+          AlbumPlace(musicbrainzId: id),
         ),
         _ => null,
       },

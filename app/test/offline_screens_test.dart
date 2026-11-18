@@ -43,7 +43,7 @@ void main() {
     // Marked on the album itself and on its one saved track.
     expect(_savedMarks, findsNWidgets(2));
     // And on the album in the list.
-    await tester.tap(find.byTooltip('Back to albums'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(_savedMarks, findsOneWidget);
   });

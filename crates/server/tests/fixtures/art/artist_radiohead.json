@@ -1,0 +1,45 @@
+{
+ "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+ "name": "Radiohead",
+ "sort-name": "Radiohead",
+ "disambiguation": "",
+ "type": "Group",
+ "country": "GB",
+ "life-span": {
+  "ended": false,
+  "end": null,
+  "begin": "1991"
+ },
+ "relations": [
+  {
+   "type": "allmusic",
+   "url": {
+    "resource": "https://www.allmusic.com/artist/mn0000326249"
+   }
+  },
+  {
+   "type": "discogs",
+   "url": {
+    "resource": "https://www.discogs.com/artist/3840"
+   }
+  },
+  {
+   "type": "official homepage",
+   "url": {
+    "resource": "https://radiohead.com/"
+   }
+  },
+  {
+   "type": "official homepage",
+   "url": {
+    "resource": "http://www.radiohead.com/"
+   }
+  },
+  {
+   "type": "wikidata",
+   "url": {
+    "resource": "https://www.wikidata.org/wiki/Q44190"
+   }
+  }
+ ]
+}

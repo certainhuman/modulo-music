@@ -3,8 +3,28 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/now_playing_sheet.dart';
+import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
+import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/linked_text.dart';
+
+/// Who made what is playing and the album it is on, each opening its page.
+List<LinkPart> playingParts(QueueItem item) => joinParts([
+  creditParts(item.track.artists, printed: item.track.artist),
+  if (item.albumTitle.isNotEmpty)
+    [
+      LinkPart(
+        item.albumTitle,
+        item.albumId != null || item.albumMusicbrainzId != null
+            ? AlbumPlace(
+                catalogId: item.albumId,
+                musicbrainzId: item.albumMusicbrainzId,
+              )
+            : null,
+      ),
+    ],
+]);
 
 /// What is playing, with controls.
 ///
@@ -30,13 +50,16 @@ class NowPlayingBar extends ConsumerWidget {
         child: compact
             ? const Row(
                 children: [
-                  Expanded(child: _TrackSummary(artSize: 40)),
+                  Expanded(child: _TrackSummary(artSize: 40, links: false)),
                   TransportControls(showPrevious: false),
                 ],
               )
             : const Row(
                 children: [
-                  Expanded(flex: 3, child: _TrackSummary(artSize: 56)),
+                  Expanded(
+                    flex: 3,
+                    child: _TrackSummary(artSize: 56, links: true),
+                  ),
                   TransportControls(),
                   SizedBox(width: 16),
                   Expanded(flex: 4, child: SeekBar()),
@@ -60,11 +83,15 @@ class NowPlayingBar extends ConsumerWidget {
   }
 }
 
-/// Cover placeholder, title and artist of the current track.
+/// Cover, title and artist of the current track.
 class _TrackSummary extends ConsumerWidget {
-  const _TrackSummary({required this.artSize});
+  const _TrackSummary({required this.artSize, required this.links});
 
   final double artSize;
+
+  /// Whether the artist and album open their pages. Not in the mini player,
+  /// which opens the full one wherever it is tapped.
+  final bool links;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -77,15 +104,7 @@ class _TrackSummary extends ConsumerWidget {
 
     return Row(
       children: [
-        Container(
-          width: artSize,
-          height: artSize,
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Icon(Icons.music_note, color: muted),
-        ),
+        ArtImage(source: current?.art, size: artSize, icon: Icons.music_note),
         const SizedBox(width: 12),
         Expanded(
           child: current == null
@@ -103,16 +122,31 @@ class _TrackSummary extends ConsumerWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    Text(
-                      error == null
-                          ? current.track.artist
-                          : 'Could not play: $error',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: error == null ? muted : theme.colorScheme.error,
+                    if (error != null)
+                      Text(
+                        'Could not play: $error',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    else if (links)
+                      LinkedText(
+                        playingParts(current),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: muted,
+                        ),
+                      )
+                    else
+                      Text(
+                        current.track.artist,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: muted,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
                   ],
                 ),
         ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -19,6 +20,12 @@ const okComputerAlbumId = '01a1e33e-1a88-7148-9dac-88eb92c7c10a';
 const pabloHoneyMusicbrainzId = 'cd76f76b-ff15-3784-a71d-4da3078a6851';
 const pabloHoneyAlbumId = '01a1e5dd-f659-7075-8751-477d42a53b66';
 
+/// Radiohead, in MusicBrainz and in the catalog; and the catalog's artist
+/// of "Fixtures", whom MusicBrainz does not know.
+const radioheadMusicbrainzId = 'a74b1b7f-71a5-4011-9441-d0b5e4122711';
+const radioheadArtistId = '01a1e33e-1a88-7148-9dac-88ea9fe7ae78';
+const placeholdersArtistId = '01a1e33e-1a8a-70e4-b070-701bc08324a5';
+
 /// Tracks of "OK Computer". The server has audio for "Paranoid Android"
 /// only; "Airbag" and "Karma Police" are two of the eleven without.
 const airbagTrackId = '01a1e33e-2c28-7561-8f7f-b91484930982';
@@ -27,6 +34,80 @@ const karmaPoliceTrackId = '01a1e33e-2c29-73f1-82f4-2b48087cbd57';
 
 /// The one track of "Fixtures", which the server has audio for.
 const nightDriveTrackId = '01a1e33e-1a8a-70e4-b070-701d3eb10a97';
+
+/// A picture: a 1×1 PNG.
+final coverPng = Uint8List.fromList(const [
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1F,
+  0x15,
+  0xC4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9C,
+  0x63,
+  0xF8,
+  0xCF,
+  0xC0,
+  0xF0,
+  0x1F,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0xFF,
+  0x89,
+  0x99,
+  0x3D,
+  0x1D,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4E,
+  0x44,
+  0xAE,
+  0x42,
+  0x60,
+  0x82,
+]);
 
 /// A playlist as the fake server keeps one.
 class FakePlaylist {
@@ -371,6 +452,56 @@ class FakeServer {
   /// The albums looked at without adding them, in order.
   final previews = <String>[];
 
+  /// Pictures the server has, by what they are of: `album:<catalog ID>`,
+  /// `release-group:<MBID>` or `artist:<MBID>`. Nothing else has one.
+  final pictures = <String, Uint8List>{};
+
+  /// Whom to credit for pictures in [pictures], by the same key.
+  final pictureCredits = <String, String>{};
+
+  /// The pictures asked for, in order, as `<what>@<size>`.
+  final pictureRequests = <String>[];
+
+  http.Response _picture(String what, Uri url) {
+    pictureRequests.add('$what@${url.queryParameters['size']}');
+    final bytes = pictures[what];
+    return bytes == null
+        ? _error(404, 'no_art', 'no picture of this was found')
+        : http.Response.bytes(
+            bytes,
+            200,
+            headers: {
+              'content-type': 'image/png',
+              if (pictureCredits[what] case final credit?)
+                'x-modulo-credit': Uri.encodeComponent(credit),
+            },
+          );
+  }
+
+  /// The artists' pages asked for, in order, by MusicBrainz ID.
+  final artistPages = <String>[];
+
+  /// By catalog track ID, how often each has been played here, for the
+  /// "Popular here" of its artists' pages.
+  final playCounts = <String, int>{};
+
+  /// Radiohead's page, as the server builds it: only Radiohead's is known.
+  Map<String, dynamic>? _artistPage(String musicbrainzId) {
+    if (musicbrainzId != radioheadMusicbrainzId) return null;
+    final page =
+        jsonDecode(fixture('artist_radiohead.json')) as Map<String, dynamic>;
+    for (final item in page['releases'] as List<dynamic>) {
+      final release = item as Map<String, dynamic>;
+      if (imports.contains(release['musicbrainz_id'])) {
+        release['catalog_id'] = pabloHoneyAlbumId;
+      }
+    }
+    final played = playCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    page['popular'] = [for (final MapEntry(:key) in played) ?_listed(key)];
+    return page;
+  }
+
   /// The recordings the server was asked to make sure can play, in order.
   final readyChecks = <String>[];
 
@@ -395,10 +526,19 @@ class FakeServer {
       for (final credit in item['artists'] as List<dynamic>)
         '${(credit as Map<String, dynamic>)['name']}${credit['join_phrase']}',
     ].join();
+    List<Map<String, dynamic>> credits(Map<String, dynamic> item) => [
+      for (final credit in item['artists'] as List<dynamic>)
+        {
+          'musicbrainz_id': (credit as Map<String, dynamic>)['musicbrainz_id'],
+          'name': credit['name'],
+          'join_phrase': credit['join_phrase'],
+        },
+    ];
     return {
       'musicbrainz_id': album['musicbrainz_id'],
       'title': album['title'],
       'artist': credit(album),
+      'artists': credits(album),
       'kind': album['kind'],
       'first_release_date': album['first_release_date'],
       'catalog_id': catalogId,
@@ -408,6 +548,7 @@ class FakeServer {
             'musicbrainz_id': (item as Map<String, dynamic>)['musicbrainz_id'],
             'title': item['title'],
             'artist': credit(item),
+            'artists': credits(item),
             'duration_ms': item['duration_ms'],
             'disc': item['disc'],
             'position': item['position'],
@@ -452,11 +593,8 @@ class FakeServer {
       'title': found['title'],
       'duration_ms': found['duration_ms'],
       'artists': [
-        {
-          'artist_id': 'artist-${found['artist']}',
-          'name': found['artist'],
-          'join_phrase': '',
-        },
+        for (final credit in found['artists'] as List<dynamic>)
+          {'artist_id': 'artist-${(credit as Map)['name']}', ...credit},
       ],
       'renditions': <Object>[],
     };
@@ -476,6 +614,13 @@ class FakeServer {
           'musicbrainz_id': track['musicbrainz_id'],
           'title': track['title'],
           'artist': 'Radiohead',
+          'artists': [
+            {
+              'musicbrainz_id': radioheadMusicbrainzId,
+              'name': 'Radiohead',
+              'join_phrase': '',
+            },
+          ],
           'duration_ms': track['duration_ms'],
         },
     ];
@@ -1072,6 +1217,12 @@ class FakeServer {
         return http.Response.bytes(audio, 200, headers: headers);
       case ('GET', ['api', 'v1', 'recommendations']):
         return _json(recommendations);
+      case ('GET', ['api', 'v1', 'art', 'release-groups', final id]):
+        return _picture('release-group:$id', request.url);
+      case ('GET', ['api', 'v1', 'art', 'artists', final id]):
+        return _picture('artist:$id', request.url);
+      case ('GET', ['api', 'v1', 'catalog', 'albums', final id, 'art']):
+        return _picture('album:$id', request.url);
       case ('GET', ['api', 'v1', 'capabilities']):
         return _json({
           'streaming': streamingAvailable,
@@ -1167,6 +1318,19 @@ class FakeServer {
         return _search('albums', request.url, 'search_albums.json');
       case ('GET', ['api', 'v1', 'metadata', 'tracks']):
         return _search('tracks', request.url, 'search_tracks.json');
+      case ('GET', ['api', 'v1', 'metadata', 'artists']):
+        return _search('artists', request.url, 'search_artists.json');
+      case ('GET', ['api', 'v1', 'metadata', 'artists', final musicbrainzId]):
+        artistPages.add(musicbrainzId);
+        if (musicBrainzBusy) return _busy;
+        final page = _artistPage(musicbrainzId);
+        return page == null
+            ? _error(
+                404,
+                'musicbrainz_not_found',
+                'MusicBrainz has no such artist',
+              )
+            : _json(page);
       case ('GET', ['api', 'v1', 'metadata', 'albums', final musicbrainzId]):
         previews.add(musicbrainzId);
         if (musicBrainzBusy) return _busy;

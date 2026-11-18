@@ -104,7 +104,7 @@ void main() {
         tester,
         'the track list',
         () =>
-            shown(find.byTooltip('Back to albums')) &&
+            shown(find.byTooltip('Back')) &&
             find.byType(ListTile).evaluate().length >= 2,
       );
       final [first!, second!, ...] = _titles(tester);
@@ -150,7 +150,7 @@ void main() {
       await saveScreenshot(tester, 'collections-1-album');
 
       // The favourite is in the list of them.
-      await tester.tap(find.byTooltip('Back to albums'));
+      await tester.tap(find.byTooltip('Back'));
       await waitFor(
         tester,
         'the library',
@@ -170,7 +170,7 @@ void main() {
         tester,
         'the playlist to open',
         () =>
-            shown(find.byTooltip('Back to playlists')) &&
+            shown(find.byTooltip('Back')) &&
             find.byType(ListTile).evaluate().length == 2,
       );
       expect(_titles(tester), [second, first]);

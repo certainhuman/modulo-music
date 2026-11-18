@@ -69,7 +69,7 @@ void main() {
         tester,
         'the track list',
         () =>
-            find.byTooltip('Back to albums').evaluate().isNotEmpty &&
+            find.byTooltip('Back').evaluate().isNotEmpty &&
             tiles.evaluate().isNotEmpty,
       );
 

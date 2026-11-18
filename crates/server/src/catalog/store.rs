@@ -239,9 +239,10 @@ pub async fn get_artist(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<Artist
 
     let albums: Vec<AlbumRow> = sqlx::query_as(
         "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,
-                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase
+                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase, ar.mb_artist_id AS artist_mbid
          FROM album a
          LEFT JOIN album_artist c ON c.album_id = a.id
+         LEFT JOIN artist ar ON ar.id = c.artist_id
          WHERE a.id IN (SELECT album_id FROM album_artist WHERE artist_id = ?)
          ORDER BY a.first_release_date, a.title COLLATE NOCASE, a.id, c.position",
     )
@@ -270,6 +271,7 @@ struct AlbumRow {
     artist_id: Option<Uuid>,
     credited_name: Option<String>,
     join_phrase: Option<String>,
+    artist_mbid: Option<Uuid>,
 }
 
 /// Groups credit rows back into albums, paired with each album's release ID.
@@ -290,7 +292,12 @@ fn fold_albums(rows: Vec<AlbumRow>) -> Vec<(Album, Option<Uuid>)> {
                 row.mb_release_id,
             ));
         }
-        let credit = credit_from_parts(row.artist_id, row.credited_name, row.join_phrase);
+        let credit = credit_from_parts(
+            row.artist_id,
+            row.credited_name,
+            row.join_phrase,
+            row.artist_mbid,
+        );
         if let (Some(credit), Some((album, _))) = (credit, albums.last_mut()) {
             album.artists.push(credit);
         }
@@ -302,9 +309,11 @@ fn credit_from_parts(
     artist_id: Option<Uuid>,
     credited_name: Option<String>,
     join_phrase: Option<String>,
+    artist_mbid: Option<Uuid>,
 ) -> Option<ArtistCredit> {
     Some(ArtistCredit {
         artist_id: artist_id?,
+        musicbrainz_id: artist_mbid,
         name: credited_name?,
         join_phrase: join_phrase.unwrap_or_default(),
     })
@@ -334,9 +343,10 @@ pub async fn albums_by_musicbrainz_id(
 pub async fn list_albums(db: &SqlitePool, page: Page) -> sqlx::Result<Vec<Album>> {
     let rows: Vec<AlbumRow> = sqlx::query_as(
         "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,
-                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase
+                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase, ar.mb_artist_id AS artist_mbid
          FROM (SELECT * FROM album ORDER BY title COLLATE NOCASE, id LIMIT ? OFFSET ?) a
          LEFT JOIN album_artist c ON c.album_id = a.id
+         LEFT JOIN artist ar ON ar.id = c.artist_id
          ORDER BY a.title COLLATE NOCASE, a.id, c.position",
     )
     .bind(page.limit)
@@ -352,9 +362,10 @@ pub async fn list_albums(db: &SqlitePool, page: Page) -> sqlx::Result<Vec<Album>
 pub async fn get_album(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<AlbumDetail>> {
     let rows: Vec<AlbumRow> = sqlx::query_as(
         "SELECT a.id, a.mb_release_group_id, a.mb_release_id, a.title, a.kind,
-                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase
+                a.first_release_date, c.artist_id, c.credited_name, c.join_phrase, ar.mb_artist_id AS artist_mbid
          FROM album a
          LEFT JOIN album_artist c ON c.album_id = a.id
+         LEFT JOIN artist ar ON ar.id = c.artist_id
          WHERE a.id = ?
          ORDER BY c.position",
     )
@@ -367,10 +378,11 @@ pub async fn get_album(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<AlbumDe
 
     let rows: Vec<TrackRow> = sqlx::query_as(
         "SELECT at.disc, at.position, t.id, t.mb_recording_id, t.title, t.duration_ms,
-                c.artist_id, c.credited_name, c.join_phrase
+                c.artist_id, c.credited_name, c.join_phrase, ar.mb_artist_id AS artist_mbid
          FROM album_track at
          JOIN track t ON t.id = at.track_id
          LEFT JOIN track_artist c ON c.track_id = t.id
+         LEFT JOIN artist ar ON ar.id = c.artist_id
          WHERE at.album_id = ?
          ORDER BY at.disc, at.position, c.position",
     )
@@ -417,6 +429,7 @@ struct TrackRow {
     artist_id: Option<Uuid>,
     credited_name: Option<String>,
     join_phrase: Option<String>,
+    artist_mbid: Option<Uuid>,
 }
 
 /// Groups credit rows back into tracks. Rows for the same album position
@@ -441,7 +454,12 @@ fn fold_tracks(rows: Vec<TrackRow>) -> Vec<AlbumTrack> {
                 },
             });
         }
-        let credit = credit_from_parts(row.artist_id, row.credited_name, row.join_phrase);
+        let credit = credit_from_parts(
+            row.artist_id,
+            row.credited_name,
+            row.join_phrase,
+            row.artist_mbid,
+        );
         if let (Some(credit), Some(entry)) = (credit, tracks.last_mut()) {
             entry.track.artists.push(credit);
         }
@@ -452,9 +470,10 @@ fn fold_tracks(rows: Vec<TrackRow>) -> Vec<AlbumTrack> {
 pub async fn get_track(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<Track>> {
     let rows: Vec<TrackRow> = sqlx::query_as(
         "SELECT 0 AS disc, 0 AS position, t.id, t.mb_recording_id, t.title, t.duration_ms,
-                c.artist_id, c.credited_name, c.join_phrase
+                c.artist_id, c.credited_name, c.join_phrase, ar.mb_artist_id AS artist_mbid
          FROM track t
          LEFT JOIN track_artist c ON c.track_id = t.id
+         LEFT JOIN artist ar ON ar.id = c.artist_id
          WHERE t.id = ?
          ORDER BY c.position",
     )
@@ -487,9 +506,10 @@ pub async fn tracks_by_id(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<HashMap
     for ids in ids.chunks(IDS_PER_QUERY) {
         let mut query = sqlx::QueryBuilder::new(
             "SELECT 0 AS disc, 0 AS position, t.id, t.mb_recording_id, t.title, t.duration_ms,
-                    c.artist_id, c.credited_name, c.join_phrase
+                    c.artist_id, c.credited_name, c.join_phrase, ar.mb_artist_id AS artist_mbid
              FROM track t
              LEFT JOIN track_artist c ON c.track_id = t.id
+         LEFT JOIN artist ar ON ar.id = c.artist_id
              WHERE t.id IN (",
         );
         let mut list = query.separated(", ");
@@ -508,9 +528,12 @@ pub async fn tracks_by_id(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<HashMap
                 artists: Vec::new(),
                 renditions: Vec::new(),
             });
-            if let Some(credit) =
-                credit_from_parts(row.artist_id, row.credited_name, row.join_phrase)
-            {
+            if let Some(credit) = credit_from_parts(
+                row.artist_id,
+                row.credited_name,
+                row.join_phrase,
+                row.artist_mbid,
+            ) {
                 track.artists.push(credit);
             }
         }

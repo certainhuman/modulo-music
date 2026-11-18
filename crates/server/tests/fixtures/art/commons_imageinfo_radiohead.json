@@ -1,0 +1,32 @@
+{
+ "query": {
+  "pages": {
+   "179695193": {
+    "title": "File:RadioheadO2211125 composite.jpg",
+    "imageinfo": [
+     {
+      "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a1/RadioheadO2211125_composite.jpg/500px-RadioheadO2211125_composite.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+      "thumbwidth": 500,
+      "thumbheight": 182,
+      "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/RadioheadO2211125_composite.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "descriptionurl": "https://commons.wikimedia.org/wiki/File:RadioheadO2211125_composite.jpg",
+      "extmetadata": {
+       "Artist": {
+        "value": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/raph_ph/\">Raph_PH</a>"
+       },
+       "LicenseShortName": {
+        "value": "CC BY 4.0"
+       },
+       "LicenseUrl": {
+        "value": "https://creativecommons.org/licenses/by/4.0"
+       },
+       "AttributionRequired": {
+        "value": "true"
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

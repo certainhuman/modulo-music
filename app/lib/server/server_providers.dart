@@ -56,8 +56,15 @@ final serverApiProvider = Provider<ServerApi>(
     // Only the token matters here; watching the whole session would rebuild
     // this, and everything that depends on it, on every refresh.
     token: ref.watch(sessionProvider.select((session) => session.value?.token)),
-    onSignedOut: () => ref.read(sessionProvider.notifier).expire(),
-    onUnreachable: () => ref.read(onlineProvider.notifier).set(online: false),
+    // A request can outlast the sign-in it was made for, as a cover still
+    // loading when someone signs out does. What then becomes of it is no
+    // business of whoever is signed in now.
+    onSignedOut: () {
+      if (ref.mounted) ref.read(sessionProvider.notifier).expire();
+    },
+    onUnreachable: () {
+      if (ref.mounted) ref.read(onlineProvider.notifier).set(online: false);
+    },
   ),
 );
 

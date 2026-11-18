@@ -146,7 +146,7 @@ void main() {
       await waitFor(
         tester,
         'the track list',
-        () => find.byTooltip('Back to albums').evaluate().isNotEmpty,
+        () => find.byTooltip('Back').evaluate().isNotEmpty,
       );
       await tester.tap(tiles.first);
       await waitFor(

@@ -11,6 +11,7 @@ import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -59,6 +60,7 @@ Future<TestApp> pumpApp(
   Future<void> Function(TestApp app)? prepare,
   Destination start = Destination.library,
   bool sidebarFolded = true,
+  WindowState? window,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -100,6 +102,8 @@ Future<TestApp> pumpApp(
         // page's titles; the sidebar's own tests unfold it.
         if (sidebarFolded)
           sidebarLayoutProvider.overrideWith(_FoldedSidebar.new),
+        // As on Windows, where the app draws the window's title bar.
+        if (window != null) windowChromeProvider.overrideWithValue(window),
       ],
       child: const ModuloApp(),
     ),

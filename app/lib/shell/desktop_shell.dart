@@ -5,6 +5,7 @@ import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 
@@ -39,10 +40,17 @@ class DesktopShell extends ConsumerWidget {
       clipBehavior: Clip.antiAlias,
       child: child,
     );
+    // Under the app's own title bar, which is gap enough at the top.
+    final underTitleBar = ref.watch(windowChromeProvider) != null;
     return Scaffold(
       backgroundColor: colors.canvas,
       body: Padding(
-        padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
+        padding: EdgeInsets.fromLTRB(
+          Space.sm,
+          underTitleBar ? 0 : Space.sm,
+          Space.sm,
+          0,
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

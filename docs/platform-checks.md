@@ -97,6 +97,15 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   a filter matching nothing offering to clear itself, and what Tab moved
   to lit up. The tour's pictures showed the chosen volume chip's
   label white on white, which a widget test now checks.
+- The app's own title bar, on 2026-11-18, with `window_frame_test.dart`
+  against the same throwaway server, on the runner built from this
+  checkout: Windows reported no caption above the page; the strip along
+  the top answered as caption, passed through Flutter's view, and its
+  buttons and the page below as Flutter's own; its top edge resized the
+  window; and the app's buttons maximized, restored and minimized it, the
+  middle one saying Restore while maximized. Pictures of the window as
+  Windows drew it showed its rounded corners and edge, and the strip at
+  the top of the screen when maximized.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

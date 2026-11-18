@@ -639,6 +639,15 @@ Everything fits a phone 360 wide with text 1.3 times its usual size, and
 every button that is only an icon says what it does when pointed at, and
 to screen readers.
 
+On Windows the app draws the window's title bar itself, in its own dark:
+a strip along the top that moves the window as the system's would (drag
+it, snap it to an edge, double-click it to maximize, right-click it for
+the window's menu), with Windows' own minimize, maximize and close buttons
+at its right. The runner (`app/windows/runner/window_frame.cpp`) takes the
+system's caption away only once the app asks, so a runner built before it
+keeps the system's title bar. On macOS and Linux the system draws the
+title bar as before. The window can be made no smaller than 360 by 560.
+
 ### Covers
 
 Albums show their covers wherever they appear: the library, search

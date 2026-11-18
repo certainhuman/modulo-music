@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/typography.dart';
 
 import 'support/app_harness.dart';
@@ -128,6 +129,15 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('Favourite songs'));
           await tester.pumpAndSettle();
+          await _scrollThrough(tester);
+        });
+
+        testWidgets("the app's own title bar fits, over the pages", (
+          tester,
+        ) async {
+          await pumpApp(tester, size, window: const WindowState());
+          await _scrollThrough(tester);
+          await openSettings(tester);
           await _scrollThrough(tester);
         });
 

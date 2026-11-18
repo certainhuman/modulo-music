@@ -4,6 +4,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/sign_in_page.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/app_shortcuts.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/widgets/wordmark.dart';
 
@@ -30,8 +31,9 @@ class _ModuloAppState extends State<ModuloApp> {
       darkTheme: _theme,
       themeMode: ThemeMode.dark,
       navigatorKey: _navigator,
-      builder: (context, child) =>
-          AppShortcuts(navigatorKey: _navigator, child: child!),
+      builder: (context, child) => WindowFrame(
+        child: AppShortcuts(navigatorKey: _navigator, child: child!),
+      ),
       home: const _Gate(),
     );
   }

@@ -9,6 +9,7 @@ import 'package:modulo/offline/background_transport.dart';
 import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/src/rust/frb_generated.dart';
 import 'package:modulo/system/start_system_media_session.dart';
 import 'package:modulo/system/system_media_session.dart';
@@ -24,6 +25,9 @@ Future<void> main() async {
   // The app's own data folder, which the system does not clear on a whim the
   // way it may clear a cache folder: downloads are meant to stay.
   final dataFolder = await getApplicationSupportDirectory();
+  // On Windows the app draws the window's title bar itself, before the
+  // window is first shown.
+  final window = await WindowChrome.takeOver();
 
   runApp(
     ProviderScope(
@@ -32,6 +36,7 @@ Future<void> main() async {
       retry: (_, _) => null,
       overrides: [
         sharedPreferencesProvider.overrideWithValue(preferences),
+        windowChromeProvider.overrideWithValue(window),
         systemMediaSessionProvider.overrideWithValue(systemMedia),
         tokenStoreProvider.overrideWithValue(createTokenStore(preferences)),
         offlineStoreProvider.overrideWithValue(

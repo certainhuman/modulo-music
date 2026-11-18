@@ -10,7 +10,10 @@ import 'package:modulo/widgets/error_state.dart';
 /// The lyrics of what is playing: timed lines that follow the song, any of
 /// which plays from there when tapped, or the words alone.
 class LyricsView extends ConsumerWidget {
-  const LyricsView({super.key});
+  const LyricsView({super.key, this.large = false});
+
+  /// Larger, as beside the full player in a wide window.
+  final bool large;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -57,6 +60,7 @@ class LyricsView extends ConsumerWidget {
               key: ValueKey(trackId),
               lines: lines,
               source: lyrics.source,
+              large: large,
             ),
             Lyrics(plain: final plain?) => _Words(
               plain: plain,
@@ -123,10 +127,16 @@ class _Words extends StatelessWidget {
 }
 
 class _TimedLyrics extends ConsumerStatefulWidget {
-  const _TimedLyrics({super.key, required this.lines, required this.source});
+  const _TimedLyrics({
+    super.key,
+    required this.lines,
+    required this.source,
+    required this.large,
+  });
 
   final List<LyricLine> lines;
   final LyricsSource source;
+  final bool large;
 
   @override
   ConsumerState<_TimedLyrics> createState() => _TimedLyricsState();
@@ -206,21 +216,28 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 24,
-                    vertical: 6,
+                    vertical: 8,
                   ),
+                  // Big and bold, as they are read along: the line being
+                  // sung bright, those sung dim, those to come between.
                   child: AnimatedDefaultTextStyle(
                     duration: const Duration(milliseconds: 200),
-                    style: (theme.textTheme.titleLarge ?? const TextStyle())
-                        .copyWith(
-                          fontWeight: index == current
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: index == current
-                              ? theme.colorScheme.onSurface
-                              : theme.colorScheme.onSurfaceVariant.withValues(
-                                  alpha: index < current ? 0.6 : 0.85,
-                                ),
-                        ),
+                    style:
+                        ((widget.large
+                                    ? theme.textTheme.headlineMedium
+                                    : theme.textTheme.headlineSmall) ??
+                                const TextStyle())
+                            .copyWith(
+                              height: 1.3,
+                              fontWeight: index == current
+                                  ? FontWeight.w800
+                                  : FontWeight.w700,
+                              color: index == current
+                                  ? theme.colorScheme.onSurface
+                                  : theme.colorScheme.onSurface.withValues(
+                                      alpha: index < current ? 0.35 : 0.55,
+                                    ),
+                            ),
                     child: Semantics(
                       selected: index == current,
                       child: Text(line.text.isEmpty ? '♪' : line.text),

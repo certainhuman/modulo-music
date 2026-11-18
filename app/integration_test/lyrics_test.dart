@@ -36,7 +36,7 @@ bool _sung(WidgetTester tester, String text) {
   );
   return shown(style) &&
       tester.widget<AnimatedDefaultTextStyle>(style.first).style.fontWeight ==
-          FontWeight.w600;
+          FontWeight.w800;
 }
 
 void main() {

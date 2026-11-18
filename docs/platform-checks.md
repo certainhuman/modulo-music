@@ -84,6 +84,13 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   result, beside four songs and over shelves of albums and artists; an
   album was added and opened from the quiet add and open icons; the
   artist's page came in 0.33 s.
+- The redesigned player, the same day: `queue_test.dart` and
+  `lyrics_test.dart` passed on the real engine, with the queue and lyrics
+  now in tabs beside the cover. On a desktop the player showed over its
+  cover blurred, with "Playing from album" over it and the controls along
+  its foot; on a phone, in its cover's colour, the lyrics and Up next took
+  the cover's place from the buttons under the controls, and the line
+  being sung moved on as the tone played.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

@@ -75,7 +75,7 @@ bool _sung(WidgetTester tester, String text) =>
         )
         .style
         .fontWeight ==
-    FontWeight.w600;
+    FontWeight.w800;
 
 void main() {
   testWidgets('timed lyrics follow the song, and play from a line tapped', (

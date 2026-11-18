@@ -1,7 +1,10 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/offline/connection.dart';
@@ -11,16 +14,20 @@ import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/linked_text.dart';
 
 /// Opens the full player over everything else.
 ///
-/// On a phone it is the playing track, large, with every control at the
-/// foot within reach of the thumb, and what is up next and the lyrics a tab
-/// away. In a wide window the track is beside the other two.
+/// In a wide window it is the playing track large, over its cover blurred,
+/// with what is up next and the lyrics beside it. On a phone it is the
+/// track in its cover's colour, every control at the foot within reach of
+/// the thumb, and the lyrics or what is up next in the cover's place.
 Future<void> showFullPlayer(BuildContext context) => Navigator.of(context).push(
   MaterialPageRoute<void>(
     fullscreenDialog: true,
@@ -33,174 +40,537 @@ class FullPlayer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final hasTrack = ref.watch(
-      playbackProvider.select((state) => state.current != null),
+    final current = ref.watch(
+      playbackProvider.select((state) => state.current),
     );
     final wide = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
-    final close = IconButton(
-      tooltip: 'Close the player',
-      icon: const Icon(Icons.expand_more),
-      onPressed: () => Navigator.of(context).pop(),
-    );
-    if (!hasTrack) {
+    void close() => Navigator.of(context).pop();
+    if (current == null) {
       return Scaffold(
-        appBar: AppBar(leading: close),
+        appBar: AppBar(leading: _CloseButton(onPressed: close)),
         body: const Center(child: Text('Nothing playing')),
       );
     }
-    if (wide) {
-      return Scaffold(
-        appBar: AppBar(leading: close, title: const Text('Now playing')),
-        body: const Row(
-          children: [
-            Expanded(flex: 5, child: _Playing()),
-            VerticalDivider(width: 1),
-            Expanded(
-              flex: 4,
-              child: DefaultTabController(
-                length: 2,
-                child: Column(
-                  children: [
-                    TabBar(
-                      tabs: [
-                        Tab(text: 'Up next'),
-                        Tab(text: 'Lyrics'),
-                      ],
-                    ),
-                    Expanded(
-                      child: TabBarView(children: [QueueView(), LyricsView()]),
-                    ),
-                  ],
+    final colors = current.art == null
+        ? null
+        : ref.watch(artColorsProvider(current.art!)).value;
+    return ArtColorsScope(
+      colors: colors,
+      // Esc, on a desktop, goes back to where the player was opened from.
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: ModuloColors.of(context).canvas,
+            body: Stack(
+              children: [
+                Positioned.fill(
+                  child: _Backdrop(current: current, blurred: wide),
                 ),
-              ),
+                SafeArea(
+                  child: wide
+                      ? _WidePlayer(current: current, onClose: close)
+                      : _PhonePlayer(current: current, onClose: close),
+                ),
+              ],
             ),
-          ],
-        ),
-      );
-    }
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          leading: close,
-          title: const TabBar(
-            tabs: [
-              Tab(text: 'Playing'),
-              Tab(text: 'Up next'),
-              Tab(text: 'Lyrics'),
-            ],
           ),
-        ),
-        body: const TabBarView(
-          children: [_Playing(), QueueView(), LyricsView()],
         ),
       ),
     );
   }
 }
 
-/// The playing track, large, and every control for it.
-class _Playing extends ConsumerWidget {
-  const _Playing();
+class _CloseButton extends StatelessWidget {
+  const _CloseButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Close the player',
+    iconSize: 30,
+    color: Theme.of(context).colorScheme.onSurface,
+    icon: const Icon(Icons.expand_more),
+    onPressed: onPressed,
+  );
+}
+
+/// Behind the player: the cover, blurred and darkened, in a wide window;
+/// its colour fading into the dark on a phone.
+class _Backdrop extends StatelessWidget {
+  const _Backdrop({required this.current, required this.blurred});
+
+  final QueueItem current;
+  final bool blurred;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ModuloColors.of(context);
+    final tint = ArtColorsScope.of(context)?.tint ?? palette.selected;
+    final fade = TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: tint),
+      duration: Motion.reduced(context) ? Duration.zero : Motion.tint,
+      builder: (context, tint, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: blurred
+                ? [
+                    (tint ?? palette.canvas).withValues(alpha: 0.45),
+                    palette.canvas.withValues(alpha: 0.85),
+                  ]
+                : [tint ?? palette.canvas, palette.canvas],
+          ),
+        ),
+      ),
+    );
+    if (!blurred) return fade;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ClipRect(
+          child: ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(
+              sigmaX: 80,
+              sigmaY: 80,
+              tileMode: TileMode.mirror,
+            ),
+            child: FittedBox(
+              fit: BoxFit.cover,
+              child: ExcludeSemantics(
+                child: ArtImage(
+                  source: current.art,
+                  size: 500,
+                  radius: 0,
+                  icon: Icons.music_note,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const ColoredBox(color: Color(0x8C000000)),
+        fade,
+      ],
+    );
+  }
+}
+
+/// The track's title, who made it and its album, each name opening its
+/// page; the player goes out of the way of the page a name opens.
+class _Titles extends ConsumerWidget {
+  const _Titles({required this.current, this.large = false});
+
+  final QueueItem current;
+  final bool large;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final playback = ref.watch(playbackProvider);
-    final current = playback.current;
-    if (current == null) return const SizedBox.shrink();
-    final muted = theme.colorScheme.onSurfaceVariant;
-    final error = playback.error;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // As large as leaves room below for every control.
-        final cover = math.max(
-          120.0,
-          math.min(
-            math.min(constraints.maxWidth - 48, constraints.maxHeight - 330),
-            480.0,
+    final error = ref.watch(playbackProvider.select((state) => state.error));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          current.track.title,
+          style: large
+              ? theme.textTheme.displaySmall
+              : theme.textTheme.headlineSmall,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: Space.xs),
+        LinkedText(
+          playingParts(current),
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: ModuloColors.of(context).textSecondary,
           ),
-        );
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight - 40),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          onOpen: () => Navigator.of(context).pop(),
+        ),
+        if (error != null) ...[
+          const SizedBox(height: Space.sm),
+          Text(
+            'Could not play: $error',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Adds what is playing to a playlist, which needs the server.
+class _AddToPlaylist extends ConsumerWidget {
+  const _AddToPlaylist({required this.current, this.size = 26});
+
+  final QueueItem current;
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => IconButton(
+    tooltip: 'Add to playlist',
+    iconSize: size,
+    icon: const Icon(Icons.playlist_add),
+    onPressed: ref.watch(onlineProvider)
+        ? () => showAddToPlaylist(context, track: current.listed)
+        : null,
+  );
+}
+
+/// "Playing from" the album, over the top of the player.
+class _PlayingFrom extends StatelessWidget {
+  const _PlayingFrom({required this.current});
+
+  final QueueItem current;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (current.albumTitle.isEmpty) return const SizedBox.shrink();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'PLAYING FROM ALBUM',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: ModuloColors.of(context).textSecondary,
+            letterSpacing: 1,
+          ),
+        ),
+        Text(
+          current.albumTitle,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+        ),
+      ],
+    );
+  }
+}
+
+/// The player in a wide window: the cover large at the left, what is up
+/// next and the lyrics at the right, the controls along the foot.
+class _WidePlayer extends StatelessWidget {
+  const _WidePlayer({required this.current, required this.onClose});
+
+  final QueueItem current;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
+          child: Row(
+            children: [
+              _CloseButton(onPressed: onClose),
+              Expanded(
+                child: Center(child: _PlayingFrom(current: current)),
+              ),
+              const SizedBox(width: 48),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Space.xxl,
+              Space.lg,
+              Space.xxl,
+              Space.lg,
+            ),
+            child: Row(
               children: [
-                ArtImage(
-                  source: current.art,
-                  size: cover,
-                  icon: Icons.music_note,
-                ),
-                Column(
-                  children: [
-                    const SizedBox(height: 16),
-                    Text(
-                      current.track.title,
-                      style: theme.textTheme.titleLarge,
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    // The player goes out of the way of the page a name
-                    // opens.
-                    LinkedText(
-                      playingParts(current),
-                      style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-                      textAlign: TextAlign.center,
-                      onOpen: () => Navigator.of(context).pop(),
-                    ),
-                    if (error != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        'Could not play: $error',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.error,
+                Expanded(
+                  flex: 5,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cover = math.max(
+                        160.0,
+                        math.min(
+                          math.min(
+                            constraints.maxWidth,
+                            constraints.maxHeight - 140,
+                          ),
+                          560.0,
                         ),
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    const SeekBar(),
-                    const SizedBox(height: 8),
-                    const TransportControls(large: true),
-                    const SizedBox(height: 8),
-                    // At the foot, where the thumb is.
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const ShuffleButton(size: 28),
-                        const SizedBox(width: 16),
-                        FavouriteButton(track: current.listed, iconSize: 28),
-                        const SizedBox(width: 16),
-                        IconButton(
-                          tooltip: 'Add to playlist',
-                          iconSize: 28,
-                          icon: const Icon(Icons.playlist_add),
-                          // Playlists are kept on the server.
-                          onPressed: ref.watch(onlineProvider)
-                              ? () => showAddToPlaylist(
-                                  context,
+                      );
+                      return Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          DecoratedBox(
+                            decoration: const BoxDecoration(
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Color(0x99000000),
+                                  blurRadius: 48,
+                                  offset: Offset(0, 12),
+                                ),
+                              ],
+                            ),
+                            child: ArtImage(
+                              source: current.art,
+                              size: cover,
+                              icon: Icons.music_note,
+                            ),
+                          ),
+                          const SizedBox(height: Space.xl),
+                          SizedBox(
+                            width: cover,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: _Titles(current: current, large: true),
+                                ),
+                                FavouriteButton(
                                   track: current.listed,
-                                )
-                              : null,
-                        ),
-                        const SizedBox(width: 16),
-                        const RepeatButton(size: 28),
-                      ],
+                                  iconSize: 30,
+                                ),
+                                _AddToPlaylist(current: current, size: 30),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: Space.xxl),
+                Expanded(
+                  flex: 4,
+                  // Material rather than a plain colour: rows' ink shows
+                  // on it.
+                  child: Material(
+                    color: const Color(0x40000000),
+                    borderRadius: BorderRadius.circular(Radii.panel),
+                    clipBehavior: Clip.antiAlias,
+                    child: const DefaultTabController(
+                      // What is up next first; the lyrics a tab away.
+                      length: 2,
+                      child: Column(
+                        children: [
+                          TabBar(
+                            tabs: [
+                              Tab(text: 'Up next'),
+                              Tab(text: 'Lyrics'),
+                            ],
+                          ),
+                          Expanded(
+                            child: TabBarView(
+                              children: [QueueView(), LyricsView(large: true)],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),
           ),
-        );
-      },
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.xxl, 0, Space.xxl, Space.lg),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SeekBar(),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      ShuffleButton(size: 26),
+                      SizedBox(width: Space.lg),
+                      TransportControls(large: true),
+                      SizedBox(width: Space.lg),
+                      RepeatButton(size: 26),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// What the cover's place on a phone's player shows.
+enum _Showing { cover, lyrics, queue }
+
+/// The player on a phone: the cover, or the lyrics or what is up next in
+/// its place, and every control below it.
+class _PhonePlayer extends ConsumerStatefulWidget {
+  const _PhonePlayer({required this.current, required this.onClose});
+
+  final QueueItem current;
+  final VoidCallback onClose;
+
+  @override
+  ConsumerState<_PhonePlayer> createState() => _PhonePlayerState();
+}
+
+class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
+  _Showing _showing = _Showing.cover;
+
+  void _show(_Showing showing) =>
+      setState(() => _showing = _showing == showing ? _Showing.cover : showing);
+
+  @override
+  Widget build(BuildContext context) {
+    final current = widget.current;
+    final controller = ref.read(playbackProvider.notifier);
+    final hasNext = ref.watch(
+      playbackProvider.select((state) => state.hasNext),
+    );
+    final colors = ModuloColors.of(context);
+    Widget pill(String label, IconData icon, _Showing showing) {
+      final on = _showing == showing;
+      return Padding(
+        padding: const EdgeInsets.only(left: Space.sm),
+        child: Semantics(
+          selected: on,
+          child: on
+              ? FilledButton.icon(
+                  onPressed: () => _show(showing),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Theme.of(context).colorScheme.onSurface,
+                    foregroundColor: colors.panel,
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  icon: Icon(icon, size: 18),
+                  label: Text(label),
+                )
+              : OutlinedButton.icon(
+                  onPressed: () => _show(showing),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  icon: Icon(icon, size: 18),
+                  label: Text(label),
+                ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+          child: Row(
+            children: [
+              _CloseButton(onPressed: widget.onClose),
+              Expanded(
+                child: Center(child: _PlayingFrom(current: current)),
+              ),
+              const SizedBox(width: 48),
+            ],
+          ),
+        ),
+        Expanded(
+          child: switch (_showing) {
+            _Showing.lyrics => const LyricsView(),
+            _Showing.queue => const QueueView(),
+            _Showing.cover => LayoutBuilder(
+              builder: (context, constraints) {
+                final cover = math.max(
+                  120.0,
+                  math.min(
+                    constraints.maxWidth - 48,
+                    constraints.maxHeight - 24,
+                  ),
+                );
+                // Swiped sideways, the cover goes on to the next track or
+                // back to the one before.
+                return GestureDetector(
+                  onHorizontalDragEnd: (details) {
+                    final velocity = details.primaryVelocity ?? 0;
+                    if (velocity < -250 && hasNext) {
+                      controller.next();
+                    } else if (velocity > 250) {
+                      controller.previous();
+                    }
+                  },
+                  child: Center(
+                    child: ArtImage(
+                      source: current.art,
+                      size: cover,
+                      icon: Icons.music_note,
+                    ),
+                  ),
+                );
+              },
+            ),
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Space.xl,
+            Space.lg,
+            Space.md,
+            Space.sm,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _Titles(current: current)),
+              FavouriteButton(track: current.listed, iconSize: 28),
+            ],
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: Space.lg),
+          child: SeekBar(),
+        ),
+        // At the foot, where the thumb is.
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: Space.md),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              ShuffleButton(size: 26),
+              TransportControls(large: true),
+              RepeatButton(size: 26),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Space.md,
+            Space.sm,
+            Space.lg,
+            Space.lg,
+          ),
+          child: Row(
+            children: [
+              _AddToPlaylist(current: current),
+              const Spacer(),
+              pill('Lyrics', Icons.lyrics_outlined, _Showing.lyrics),
+              pill('Up next', Icons.queue_music, _Showing.queue),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -225,7 +595,7 @@ class QueueView extends ConsumerWidget {
           Expanded(
             child: Semantics(
               header: true,
-              child: Text(text, style: theme.textTheme.titleSmall),
+              child: Text(text, style: theme.textTheme.titleMedium),
             ),
           ),
           ?action,
@@ -246,8 +616,12 @@ class QueueView extends ConsumerWidget {
             'Up next',
             action: upNext.isEmpty
                 ? null
-                : TextButton(
+                : OutlinedButton(
                     onPressed: controller.clearUpNext,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
                     child: const Text('Clear'),
                   ),
           ),

@@ -840,6 +840,7 @@ class Suggestion {
     this.catalogId,
     this.musicbrainzId,
     this.year,
+    this.released,
   });
 
   factory Suggestion.fromJson(Json json) => Suggestion(
@@ -848,6 +849,7 @@ class Suggestion {
     title: json['title'] as String,
     artist: json['artist'] as String,
     year: json['year'] as String?,
+    released: json['released'] as String?,
     playable: json['playable'] as bool,
   );
 
@@ -858,8 +860,32 @@ class Suggestion {
   final String artist;
   final String? year;
 
+  /// The day it came out, `YYYY-MM-DD`, for a new release.
+  final String? released;
+
   /// Whether the server has audio for any of its tracks.
   final bool playable;
+}
+
+/// An artist to suggest.
+class ArtistSuggestion {
+  const ArtistSuggestion({
+    required this.musicbrainzId,
+    required this.name,
+    this.catalogId,
+  });
+
+  factory ArtistSuggestion.fromJson(Json json) => ArtistSuggestion(
+    musicbrainzId: json['musicbrainz_id'] as String,
+    name: json['name'] as String,
+    catalogId: json['catalog_id'] as String?,
+  );
+
+  final String musicbrainzId;
+  final String name;
+
+  /// Set when the catalog has them.
+  final String? catalogId;
 }
 
 class RecommendationSection {
@@ -867,17 +893,27 @@ class RecommendationSection {
     required this.kind,
     required this.title,
     required this.albums,
+    this.artists = const [],
   });
 
   factory RecommendationSection.fromJson(Json json) => RecommendationSection(
     kind: json['kind'] as String,
     title: json['title'] as String,
     albums: _list(json['albums'], Suggestion.fromJson),
+    artists: switch (json['artists']) {
+      final List<dynamic> artists => _list(artists, ArtistSuggestion.fromJson),
+      _ => const [],
+    },
   );
 
+  /// `jump_back_in`, `new_releases`, `your_artists`, `others_playing`,
+  /// `similar_artists` or `artists_to_try`.
   final String kind;
   final String title;
   final List<Suggestion> albums;
+
+  /// For a section of artists rather than albums.
+  final List<ArtistSuggestion> artists;
 }
 
 /// Someone else on the server.

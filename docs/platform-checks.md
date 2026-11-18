@@ -57,6 +57,16 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   it had those, without LRCLIB being asked; one without had none, which
   was remembered. With `lyrics_test.dart`, the line being sung moved on as
   the tone played, and tapping a later line played from it.
+- Home, against a fresh throwaway server where the test account had added
+  "OK Computer", played four of its tracks, and followed Radiohead and
+  Defects. Once the server had been started again: OK Computer to jump back
+  into; nothing new from Radiohead, whose latest release (August 2025) is
+  over a year old, as MusicBrainz confirmed; Defects' two releases of
+  September and October 2026; six albums by artists like Radiohead; and
+  eight artists to try, Radiohead not among them. The server answered in 6
+  to 28 ms. With `home_test.dart`, the rows showed with their covers, a new
+  release opened in Home with "Add to library", and an artist to try opened
+  their page, with photo and credit, and led back to Home.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

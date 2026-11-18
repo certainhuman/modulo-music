@@ -157,6 +157,21 @@ impl Server {
     }
 }
 
+/// The section of `kind`, which must be there.
+fn section<'a>(sections: &'a [Value], kind: &str) -> &'a Value {
+    sections
+        .iter()
+        .find(|section| section["kind"] == kind)
+        .unwrap_or_else(|| panic!("no {kind} among {sections:?}"))
+}
+
+fn kinds(sections: &[Value]) -> Vec<&str> {
+    sections
+        .iter()
+        .map(|section| section["kind"].as_str().unwrap())
+        .collect()
+}
+
 fn titles(section: &Value) -> Vec<&str> {
     section["albums"]
         .as_array()
@@ -183,10 +198,10 @@ async fn more_albums_by_the_artists_you_play_that_you_have_not_played() {
 
     let sections = server.sections().await;
 
-    assert_eq!(sections[0]["kind"], "your_artists");
-    assert_eq!(sections[0]["title"], "More from artists you play");
-    assert_eq!(titles(&sections[0]), ["Kid A"]);
-    let kid_a_json = &sections[0]["albums"][0];
+    let yours = section(&sections, "your_artists");
+    assert_eq!(yours["title"], "More from artists you play");
+    assert_eq!(titles(yours), ["Kid A"]);
+    let kid_a_json = &yours["albums"][0];
     assert_eq!(kid_a_json["catalog_id"], kid_a.to_string());
     assert_eq!(kid_a_json["artist"], "Radiohead");
     assert_eq!(kid_a_json["year"], "2000");
@@ -374,6 +389,152 @@ async fn without_listenbrainz_the_rest_still_works() {
 
     assert_eq!(round.failed, 1);
     let sections = server.sections().await;
-    assert_eq!(sections.len(), 1);
-    assert_eq!(sections[0]["kind"], "your_artists");
+    assert_eq!(kinds(&sections), ["jump_back_in", "your_artists"]);
+}
+
+#[tokio::test]
+async fn albums_played_lately_are_there_to_jump_back_into() {
+    let server = server().await;
+    let db = &server.state.db;
+    let radiohead = artist(db, "Radiohead", None).await;
+    let (_, airbag) = album(db, radiohead, "OK Computer", "1997").await;
+    let (_, idioteque) = album(db, radiohead, "Kid A", "2000").await;
+    played(db, server.admin, airbag).await;
+    // Later.
+    modulo_server::plays::record(
+        db,
+        server.admin,
+        &[modulo_server::plays::Play {
+            track_id: idioteque,
+            played_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64
+                - 60_000,
+            listened_ms: 120_000,
+        }],
+    )
+    .await
+    .unwrap();
+
+    let sections = server.sections().await;
+
+    assert_eq!(sections[0]["kind"], "jump_back_in");
+    assert_eq!(sections[0]["title"], "Jump back in");
+    assert_eq!(titles(&sections[0]), ["Kid A", "OK Computer"]);
+}
+
+fn days_ago(days: u64) -> String {
+    modulo_server::discover::date_of(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            - std::time::Duration::from_secs(days * 86_400),
+    )
+}
+
+#[tokio::test]
+async fn what_followed_artists_released_lately_is_new() {
+    let server = server().await;
+    let db = &server.state.db;
+    let radiohead = artist(db, "Radiohead", Some(RADIOHEAD)).await;
+    modulo_server::library::follow(db, server.admin, radiohead)
+        .await
+        .unwrap();
+    let release = |id: &str, title: &str, date: &str| {
+        json!({ "id": id, "title": title, "primary-type": "Single",
+                "first-release-date": date, "secondary-types": [] })
+    };
+    Mock::given(method("GET"))
+        .and(path("/ws/2/release-group"))
+        .and(query_param("artist", RADIOHEAD))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "release-group-count": 4,
+            "release-groups": [
+                release("11111111-0000-4000-8000-000000000001", "Last Week", &days_ago(7)),
+                release("11111111-0000-4000-8000-000000000002", "Half a Year Ago", &days_ago(180)),
+                release("11111111-0000-4000-8000-000000000003", "Some Time This Year", &days_ago(5)[..4]),
+                release("11111111-0000-4000-8000-000000000004", "Long Ago", "2001-06-04"),
+            ],
+        })))
+        .expect(1)
+        .mount(&server.musicbrainz)
+        .await;
+    let discovery = Discovery::new(db.clone(), Arc::clone(&server.state.musicbrainz), None);
+
+    let round = discovery.run_round().await.unwrap();
+    assert_eq!(round.releases, 1);
+
+    let sections = server.sections().await;
+    let new = section(&sections, "new_releases");
+    assert_eq!(new["title"], "New from artists you follow");
+    assert_eq!(titles(new), ["Last Week"]);
+    assert_eq!(new["albums"][0]["artist"], "Radiohead");
+    assert_eq!(new["albums"][0]["released"], days_ago(7));
+    assert_eq!(
+        new["albums"][0]["musicbrainz_id"],
+        "11111111-0000-4000-8000-000000000001"
+    );
+    // Only half a year's back is kept, and it is asked for once a day.
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM artist_release")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(kept, 3);
+    assert_eq!(discovery.run_round().await.unwrap().releases, 0);
+}
+
+#[tokio::test]
+async fn artists_like_yours_are_suggested_unless_in_your_library() {
+    let server = server().await;
+    let db = &server.state.db;
+    let radiohead = artist(db, "Radiohead", Some(RADIOHEAD)).await;
+    let (_, airbag) = album(db, radiohead, "OK Computer", "1997").await;
+    played(db, server.admin, airbag).await;
+    let muse = artist(db, "Muse", Some(MUSE)).await;
+    let (absolution, _) = album(db, muse, "Absolution", "2003").await;
+    modulo_server::library::add_album(db, server.admin, absolution)
+        .await
+        .unwrap();
+    let listenbrainz = MockServer::start().await;
+    mount_listenbrainz(&listenbrainz, true).await;
+    Mock::given(method("GET"))
+        .and(path("/ws/2/release-group"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 0, "release-groups": []
+        })))
+        .mount(&server.musicbrainz)
+        .await;
+    Discovery::new(
+        db.clone(),
+        Arc::clone(&server.state.musicbrainz),
+        Some(ListenBrainz::new(&listenbrainz.uri(), "modulo-tests").unwrap()),
+    )
+    .run_round()
+    .await
+    .unwrap();
+
+    let sections = server.sections().await;
+
+    let to_try = section(&sections, "artists_to_try");
+    assert_eq!(to_try["title"], "Artists you might like");
+    assert_eq!(to_try["albums"], json!([]));
+    let names: Vec<&str> = to_try["artists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|artist| artist["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Nirvana",
+            "Red Hot Chili Peppers",
+            "Coldplay",
+            "The Smashing Pumpkins",
+            "The Beatles"
+        ]
+    );
+    assert_eq!(to_try["artists"][0]["musicbrainz_id"], NIRVANA);
+    assert_eq!(to_try["artists"][0]["catalog_id"], Value::Null);
 }

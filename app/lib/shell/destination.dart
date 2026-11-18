@@ -4,8 +4,8 @@ import 'package:modulo/auth/session.dart';
 
 /// Top-level sections of the app, shared by the desktop and mobile shells.
 enum Destination {
+  home('Home', Icons.home_outlined, Icons.home),
   library('Library', Icons.library_music_outlined, Icons.library_music),
-  discover('Discover', Icons.explore_outlined, Icons.explore),
   search('Search', Icons.search_outlined, Icons.search),
   settings('Settings', Icons.settings_outlined, Icons.settings);
 
@@ -23,14 +23,19 @@ enum Destination {
 class SelectedDestination extends Notifier<Destination> {
   @override
   Destination build() {
-    // Whoever signs in next starts at the library, not where the last
+    // Whoever signs in next starts at the start, not where the last
     // person left off.
     ref.watch(sessionProvider.select((session) => session.value?.token));
-    return Destination.library;
+    return ref.read(startingDestinationProvider);
   }
 
   void select(Destination destination) => state = destination;
 }
+
+/// The section the app opens on.
+final startingDestinationProvider = Provider<Destination>(
+  (ref) => Destination.home,
+);
 
 final selectedDestinationProvider =
     NotifierProvider<SelectedDestination, Destination>(SelectedDestination.new);

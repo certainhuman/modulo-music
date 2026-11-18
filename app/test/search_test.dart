@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/shell/destination.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -32,12 +33,12 @@ Finder _inRow(String text, Finder what) =>
 /// Whether the sidebar shows the library as the section on screen.
 bool _onLibrary(WidgetTester tester) =>
     tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex ==
-    0;
+    Destination.library.index;
 
 /// Whether the sidebar shows search as the section on screen.
 bool _onSearch(WidgetTester tester) =>
     tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex ==
-    2;
+    Destination.search.index;
 
 void main() {
   testWidgets('search starts by saying what it is for', (tester) async {

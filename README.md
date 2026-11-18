@@ -193,7 +193,7 @@ albums and tracks each also has its `artist_id` there; an artist known only
 from the music folder has no `musicbrainz_id`.
 | `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`). |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
-| `GET /recommendations` | Albums you may like, in `sections`, each with a `kind` (`your_artists`, `others_playing`, `similar_artists`), a `title` and `albums`. An album has a `catalog_id` if the catalog has it, and a `musicbrainz_id` to add it by. |
+| `GET /recommendations` | What the app's Home shows, in `sections`, each with a `kind` (`jump_back_in`, `new_releases`, `your_artists`, `others_playing`, `similar_artists`, `artists_to_try`), a `title`, `albums`, and for `artists_to_try`, `artists` (`{"musicbrainz_id", "name", "catalog_id"}`). An album has a `catalog_id` if the catalog has it, a `musicbrainz_id` to add it by, and for a new release the day it came out (`released`). Sections with nothing in them are left out. |
 | `POST /plays` | Record plays. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}]}`, with `played_at` in Unix milliseconds, at most 500 at a time. Plays of tracks that are gone are left out, and sending the same play twice records it once. Answers `{"recorded"}`. |
 | `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
 | `GET /favourites` | Your favourite tracks, newest first, each with the album it is from. |
@@ -348,11 +348,13 @@ against real ones yet.
 
 ### Recommendations
 
-Recommendations start from the artists you listen to most: your plays over
-the last 90 days, recent ones counting for more (a play a month ago counts
-half as much as one today), and your favourites, each counting as three
-plays. There are up to three kinds:
+Recommendations, which the app's Home shows, are in these sections, each
+left out when it has nothing:
 
+- **Jump back in:** the albums you played most lately.
+- **New from artists you follow:** what the artists you follow (from their
+  pages) released in the last 90 days, newest first. Only releases with a
+  day of release count: a year alone could be any time in it.
 - **More from artists you play:** albums of theirs in the library that you
   have not played.
 - **Others here are playing:** albums other people on the server have played
@@ -363,12 +365,20 @@ plays. There are up to three kinds:
   them according to [ListenBrainz](https://listenbrainz.org), with albums of
   theirs from the library, or their best-known studio albums from
   MusicBrainz to add.
+- **Artists you might like:** artists like the ones you play, best match
+  first, that are not in your library already.
 
-The last kind needs things the server fetches in the background, when the
-server starts and then every ten minutes: artists like those played here,
-from ListenBrainz, and their albums, from MusicBrainz, at most 20 artists a
-round as MusicBrainz's pace allows. Both are kept for a week. Only artists'
-MusicBrainz IDs are sent to ListenBrainz, never anything about who listens.
+"Your artists" are the ones you listen to most: your plays over the last 90
+days, recent ones counting for more (a play a month ago counts half as much
+as one today), and your favourites, each counting as three plays.
+
+Some sections need things the server fetches in the background, when the
+server starts and then every ten minutes, at most 20 MusicBrainz lookups a
+round as its pace allows: artists like those played here, from
+ListenBrainz, and their albums, from MusicBrainz, both kept for a week; and
+what followed artists have released in the last year, from MusicBrainz,
+fetched again daily. Only artists' MusicBrainz IDs are sent to ListenBrainz,
+never anything about who listens.
 The similar-artists data comes from ListenBrainz Labs, which is not an
 officially documented API; if it stops answering, that kind of
 recommendation is simply left out.
@@ -598,7 +608,7 @@ from backups.
 ### Covers
 
 Albums show their covers wherever they appear: the library, search
-results, Discover, the album's own page (large), favourites and playlists,
+results, Home, the album's own page (large), favourites and playlists,
 and the player. The app keeps the pictures it has shown on the device, up
 to about 300 MB, dropping those not shown for longest, so they show offline
 too. Downloading an album keeps its cover for good, beside its audio.
@@ -637,7 +647,7 @@ so.
 
 ### Getting around
 
-Each section (Library, Discover, Search) keeps its own trail of pages:
+Each section (Home, Library, Search) keeps its own trail of pages:
 an album, an artist, another album of theirs. The back button at the top
 of each page, and the system's back gesture, go back one page at a time;
 choosing the section you are already in goes back to its top. Going to
@@ -736,12 +746,17 @@ track plays once the server has audio for it, which comes one of two ways:
 - A file in the server's music folder that matches the track (see Local
   files), after a scan.
 
-### Discover
+### Home
 
-**Discover** shows the server's recommendations. Each opens in Discover: an
-album in the library as the library has it, and one that is not without
-being added, as in Search, with an Add button, which adds it as the Search
-section does. Without the server, Discover shows what it last suggested.
+The app opens on **Home**: rows of covers, each scrolling sideways, to start
+from. **Jump back in** (albums you played lately), **Recently added** (to
+your library), **New from artists you follow**, and the server's other
+recommendations (see Recommendations, under the server), with **Artists you
+might like** as round photos. An album opens in Home: as the catalog has it,
+with a tick if it is in your library, or else as adding it would bring it
+in, as in Search. An artist opens their page. Recently added comes from the
+copy of your library on the device, and the rest is what the server last
+said, so Home shows offline too. Pull down to refresh it.
 
 ### Better audio
 

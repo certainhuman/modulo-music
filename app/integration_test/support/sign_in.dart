@@ -122,9 +122,9 @@ Future<void> saveScreenshot(WidgetTester tester, String name) async {
   await File('$_shots/$name.png').writeAsBytes(png!.buffer.asUint8List());
 }
 
-/// Gets from the sign-in page into the app, creating the test account first
-/// if the server has none. Unless [libraryHasAlbums] is false, also waits
-/// for the library to list them.
+/// Gets from the sign-in page into the app's library, creating the test
+/// account first if the server has none. Unless [libraryHasAlbums] is
+/// false, also waits for the library to list them.
 Future<void> signInThroughTheApp(
   WidgetTester tester, {
   bool libraryHasAlbums = true,
@@ -161,6 +161,9 @@ Future<void> signInThroughTheApp(
     () =>
         shown(find.byType(NavigationRail)) || shown(find.byType(NavigationBar)),
   );
+  // The app opens on Home; these tests start from the library.
+  await tester.tap(section('Library'));
+  await tester.pump();
   // Let the keyboard go and the library load.
   if (libraryHasAlbums) {
     await waitFor(

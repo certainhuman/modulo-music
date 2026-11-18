@@ -159,7 +159,7 @@ void main() {
     });
   });
 
-  group('from Discover', () {
+  group('from Home', () {
     Map<String, dynamic> suggestions() => {
       'sections': [
         {
@@ -184,7 +184,7 @@ void main() {
     ) async {
       final server = FakeServer()..recommendations = suggestions();
       await pumpApp(tester, desktop, server: server);
-      await tester.tap(inRail('Discover'));
+      await tester.tap(inRail('Home'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Pablo Honey'));
@@ -196,7 +196,7 @@ void main() {
       await tester.tap(inRail('Search'));
       await tester.pumpAndSettle();
       expect(find.text('Find music to add'), findsOneWidget);
-      await tester.tap(inRail('Discover'));
+      await tester.tap(inRail('Home'));
       await tester.pumpAndSettle();
       expect(find.text('Creep'), findsOneWidget);
 
@@ -213,7 +213,7 @@ void main() {
         ..recommendations = suggestions()
         ..streamingAvailable = true;
       await pumpApp(tester, desktop, server: server);
-      await tester.tap(inRail('Discover'));
+      await tester.tap(inRail('Home'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Pablo Honey'));
       await tester.pumpAndSettle();

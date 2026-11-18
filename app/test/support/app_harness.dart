@@ -8,6 +8,7 @@ import 'package:modulo/core/core_info.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/destination.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
@@ -52,6 +53,7 @@ Future<TestApp> pumpApp(
   String? token = FakeServer.adminToken,
   bool rememberUser = true,
   Future<void> Function(TestApp app)? prepare,
+  Destination start = Destination.library,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -79,6 +81,9 @@ Future<TestApp> pumpApp(
         tokenStoreProvider.overrideWithValue(app.tokens),
         offlineStoreProvider.overrideWithValue(app.offline),
         deviceNameProvider.overrideWithValue('test device'),
+        // Most tests are about the library, so they start there; the app
+        // itself starts at Home.
+        startingDestinationProvider.overrideWithValue(start),
       ],
       child: const ModuloApp(),
     ),

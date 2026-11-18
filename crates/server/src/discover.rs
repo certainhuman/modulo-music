@@ -1,5 +1,7 @@
-//! Recommendations: albums someone may like, from what they play and
-//! favourite, what others on the server play, and artists like theirs.
+//! Recommendations, for the app's Home: albums someone played lately, what
+//! artists they follow have just released, albums they may like from what
+//! they play and favourite, what others on the server play, and artists
+//! like theirs.
 //!
 //! Recommendations are worked out when asked for, from the database alone,
 //! so they come at once. What they draw on from outside (artists like the
@@ -42,6 +44,13 @@ const ALBUMS_PER_ARTIST: usize = 2;
 const SECTION_SIZE: usize = 12;
 /// MusicBrainz lookups in one round of background work.
 const LOOKUPS_PER_ROUND: usize = 20;
+/// How often what followed artists have released is fetched again.
+const RELEASES_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How far back their releases are kept, and how far back they are new.
+const RELEASES_KEPT_FOR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+const NEW_FOR: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+/// The most of an artist's releases looked at.
+const MOST_RELEASES: u32 = 300;
 
 fn now() -> Duration {
     SystemTime::now()
@@ -64,16 +73,43 @@ pub struct Suggestion {
     pub artist: String,
     /// `YYYY`, when known.
     pub year: Option<String>,
+    /// The whole date, for a new release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub released: Option<String>,
     /// Whether the server has audio for any of its tracks.
     pub playable: bool,
 }
 
+/// An artist to suggest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtistSuggestion {
+    pub musicbrainz_id: Uuid,
+    pub name: String,
+    /// Set when the catalog has them.
+    pub catalog_id: Option<Uuid>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Section {
-    /// `your_artists`, `others_playing` or `similar_artists`.
+    /// `jump_back_in`, `new_releases`, `your_artists`, `others_playing`,
+    /// `similar_artists` or `artists_to_try`.
     pub kind: &'static str,
     pub title: String,
     pub albums: Vec<Suggestion>,
+    /// For a section of artists rather than albums.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<ArtistSuggestion>,
+}
+
+impl Section {
+    fn of_albums(kind: &'static str, title: impl Into<String>, albums: Vec<Suggestion>) -> Self {
+        Self {
+            kind,
+            title: title.into(),
+            albums,
+            artists: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -155,6 +191,7 @@ async fn catalog_albums(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<Vec<Sugge
                 title: row.title,
                 artist: row.artist.unwrap_or_default(),
                 year: year(row.first_release_date.as_deref()),
+                released: None,
                 playable: row.playable,
             });
         }
@@ -270,6 +307,7 @@ async fn like(db: &SqlitePool, seed: Uuid, skip: &HashSet<Uuid>) -> sqlx::Result
             title,
             artist: name.clone(),
             year: year(date.as_deref()),
+            released: None,
             playable: false,
         }));
     }
@@ -277,33 +315,193 @@ async fn like(db: &SqlitePool, seed: Uuid, skip: &HashSet<Uuid>) -> sqlx::Result
     Ok(albums)
 }
 
+/// The albums `account` played lately, the most recent first.
+async fn jump_back_in(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Suggestion>> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT at.album_id
+         FROM play p JOIN album_track at ON at.track_id = p.track_id
+         WHERE p.account_id = ?
+         GROUP BY at.album_id
+         ORDER BY MAX(p.played_at) DESC
+         LIMIT ?",
+    )
+    .bind(account)
+    .bind(SECTION_SIZE as i64)
+    .fetch_all(db)
+    .await?;
+    catalog_albums(db, &ids).await
+}
+
+/// The date, as MusicBrainz writes them, from which a release is new.
+fn new_since() -> String {
+    date_of(now().saturating_sub(NEW_FOR))
+}
+
+/// `YYYY-MM-DD` of a time since the Unix epoch, in UTC.
+pub fn date_of(since_epoch: Duration) -> String {
+    // Howard Hinnant's days-to-civil.
+    let days = (since_epoch.as_secs() / 86_400) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// A row of [`new_releases`]: release group, title, date, artist, catalog
+/// album, and whether it has audio.
+type NewRelease = (Uuid, String, Option<String>, String, Option<Uuid>, bool);
+
+/// What the artists `account` follows have released lately, the newest
+/// first. Only releases with a day of release count: a year alone could be
+/// any time in it.
+async fn new_releases(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Suggestion>> {
+    let rows: Vec<NewRelease> = sqlx::query_as(
+        "SELECT r.release_group_mbid, r.title, r.first_release_date, ar.name, a.id,
+                EXISTS (
+                    SELECT 1 FROM album_track at JOIN rendition rd ON rd.track_id = at.track_id
+                    WHERE at.album_id = a.id
+                ) AS playable
+         FROM library_artist la
+         JOIN artist ar ON ar.id = la.artist_id
+         JOIN artist_release r ON r.artist_mbid = ar.mb_artist_id
+         LEFT JOIN album a ON a.mb_release_group_id = r.release_group_mbid
+         WHERE la.account_id = ?
+           AND length(r.first_release_date) = 10
+           AND r.first_release_date >= ?
+         ORDER BY r.first_release_date DESC, r.title
+         LIMIT ?",
+    )
+    .bind(account)
+    .bind(new_since())
+    .bind(SECTION_SIZE as i64)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(mbid, title, date, artist, catalog_id, playable)| Suggestion {
+                catalog_id,
+                musicbrainz_id: Some(mbid),
+                title,
+                artist,
+                year: year(date.as_deref()),
+                released: date,
+                playable,
+            },
+        )
+        .collect())
+}
+
+/// Artists like the ones `account` plays, best match first, but not those
+/// already in their library.
+async fn artists_to_try(
+    db: &SqlitePool,
+    account: Uuid,
+    seeds: &[Seed],
+) -> sqlx::Result<Vec<ArtistSuggestion>> {
+    let mut scores: Vec<(Uuid, String, i64)> = Vec::new();
+    for seed in seeds {
+        let Some(mbid) = seed.mb_artist_id else {
+            continue;
+        };
+        let similar: Vec<(Uuid, String, i64)> = sqlx::query_as(
+            "SELECT s.similar_mbid, s.name, s.score FROM similar_artist s
+             WHERE s.artist_mbid = ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM artist ar
+                   WHERE ar.mb_artist_id = s.similar_mbid
+                     AND (ar.id IN (SELECT artist_id FROM library_artist WHERE account_id = ?2)
+                          OR ar.id IN (SELECT c.artist_id FROM album_artist c
+                                       JOIN library_album la ON la.album_id = c.album_id
+                                       WHERE la.account_id = ?2))
+               )",
+        )
+        .bind(mbid)
+        .bind(account)
+        .fetch_all(db)
+        .await?;
+        for (similar_mbid, name, score) in similar {
+            match scores
+                .iter_mut()
+                .find(|(known, _, _)| *known == similar_mbid)
+            {
+                Some((_, _, total)) => *total += score,
+                None => scores.push((similar_mbid, name, score)),
+            }
+        }
+    }
+    let seed_ids: HashSet<Uuid> = seeds.iter().filter_map(|seed| seed.mb_artist_id).collect();
+    scores.retain(|(mbid, _, _)| !seed_ids.contains(mbid));
+    scores.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+    let mut artists = Vec::new();
+    for (musicbrainz_id, name, _) in scores.into_iter().take(SECTION_SIZE) {
+        let catalog_id: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM artist WHERE mb_artist_id = ?")
+                .bind(musicbrainz_id)
+                .fetch_optional(db)
+                .await?;
+        artists.push(ArtistSuggestion {
+            musicbrainz_id,
+            name,
+            catalog_id,
+        });
+    }
+    Ok(artists)
+}
+
 /// What to suggest to `account`. Sections with nothing in them are left out.
 pub async fn recommend(db: &SqlitePool, account: Uuid) -> sqlx::Result<Recommendations> {
     let seeds = seeds(db, Some(account), SEED_ARTISTS).await?;
     let mut sections = vec![
-        Section {
-            kind: "your_artists",
-            title: "More from artists you play".into(),
-            albums: more_from(db, account, &seeds).await?,
-        },
-        Section {
-            kind: "others_playing",
-            title: "Others here are playing".into(),
-            albums: others_playing(db, account).await?,
-        },
+        Section::of_albums(
+            "jump_back_in",
+            "Jump back in",
+            jump_back_in(db, account).await?,
+        ),
+        Section::of_albums(
+            "new_releases",
+            "New from artists you follow",
+            new_releases(db, account).await?,
+        ),
+        Section::of_albums(
+            "your_artists",
+            "More from artists you play",
+            more_from(db, account, &seeds).await?,
+        ),
+        Section::of_albums(
+            "others_playing",
+            "Others here are playing",
+            others_playing(db, account).await?,
+        ),
     ];
     let skip: HashSet<Uuid> = seeds.iter().filter_map(|seed| seed.mb_artist_id).collect();
     for seed in seeds.iter().take(3) {
         let Some(mbid) = seed.mb_artist_id else {
             continue;
         };
-        sections.push(Section {
-            kind: "similar_artists",
-            title: format!("Artists like {}", seed.name),
-            albums: like(db, mbid, &skip).await?,
-        });
+        sections.push(Section::of_albums(
+            "similar_artists",
+            format!("Artists like {}", seed.name),
+            like(db, mbid, &skip).await?,
+        ));
     }
-    sections.retain(|section| !section.albums.is_empty());
+    sections.push(Section {
+        kind: "artists_to_try",
+        title: "Artists you might like".into(),
+        albums: Vec::new(),
+        artists: artists_to_try(db, account, &seeds).await?,
+    });
+    sections.retain(|section| !section.albums.is_empty() || !section.artists.is_empty());
     Ok(Recommendations { sections })
 }
 
@@ -319,6 +517,8 @@ pub struct Discovery {
 pub struct Round {
     pub similar: u32,
     pub albums: u32,
+    /// Followed artists whose releases were fetched.
+    pub releases: u32,
     pub failed: u32,
 }
 
@@ -440,6 +640,78 @@ impl Discovery {
             );
         }
         let mut lookups = 0;
+
+        // What artists people follow have released lately, newest news
+        // first in line.
+        let followed: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT ar.mb_artist_id
+             FROM library_artist la JOIN artist ar ON ar.id = la.artist_id
+             LEFT JOIN artist_release_fetch f ON f.artist_mbid = ar.mb_artist_id
+             WHERE ar.mb_artist_id IS NOT NULL
+               AND (f.fetched_at IS NULL OR f.fetched_at < ?)
+             ORDER BY f.fetched_at",
+        )
+        .bind(unix_seconds() - RELEASES_EVERY.as_secs() as i64)
+        .fetch_all(&self.db)
+        .await?;
+        for artist in followed {
+            if lookups >= LOOKUPS_PER_ROUND {
+                break;
+            }
+            lookups += 1;
+            let fetched = self
+                .musicbrainz
+                .release_groups_by_artist(artist, MOST_RELEASES)
+                .await;
+            let error = match fetched {
+                Ok(releases) => {
+                    let since = date_of(now().saturating_sub(RELEASES_KEPT_FOR));
+                    let mut tx = self.db.begin().await?;
+                    sqlx::query("DELETE FROM artist_release WHERE artist_mbid = ?")
+                        .bind(artist)
+                        .execute(&mut *tx)
+                        .await?;
+                    for release in releases.iter().filter(|release| {
+                        release
+                            .first_release_date
+                            .as_deref()
+                            .is_some_and(|date| date >= since.as_str())
+                    }) {
+                        sqlx::query(
+                            "INSERT OR REPLACE INTO artist_release
+                                 (artist_mbid, release_group_mbid, title, kind, first_release_date)
+                             VALUES (?, ?, ?, ?, ?)",
+                        )
+                        .bind(artist)
+                        .bind(release.id)
+                        .bind(&release.title)
+                        .bind(&release.primary_type)
+                        .bind(&release.first_release_date)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                    tx.commit().await?;
+                    round.releases += 1;
+                    None
+                }
+                Err(error) => {
+                    tracing::info!(%error, "could not ask MusicBrainz what an artist released");
+                    round.failed += 1;
+                    Some(error.to_string())
+                }
+            };
+            sqlx::query(
+                "INSERT INTO artist_release_fetch (artist_mbid, fetched_at, error) VALUES (?, ?, ?)
+                 ON CONFLICT (artist_mbid) DO UPDATE SET
+                     fetched_at = excluded.fetched_at, error = excluded.error",
+            )
+            .bind(artist)
+            .bind(unix_seconds())
+            .bind(error)
+            .execute(&self.db)
+            .await?;
+        }
+
         for artist in wanted {
             if lookups >= LOOKUPS_PER_ROUND {
                 break;
@@ -493,5 +765,22 @@ impl Discovery {
             }
         }
         Ok(round)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_written_as_musicbrainz_writes_them() {
+        for (seconds, date) in [
+            (0, "1970-01-01"),
+            (951_782_400, "2000-02-29"),
+            (1_735_603_200 + 86_399, "2024-12-31"),
+            (1_794_873_600, "2026-11-17"),
+        ] {
+            assert_eq!(date_of(Duration::from_secs(seconds)), date);
+        }
     }
 }

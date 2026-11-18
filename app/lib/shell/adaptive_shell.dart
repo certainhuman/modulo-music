@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/features/discover/discover_page.dart';
+import 'package:modulo/features/home/home_page.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/features/settings/settings_page.dart';
@@ -56,10 +56,10 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                 section: Destination.library,
                 root: LibraryPage(),
               ),
-              Destination.discover => const SectionHost(
-                key: ValueKey(Destination.discover),
-                section: Destination.discover,
-                root: DiscoverPage(),
+              Destination.home => const SectionHost(
+                key: ValueKey(Destination.home),
+                section: Destination.home,
+                root: HomePage(),
               ),
               Destination.search => const SectionHost(
                 key: ValueKey(Destination.search),

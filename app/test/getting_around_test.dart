@@ -8,6 +8,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -256,7 +257,7 @@ void main() {
       expect(app.server.artistPages, [radioheadMusicbrainzId]);
       expect(find.text('Group · GB · Since 1991'), findsOneWidget);
       // In the library, where the album was.
-      expect(_section(tester), 0);
+      expect(_section(tester), Destination.library.index);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.text('Paranoid Android'), findsOneWidget);
@@ -276,7 +277,7 @@ void main() {
       await _follow(tester, 'OK Computer');
       // In the library, so its page there, without leaving search.
       expect(find.text('Paranoid Android'), findsOneWidget);
-      expect(_section(tester), 2);
+      expect(_section(tester), Destination.search.index);
       expect(app.server.previews, isEmpty);
     });
 
@@ -286,13 +287,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Paranoid Android'));
       await tester.pumpAndSettle();
-      await tester.tap(inRail('Discover'));
+      await tester.tap(inRail('Home'));
       await tester.pumpAndSettle();
 
       final player = find.byType(NowPlayingBar);
       await _follow(tester, 'OK Computer', where: player);
       expect(find.text('Airbag'), findsOneWidget);
-      expect(_section(tester), 1);
+      expect(_section(tester), Destination.home.index);
 
       await _follow(tester, 'Radiohead', where: player);
       expect(app.server.artistPages, [radioheadMusicbrainzId]);

@@ -50,9 +50,13 @@ class RevealOnRowHover extends StatelessWidget {
     final narrow = MediaQuery.sizeOf(context).width < 840;
     final shown = always || hovered == null || hovered || narrow;
     // Still there when hidden: a keyboard or screen reader can reach it.
+    // Kept in what assistive technology is told about, too, rather than
+    // added as the pointer arrives, which made the framework send updates
+    // the desktop engines refuse.
     return AnimatedOpacity(
       opacity: shown ? 1 : 0,
       duration: const Duration(milliseconds: 120),
+      alwaysIncludeSemantics: true,
       child: child,
     );
   }

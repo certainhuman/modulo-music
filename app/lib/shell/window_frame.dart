@@ -80,17 +80,24 @@ class WindowFrame extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (ref.watch(windowChromeProvider) == null) return child;
-    // An overlay of its own, above the navigator's, for the title bar's
-    // tooltips.
-    return Overlay(
-      initialEntries: [
-        OverlayEntry(
-          builder: (context) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const WindowTitleBar(),
-              Expanded(child: child),
-            ],
+    return Stack(
+      children: [
+        Positioned.fill(top: WindowTitleBar.height, child: child),
+        // The bar's tooltips need an overlay, and the navigator's is below
+        // it. An overlay covering the app, above the navigator, makes the
+        // framework send semantics updates the Windows engine refuses
+        // ("Failed to update ui::AXTree"), as the seek bar's comment
+        // explains for sliders. So the bar has one of its own, its size,
+        // inside a semantics node of its own, and is painted after the
+        // page, so a tooltip can hang below it over the page.
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: Overlay.wrap(
+            clipBehavior: Clip.none,
+            alwaysSizeToContent: true,
+            child: Semantics(container: true, child: const WindowTitleBar()),
           ),
         ),
       ],

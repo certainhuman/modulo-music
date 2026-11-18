@@ -106,6 +106,12 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   middle one saying Restore while maximized. Pictures of the window as
   Windows drew it showed its rounded corners and edge, and the strip at
   the top of the screen when maximized.
+- Pointing at things, the same day, with a UI Automation client reading
+  the window so that the engine kept its accessibility tree: a test
+  pointed at the title bar's buttons, the hearts on an album's rows and
+  every other tooltip, twice over. Before the fix the engine refused an
+  update 94 times ("Failed to update ui::AXTree ... will not be in the tree
+  and is not the new root"); after it, none.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

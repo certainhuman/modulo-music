@@ -8,12 +8,18 @@
 
 import 'dart:ui' show SemanticsAction;
 
+import 'package:flutter/gestures.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/seek_bar.dart';
+import 'package:modulo/shell/window_frame.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';
+import 'support/fakes.dart';
 import 'support/semantics_contract.dart';
 
 SentNode _node(int id, [List<int> children = const []]) =>
@@ -305,6 +311,112 @@ void main() {
         slider.getSemanticsData().hasAction(SemanticsAction.increase),
         isTrue,
       );
+    });
+  });
+
+  // Each of these once made the framework send an update the desktop
+  // engines refused, after which they refused every update: the terminal
+  // filled with "Failed to update ui::AXTree".
+  group('pointing at things keeps the tree whole', () {
+    Future<TestGesture> mouse(WidgetTester tester) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(640, 400));
+      addTearDown(mouse.removePointer);
+      return mouse;
+    }
+
+    /// Points at each of [found] long enough for its tooltip to show.
+    Future<void> pointAt(
+      WidgetTester tester,
+      TestGesture mouse,
+      Finder found,
+    ) async {
+      for (final element in found.evaluate().toList()) {
+        final box = element.renderObject;
+        if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+        await mouse.moveTo(box.localToGlobal(box.size.center(Offset.zero)));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    testWidgets("the title bar's buttons, their tooltips under them", (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, window: const WindowState());
+      final pointer = await mouse(tester);
+
+      await pointAt(
+        tester,
+        pointer,
+        find.descendant(
+          of: find.byType(WindowTitleBar),
+          matching: find.byTooltip('Minimize'),
+        ),
+      );
+      // Shown below the button, hanging over the page, rather than above
+      // it, off the top of the window.
+      expect(
+        tester.getRect(find.text('Minimize')).top,
+        greaterThan(WindowTitleBar.height / 2),
+      );
+      await pointAt(
+        tester,
+        pointer,
+        find.descendant(
+          of: find.byType(WindowTitleBar),
+          matching: find.byType(Tooltip),
+        ),
+      );
+      expect(binding.tree.violations, isEmpty);
+    });
+
+    testWidgets("a track's heart, shown as its row is pointed at", (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop);
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      // Told about while hidden, for a keyboard or screen reader to reach.
+      expect(
+        find.semantics.byPredicate(
+          (node) => node.tooltip == 'Add to favourites',
+        ),
+        findsWidgets,
+      );
+
+      await pointAt(tester, await mouse(tester), find.byType(TrackRow));
+      expect(binding.tree.violations, isEmpty);
+    });
+
+    testWidgets('everything on the main screens', (tester) async {
+      final server = FakeServer()
+        ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+      await pumpApp(
+        tester,
+        desktop,
+        server: server,
+        start: Destination.home,
+        window: const WindowState(),
+        sidebarFolded: false,
+      );
+      final pointer = await mouse(tester);
+      Finder everything() => find.byWidgetPredicate(
+        (widget) =>
+            widget is InkWell || widget is MouseRegion || widget is Tooltip,
+      );
+
+      await pointAt(tester, pointer, everything());
+      await tester.tap(inNavigation('Library'));
+      await tester.pumpAndSettle();
+      await tester.tap(chip('Playlists').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Favourite songs').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      await pointAt(tester, pointer, everything());
+      expect(binding.tree.violations, isEmpty);
     });
   });
 }

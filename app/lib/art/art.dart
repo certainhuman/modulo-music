@@ -180,6 +180,13 @@ class ArtCache {
     return bytes;
   }
 
+  /// Where the picture of [source] at [size] is kept on the device, once
+  /// it has been loaded, or `null` if there is none.
+  Future<Uri?> fileOf(ArtSource source, int size) async {
+    if (await load(source, size) == null) return null;
+    return _ref.read(offlineStoreProvider).artFile(source.key(size));
+  }
+
   /// Whom to credit for the picture of [source] at [size], once it has
   /// been loaded, if its licence asks for that.
   Future<String?> credit(ArtSource source, int size) async {

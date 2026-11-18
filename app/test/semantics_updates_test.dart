@@ -219,7 +219,7 @@ void main() {
       expect(find.byType(Slider), findsOneWidget);
 
       // And away again.
-      await tester.tapAt(const Offset(200, 40));
+      await tester.tap(find.byTooltip('Close the player'));
       await tester.pumpAndSettle();
       expect(find.byType(Slider), findsNothing);
 

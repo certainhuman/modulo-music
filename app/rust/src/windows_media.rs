@@ -15,8 +15,11 @@ use windows::Media::{
     MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs,
     SystemMediaTransportControls, SystemMediaTransportControlsButton as Button,
     SystemMediaTransportControlsButtonPressedEventArgs as ButtonPressedEventArgs,
+    SystemMediaTransportControlsDisplayUpdater as DisplayUpdater,
     SystemMediaTransportControlsTimelineProperties,
 };
+use windows::Storage::StorageFile;
+use windows::Storage::Streams::RandomAccessStreamReference;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 use crate::api::media_controls::{MediaControl, MediaControlEvent, NowPlaying};
@@ -25,6 +28,8 @@ struct Session {
     /// Never used after setup, but the controls belong to it.
     _player: MediaPlayer,
     controls: SystemMediaTransportControls,
+    /// The picture shown now, so that it is only read again when it changes.
+    artwork: Option<String>,
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -93,8 +98,21 @@ pub fn listen(on_event: impl Fn(MediaControlEvent) + Send + Sync + 'static) -> R
     *session = Some(Session {
         _player: player,
         controls,
+        artwork: None,
     });
     Ok(())
+}
+
+/// Shows the picture at `path` beside what is playing, or none. A picture
+/// that cannot be read is left out: what is playing shows all the same.
+fn show_artwork(display: &DisplayUpdater, path: Option<&str>) -> Result<()> {
+    let reference = path.and_then(|path| {
+        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))
+            .and_then(|operation| operation.join())
+            .ok()?;
+        RandomAccessStreamReference::CreateFromFile(&file).ok()
+    });
+    display.SetThumbnail(reference.as_ref())
 }
 
 /// Shows `now_playing` in Windows' media controls, or withdraws them when
@@ -102,8 +120,11 @@ pub fn listen(on_event: impl Fn(MediaControlEvent) + Send + Sync + 'static) -> R
 pub fn update(now_playing: Option<&NowPlaying>) -> Result<()> {
     join_apartment();
 
-    let session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(Session { controls, .. }) = session.as_ref() else {
+    let mut session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(Session {
+        controls, artwork, ..
+    }) = session.as_mut()
+    else {
         return Ok(());
     };
     let display = controls.DisplayUpdater()?;
@@ -112,6 +133,7 @@ pub fn update(now_playing: Option<&NowPlaying>) -> Result<()> {
         controls.SetPlaybackStatus(MediaPlaybackStatus::Closed)?;
         display.ClearAll()?;
         display.Update()?;
+        *artwork = None;
         return controls.SetIsEnabled(false);
     };
 
@@ -123,6 +145,10 @@ pub fn update(now_playing: Option<&NowPlaying>) -> Result<()> {
     music.SetTitle(&HSTRING::from(now_playing.title.as_str()))?;
     music.SetArtist(&HSTRING::from(now_playing.artist.as_str()))?;
     music.SetAlbumTitle(&HSTRING::from(now_playing.album.as_str()))?;
+    if *artwork != now_playing.artwork_path {
+        show_artwork(&display, now_playing.artwork_path.as_deref())?;
+        artwork.clone_from(&now_playing.artwork_path);
+    }
     display.Update()?;
 
     controls.SetPlaybackStatus(if now_playing.playing {

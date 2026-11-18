@@ -29,6 +29,14 @@ List<PopupMenuEntry<VoidCallback>> albumMenu(
       value: () => playAlbum(context, ref, album, shuffle: true),
       child: const Text('Shuffle'),
     ),
+    PopupMenuItem(
+      value: () => queueAlbum(context, ref, album, next: true),
+      child: const Text('Play next'),
+    ),
+    PopupMenuItem(
+      value: () => queueAlbum(context, ref, album, next: false),
+      child: const Text('Add to queue'),
+    ),
     if (download.isWanted)
       PopupMenuItem(
         value: () => ref.read(downloadsProvider.notifier).removeAlbum(album.id),
@@ -80,6 +88,41 @@ Future<void> playAlbum(
       SnackBar(content: Text('Nothing on "${album.title}" can be played now.')),
     );
   }
+}
+
+/// Puts the album's tracks into the queue: next, or at the end.
+Future<void> queueAlbum(
+  BuildContext context,
+  WidgetRef ref,
+  Album album, {
+  required bool next,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  void say(String message) => messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+  final AlbumDetail detail;
+  try {
+    detail = await ref.read(albumProvider(album.id).future);
+  } on ServerException catch (error) {
+    say(error.message);
+    return;
+  }
+  await ref
+      .read(playbackProvider.notifier)
+      .enqueueAndSay(
+        [
+          for (final entry in detail.tracks)
+            QueueItem(
+              track: entry.track,
+              albumTitle: album.title,
+              albumId: album.id,
+            ),
+        ],
+        next: next,
+        what: album.title,
+        say: say,
+      );
 }
 
 Future<void> _download(BuildContext context, WidgetRef ref, Album album) async {

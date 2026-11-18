@@ -67,6 +67,23 @@ class TrackMenu extends ConsumerWidget {
               artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
             ),
           ),
+        for (final next in [true, false])
+          PopupMenuItem(
+            value: () {
+              final messenger = ScaffoldMessenger.of(context);
+              ref
+                  .read(playbackProvider.notifier)
+                  .enqueueAndSay(
+                    [QueueItem.listed(track)],
+                    next: next,
+                    what: track.track.title,
+                    say: (message) => messenger
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(content: Text(message))),
+                  );
+            },
+            child: Text(next ? 'Play next' : 'Add to queue'),
+          ),
         PopupMenuItem(
           enabled: online,
           value: () => showAddToPlaylist(context, track: track),

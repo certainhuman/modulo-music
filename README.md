@@ -581,6 +581,31 @@ and the player. The app keeps the pictures it has shown on the device, up
 to about 300 MB, dropping those not shown for longest, so they show offline
 too. Downloading an album keeps its cover for good, beside its audio.
 
+### The player and the queue
+
+The bar at the foot of the window shows what is playing. Its cover, or the
+**Up next** button beside the seek bar, opens the full player; on a phone,
+tapping the mini player anywhere does. The full player has the cover large,
+the artist and album (each opening its page, the player making way), the
+seek bar and controls, and beside them, or a tab away on a phone, the
+queue:
+
+- **Now playing**, then **Up next**: everything after it, in order. Drag a
+  track by its handle to move it, swipe it away or press its ✕ to take it
+  out, tap it to play it now, or **Clear** the lot.
+- **Shuffle up next** puts what comes after the current track in a random
+  order; pressed again, back in the order it was, with anything added
+  meanwhile after it.
+- **Repeat** goes from off, to everything (from the last track back to the
+  first), to this track, and stays as set from one album to the next.
+
+The menu of a track, and of an album (on its cover, in its row, or on its
+page), has **Play next**, which puts it right after what is playing, and
+**Add to queue**, which puts it at the end. With nothing playing, either
+starts it. What cannot be played now, such as a track that is not on the
+device while offline, is left out, and if that is all of it, a message says
+so.
+
 ### Getting around
 
 Each section (Library, Discover, Search) keeps its own trail of pages:
@@ -781,8 +806,10 @@ yet is assumed to be a typical modern master and lowered by 6 dB. The gain
 changes as each track starts, so the first instant of a track can play at
 the previous one's level.
 
-The app also tells the operating system what is playing and obeys its media
-controls: media keys, the lock screen, headset buttons.
+The app also tells the operating system what is playing, with its album's
+cover, and obeys its media controls: media keys, the lock screen, headset
+buttons. The cover is the copy the app keeps on the device, fetched as each
+track starts if the app has not shown it already.
 
 | Platform | How |
 |---|---|

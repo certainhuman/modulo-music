@@ -1,3 +1,15 @@
+/// What happens at the end of a track.
+enum Repeat {
+  /// Go on to the next, and stop after the last.
+  off,
+
+  /// Go on to the next, and from the last back to the first.
+  all,
+
+  /// Play the same track again.
+  one,
+}
+
 /// What the app needs from an audio backend.
 ///
 /// The rest of the app only talks to this interface, so the backend
@@ -27,6 +39,24 @@ abstract interface class PlaybackEngine {
 
   /// Adds [queue] to the end of what is playing, fetched with [headers].
   Future<void> append(List<Uri> queue, {Map<String, String> headers});
+
+  /// Puts [url] into the queue at [index], fetched with [headers]. What is
+  /// playing carries on.
+  Future<void> insert(int index, Uri url, {Map<String, String> headers});
+
+  /// Moves the item at [from] so that it is at [to] afterwards, as
+  /// `list.insert(to, list.removeAt(from))` would. What is playing carries
+  /// on, and [index] says where it is now.
+  Future<void> move(int from, int to);
+
+  /// Takes the item at [index] out of the queue. Not the one playing.
+  Future<void> remove(int index);
+
+  /// Plays the item at [index] from its start.
+  Future<void> jump(int index);
+
+  /// What happens at the end of a track, until changed.
+  Future<void> setRepeat(Repeat mode);
 
   Future<void> play();
 

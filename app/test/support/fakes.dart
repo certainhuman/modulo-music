@@ -1600,6 +1600,55 @@ class FakeEngine implements PlaybackEngine {
   }
 
   @override
+  Future<void> insert(
+    int index,
+    Uri url, {
+    Map<String, String> headers = const {},
+  }) async {
+    calls.add('insert $index');
+    queue = [...queue]..insert(index, url);
+    if (index <= _current) _index.add(++_current);
+  }
+
+  @override
+  Future<void> move(int from, int to) async {
+    calls.add('move $from $to');
+    final moved = [...queue];
+    moved.insert(to, moved.removeAt(from));
+    queue = moved;
+    // Where what is playing is now, as mpv says.
+    final current = switch (_current) {
+      final at when at == from => to,
+      final at when from < at && to >= at => at - 1,
+      final at when from > at && to <= at => at + 1,
+      final at => at,
+    };
+    if (current != _current) _index.add(_current = current);
+  }
+
+  @override
+  Future<void> remove(int index) async {
+    calls.add('remove $index');
+    queue = [...queue]..removeAt(index);
+    if (index < _current) _index.add(--_current);
+  }
+
+  @override
+  Future<void> jump(int index) async {
+    calls.add('jump $index');
+    _index.add(_current = index);
+    _playing.add(true);
+  }
+
+  Repeat repeat = Repeat.off;
+
+  @override
+  Future<void> setRepeat(Repeat mode) async {
+    calls.add('repeat ${mode.name}');
+    repeat = mode;
+  }
+
+  @override
   Future<void> play() async {
     calls.add('play');
     _playing.add(true);
@@ -1620,8 +1669,15 @@ class FakeEngine implements PlaybackEngine {
   @override
   Future<void> next() async {
     calls.add('next');
-    _index.add(++_current);
+    // From the last back to the first, when repeating them all.
+    _current = repeat == Repeat.all && _current == queue.length - 1
+        ? 0
+        : _current + 1;
+    _index.add(_current);
   }
+
+  /// Where the engine is in [queue].
+  int get current => _current;
 
   @override
   Future<void> previous() async {

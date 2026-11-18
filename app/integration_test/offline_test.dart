@@ -73,6 +73,20 @@ class _WatchedEngine implements PlaybackEngine {
     Map<String, String> headers = const {},
   }) => _real.append(queue, headers: headers);
   @override
+  Future<void> insert(
+    int index,
+    Uri url, {
+    Map<String, String> headers = const {},
+  }) => _real.insert(index, url, headers: headers);
+  @override
+  Future<void> move(int from, int to) => _real.move(from, to);
+  @override
+  Future<void> remove(int index) => _real.remove(index);
+  @override
+  Future<void> jump(int index) => _real.jump(index);
+  @override
+  Future<void> setRepeat(Repeat mode) => _real.setRepeat(mode);
+  @override
   Future<void> play() => _real.play();
   @override
   Future<void> pause() => _real.pause();

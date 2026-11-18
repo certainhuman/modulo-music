@@ -517,4 +517,194 @@ void main() {
       },
     );
   });
+
+  group('the queue', () {
+    /// The tracks queued, by ID, as the controller has them.
+    List<String> queued() => [for (final item in state().queue) item.track.id];
+
+    /// The tracks the engine has, by ID, in its order.
+    List<String> inEngine() => [
+      for (final url in engine.queue) url.pathSegments[4],
+    ];
+
+    QueueItem item(String id) =>
+        QueueItem(track: _track(id), albumTitle: 'Other', albumId: 'other');
+
+    /// Plays tracks a, b and d of the album from b.
+    Future<void> playFromB() async {
+      await controller().playAlbum(_album, startTrackId: 'b');
+      await settle();
+    }
+
+    test('what plays next goes right after what is playing', () async {
+      await playFromB();
+
+      final added = await controller().enqueue([
+        item('x'),
+        item('y'),
+      ], next: true);
+      await settle();
+
+      expect(added, 2);
+      expect(queued(), ['a', 'b', 'x', 'y', 'd']);
+      expect(inEngine(), queued());
+      expect(state().current!.track.id, 'b');
+      expect(engine.current, 1);
+    });
+
+    test('what is added goes at the end', () async {
+      await playFromB();
+
+      await controller().enqueue([item('x')], next: false);
+      await settle();
+
+      expect(queued(), ['a', 'b', 'd', 'x']);
+      expect(inEngine(), queued());
+    });
+
+    test('with nothing playing, what is queued starts', () async {
+      await controller().enqueue([item('x'), item('y')], next: true);
+      await settle();
+
+      expect(queued(), ['x', 'y']);
+      expect(state().current!.track.id, 'x');
+      expect(engine.calls, isNot(contains(startsWith('insert'))));
+    });
+
+    test('what cannot be played is left out', () async {
+      await playFromB();
+      container.read(onlineProvider.notifier).set(online: false);
+
+      final added = await controller().enqueue([item('x')], next: true);
+
+      expect(added, 0);
+      expect(queued(), ['a', 'b', 'd']);
+    });
+
+    test('a track moves, and what is playing keeps its place', () async {
+      await playFromB();
+      await controller().enqueue([item('x')], next: false);
+
+      // From the end to before what is playing.
+      await controller().moveInQueue(3, 0);
+      await settle();
+
+      expect(queued(), ['x', 'a', 'b', 'd']);
+      expect(inEngine(), queued());
+      expect(state().index, 2);
+      expect(engine.current, 2);
+      // Moving did not count as a new track starting.
+      expect(engine.calls.where((call) => call.startsWith('jump')), isEmpty);
+    });
+
+    test('a track is taken out, but not the one playing', () async {
+      await playFromB();
+
+      await controller().removeFromQueue(1);
+      await controller().removeFromQueue(0);
+      await settle();
+
+      expect(queued(), ['b', 'd']);
+      expect(inEngine(), queued());
+      expect(state().index, 0);
+      expect(state().current!.track.id, 'b');
+    });
+
+    test('what is up next is cleared', () async {
+      await playFromB();
+      await controller().enqueue([item('x')], next: false);
+
+      await controller().clearUpNext();
+      await settle();
+
+      expect(queued(), ['a', 'b']);
+      expect(inEngine(), queued());
+      expect(state().upNext, isEmpty);
+    });
+
+    test('a track up next is jumped to', () async {
+      await playFromB();
+
+      await controller().jumpTo(2);
+      await settle();
+
+      expect(state().current!.track.id, 'd');
+      expect(engine.calls, contains('jump 2'));
+    });
+
+    test(
+      'shuffling puts only what is up next in another order, and back',
+      () async {
+        await controller().playAlbum(_album, startTrackId: 'a');
+        await controller().enqueue([
+          for (final id in ['p', 'q', 'r', 's', 't', 'u', 'v']) item(id),
+        ], next: false);
+        await settle();
+        final before = queued();
+
+        await controller().toggleShuffle();
+        await settle();
+
+        expect(state().shuffled, isTrue);
+        expect(queued().first, 'a');
+        expect(state().current!.track.id, 'a');
+        expect(queued().toSet(), before.toSet());
+        expect(queued(), isNot(before));
+        expect(inEngine(), queued());
+
+        // Added while shuffled, then put back in order: after the rest.
+        await controller().enqueue([item('z')], next: false);
+        await controller().toggleShuffle();
+        await settle();
+
+        expect(state().shuffled, isFalse);
+        expect(queued(), [...before, 'z']);
+        expect(inEngine(), queued());
+      },
+    );
+
+    test('repeating goes from off to everything to the track', () async {
+      await playFromB();
+      expect(state().repeat, Repeat.off);
+
+      await controller().cycleRepeat();
+      expect(state().repeat, Repeat.all);
+      expect(engine.repeat, Repeat.all);
+
+      await controller().jumpTo(2);
+      await settle();
+      // From the last back to the first.
+      expect(state().hasNext, isTrue);
+      await controller().next();
+      await settle();
+      expect(state().current!.track.id, 'a');
+
+      await controller().cycleRepeat();
+      expect(engine.repeat, Repeat.one);
+      await controller().cycleRepeat();
+      expect(engine.repeat, Repeat.off);
+    });
+
+    test('repeating lasts from one album to the next', () async {
+      await controller().cycleRepeat();
+
+      await playFromB();
+
+      expect(state().repeat, Repeat.all);
+      expect(engine.repeat, Repeat.all);
+    });
+
+    test('the system is shown the cover of what is playing', () async {
+      server.pictures['album:album'] = coverPng;
+
+      await playFromB();
+      // Fetching the cover takes a moment.
+      for (var wait = 0; wait < 20; wait++) {
+        await settle();
+      }
+
+      expect(system.published.last!.artwork, isNotNull);
+      expect(system.published.last!.title, 'Track b');
+    });
+  });
 }

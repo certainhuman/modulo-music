@@ -486,8 +486,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NowPlaying dco_decode_now_playing(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return NowPlaying(
       title: dco_decode_String(arr[0]),
       artist: dco_decode_String(arr[1]),
@@ -496,6 +496,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasNext: dco_decode_bool(arr[4]),
       positionMs: dco_decode_i_64(arr[5]),
       durationMs: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      artworkPath: dco_decode_opt_String(arr[7]),
     );
   }
 
@@ -647,6 +648,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_hasNext = sse_decode_bool(deserializer);
     var var_positionMs = sse_decode_i_64(deserializer);
     var var_durationMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_artworkPath = sse_decode_opt_String(deserializer);
     return NowPlaying(
       title: var_title,
       artist: var_artist,
@@ -655,6 +657,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasNext: var_hasNext,
       positionMs: var_positionMs,
       durationMs: var_durationMs,
+      artworkPath: var_artworkPath,
     );
   }
 
@@ -848,6 +851,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.hasNext, serializer);
     sse_encode_i_64(self.positionMs, serializer);
     sse_encode_opt_box_autoadd_i_64(self.durationMs, serializer);
+    sse_encode_opt_String(self.artworkPath, serializer);
   }
 
   @protected

@@ -101,6 +101,7 @@ class AudioServiceSession implements SystemMediaSession {
         artist: nowPlaying.artist,
         album: nowPlaying.album,
         duration: nowPlaying.duration,
+        artUri: nowPlaying.artwork,
       ),
     );
     final controls = [

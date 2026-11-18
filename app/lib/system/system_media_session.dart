@@ -11,6 +11,7 @@ class NowPlayingInfo {
     required this.hasNext,
     required this.position,
     this.duration,
+    this.artwork,
   });
 
   /// Identifies the track; changes exactly when the track does.
@@ -28,6 +29,10 @@ class NowPlayingInfo {
   /// `null` while the length of the track is not known.
   final Duration? duration;
 
+  /// A file on the device with a picture to show beside it, such as its
+  /// album's cover.
+  final Uri? artwork;
+
   /// Whether [other] says the same thing apart from the position, which
   /// moves all the time and is not worth telling the system about again.
   bool sameExceptPosition(NowPlayingInfo? other) =>
@@ -38,7 +43,8 @@ class NowPlayingInfo {
       album == other.album &&
       playing == other.playing &&
       hasNext == other.hasNext &&
-      duration == other.duration;
+      duration == other.duration &&
+      artwork == other.artwork;
 
   @override
   String toString() =>

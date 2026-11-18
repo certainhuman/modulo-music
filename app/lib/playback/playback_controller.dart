@@ -11,6 +11,8 @@ import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_engine.dart';
+
+export 'package:modulo/playback/playback_engine.dart' show Repeat;
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -93,11 +95,19 @@ class PlaybackState {
     this.playing = false,
     this.duration = Duration.zero,
     this.error,
+    this.repeat = Repeat.off,
+    this.shuffled = false,
   });
 
   final List<QueueItem> queue;
   final int index;
   final bool playing;
+
+  /// What happens at the end of a track.
+  final Repeat repeat;
+
+  /// Whether what is up next was put in a random order.
+  final bool shuffled;
 
   /// Length of the current track; zero until it is known.
   final Duration duration;
@@ -110,7 +120,14 @@ class PlaybackState {
 
   bool get hasPrevious => index > 0;
 
-  bool get hasNext => index < queue.length - 1;
+  /// Whether there is a track to go on to: after this one, or the first
+  /// again when repeating them all.
+  bool get hasNext =>
+      index < queue.length - 1 || (repeat == Repeat.all && queue.isNotEmpty);
+
+  /// What plays after the current track, in order.
+  List<QueueItem> get upNext =>
+      index + 1 < queue.length ? queue.sublist(index + 1) : const [];
 
   PlaybackState copyWith({
     List<QueueItem>? queue,
@@ -119,12 +136,16 @@ class PlaybackState {
     Duration? duration,
     String? error,
     bool clearError = false,
+    Repeat? repeat,
+    bool? shuffled,
   }) => PlaybackState(
     queue: queue ?? this.queue,
     index: index ?? this.index,
     playing: playing ?? this.playing,
     duration: duration ?? this.duration,
     error: clearError ? null : error ?? this.error,
+    repeat: repeat ?? this.repeat,
+    shuffled: shuffled ?? this.shuffled,
   );
 }
 
@@ -177,6 +198,40 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// What the system was last told, to avoid telling it the same again.
   NowPlayingInfo? _published;
+
+  /// The cover file to show the system for the track [_artworkOf], once
+  /// found.
+  Uri? _artwork;
+  String? _artworkOf;
+
+  /// How wide a cover the system is given.
+  static const _artworkSize = 500;
+
+  /// Finds the cover of what is playing, for the system to show, if that
+  /// is not done already.
+  void _findArtwork(QueueItem current) {
+    final trackId = current.track.id;
+    if (_artworkOf == trackId) return;
+    _artworkOf = trackId;
+    _artwork = null;
+    final art = current.art;
+    if (art == null) return;
+    ref
+        .read(artCacheProvider)
+        .fileOf(art, _artworkSize)
+        .then((file) {
+          if (!ref.mounted || _artworkOf != trackId || file == null) return;
+          _artwork = file;
+          _publish();
+        })
+        .catchError((Object error) {
+          developer.log(
+            'Could not find the cover to show',
+            name: 'modulo.system',
+            error: error,
+          );
+        });
+  }
 
   /// The gain last given to the engine, in dB.
   double? _gain;
@@ -324,7 +379,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     final server = ref.read(serverApiProvider);
     _position = Duration.zero;
     _stopped = false;
-    state = PlaybackState(queue: queue, index: startAt);
+    _unshuffled = null;
+    state = PlaybackState(queue: queue, index: startAt, repeat: state.repeat);
     _startListening();
     // Before opening, so the first track starts at its own level.
     await _level();
@@ -334,6 +390,155 @@ class PlaybackController extends Notifier<PlaybackState> {
       // Only the streamed items use these; local files need no sign-in.
       headers: server.authHeaders,
     );
+    // Opening a new queue may set the engine's own back.
+    if (state.repeat != Repeat.off) await _engine.setRepeat(state.repeat);
+  }
+
+  // --- The queue -------------------------------------------------------------
+
+  /// What was up next before it was shuffled, to put it back in that order.
+  List<QueueItem>? _unshuffled;
+
+  /// Puts [items] into the queue as [enqueue] does, and says so in [say]:
+  /// that [what] plays next or was added, or that none of it can be played
+  /// now.
+  Future<void> enqueueAndSay(
+    List<QueueItem> items, {
+    required bool next,
+    required String what,
+    required void Function(String message) say,
+  }) async {
+    final wasPlaying = state.queue.isNotEmpty;
+    final added = await enqueue(items, next: next);
+    if (added == 0) {
+      say('Nothing of "$what" can be played now.');
+    } else if (wasPlaying) {
+      say(next ? 'Playing "$what" next.' : 'Added "$what" to the queue.');
+    }
+  }
+
+  /// Puts [items] into the queue: right after what is playing if [next],
+  /// and otherwise at the end. With nothing playing, they start playing.
+  /// Those that cannot be played now are left out. Returns how many went
+  /// in.
+  Future<int> enqueue(List<QueueItem> items, {required bool next}) async {
+    final playable = items.where(_canPlay()).toList();
+    if (playable.isEmpty) return 0;
+    if (state.queue.isEmpty) {
+      await playList(playable, startAt: 0);
+      return playable.length;
+    }
+    final at = next ? state.index + 1 : state.queue.length;
+    state = state.copyWith(
+      queue: [...state.queue.take(at), ...playable, ...state.queue.skip(at)],
+    );
+    _unshuffled?.addAll(playable);
+    final headers = ref.read(serverApiProvider).authHeaders;
+    for (final (offset, item) in playable.indexed) {
+      await _engine.insert(at + offset, _urlOf(item), headers: headers);
+    }
+    return playable.length;
+  }
+
+  /// Moves the track at [from] in the queue to [to], as
+  /// `queue.insert(to, queue.removeAt(from))` would. What is playing keeps
+  /// playing.
+  Future<void> moveInQueue(int from, int to) async {
+    final length = state.queue.length;
+    if (from == to || from < 0 || to < 0 || from >= length || to >= length) {
+      return;
+    }
+    final current = state.current;
+    final queue = [...state.queue];
+    queue.insert(to, queue.removeAt(from));
+    state = state.copyWith(
+      queue: queue,
+      index: queue.indexWhere((item) => identical(item, current)),
+    );
+    await _engine.move(from, to);
+  }
+
+  /// Takes the track at [index] out of the queue. Not the one playing.
+  Future<void> removeFromQueue(int index) async {
+    if (index == state.index || index < 0 || index >= state.queue.length) {
+      return;
+    }
+    final removed = state.queue[index];
+    state = state.copyWith(
+      queue: [...state.queue]..removeAt(index),
+      index: index < state.index ? state.index - 1 : state.index,
+    );
+    _unshuffled?.removeWhere((item) => identical(item, removed));
+    await _engine.remove(index);
+  }
+
+  /// Takes everything after what is playing out of the queue.
+  Future<void> clearUpNext() async {
+    final last = state.queue.length - 1;
+    if (last <= state.index) return;
+    final keep = state.index + 1;
+    state = state.copyWith(queue: state.queue.sublist(0, keep));
+    _unshuffled = _unshuffled == null ? null : [];
+    for (var index = last; index >= keep; index--) {
+      await _engine.remove(index);
+    }
+  }
+
+  /// Plays the track at [index] in the queue from its start.
+  Future<void> jumpTo(int index) async {
+    if (index < 0 || index >= state.queue.length) return;
+    if (index == state.index) {
+      await seek(Duration.zero);
+      await _engine.play();
+      return;
+    }
+    await _engine.jump(index);
+  }
+
+  /// Puts what is up next in a random order, or back in the order it was.
+  Future<void> toggleShuffle() async {
+    final upNext = state.upNext;
+    final List<QueueItem> order;
+    if (state.shuffled) {
+      // As it was, with whatever has been added since after it.
+      final before = _unshuffled ?? const [];
+      order = [
+        for (final item in before)
+          if (upNext.any((next) => identical(next, item))) item,
+        for (final item in upNext)
+          if (!before.any((was) => identical(was, item))) item,
+      ];
+      _unshuffled = null;
+    } else {
+      _unshuffled = [...upNext];
+      order = [...upNext]..shuffle(_random);
+    }
+    state = state.copyWith(shuffled: !state.shuffled);
+    await _reorderUpNext(order);
+  }
+
+  /// Puts what is up next in [order], one move at a time, as the engine
+  /// takes them.
+  Future<void> _reorderUpNext(List<QueueItem> order) async {
+    final start = state.index + 1;
+    for (final (offset, item) in order.indexed) {
+      final to = start + offset;
+      final from = state.queue.indexWhere((queued) => identical(queued, item));
+      if (from < 0 || from == to) continue;
+      await moveInQueue(from, to);
+    }
+  }
+
+  /// Goes from not repeating, to repeating everything, to repeating the
+  /// track, and back.
+  Future<void> cycleRepeat() async {
+    final repeat = switch (state.repeat) {
+      Repeat.off => Repeat.all,
+      Repeat.all => Repeat.one,
+      Repeat.one => Repeat.off,
+    };
+    state = state.copyWith(repeat: repeat);
+    await _engine.setRepeat(repeat);
   }
 
   /// Whether [item] plays from the server, rather than from this device.
@@ -488,11 +693,17 @@ class PlaybackController extends Notifier<PlaybackState> {
       if (!ref.mounted) return;
       final queue = [...state.queue];
       if (index >= queue.length || queue[index].recording != recording) return;
-      queue[index] = QueueItem(
+      final settled = QueueItem(
         track: track,
         albumTitle: item.albumTitle,
         albumMusicbrainzId: item.albumMusicbrainzId,
       );
+      queue[index] = settled;
+      final unshuffled = _unshuffled;
+      if (unshuffled != null) {
+        final at = unshuffled.indexWhere((was) => identical(was, item));
+        if (at >= 0) unshuffled[at] = settled;
+      }
       state = state.copyWith(queue: queue);
     } on ServerException catch (error) {
       developer.log(
@@ -507,7 +718,8 @@ class PlaybackController extends Notifier<PlaybackState> {
   Future<void> stop() async {
     await _engine.stop();
     _position = Duration.zero;
-    state = const PlaybackState();
+    _unshuffled = null;
+    state = PlaybackState(repeat: state.repeat);
   }
 
   Future<void> togglePlaying() =>
@@ -654,6 +866,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// [positionJumped] through a seek.
   void _publish({bool positionJumped = false}) {
     final current = state.current;
+    if (current != null) _findArtwork(current);
     final info = current == null || _stopped
         ? null
         : NowPlayingInfo(
@@ -669,6 +882,7 @@ class PlaybackController extends Notifier<PlaybackState> {
             duration: state.duration > Duration.zero
                 ? state.duration
                 : current.track.duration,
+            artwork: _artwork,
           );
 
     if (info == null && _published == null) return;

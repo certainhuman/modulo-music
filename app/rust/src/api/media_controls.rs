@@ -32,6 +32,8 @@ pub struct NowPlaying {
     pub position_ms: i64,
     /// `None` while the length of the track is not known yet.
     pub duration_ms: Option<i64>,
+    /// A picture file to show beside it, such as the album's cover.
+    pub artwork_path: Option<String>,
 }
 
 /// Whether this platform's media controls are driven through this module.

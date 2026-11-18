@@ -34,6 +34,10 @@ class WindowsMediaSession implements SystemMediaSession {
             hasNext: nowPlaying.hasNext,
             positionMs: nowPlaying.position.inMilliseconds,
             durationMs: nowPlaying.duration?.inMilliseconds,
+            artworkPath: switch (nowPlaying.artwork) {
+              final file? when file.isScheme('file') => file.toFilePath(),
+              _ => null,
+            },
           ),
   );
 }

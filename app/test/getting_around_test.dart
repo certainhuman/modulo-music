@@ -8,6 +8,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/widgets/art_image.dart';
 
@@ -308,11 +309,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(FullPlayer), findsOneWidget);
 
-      await _follow(tester, 'Radiohead', where: find.byType(BottomSheet));
+      await _follow(tester, 'Radiohead', where: find.byType(FullPlayer));
 
-      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(FullPlayer), findsNothing);
       expect(app.server.artistPages, [radioheadMusicbrainzId]);
       expect(tester.takeException(), isNull);
     });

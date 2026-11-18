@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
-import 'package:modulo/shell/now_playing_sheet.dart';
+import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 
 import 'support/app_harness.dart';
@@ -706,19 +706,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      final sheet = find.byType(NowPlayingSheet);
+      final sheet = find.byType(FullPlayer);
       await tester.tap(
         find.descendant(of: sheet, matching: find.byTooltip(_unfavourite)),
       );
       await tester.pumpAndSettle();
       expect(server.favourites, isEmpty);
 
-      // Adding to a playlist from there: the player makes way for the list.
+      // Adding to a playlist from there: the list comes up over the player.
       await tester.tap(
         find.descendant(of: sheet, matching: find.byTooltip('Add to playlist')),
       );
       await tester.pumpAndSettle();
-      expect(sheet, findsNothing);
       expect(find.text('Add "Night Drive" to'), findsOneWidget);
       await tester.tap(find.text('Running'));
       await tester.pumpAndSettle();

@@ -490,6 +490,7 @@ impl SseDecode for crate::api::media_controls::NowPlaying {
         let mut var_hasNext = <bool>::sse_decode(deserializer);
         let mut var_positionMs = <i64>::sse_decode(deserializer);
         let mut var_durationMs = <Option<i64>>::sse_decode(deserializer);
+        let mut var_artworkPath = <Option<String>>::sse_decode(deserializer);
         return crate::api::media_controls::NowPlaying {
             title: var_title,
             artist: var_artist,
@@ -498,6 +499,7 @@ impl SseDecode for crate::api::media_controls::NowPlaying {
             has_next: var_hasNext,
             position_ms: var_positionMs,
             duration_ms: var_durationMs,
+            artwork_path: var_artworkPath,
         };
     }
 }
@@ -701,6 +703,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::media_controls::NowPlaying {
             self.has_next.into_into_dart().into_dart(),
             self.position_ms.into_into_dart().into_dart(),
             self.duration_ms.into_into_dart().into_dart(),
+            self.artwork_path.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -836,6 +839,7 @@ impl SseEncode for crate::api::media_controls::NowPlaying {
         <bool>::sse_encode(self.has_next, serializer);
         <i64>::sse_encode(self.position_ms, serializer);
         <Option<i64>>::sse_encode(self.duration_ms, serializer);
+        <Option<String>>::sse_encode(self.artwork_path, serializer);
     }
 }
 

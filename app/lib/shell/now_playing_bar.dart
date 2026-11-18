@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
-import 'package:modulo/shell/now_playing_sheet.dart';
+import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
@@ -63,6 +63,7 @@ class NowPlayingBar extends ConsumerWidget {
                   TransportControls(),
                   SizedBox(width: 16),
                   Expanded(flex: 4, child: SeekBar()),
+                  _OpenPlayer(),
                 ],
               ),
       ),
@@ -72,7 +73,7 @@ class NowPlayingBar extends ConsumerWidget {
       color: theme.colorScheme.surfaceContainer,
       child: compact
           ? InkWell(
-              onTap: hasTrack ? () => showNowPlayingSheet(context) : null,
+              onTap: hasTrack ? () => showFullPlayer(context) : null,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [const _ProgressLine(), content],
@@ -102,9 +103,26 @@ class _TrackSummary extends ConsumerWidget {
     final error = ref.watch(playbackProvider.select((state) => state.error));
     final muted = theme.colorScheme.onSurfaceVariant;
 
+    // In the bar on a desktop, the cover opens the full player; in the mini
+    // player all of it does.
+    final art = ArtImage(
+      source: current?.art,
+      size: artSize,
+      icon: Icons.music_note,
+    );
     return Row(
       children: [
-        ArtImage(source: current?.art, size: artSize, icon: Icons.music_note),
+        if (links && current != null)
+          Tooltip(
+            message: 'Open the player',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => showFullPlayer(context),
+              child: art,
+            ),
+          )
+        else
+          art,
         const SizedBox(width: 12),
         Expanded(
           child: current == null
@@ -172,5 +190,22 @@ class _ProgressLine extends ConsumerWidget {
         ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
     return LinearProgressIndicator(value: progress, minHeight: 2);
+  }
+}
+
+/// Opens the full player, with what is up next.
+class _OpenPlayer extends ConsumerWidget {
+  const _OpenPlayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasTrack = ref.watch(
+      playbackProvider.select((state) => state.current != null),
+    );
+    return IconButton(
+      tooltip: 'Up next',
+      icon: const Icon(Icons.queue_music),
+      onPressed: hasTrack ? () => showFullPlayer(context) : null,
+    );
   }
 }

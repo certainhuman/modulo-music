@@ -79,6 +79,36 @@ class MediaKitEngine implements PlaybackEngine {
   }
 
   @override
+  Future<void> insert(
+    int index,
+    Uri url, {
+    Map<String, String> headers = const {},
+  }) async {
+    final end = _player.state.playlist.medias.length;
+    await _player.add(Media(url.toString(), httpHeaders: headers));
+    if (index < end) await _player.move(end, index);
+  }
+
+  // mpv puts the moved item before the one at the place given, so moving
+  // down the list names the place after where it is to end up.
+  @override
+  Future<void> move(int from, int to) =>
+      _player.move(from, from < to ? to + 1 : to);
+
+  @override
+  Future<void> remove(int index) => _player.remove(index);
+
+  @override
+  Future<void> jump(int index) => _player.jump(index);
+
+  @override
+  Future<void> setRepeat(Repeat mode) => _player.setPlaylistMode(switch (mode) {
+    Repeat.off => PlaylistMode.none,
+    Repeat.all => PlaylistMode.loop,
+    Repeat.one => PlaylistMode.single,
+  });
+
+  @override
   Future<void> play() => _player.play();
 
   @override
@@ -120,6 +150,15 @@ class MediaKitEngine implements PlaybackEngine {
     }
     final volume = double.tryParse(await mpv.getProperty('volume'));
     return volume == null ? null : decibelsOf(volume);
+  }
+
+  /// The address of what libmpv is playing, for tests.
+  String? get playingUrl {
+    final playlist = _player.state.playlist;
+    final index = playlist.index;
+    return index >= 0 && index < playlist.medias.length
+        ? playlist.medias[index].uri
+        : null;
   }
 
   /// libmpv's version, for tests.

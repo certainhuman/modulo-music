@@ -75,6 +75,10 @@ abstract interface class OfflineStore {
   /// cover of an album saved on the device, say.
   Future<void> writeArt(String key, Uint8List bytes, {bool kept = false});
 
+  /// Where the picture kept under [key] is, for the operating system to
+  /// show it, or `null` if there is none.
+  Future<Uri?> artFile(String key);
+
   /// Removes the pictures read least lately, other than kept ones, until
   /// the rest take up no more than [maxBytes].
   Future<void> trimArt(int maxBytes);
@@ -311,6 +315,15 @@ class FileOfflineStore implements OfflineStore {
   }
 
   @override
+  Future<Uri?> artFile(String key) async {
+    for (final folder in [_keptArt, _art]) {
+      final file = File('${folder.path}/${_fileName(key)}');
+      if (await file.exists()) return file.absolute.uri;
+    }
+    return null;
+  }
+
+  @override
   Future<void> trimArt(int maxBytes) async {
     if (!await _art.exists()) return;
     final files = <(File, FileStat)>[];
@@ -446,6 +459,10 @@ class MemoryOfflineStore implements OfflineStore {
     art[key] = bytes;
     if (kept) keptArt.add(key);
   }
+
+  @override
+  Future<Uri?> artFile(String key) async =>
+      art.containsKey(key) ? Uri.parse('memory:art/$key') : null;
 
   @override
   Future<void> trimArt(int maxBytes) async {}

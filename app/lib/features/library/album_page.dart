@@ -169,18 +169,28 @@ class _AlbumMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final inLibrary = ref.watch(inLibraryProvider).contains(album.album.id);
+    final online = ref.watch(onlineProvider);
     return PopupMenuButton<VoidCallback>(
       tooltip: 'Album options',
-      // All of it needs the server.
-      enabled: ref.watch(onlineProvider),
       onSelected: (run) => run(),
       itemBuilder: (context) => [
         PopupMenuItem(
+          value: () => queueAlbum(context, ref, album.album, next: true),
+          child: const Text('Play next'),
+        ),
+        PopupMenuItem(
+          value: () => queueAlbum(context, ref, album.album, next: false),
+          child: const Text('Add to queue'),
+        ),
+        PopupMenuItem(
+          // Looking is the server's doing, as is changing the library.
+          enabled: online,
           value: () => upgradeAlbum(context, ref, album),
           child: const Text('Find better audio for the album'),
         ),
         if (inLibrary)
           PopupMenuItem(
+            enabled: online,
             value: () => removeFromLibrary(context, ref, album.album),
             child: const Text('Remove from library'),
           ),

@@ -58,6 +58,9 @@ class NowPlaying {
   /// `None` while the length of the track is not known yet.
   final PlatformInt64? durationMs;
 
+  /// A picture file to show beside it, such as the album's cover.
+  final String? artworkPath;
+
   const NowPlaying({
     required this.title,
     required this.artist,
@@ -66,6 +69,7 @@ class NowPlaying {
     required this.hasNext,
     required this.positionMs,
     this.durationMs,
+    this.artworkPath,
   });
 
   @override
@@ -76,7 +80,8 @@ class NowPlaying {
       playing.hashCode ^
       hasNext.hashCode ^
       positionMs.hashCode ^
-      durationMs.hashCode;
+      durationMs.hashCode ^
+      artworkPath.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -89,5 +94,6 @@ class NowPlaying {
           playing == other.playing &&
           hasNext == other.hasNext &&
           positionMs == other.positionMs &&
-          durationMs == other.durationMs;
+          durationMs == other.durationMs &&
+          artworkPath == other.artworkPath;
 }

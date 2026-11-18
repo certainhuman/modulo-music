@@ -43,6 +43,14 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   leave the two; one removed from its menu goes and comes back with Undo;
   the artists of the albums are listed; Radiohead is followed from their
   page; and the songs of all three albums order by title.
+- The queue, with `queue_test.dart` against a throwaway server whose music
+  folder has three tones and a `cover.jpg`: on the real engine, the last
+  track moved to play next, the next one skipped to, a track put in at the
+  end and taken out again, and a jump to the last, with libmpv playing what
+  the app showed throughout. Windows' media session showed a picture beside
+  the track, read back through `GlobalSystemMediaTransportControlsSession`
+  (it has none when the app has no cover file to give it). The test only
+  reads Windows' side, so it can run beside another copy of the app.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

@@ -40,17 +40,20 @@ List<PopupMenuEntry<VoidCallback>> albumMenu(
       child: const Text('Add to queue'),
     ),
     radioMenuItem(context, ref, AlbumSeed(album.id), title: album.title),
-    if (download.isWanted)
-      PopupMenuItem(
-        value: () => ref.read(downloadsProvider.notifier).removeAlbum(album.id),
-        child: const Text('Remove download'),
-      )
-    else
-      PopupMenuItem(
-        enabled: online,
-        value: () => _download(context, ref, album),
-        child: const Text('Download'),
-      ),
+    if (ref.read(downloadsAvailableProvider)) ...[
+      if (download.isWanted)
+        PopupMenuItem(
+          value: () =>
+              ref.read(downloadsProvider.notifier).removeAlbum(album.id),
+          child: const Text('Remove download'),
+        )
+      else
+        PopupMenuItem(
+          enabled: online,
+          value: () => _download(context, ref, album),
+          child: const Text('Download'),
+        ),
+    ],
     for (final artist in artists)
       PopupMenuItem(
         value: () => openPlace(ref, artist),

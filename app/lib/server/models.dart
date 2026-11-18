@@ -602,11 +602,12 @@ class SignedIn {
   const SignedIn({required this.token, required this.user});
 
   factory SignedIn.fromJson(Json json) => SignedIn(
-    token: json['token'] as String,
+    token: json['token'] as String?,
     user: User.fromJson(json['user'] as Json),
   );
 
-  final String token;
+  /// `null` when a web browser was signed in with a cookie instead.
+  final String? token;
   final User user;
 }
 

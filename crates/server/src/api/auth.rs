@@ -3,11 +3,11 @@
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use axum::extract::{ConnectInfo, FromRequestParts, Path, Request, State};
-use axum::http::header::{AUTHORIZATION, HeaderName};
+use axum::http::header::{AUTHORIZATION, COOKIE, HeaderName, ORIGIN, REFERER, SET_COOKIE};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -19,8 +19,33 @@ use crate::auth::store::{self, CreateUserError};
 use crate::auth::{self, CurrentSession, User, password};
 use crate::library;
 
+/// The cookie a web browser is signed in with. The browser sends it by
+/// itself with every request to the server, the audio element's included,
+/// which cannot send an `Authorization` header. Its scripts cannot read it.
+pub const SESSION_COOKIE: &str = "modulo_session";
+
+/// The header the apps send with every request. A page on another site can
+/// make a browser send its cookie along with a request of the page's own,
+/// but it cannot add a header to it without the server's leave, which this
+/// server never gives. So a request signed in by cookie that carries this
+/// header comes from the web app itself.
+pub const CLIENT_HEADER: HeaderName = HeaderName::from_static("x-modulo-client");
+
+/// How long a browser keeps the cookie, in seconds: 400 days, the most
+/// browsers allow. Sessions themselves do not expire, and the web app gets
+/// the cookie again each time it starts.
+const COOKIE_MAX_AGE: u64 = 400 * 24 * 60 * 60;
+
+/// Set on a request signed in with the browser's cookie rather than a
+/// bearer token. Holds the token, to renew the cookie with.
+#[derive(Clone)]
+pub struct SignedInByCookie(String);
+
 /// Rejects any request that does not carry the token of a live session, and
 /// makes the session available to the handlers behind it.
+///
+/// The token comes as `Authorization: Bearer`, or failing that, from a web
+/// browser, in the session cookie.
 ///
 /// It guards every route it is layered over, so a newly added route is
 /// protected without anyone having to remember to protect it.
@@ -29,10 +54,25 @@ pub async fn require_sign_in(
     mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let token = bearer_token(request.headers()).ok_or(ApiError::Unauthorized)?;
-    let session = store::find_session(&state.db, &auth::hash_token(token))
+    let headers = request.headers();
+    let (token, by_cookie) = match bearer_token(headers) {
+        Some(token) => (token.to_owned(), false),
+        None => {
+            let token = cookie_token(headers).ok_or(ApiError::Unauthorized)?;
+            // Reading is harmless, whoever asks; anything else must come
+            // from the web app itself.
+            if !request.method().is_safe() && !headers.contains_key(CLIENT_HEADER) {
+                return Err(ApiError::ClientHeaderRequired);
+            }
+            (token.to_owned(), true)
+        }
+    };
+    let session = store::find_session(&state.db, &auth::hash_token(&token))
         .await?
         .ok_or(ApiError::Unauthorized)?;
+    if by_cookie {
+        request.extensions_mut().insert(SignedInByCookie(token));
+    }
     request.extensions_mut().insert(session);
     Ok(next.run(request).await)
 }
@@ -41,6 +81,50 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
     (scheme.eq_ignore_ascii_case("Bearer") && !token.trim().is_empty()).then(|| token.trim())
+}
+
+/// The token in the browser's session cookie, if it sent one.
+fn cookie_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|cookies| cookies.split(';'))
+        .find_map(|cookie| {
+            let (name, value) = cookie.trim().split_once('=')?;
+            (name == SESSION_COOKIE && !value.is_empty()).then_some(value)
+        })
+}
+
+/// The `Set-Cookie` value that signs a browser in with `token`, or with
+/// `None`, signs it out.
+fn session_cookie(token: Option<&str>, headers: &HeaderMap) -> Result<HeaderValue, ApiError> {
+    let (value, max_age) = match token {
+        Some(token) => (token, COOKIE_MAX_AGE),
+        None => ("", 0),
+    };
+    let secure = if from_https_page(headers) {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "{SESSION_COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict{secure}"
+    );
+    HeaderValue::try_from(cookie).map_err(|error| ApiError::Internal(error.to_string()))
+}
+
+/// Whether the request comes from a page served over HTTPS, as the browser
+/// says in `Origin`, which it sends with every POST, or failing that in
+/// `Referer`. The server speaks plain HTTP, often behind a proxy that adds
+/// HTTPS, so the browser is the one to ask. A cookie set from such a page
+/// is only ever sent back over HTTPS.
+fn from_https_page(headers: &HeaderMap) -> bool {
+    headers
+        .get(ORIGIN)
+        .or_else(|| headers.get(REFERER))
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|page| page.starts_with("https://"))
 }
 
 /// Extracts the current session, refusing anyone who is not an administrator.
@@ -101,12 +185,18 @@ pub struct Credentials {
     password: String,
     /// Shown to the person when they review where they are signed in.
     device_name: Option<String>,
+    /// Whether to sign in a web browser, with the session cookie, rather
+    /// than with a token in the answer.
+    #[serde(default)]
+    cookie: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct SignedIn {
     /// Sent as `Authorization: Bearer <token>` with every later request.
-    token: String,
+    /// Left out when the browser was given the cookie instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
     user: User,
 }
 
@@ -131,18 +221,35 @@ fn validated(username: &str, password: &str) -> Result<String, ApiError> {
         .map_err(ApiError::BadRequest)
 }
 
+/// Refuses to sign a browser in by cookie unless the web app itself asks,
+/// so that another site's page cannot sign a visitor in to an account of
+/// its choosing.
+fn check_cookie_request(cookie: bool, headers: &HeaderMap) -> Result<(), ApiError> {
+    if cookie && !headers.contains_key(CLIENT_HEADER) {
+        return Err(ApiError::ClientHeaderRequired);
+    }
+    Ok(())
+}
+
+/// Starts a session for `user`. Its token goes in the answer, or with
+/// `cookie`, into the browser's session cookie and nowhere else.
 async fn start_session(
     state: &AppState,
     user: User,
     device_name: Option<&str>,
-) -> Result<Json<SignedIn>, ApiError> {
+    cookie: bool,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
     let token = auth::new_token().map_err(|error| ApiError::Internal(error.to_string()))?;
     let device_name = auth::device_name(device_name);
     store::create_session(&state.db, user.id, &token.hash, &device_name).await?;
-    Ok(Json(SignedIn {
-        token: token.token,
-        user,
-    }))
+    if !cookie {
+        let token = Some(token.token);
+        return Ok(Json(SignedIn { token, user }).into_response());
+    }
+    let cookie = session_cookie(Some(&token.token), headers)?;
+    let signed_in = SignedIn { token: None, user };
+    Ok(([(SET_COOKIE, cookie)], Json(signed_in)).into_response())
 }
 
 pub async fn setup_status(State(state): State<AppState>) -> Result<Json<SetupStatus>, ApiError> {
@@ -155,8 +262,10 @@ pub async fn setup_status(State(state): State<AppState>) -> Result<Json<SetupSta
 /// while the server has no accounts at all.
 pub async fn set_up(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(request): Json<Credentials>,
-) -> Result<Json<SignedIn>, ApiError> {
+) -> Result<Response, ApiError> {
+    check_cookie_request(request.cookie, &headers)?;
     let username = validated(&request.username, &request.password)?;
     let password_hash = password::hash(request.password).await?;
     let user = store::create_first_user(&state.db, &username, &password_hash)
@@ -167,14 +276,17 @@ pub async fn set_up(
         })?;
     tracing::info!(username = %user.username, "created the first account");
     library::welcome(&state.db, user.id).await?;
-    start_session(&state, user, request.device_name.as_deref()).await
+    let device_name = request.device_name.as_deref();
+    start_session(&state, user, device_name, request.cookie, &headers).await
 }
 
 pub async fn sign_in(
     State(state): State<AppState>,
     ClientAddress(address): ClientAddress,
+    headers: HeaderMap,
     Json(request): Json<Credentials>,
-) -> Result<Json<SignedIn>, ApiError> {
+) -> Result<Response, ApiError> {
+    check_cookie_request(request.cookie, &headers)?;
     let username = request.username.trim();
     let limiter = &state.sign_in_limiter;
     limiter
@@ -195,19 +307,41 @@ pub async fn sign_in(
         return Err(ApiError::InvalidCredentials);
     }
     limiter.succeeded(address, username);
-    start_session(&state, user, request.device_name.as_deref()).await
+    let device_name = request.device_name.as_deref();
+    start_session(&state, user, device_name, request.cookie, &headers).await
 }
 
-pub async fn me(Extension(session): Extension<CurrentSession>) -> Json<User> {
-    Json(session.user)
+/// The account signed in. A browser signed in by cookie is given the cookie
+/// again, good for another 400 days: the web app asks this each time it
+/// starts.
+pub async fn me(
+    Extension(session): Extension<CurrentSession>,
+    cookie: Option<Extension<SignedInByCookie>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let mut response = Json(session.user).into_response();
+    if let Some(Extension(SignedInByCookie(token))) = cookie {
+        let cookie = session_cookie(Some(&token), &headers)?;
+        response.headers_mut().insert(SET_COOKIE, cookie);
+    }
+    Ok(response)
 }
 
+/// Ends the session the request is signed in with. A browser signed in by
+/// cookie is told to forget it.
 pub async fn sign_out(
     State(state): State<AppState>,
     Extension(session): Extension<CurrentSession>,
-) -> Result<StatusCode, ApiError> {
+    cookie: Option<Extension<SignedInByCookie>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     store::delete_session(&state.db, session.id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if cookie.is_some() {
+        let forget = session_cookie(None, &headers)?;
+        response.headers_mut().insert(SET_COOKIE, forget);
+    }
+    Ok(response)
 }
 
 /// Changes the caller's own password and signs them out on every other

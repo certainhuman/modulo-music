@@ -1,0 +1,20 @@
+/// libmpv's properties, under media_kit's player on a computer or phone.
+abstract interface class Mpv {
+  Future<void> setProperty(String name, String value);
+
+  /// The property's value, or an empty string if libmpv has no such
+  /// property.
+  Future<String> getProperty(String name);
+}
+
+/// How loud a web browser's media element plays. The element itself can
+/// only be made quieter than the audio is, never louder, so the web app
+/// plays it through the Web Audio API instead, which can do both.
+abstract interface class WebGain {
+  /// Multiplies the audio by [amplitude]: 1 leaves it as it is.
+  void set(double amplitude);
+
+  /// Lets the sound out. Browsers hold it back until the person has done
+  /// something on the page, so this is called on the way to playing.
+  Future<void> resume();
+}

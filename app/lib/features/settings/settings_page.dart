@@ -65,25 +65,27 @@ class SettingsPage extends ConsumerWidget {
                         title: 'Playback',
                         children: [_LevelingTile(), _AutoplayTile()],
                       ),
-                      const SettingsGroup(
-                        title: 'On this device',
-                        children: [_DownloadsTile()],
-                      ),
+                      if (ref.watch(downloadsAvailableProvider))
+                        const SettingsGroup(
+                          title: 'On this device',
+                          children: [_DownloadsTile()],
+                        ),
                       if (user != null && user.isAdmin) ...[
                         const UsersSection(),
                         const SourcesSection(),
                       ],
                       if (keyboard) const _KeyboardGroup(),
-                      SettingsGroup(
-                        title: 'About',
-                        children: [
-                          ListTile(
-                            leading: const Icon(Icons.memory),
-                            title: const Text('Core version'),
-                            subtitle: Text(ref.watch(coreVersionProvider)),
-                          ),
-                        ],
-                      ),
+                      if (ref.watch(coreVersionProvider) case final core?)
+                        SettingsGroup(
+                          title: 'About',
+                          children: [
+                            ListTile(
+                              leading: const Icon(Icons.memory),
+                              title: const Text('Core version'),
+                              subtitle: Text(core),
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ),

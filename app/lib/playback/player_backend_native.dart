@@ -1,0 +1,26 @@
+import 'package:media_kit/media_kit.dart';
+import 'package:modulo/playback/player_backend_types.dart';
+
+export 'package:modulo/playback/player_backend_types.dart';
+
+/// libmpv under [player].
+Mpv? mpvOf(Player player) {
+  final platform = player.platform;
+  return platform is NativePlayer ? _NativeMpv(platform) : null;
+}
+
+/// Only a web browser's player has a [WebGain].
+WebGain? webGainFor(Player player) => null;
+
+class _NativeMpv implements Mpv {
+  _NativeMpv(this._player);
+
+  final NativePlayer _player;
+
+  @override
+  Future<void> setProperty(String name, String value) =>
+      _player.setProperty(name, value);
+
+  @override
+  Future<String> getProperty(String name) => _player.getProperty(name);
+}

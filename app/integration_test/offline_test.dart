@@ -19,6 +19,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/file_offline_store.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_controller.dart';

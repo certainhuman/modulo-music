@@ -11,7 +11,8 @@ import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/wordmark.dart';
 
 /// Shown while signed out: choose the server, then sign in to it, or create
-/// its first account if it has none yet.
+/// its first account if it has none yet. In a web browser the server is the
+/// one the app came from, so there is no choosing.
 class SignInPage extends ConsumerWidget {
   const SignInPage({super.key, this.restoreError});
 
@@ -24,6 +25,7 @@ class SignInPage extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final restoreError = this.restoreError;
+    final fixedAddress = ref.watch(fixedServerUrlProvider) != null;
     final form = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -43,12 +45,16 @@ class SignInPage extends ConsumerWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: Space.xxl),
-        const _ServerAddress(),
-        const _InTheClearWarning(),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: Space.xl),
-          child: Divider(),
-        ),
+        if (fixedAddress)
+          const _InTheClearWarning(below: Space.xl)
+        else ...[
+          const _ServerAddress(),
+          const _InTheClearWarning(),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: Space.xl),
+            child: Divider(),
+          ),
+        ],
         if (restoreError != null)
           _Problem(
             message: '$restoreError',
@@ -182,7 +188,10 @@ class _ServerAddressState extends ConsumerState<_ServerAddress> {
 /// Says so when the chosen address would send the password unencrypted
 /// across the internet.
 class _InTheClearWarning extends ConsumerWidget {
-  const _InTheClearWarning();
+  const _InTheClearWarning({this.below = 0});
+
+  /// Space to leave after it, when it is shown.
+  final double below;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -190,8 +199,10 @@ class _InTheClearWarning extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final theme = Theme.of(context);
+    // In a web browser the address is the page's own.
+    final page = ref.watch(fixedServerUrlProvider) != null;
     return Padding(
-      padding: const EdgeInsets.only(top: 12),
+      padding: EdgeInsets.only(top: 12, bottom: below),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -199,9 +210,15 @@ class _InTheClearWarning extends ConsumerWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'This address is not encrypted, so your password and music '
-              'would cross the internet where others could read them. Use '
-              'an https:// address for a server outside your own network.',
+              page
+                  ? 'This page is not encrypted, so your password and music '
+                        'would cross the internet where others could read '
+                        'them. A server outside your own network should be '
+                        'reached through an https:// address.'
+                  : 'This address is not encrypted, so your password and '
+                        'music would cross the internet where others could '
+                        'read them. Use an https:// address for a server '
+                        'outside your own network.',
               style: theme.textTheme.bodySmall,
             ),
           ),

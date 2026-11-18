@@ -13,7 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
 import 'package:modulo/offline/background_transport.dart';
 import 'package:modulo/offline/download_transport.dart';
-import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/file_offline_store.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:path_provider/path_provider.dart';
 

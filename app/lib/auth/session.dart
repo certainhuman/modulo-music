@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:modulo/auth/device_name.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/offline_store.dart';
@@ -13,17 +13,27 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Being signed in to the server: who as, and the token that proves it.
 class Session {
-  const Session({required this.user, required this.token});
+  const Session({required this.user, this.token});
 
   final User user;
-  final String token;
+
+  /// `null` in a web browser, which proves it with a cookie that the app
+  /// itself cannot read.
+  final String? token;
+
+  /// Tells one sign-in from another: it differs when someone else signs
+  /// in, and between signing out and in again, since being signed out has
+  /// none.
+  Object get identity => token ?? 'cookie:${user.id}';
 }
+
+/// Whether the server signs this app in with a cookie of its own, as it
+/// does a web browser, rather than with a token the app keeps.
+final cookieSessionProvider = Provider<bool>((ref) => false);
 
 /// What the server shows for this device in a list of where an account is
 /// signed in.
-final deviceNameProvider = Provider<String>(
-  (ref) => '${Platform.localHostname} (${Platform.operatingSystem})',
-);
+final deviceNameProvider = Provider<String>((ref) => deviceName());
 
 /// Whether the server still has no accounts and wants its first one made.
 final needsSetupProvider = FutureProvider<bool>(
@@ -52,6 +62,7 @@ typedef _Tools = ({
   Online online,
   http.Client client,
   String deviceName,
+  bool cookie,
 });
 
 class SessionController extends AsyncNotifier<Session?> {
@@ -60,8 +71,10 @@ class SessionController extends AsyncNotifier<Session?> {
     ref.watch(serverUrlProvider);
     ref.watch(tokenStoreProvider);
     final tools = _tools();
-    final token = await tools.tokens.read(tools.server);
-    if (token == null) return null;
+    // A browser's cookie, if it has one, goes with the request by itself,
+    // so only the server can say whether it is signed in.
+    final token = tools.cookie ? null : await tools.tokens.read(tools.server);
+    if (token == null && !tools.cookie) return null;
 
     try {
       final user = await _api(tools, token).me();
@@ -89,6 +102,7 @@ class SessionController extends AsyncNotifier<Session?> {
     online: ref.read(onlineProvider.notifier),
     client: ref.read(httpClientProvider),
     deviceName: ref.read(deviceNameProvider),
+    cookie: ref.read(cookieSessionProvider),
   );
 
   static ServerApi _api(_Tools tools, String? token) =>
@@ -121,6 +135,7 @@ class SessionController extends AsyncNotifier<Session?> {
       username: username,
       password: password,
       deviceName: tools.deviceName,
+      cookie: tools.cookie,
     );
     await _begin(tools, signedIn);
   }
@@ -135,13 +150,16 @@ class SessionController extends AsyncNotifier<Session?> {
       username: username,
       password: password,
       deviceName: tools.deviceName,
+      cookie: tools.cookie,
     );
     await _begin(tools, signedIn);
     if (ref.mounted) ref.invalidate(needsSetupProvider);
   }
 
   Future<void> _begin(_Tools tools, SignedIn signedIn) async {
-    await tools.tokens.write(tools.server, signedIn.token);
+    if (signedIn.token case final token?) {
+      await tools.tokens.write(tools.server, token);
+    }
     await _rememberUser(tools, signedIn.user);
     if (!ref.mounted) return;
     tools.online.set(online: true);
@@ -152,12 +170,13 @@ class SessionController extends AsyncNotifier<Session?> {
   /// saved on this device for the account goes with it.
   Future<void> signOut() async {
     final tools = _tools();
-    final token = state.value?.token;
+    final session = state.value;
     await _forgetEverything(tools);
     if (ref.mounted) state = const AsyncData(null);
-    if (token == null) return;
+    if (session == null) return;
     try {
-      await _api(tools, token).signOut();
+      // A browser is told to forget its cookie, too.
+      await _api(tools, session.token).signOut();
     } on ServerException {
       // Signed out on this device either way. If the server could not be
       // told, its record of this sign-in lingers until it is told again.

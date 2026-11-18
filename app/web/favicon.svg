@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  
+  <rect id="tile" width="1024" height="1024" rx="232" fill="#0B0B0B" />
+  <g id="mark" fill="#F2F2F2">
+    <path d="M276 192H436L352 384H192Z" />
+    <path d="M580 192H724L444 832H300Z" />
+    <path d="M672 640H832L748 832H588Z" />
+  </g>
+</svg>

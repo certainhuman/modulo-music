@@ -18,6 +18,9 @@ It writes, under the app folder:
 - Linux: linux/packaging/icons, the hicolor theme's sizes and the
   drawing itself, which the bundle carries for its window and its
   desktop entry.
+- Web: web/favicon.svg and favicon.png for the browser's tab, and in
+  web/icons the icons a browser installs the web app with, maskable ones
+  among them, and the one iOS puts on the home screen.
 
 The drawing has two parts the script finds by id: "tile", the square
 behind, and "mark", the % on it. The script draws paths and basic shapes
@@ -295,12 +298,41 @@ def linux(drawing):
     save_text(text, scalable)
 
 
+def on_tile(drawing, mark, size):
+    """`mark`, an SVG, drawn over a square of the tile's colour `size`
+    pixels across, for platforms that cut the icon to a shape of their own
+    and show no transparency."""
+    image = Image.new('RGBA', (size, size), drawing.tile_color)
+    image.alpha_composite(render(mark, size))
+    return image
+
+
+def web(drawing):
+    print('Web')
+    folder = APP / 'web'
+    text = drawing.svg()
+    save_text(text, folder / 'favicon.svg')
+    save_png(render(text, 32), folder / 'favicon.png')
+    # A maskable icon is cut to a shape of the browser's or the system's
+    # choosing, from its middle 80%: the mark sits as on Android's
+    # adaptive icon, on the tile's colour.
+    maskable = drawing.svg(tile=False, span=ADAPTIVE_TILE_DP / 108)
+    for size in (192, 512):
+        save_png(render(text, size), folder / 'icons' / f'Icon-{size}.png')
+        save_png(on_tile(drawing, maskable, size),
+                 folder / 'icons' / f'Icon-maskable-{size}.png')
+    # iOS rounds the corners itself.
+    save_png(on_tile(drawing, drawing.svg(tile=False), 180),
+             folder / 'icons' / 'apple-touch-icon.png')
+
+
 def main():
     drawing = Drawing(SOURCE)
     windows(drawing)
     android(drawing)
     macos(drawing)
     linux(drawing)
+    web(drawing)
 
 
 if __name__ == '__main__':

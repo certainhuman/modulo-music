@@ -17,7 +17,7 @@ use modulo_server::radio::Radio;
 use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::storage::AudioStore;
 use modulo_server::stream::StreamResolver;
-use modulo_server::{AppState, api, db};
+use modulo_server::{AppState, api, db, web};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -169,8 +169,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     tracing::info!(addr = %config.bind, data_dir = %config.data_dir.display(), "modulo-server listening");
 
+    let mut app = api::router(state);
+    match &config.web_dir {
+        Some(web_dir) => {
+            if !web_dir.join("index.html").is_file() {
+                return Err(format!(
+                    "MODULO_WEB_DIR is not a folder with the web app's index.html in it: {}",
+                    web_dir.display()
+                )
+                .into());
+            }
+            tracing::info!(web_dir = %web_dir.display(), "serving the web app at /");
+            app = web::serve_app(app, web_dir);
+        }
+        None => tracing::info!("MODULO_WEB_DIR is not set, so the web app is not served"),
+    }
+
     // With the connecting address, which sign-in limits go by.
-    let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

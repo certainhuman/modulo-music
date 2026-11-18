@@ -23,6 +23,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/auth/token_store.dart';
+import 'package:modulo/offline/file_offline_store.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_controller.dart';

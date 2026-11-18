@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:modulo/server/models.dart';
 
@@ -62,6 +63,9 @@ class ServerApi {
 
   static const _timeout = Duration(seconds: 10);
 
+  /// The header that names the app as the sender of a request.
+  static const clientHeader = 'X-Modulo-Client';
+
   /// For requests the server answers only after asking MusicBrainz, which
   /// allows one question a second and on a busy day has to be asked several
   /// times.
@@ -87,7 +91,8 @@ class ServerApi {
   }
 
   /// Headers that prove the app is signed in, for requests made outside this
-  /// class, such as the audio player fetching a stream.
+  /// class, such as the audio player fetching a stream. Empty in a web
+  /// browser, which sends its cookie by itself.
   Map<String, String> get authHeaders => {
     if (_token case final token?) 'Authorization': 'Bearer $token',
   };
@@ -102,25 +107,42 @@ class ServerApi {
       (await _get(['api', 'v1', 'setup']))['needs_setup'] as bool;
 
   /// Creates the server's first account, an administrator, and signs in.
+  ///
+  /// With [cookie], as in a web browser, the server signs the browser in
+  /// with a cookie of its own and keeps the token out of the answer.
   Future<SignedIn> setUp({
     required String username,
     required String password,
     required String deviceName,
+    bool cookie = false,
   }) async => SignedIn.fromJson(
     await _post(
       ['api', 'v1', 'setup'],
-      {'username': username, 'password': password, 'device_name': deviceName},
+      {
+        'username': username,
+        'password': password,
+        'device_name': deviceName,
+        if (cookie) 'cookie': true,
+      },
     ),
   );
 
+  /// With [cookie], as in a web browser, the server signs the browser in
+  /// with a cookie of its own and keeps the token out of the answer.
   Future<SignedIn> signIn({
     required String username,
     required String password,
     required String deviceName,
+    bool cookie = false,
   }) async => SignedIn.fromJson(
     await _post(
       ['api', 'v1', 'auth', 'sign-in'],
-      {'username': username, 'password': password, 'device_name': deviceName},
+      {
+        'username': username,
+        'password': password,
+        'device_name': deviceName,
+        if (cookie) 'cookie': true,
+      },
     ),
   );
 
@@ -756,7 +778,11 @@ class ServerApi {
     Duration timeout = _timeout,
   }) async {
     final request = http.Request(method, _url(path, query: query))
-      ..headers.addAll(authHeaders);
+      ..headers.addAll(authHeaders)
+      // Says the request comes from the app itself, which a page on another
+      // site could not say. The server insists on it before a browser's
+      // cookie may change anything.
+      ..headers[clientHeader] = kIsWeb ? 'web' : 'app';
     if (body != null) {
       request
         ..headers['Content-Type'] = 'application/json'

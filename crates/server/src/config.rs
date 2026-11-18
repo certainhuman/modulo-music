@@ -59,6 +59,9 @@ pub struct Config {
     /// `MODULO_LRCLIB_URL`: where lyrics are looked up. `off` looks up
     /// none; lyrics in the music folder are found all the same.
     pub lrclib_url: Option<String>,
+    /// `MODULO_WEB_DIR`: the web app, as built by `flutter build web`, to
+    /// serve at `/`. Not served unless set.
+    pub web_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -168,6 +171,7 @@ impl Config {
                 .into(),
             music_dir,
             save_to_music_dir,
+            web_dir: get("MODULO_WEB_DIR").map(PathBuf::from),
             musicbrainz_url: get("MODULO_MUSICBRAINZ_URL")
                 .unwrap_or_else(|| DEFAULT_MUSICBRAINZ_URL.to_owned()),
             contact: get("MODULO_CONTACT"),
@@ -225,6 +229,7 @@ mod tests {
         assert_eq!(config.musicbrainz_url, "https://musicbrainz.org");
         assert_eq!(config.contact, None);
         assert_eq!(config.music_dir, None);
+        assert_eq!(config.web_dir, None);
         assert_eq!(config.ytdlp, None);
         assert_eq!(config.ffmpeg, PathBuf::from("ffmpeg"));
         assert!(config.trusted_proxies.is_empty());
@@ -315,6 +320,14 @@ mod tests {
         ])
         .unwrap_err();
         assert!(unclear.to_string().contains("on or off"), "{unclear}");
+    }
+
+    #[test]
+    fn the_web_app_is_served_from_a_folder_when_one_is_set() {
+        let set = config(&[("MODULO_WEB_DIR", "/usr/share/modulo/web")]).unwrap();
+        assert_eq!(set.web_dir, Some(PathBuf::from("/usr/share/modulo/web")));
+        let blank = config(&[("MODULO_WEB_DIR", " ")]).unwrap();
+        assert_eq!(blank.web_dir, None);
     }
 
     #[test]

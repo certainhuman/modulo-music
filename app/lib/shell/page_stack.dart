@@ -116,7 +116,7 @@ final class PlaylistPlace extends Place {
 class PageStacks extends Notifier<Map<Destination, List<Place>>> {
   @override
   Map<Destination, List<Place>> build() {
-    ref.watch(sessionProvider.select((session) => session.value?.token));
+    ref.watch(sessionProvider.select((session) => session.value?.identity));
     return const {};
   }
 

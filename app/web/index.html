@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!--
+    The Modulo server serves the web app at the root of its own address, so
+    the base is "/". flutter build replaces this with the value of
+    --base-href.
+  -->
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Your music, from your own server.">
+  <meta name="theme-color" content="#0B0B0B">
+  <meta name="color-scheme" content="dark">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Modulo">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+
+  <!-- Made by tool/make_icons.py from assets/icon/modulo.svg. -->
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="icon" type="image/png" href="favicon.png">
+
+  <title>Modulo</title>
+  <link rel="manifest" href="manifest.json">
+
+  <!-- The app's own canvas colour, so the page is not white while it loads. -->
+  <style>
+    html, body { background: #0B0B0B; }
+  </style>
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

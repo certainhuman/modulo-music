@@ -23,6 +23,10 @@ pub enum ApiError {
     InvalidCredentials,
     #[error("only an administrator can do this")]
     Forbidden,
+    /// A request signed in with the browser's cookie came without the header
+    /// the web app sends, so it may come from another site's page.
+    #[error("this request must come from the Modulo web app")]
+    ClientHeaderRequired,
     /// Not for this account to do, for a reason given.
     #[error("{0}")]
     NotAllowed(&'static str),
@@ -90,6 +94,7 @@ impl ApiError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::ClientHeaderRequired => (StatusCode::FORBIDDEN, "client_header_required"),
             Self::NotAllowed(_) => (StatusCode::FORBIDDEN, "not_allowed"),
             Self::TooManyAttempts(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),

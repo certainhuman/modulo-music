@@ -504,6 +504,8 @@ class _Library extends ConsumerWidget {
     final playingAlbum = ref.watch(
       playbackProvider.select((state) => state.current?.albumId),
     );
+    // Nothing is saved where nothing can be, as in a web browser.
+    final downloadsAvailable = ref.watch(downloadsAvailableProvider);
     final order = ref.watch(sidebarLayoutProvider).order;
     final libraryIcon = Icon(
       selected ? Icons.library_music : Icons.library_music_outlined,
@@ -603,20 +605,21 @@ class _Library extends ConsumerWidget {
           ),
           child: Row(
             children: [
-              for (final kind in SidebarShows.values) ...[
-                ChoiceChip(
-                  label: Text(kind.label),
-                  selected: shows == kind,
-                  labelStyle: theme.textTheme.labelMedium?.copyWith(
-                    fontSize: 13,
-                    color: shows == kind ? Palette.panel : Palette.text,
+              for (final kind in SidebarShows.values)
+                if (kind != SidebarShows.downloaded || downloadsAvailable) ...[
+                  ChoiceChip(
+                    label: Text(kind.label),
+                    selected: shows == kind,
+                    labelStyle: theme.textTheme.labelMedium?.copyWith(
+                      fontSize: 13,
+                      color: shows == kind ? Palette.panel : Palette.text,
+                    ),
+                    selectedColor: Palette.text,
+                    backgroundColor: Palette.selected,
+                    onSelected: (_) => onShows(kind),
                   ),
-                  selectedColor: Palette.text,
-                  backgroundColor: Palette.selected,
-                  onSelected: (_) => onShows(kind),
-                ),
-                const SizedBox(width: Space.sm),
-              ],
+                  const SizedBox(width: Space.sm),
+                ],
             ],
           ),
         ),

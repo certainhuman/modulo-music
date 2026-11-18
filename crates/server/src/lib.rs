@@ -24,6 +24,7 @@ pub mod radio;
 pub mod sources;
 pub mod storage;
 pub mod stream;
+pub mod web;
 
 use std::sync::Arc;
 

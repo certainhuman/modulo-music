@@ -1,0 +1,47 @@
+import 'dart:io';
+
+import 'package:flutter_riverpod/misc.dart';
+import 'package:modulo/auth/token_store.dart';
+import 'package:modulo/offline/background_transport.dart';
+import 'package:modulo/offline/download_transport.dart';
+import 'package:modulo/offline/file_offline_store.dart';
+import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/window_frame.dart';
+import 'package:modulo/src/rust/frb_generated.dart';
+import 'package:modulo/system/start_system_media_session.dart';
+import 'package:modulo/system/system_media_session.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Sets up what the app needs from a computer or phone, and returns the
+/// overrides that hand it to the app: the Rust bridge, the system's media
+/// controls and credential store, and a folder to keep downloads in.
+Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
+  await RustLib.init();
+  final systemMedia = await startSystemMediaSession();
+  // The app's own data folder, which the system does not clear on a whim the
+  // way it may clear a cache folder: downloads are meant to stay.
+  final dataFolder = await getApplicationSupportDirectory();
+  // On Windows the app draws the window's title bar itself, before the
+  // window is first shown.
+  final window = await WindowChrome.takeOver();
+
+  return [
+    windowChromeProvider.overrideWithValue(window),
+    systemMediaSessionProvider.overrideWithValue(systemMedia),
+    tokenStoreProvider.overrideWithValue(createTokenStore(preferences)),
+    offlineStoreProvider.overrideWithValue(
+      FileOfflineStore(Directory('${dataFolder.path}/offline')),
+    ),
+    // On a phone the app is often in the background or closed, and the
+    // system can download for it meanwhile. On a computer it stays open.
+    if (Platform.isAndroid)
+      downloadTransportProvider.overrideWith(
+        (ref) => BackgroundTransport(
+          api: () => ref.read(serverApiProvider),
+          store: () => ref.read(offlineStoreProvider),
+        ),
+      ),
+  ];
+}

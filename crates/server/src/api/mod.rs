@@ -21,6 +21,7 @@ use axum::{Json, Router, middleware};
 use serde::Serialize;
 
 use crate::AppState;
+use error::ApiError;
 
 /// Every list response is wrapped in an object, so paging details can be
 /// added later without breaking clients.
@@ -157,5 +158,12 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .nest("/api/v1", open.merge(signed_in))
+        .fallback(not_found)
         .with_state(state)
+}
+
+/// The answer to an address the API does not have, in the same form as any
+/// other error.
+pub async fn not_found() -> impl axum::response::IntoResponse {
+    ApiError::NotFound("address")
 }

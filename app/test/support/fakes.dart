@@ -226,6 +226,19 @@ class FakeServer {
   /// The device name given with each sign-in, in order.
   final deviceNames = <String?>[];
 
+  /// The session cookie a web browser holds, once the server has signed it
+  /// in with one. Sent with every request, as a browser sends it.
+  String? browserCookie;
+
+  static String? _clientOf(http.BaseRequest request) =>
+      request.headers['X-Modulo-Client'];
+
+  static http.Response get _noClientHeader => _error(
+    403,
+    'client_header_required',
+    'this request must come from the Modulo web app',
+  );
+
   /// What the server suggests, as it would send it.
   Map<String, dynamic> recommendations = {'sections': <Object>[]};
 
@@ -1203,6 +1216,11 @@ class FakeServer {
     final token = 'token-${++_serial}';
     sessions[token] = account.username.toLowerCase();
     deviceNames.add(body['device_name'] as String?);
+    // A browser is given the token in a cookie its pages cannot read.
+    if (body['cookie'] == true) {
+      browserCookie = token;
+      return _json({'user': account.toJson()});
+    }
     return _json({'token': token, 'user': account.toJson()});
   }
 
@@ -1214,6 +1232,11 @@ class FakeServer {
     final body = request.body.isEmpty
         ? const <String, dynamic>{}
         : jsonDecode(request.body) as Map<String, dynamic>;
+
+    // Only the web app itself may have a browser signed in by cookie.
+    if (body['cookie'] == true && _clientOf(request) == null) {
+      return _noClientHeader;
+    }
 
     // What needs no sign-in.
     switch ((request.method, path)) {
@@ -1255,9 +1278,14 @@ class FakeServer {
 
     // Everything else does.
     final authorization = request.headers['Authorization'] ?? '';
-    final token = authorization.startsWith('Bearer ')
+    final bearer = authorization.startsWith('Bearer ')
         ? authorization.substring('Bearer '.length)
         : null;
+    final token = bearer ?? browserCookie;
+    final byCookie = bearer == null && browserCookie != null;
+    if (byCookie && request.method != 'GET' && _clientOf(request) == null) {
+      return _noClientHeader;
+    }
     final me = accounts[sessions[token]];
     if (me == null) {
       return _error(401, 'unauthorized', 'sign in to use this server');
@@ -1278,6 +1306,8 @@ class FakeServer {
         return _json(me.toJson());
       case ('POST', ['api', 'v1', 'auth', 'sign-out']):
         sessions.remove(token);
+        // The browser is told to forget its cookie.
+        if (byCookie) browserCookie = null;
         return http.Response('', 204);
       case ('POST', ['api', 'v1', 'plays']):
         final sent = (body['plays'] as List<dynamic>)

@@ -36,6 +36,7 @@ Configuration is by environment variable:
 | `MODULO_BIND` | `127.0.0.1:4650` | Address the server listens on. |
 | `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`), fetched audio (`audio/`) and pictures (`art/`). |
 | `MODULO_MUSIC_DIR` | none | Folder of audio files to serve. Without it, no local files are served. |
+| `MODULO_WEB_DIR` | none | The web app, as `flutter build web` leaves it (`app/build/web`), to serve at `/`. Without it, only the API is served. See Web app. |
 | `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See Fetching audio and Streaming. |
 | `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
 | `MODULO_CONTACT` | none | A URL or email address sent to MusicBrainz in the User-Agent. MusicBrainz asks every client for one and may throttle clients without it. |
@@ -57,7 +58,8 @@ account.
   done, anyone who can reach the server can claim it.
 - **Signing in** returns a token, which the client sends with every request
   as `Authorization: Bearer <token>`. Tokens last until the device signs out,
-  the account is deleted, or its password is changed on another device.
+  the account is deleted, or its password is changed on another device. A
+  web browser is given its token in a cookie instead; see Web app.
 - **Administrators** can add and delete accounts and start a scan of the music
   folder. Everyone else can browse, search, import, ask for audio to be
   fetched, and play.
@@ -135,16 +137,67 @@ Both pass `Range` requests through untouched, which seeking needs. The app
 then connects to `https://music.example.com`. It warns before signing in to
 a plain `http://` address that is not on the local network.
 
+### Web app
+
+The app also runs in a web browser, served by the server itself, at its own
+address beside the API. Build it from `app/`, and point the server at the
+result:
+
+```bash
+flutter build web --release --no-web-resources-cdn
+```
+
+```bash
+MODULO_WEB_DIR=app/build/web cargo run -p modulo-server
+```
+
+Then open the server's address, such as `http://127.0.0.1:4650`, in a
+browser. `--no-web-resources-cdn` has the server send the parts of Flutter
+that would otherwise come from Google, so the app works on a network
+without the internet. Behind a reverse proxy, the app must be at the root of
+its address: `https://music.example.com/`, not `.../music/`.
+
+Every file of it is sent with `Cache-Control: no-cache`, so a browser asks
+each time whether there is a newer one, and an upgraded server never runs an
+old app; a file that has not changed costs a `304`. Where a `.br` or `.gz`
+copy of a file lies beside it, browsers that take it get that instead. An
+address without a file name extension is one of the app's own pages and gets
+`index.html`. Anything under `/api` is always the API's.
+
+**Signing in.** In a browser there is no address to choose: the server is
+the one the page came from. The app signs in with `"cookie": true`, and the
+server keeps the token in a cookie, `modulo_session`, out of reach of the
+page's scripts (`HttpOnly`, `SameSite=Strict`, and `Secure` when the page is
+served over HTTPS). The browser sends it with every request, the audio
+player's included, which could not send an `Authorization` header. It lasts
+400 days, the most browsers keep a cookie, counted afresh each time the app
+opens. A request signed in by the cookie that changes anything must carry
+the `X-Modulo-Client` header, which the app sends and a page on another site
+cannot add; without it, it is refused `403` with the code
+`client_header_required`. So is a sign-in asking for the cookie. Signing out
+ends the session and has the browser forget the cookie.
+
+**What it leaves out.** Nothing is kept in the browser: there are no
+downloads, the library is fetched again when the page is opened again, and
+favourites and plays made while the server cannot be reached are lost if
+the page is closed first. A track the server streams from a source is
+fetched when it is reached, not before. Media keys and the system's media
+controls work through the browser's Media Session. The volume and loudness
+levelling go through the Web Audio API, which can make a track louder as
+well as quieter. Letters the app's font lacks, such as Chinese or emoji,
+come from Google Fonts, so they need the internet.
+
 ### API
 
-`GET /health` reports the server and core versions. Everything else is under
-`/api/v1`:
+`GET /health` reports the server and core versions. An address the API does
+not have is answered `404` with the code `not_found`. Everything else is
+under `/api/v1`:
 
 | Request | What it does |
 |---|---|
 | `GET /setup` | Whether the server still needs its first account. Open to all. |
-| `POST /setup` | Create the first account and sign in. Works once. Body: `{"username", "password", "device_name"}`. |
-| `POST /auth/sign-in` | Sign in. Same body; answers with `{"token", "user"}`. Open to all. |
+| `POST /setup` | Create the first account and sign in. Works once. Body: `{"username", "password", "device_name"}`, and `"cookie": true` from a web browser. |
+| `POST /auth/sign-in` | Sign in. Same body; answers with `{"token", "user"}`, or with `"cookie": true`, sets the session cookie and answers `{"user"}`. See Web app. Open to all. |
 | `GET /auth/me`, `POST /auth/sign-out` | The signed-in account; end this session. |
 | `POST /auth/password` | Change your own password. Body: `{"current_password", "new_password"}`. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Administrators only. |
@@ -623,7 +676,8 @@ Run these from `app/`:
 flutter run -d windows
 ```
 
-It browses and plays what a Modulo server has. On first launch it asks for
+It browses and plays what a Modulo server has, on a computer, a phone, or
+in a web browser (see Web app). On first launch it asks for
 the server's address and a sign-in; the address defaults to
 `http://127.0.0.1:4650`, a server on the same machine. From an Android
 emulator, the host machine is `http://10.0.2.2:4650`. If the address is
@@ -1023,6 +1077,14 @@ From `app/`, widget tests (no native code needed):
 
 ```bash
 flutter test
+```
+
+They run the web app's way of signing in and its missing downloads too, in
+`test/web_app_test.dart`, but not in a browser. That the web app still
+builds is checked with:
+
+```bash
+flutter build web --release --no-web-resources-cdn
 ```
 
 Every one of these also checks what the app tells assistive technology. The

@@ -12,6 +12,10 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 
+/// Whether this app can save music on the device it runs on. A web browser
+/// cannot, so the web app shows no way to.
+final downloadsAvailableProvider = Provider<bool>((ref) => true);
+
 /// How far along the audio of one album is in being saved to this device.
 class AlbumDownload {
   const AlbumDownload({
@@ -151,7 +155,7 @@ class Downloads extends Notifier<DownloadsState> {
   int _era = 0;
 
   /// The sign-in the downloads belong to.
-  String? _token;
+  Object? _signIn;
   bool _working = false;
 
   /// Completes once what is already on the device has been read. Anything
@@ -166,14 +170,14 @@ class Downloads extends Notifier<DownloadsState> {
     _store = ref.watch(offlineStoreProvider);
     _transport = ref.watch(downloadTransportProvider);
     // Signing in or out replaces everything saved, so start again.
-    final token = ref.watch(
-      sessionProvider.select((session) => session.value?.token),
+    final signIn = ref.watch(
+      sessionProvider.select((session) => session.value?.identity),
     );
     // Signed out, or in as someone else: whatever was left downloading is
     // not for whoever comes next. (Signing in after starting up is not
     // that, and must not stop what went on while the app was closed.)
-    if (_token != null && token != _token) unawaited(_transport.reset());
-    _token = token;
+    if (_signIn != null && signIn != _signIn) unawaited(_transport.reset());
+    _signIn = signIn;
     ref.listen(onlineProvider, (_, online) {
       if (online && state.paused) {
         state = state.copyWith(paused: false);

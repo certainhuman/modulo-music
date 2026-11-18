@@ -1,13 +1,13 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:audio_service/audio_service.dart' as service;
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:modulo/system/system_media_session.dart';
 
 /// Media controls through the audio_service plugin: the notification, lock
-/// screen and headset buttons on Android, Now Playing on macOS, and MPRIS on
-/// Linux.
+/// screen and headset buttons on Android, Now Playing on macOS, MPRIS on
+/// Linux, and in a web browser its Media Session.
 ///
 /// On Android this is also what makes background playback possible. The
 /// plugin runs a foreground service for as long as something is playing or
@@ -45,7 +45,7 @@ class AudioServiceSession implements SystemMediaSession {
     );
 
     AudioSession? audioFocus;
-    if (Platform.isAndroid) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       audioFocus = await AudioSession.instance;
       await audioFocus.configure(const AudioSessionConfiguration.music());
     }

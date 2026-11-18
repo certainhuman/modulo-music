@@ -340,8 +340,10 @@ class _DownloadControl extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // An album the server has no audio for has nothing to download.
-    if (!album.tracks.any((entry) => entry.track.isPlayable)) {
+    // An album the server has no audio for has nothing to download, and
+    // a web browser has nowhere to keep it.
+    if (!ref.watch(downloadsAvailableProvider) ||
+        !album.tracks.any((entry) => entry.track.isPlayable)) {
       return const SizedBox.shrink();
     }
     final theme = Theme.of(context);

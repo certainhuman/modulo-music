@@ -15,12 +15,18 @@ final sharedPreferencesProvider = Provider<SharedPreferences>(
   (ref) => throw StateError('sharedPreferencesProvider was not overridden'),
 );
 
+/// The server's address when the app has no say in it: in a web browser,
+/// the address the app itself was loaded from. `null` where the person
+/// chooses.
+final fixedServerUrlProvider = Provider<Uri?>((ref) => null);
+
 /// The address of the server the app talks to, remembered between runs.
 class ServerUrl extends Notifier<Uri> {
   static const _key = 'server_url';
 
   @override
   Uri build() {
+    if (ref.watch(fixedServerUrlProvider) case final fixed?) return fixed;
     final saved = ref.watch(sharedPreferencesProvider).getString(_key);
     return ServerApi.parseBaseUrl(saved ?? '') ?? Uri.parse(defaultServerUrl);
   }
@@ -53,9 +59,15 @@ final serverApiProvider = Provider<ServerApi>(
   (ref) => ServerApi(
     baseUrl: ref.watch(serverUrlProvider),
     client: ref.watch(httpClientProvider),
-    // Only the token matters here; watching the whole session would rebuild
-    // this, and everything that depends on it, on every refresh.
-    token: ref.watch(sessionProvider.select((session) => session.value?.token)),
+    // Only the sign-in matters here; watching the whole session would
+    // rebuild this, and everything that depends on it, on every refresh.
+    token: ref
+        .watch(
+          sessionProvider.select(
+            (session) => (session.value?.identity, session.value?.token),
+          ),
+        )
+        .$2,
     // A request can outlast the sign-in it was made for, as a cover still
     // loading when someone signs out does. What then becomes of it is no
     // business of whoever is signed in now.

@@ -5,6 +5,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -51,6 +52,9 @@ const rememberedAdmin = '{"id":"user-1","username":"admin","is_admin":true}';
 /// way the app starts on a device that has been used before. Pass a
 /// different [token], or `null` to start signed out. [prepare] can put
 /// things into the app's stores before it starts.
+///
+/// With [browser] it runs as the web app does, with the token in the
+/// browser's cookie rather than in the app's token store.
 Future<TestApp> pumpApp(
   WidgetTester tester,
   Size size, {
@@ -61,6 +65,7 @@ Future<TestApp> pumpApp(
   Destination start = Destination.library,
   bool sidebarFolded = true,
   WindowState? window,
+  bool browser = false,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -72,7 +77,12 @@ Future<TestApp> pumpApp(
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
 
   final app = TestApp(server ?? FakeServer());
-  if (token != null) app.tokens.tokens[defaultServer] = token;
+  // A browser holds its sign-in in a cookie, out of the app's reach.
+  if (browser) {
+    app.server.browserCookie = token;
+  } else if (token != null) {
+    app.tokens.tokens[defaultServer] = token;
+  }
   SharedPreferences.setMockInitialValues({
     // A device that has signed in before also remembers who as.
     if (token == FakeServer.adminToken && rememberUser)
@@ -86,8 +96,8 @@ Future<TestApp> pumpApp(
       retry: (_, _) => null,
       overrides: [
         // The real provider calls into the native library, which is not
-        // loaded in widget tests.
-        coreVersionProvider.overrideWithValue('9.9.9-test'),
+        // loaded in widget tests. A browser has none.
+        coreVersionProvider.overrideWithValue(browser ? null : '9.9.9-test'),
         sharedPreferencesProvider.overrideWithValue(app.preferences),
         httpClientProvider.overrideWithValue(app.server.client),
         playbackEngineProvider.overrideWithValue(app.engine),
@@ -104,6 +114,12 @@ Future<TestApp> pumpApp(
           sidebarLayoutProvider.overrideWith(_FoldedSidebar.new),
         // As on Windows, where the app draws the window's title bar.
         if (window != null) windowChromeProvider.overrideWithValue(window),
+        // As in a web browser, loaded from the server.
+        if (browser) ...[
+          fixedServerUrlProvider.overrideWithValue(defaultServer),
+          cookieSessionProvider.overrideWithValue(true),
+          downloadsAvailableProvider.overrideWithValue(false),
+        ],
       ],
       child: const ModuloApp(),
     ),

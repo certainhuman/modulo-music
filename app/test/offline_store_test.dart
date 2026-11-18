@@ -3,7 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/file_offline_store.dart';
 
 void main() {
   late Directory root;

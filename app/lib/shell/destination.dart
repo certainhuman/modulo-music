@@ -25,7 +25,7 @@ class SelectedDestination extends Notifier<Destination> {
   Destination build() {
     // Whoever signs in next starts at the start, not where the last
     // person left off.
-    ref.watch(sessionProvider.select((session) => session.value?.token));
+    ref.watch(sessionProvider.select((session) => session.value?.identity));
     return ref.read(startingDestinationProvider);
   }
 

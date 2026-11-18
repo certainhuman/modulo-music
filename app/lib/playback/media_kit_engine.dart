@@ -3,14 +3,15 @@ import 'dart:math' as math;
 
 import 'package:media_kit/media_kit.dart';
 import 'package:modulo/playback/playback_engine.dart';
+import 'package:modulo/playback/player_backend.dart';
 
-/// Plays audio through media_kit, which wraps libmpv on every platform.
+/// Plays audio through media_kit, which wraps libmpv on every platform but
+/// the web, where it plays through the browser's own media element.
 class MediaKitEngine implements PlaybackEngine {
   MediaKitEngine() {
     // Opens the next track before the current one ends, so one that has to
     // be streamed from a source is ready when it is reached.
-    final mpv = _player.platform;
-    if (mpv is NativePlayer) {
+    if (_mpv case final mpv?) {
       unawaited(mpv.setProperty('prefetch-playlist', 'yes'));
       // media_kit gives up on an address after 5 seconds. A track the server
       // streams from a source can take longer than that to start, while the
@@ -20,6 +21,12 @@ class MediaKitEngine implements PlaybackEngine {
       );
     }
   }
+
+  /// libmpv, on a computer or phone; `null` in a web browser.
+  late final Mpv? _mpv = mpvOf(_player);
+
+  /// In a web browser, what sets how loud the player is; `null` elsewhere.
+  late final WebGain? _webGain = webGainFor(_player);
 
   /// How long a track may take to start sending, or stall, before it fails.
   static const networkTimeout = Duration(seconds: 30);
@@ -35,6 +42,14 @@ class MediaKitEngine implements PlaybackEngine {
   /// and the signal is multiplied by (volume / 100)^3.
   static double volumeFor(double decibels) =>
       100 * math.pow(10, decibels / 60).toDouble();
+
+  /// How much a web player's audio is multiplied by to play at [level],
+  /// from 0 to 1, and [decibels] louder. The level is on mpv's cubic scale,
+  /// so the volume slider sounds the same everywhere.
+  static double amplitudeFor({
+    required double level,
+    required double decibels,
+  }) => (math.pow(level, 3) * math.pow(10, decibels / 20)).toDouble();
 
   /// The gain, in dB, that [volume] plays at.
   static double decibelsOf(double volume) => volume <= 0
@@ -62,11 +77,15 @@ class MediaKitEngine implements PlaybackEngine {
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers = const {},
-  }) => _player.open(
-    Playlist([
-      for (final url in queue) Media(url.toString(), httpHeaders: headers),
-    ], index: startAt),
-  );
+  }) async {
+    // Opening a queue starts it playing.
+    await _webGain?.resume();
+    await _player.open(
+      Playlist([
+        for (final url in queue) Media(url.toString(), httpHeaders: headers),
+      ], index: startAt),
+    );
+  }
 
   @override
   Future<void> append(
@@ -109,7 +128,10 @@ class MediaKitEngine implements PlaybackEngine {
   });
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    await _webGain?.resume();
+    await _player.play();
+  }
 
   @override
   Future<void> pause() => _player.pause();
@@ -129,7 +151,7 @@ class MediaKitEngine implements PlaybackEngine {
   double _level = 1;
 
   /// Whether libmpv has `volume-gain`, finding out the first time.
-  Future<bool> _volumeGain(NativePlayer mpv) async {
+  Future<bool> _volumeGain(Mpv mpv) async {
     if (_hasVolumeGain case final known?) return known;
     final has = (await mpv.getProperty('volume-gain')).isNotEmpty;
     if (!has) {
@@ -142,8 +164,12 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Future<void> setGain(double decibels) async {
     _gain = decibels;
-    final mpv = _player.platform;
-    if (mpv is! NativePlayer) return;
+    if (_webGain case final web?) {
+      web.set(amplitudeFor(level: _level, decibels: _gain));
+      return;
+    }
+    final mpv = _mpv;
+    if (mpv == null) return;
     if (await _volumeGain(mpv)) {
       await mpv.setProperty('volume-gain', decibels.toStringAsFixed(2));
     } else {
@@ -154,8 +180,12 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Future<void> setVolume(double level) async {
     _level = level.clamp(0.0, 1.0);
-    final mpv = _player.platform;
-    if (mpv is! NativePlayer) return;
+    if (_webGain case final web?) {
+      web.set(amplitudeFor(level: _level, decibels: _gain));
+      return;
+    }
+    final mpv = _mpv;
+    if (mpv == null) return;
     if (await _volumeGain(mpv)) {
       // mpv's volume is on a cubic scale already, which is how loudness is
       // heard: halfway along sounds about half as loud.
@@ -166,13 +196,13 @@ class MediaKitEngine implements PlaybackEngine {
   }
 
   /// Both the gain and the volume, through `volume` alone.
-  Future<void> _setSharedVolume(NativePlayer mpv) =>
+  Future<void> _setSharedVolume(Mpv mpv) =>
       mpv.setProperty('volume', (volumeFor(_gain) * _level).toStringAsFixed(3));
 
   /// The gain libmpv is applying now, in dB, for tests.
   Future<double?> appliedGain() async {
-    final mpv = _player.platform;
-    if (mpv is! NativePlayer) return null;
+    final mpv = _mpv;
+    if (mpv == null) return null;
     if (_hasVolumeGain ?? true) {
       return double.tryParse(await mpv.getProperty('volume-gain'));
     }
@@ -190,10 +220,8 @@ class MediaKitEngine implements PlaybackEngine {
   }
 
   /// libmpv's version, for tests.
-  Future<String> mpvVersion() async {
-    final mpv = _player.platform;
-    return mpv is NativePlayer ? mpv.getProperty('mpv-version') : '';
-  }
+  Future<String> mpvVersion() async =>
+      await _mpv?.getProperty('mpv-version') ?? '';
 
   @override
   Future<void> stop() => _player.stop();

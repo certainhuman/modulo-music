@@ -27,7 +27,7 @@ import 'package:modulo/widgets/skeleton.dart';
 /// in providers rather than in the page. It starts afresh for whoever signs
 /// in next.
 void _startAfreshOnSignIn(Ref ref) =>
-    ref.watch(sessionProvider.select((session) => session.value?.token));
+    ref.watch(sessionProvider.select((session) => session.value?.identity));
 
 /// The lists the library can show.
 enum LibraryView {
@@ -192,12 +192,14 @@ final libraryOptionsProvider =
 
 /// Whether only what is saved on this device is listed: when asked for,
 /// and always without the server, since nothing else can be played then.
+/// Never where nothing can be saved, as in a web browser.
 final _savedOnlyProvider = Provider<bool>(
   (ref) =>
-      ref.watch(
-        libraryOptionsProvider.select((options) => options.savedOnly),
-      ) ||
-      !ref.watch(onlineProvider),
+      ref.watch(downloadsAvailableProvider) &&
+      (ref.watch(
+            libraryOptionsProvider.select((options) => options.savedOnly),
+          ) ||
+          !ref.watch(onlineProvider)),
 );
 
 /// The library's lists, with a switch between them.
@@ -217,7 +219,11 @@ class LibraryPage extends ConsumerWidget {
           label: (view) => view.label,
           onSelected: ref.read(libraryViewProvider.notifier).show,
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          more: [if (view.filterHint != null) const _SavedChip()],
+          more: [
+            if (view.filterHint != null &&
+                ref.watch(downloadsAvailableProvider))
+              const _SavedChip(),
+          ],
         ),
         if (view.filterHint != null) _Toolbar(view: view),
         Expanded(

@@ -50,6 +50,9 @@ dependencies:
   # The colour of each cover, for tinting what shows it. Flutter itself
   # depends on this version.
   material_color_utilities: ^0.13.0
+  # The browser's own APIs, for the web app: its media element's sound, and
+  # pictures handed to the browser by address.
+  web: ^1.1.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

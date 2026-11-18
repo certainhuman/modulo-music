@@ -1073,15 +1073,22 @@ pub async fn prune_unanchored(conn: &mut SqliteConnection) -> sqlx::Result<Prune
 pub async fn remove_other_fetched(
     db: &SqlitePool,
     track_id: Uuid,
-    keep: &str,
+    (keep_provider, keep_ref): (&str, &str),
+    saved_too: bool,
 ) -> sqlx::Result<Vec<Source>> {
+    // A file of the music folder with an origin is one the server saved
+    // there; one without is the owner's own, and never goes.
     let removed: Vec<(String, String)> = sqlx::query_as(
         "DELETE FROM rendition
-         WHERE track_id = ? AND provider <> 'local' AND provider_ref <> ?
+         WHERE track_id = ?
+           AND (provider <> 'local' OR (? AND origin IS NOT NULL))
+           AND NOT (provider = ? AND provider_ref = ?)
          RETURNING provider, provider_ref",
     )
     .bind(track_id)
-    .bind(keep)
+    .bind(saved_too)
+    .bind(keep_provider)
+    .bind(keep_ref)
     .fetch_all(db)
     .await?;
     Ok(removed

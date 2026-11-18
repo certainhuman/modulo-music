@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use common::{ALBUM, audio_fixture, get, mount_album, post, send_raw, send_raw_as_is};
+use common::{ALBUM, MusicFolder, audio_fixture, get, mount_album, post, send_raw, send_raw_as_is};
 use modulo_server::fetch::{
     BoxFuture, Candidate, Fetcher, Lane, Source, SourceError, Wanted, jobs,
 };
@@ -123,17 +123,30 @@ struct Setup {
 }
 
 async fn setup(sources: Vec<Arc<dyn Source>>) -> Setup {
+    setup_in(sources, None).await
+}
+
+/// As [`setup`], with a music folder that fetched audio is saved into.
+async fn setup_saving(sources: Vec<Arc<dyn Source>>) -> (Setup, MusicFolder) {
+    let music = MusicFolder::new();
+    let setup = setup_in(sources, Some(&music)).await;
+    (setup, music)
+}
+
+async fn setup_in(sources: Vec<Arc<dyn Source>>, music: Option<&MusicFolder>) -> Setup {
     let musicbrainz = MockServer::start().await;
     mount_album(&musicbrainz).await;
     let audio_folder = tempfile::tempdir().unwrap();
 
-    let mut state = common::state(&musicbrainz).await;
+    let mut state = match music {
+        Some(folder) => common::state_with_music(&musicbrainz, folder).await,
+        None => common::state(&musicbrainz).await,
+    };
     state.audio = Arc::new(AudioStore::new(audio_folder.path().to_owned()));
-    let fetcher = Arc::new(Fetcher::new(
-        state.db.clone(),
-        Arc::clone(&state.audio),
-        sources,
-    ));
+    let fetcher = Arc::new(
+        Fetcher::new(state.db.clone(), Arc::clone(&state.audio), sources)
+            .with_music_folder(state.local.clone(), music.is_some()),
+    );
     state.fetcher = Some(Arc::clone(&fetcher));
     common::remeasure_with(&mut state, "ffmpeg");
 
@@ -466,4 +479,115 @@ async fn an_unknown_album_is_not_found_and_strangers_are_turned_away() {
         let (status, _, _) = send_raw_as_is(&setup.app, request).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
     }
+}
+
+#[tokio::test]
+async fn saved_into_the_music_folder_a_track_is_filed_and_tagged_as_the_catalog_has_it() {
+    let (setup, music) = setup_saving(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    setup.request().await;
+
+    assert!(setup.fetcher.run_next().await.unwrap());
+
+    let album = setup.album().await;
+    let airbag = &album["tracks"][0];
+    let renditions = airbag["renditions"].as_array().unwrap();
+    assert_eq!(renditions.len(), 1, "{renditions:?}");
+    assert_eq!(renditions[0]["provider"], "local");
+    assert_eq!(renditions[0]["codec"], "opus");
+    // Nothing is left in the server's own folder.
+    assert_eq!(setup.stored_files(), Vec::<String>::new());
+
+    let file = music.path("Radiohead/OK Computer/01 Airbag.opus");
+    let tags = modulo_core::tags::read_tags(&file).unwrap();
+    assert_eq!(tags.title.as_deref(), Some("Airbag"));
+    assert_eq!(tags.artist.as_deref(), Some("Radiohead"));
+    assert_eq!(tags.album.as_deref(), Some("OK Computer"));
+    assert_eq!(tags.album_artist.as_deref(), Some("Radiohead"));
+    assert_eq!(tags.track_number, Some(1));
+    assert_eq!(
+        tags.musicbrainz.recording.map(|id| id.to_string()),
+        airbag["musicbrainz_id"].as_str().map(str::to_owned)
+    );
+    assert_eq!(
+        tags.musicbrainz.release_group.map(|id| id.to_string()),
+        Some(ALBUM.to_owned())
+    );
+
+    // A scan finds the file as it was recorded, and leaves it be.
+    let report = setup.state.local.as_ref().unwrap().scan().await.unwrap();
+    assert_eq!(
+        (report.files, report.unchanged, report.added, report.removed),
+        (1, 1, 0, 0),
+        "{report:?}"
+    );
+    assert_eq!(
+        setup.album().await["tracks"][0]["renditions"],
+        json!(renditions)
+    );
+
+    // It streams from the music folder.
+    let stream = format!(
+        "/api/v1/catalog/tracks/{}/stream",
+        airbag["id"].as_str().unwrap()
+    );
+    let (status, _, bytes) = send_raw(
+        &setup.app,
+        Request::get(&stream).body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, std::fs::read(&file).unwrap());
+
+    // Saved for whoever asked, it is not handed to every new account the
+    // way the owner's own files are.
+    let sam = modulo_server::auth::store::create_user(&setup.state.db, "sam", "!", false)
+        .await
+        .unwrap();
+    modulo_server::library::welcome(&setup.state.db, sam.id)
+        .await
+        .unwrap();
+    let sams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_album WHERE account_id = ?")
+        .bind(sam.id)
+        .fetch_one(&setup.state.db)
+        .await
+        .unwrap();
+    assert_eq!(sams, 0);
+}
+
+#[tokio::test]
+async fn a_file_already_in_the_saved_track_s_place_is_left_alone() {
+    let (setup, music) = setup_saving(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    music.write("Radiohead/OK Computer/01 Airbag.opus", b"the owner's own");
+    setup.request().await;
+
+    assert!(setup.fetcher.run_next().await.unwrap());
+
+    let album = setup.album().await;
+    assert_eq!(
+        album["tracks"][0]["renditions"][0]["provider"], "local",
+        "{album}"
+    );
+    assert_eq!(
+        std::fs::read(music.path("Radiohead/OK Computer/01 Airbag.opus")).unwrap(),
+        b"the owner's own"
+    );
+    assert!(
+        music
+            .path("Radiohead/OK Computer/01 Airbag (2).opus")
+            .is_file()
+    );
+}
+
+#[tokio::test]
+async fn audio_the_music_folder_cannot_take_is_kept_by_the_server() {
+    let (setup, music) = setup_saving(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    // A file where the artist's folder would go.
+    music.write("Radiohead", b"not a folder");
+    setup.request().await;
+
+    assert!(setup.fetcher.run_next().await.unwrap());
+
+    let album = setup.album().await;
+    assert_eq!(album["tracks"][0]["renditions"][0]["provider"], "fake");
+    assert_eq!(setup.stored_files().len(), 1);
 }

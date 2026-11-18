@@ -288,7 +288,7 @@ pub async fn welcome(db: &SqlitePool, account: Uuid) -> sqlx::Result<()> {
          SELECT DISTINCT ?, at.album_id, ?
          FROM album_track at
          JOIN rendition r ON r.track_id = at.track_id
-         WHERE r.provider = ?
+         WHERE r.provider = ? AND r.origin IS NULL
          ON CONFLICT (account_id, album_id) DO NOTHING",
     )
     .bind(account)

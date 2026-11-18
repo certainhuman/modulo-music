@@ -42,6 +42,19 @@ pub fn rendition_file(
     }
 }
 
+/// The file's extension in lower case, if it is a short run of letters and
+/// digits: one to give the file under a name of the server's choosing.
+pub fn usable_extension(file: &Path) -> Option<String> {
+    file.extension()
+        .and_then(|extension| extension.to_str())
+        .filter(|extension| {
+            !extension.is_empty()
+                && extension.len() <= 8
+                && extension.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+        .map(str::to_ascii_lowercase)
+}
+
 pub struct AudioStore {
     root: PathBuf,
 }
@@ -85,21 +98,12 @@ impl AudioStore {
     /// be unique or even valid: YouTube's IDs differ only by case, which
     /// Windows and macOS do not tell apart.
     pub async fn adopt(&self, file: &Path, provider: &str) -> io::Result<String> {
-        let extension = file
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .filter(|extension| {
-                !extension.is_empty()
-                    && extension.len() <= 8
-                    && extension.chars().all(|c| c.is_ascii_alphanumeric())
-            })
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "the file has no usable extension",
-                )
-            })?
-            .to_ascii_lowercase();
+        let extension = usable_extension(file).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the file has no usable extension",
+            )
+        })?;
         let reference = format!("{provider}/{}.{extension}", Uuid::now_v7());
         let destination = path_under(&self.root, &reference).ok_or_else(|| {
             io::Error::new(

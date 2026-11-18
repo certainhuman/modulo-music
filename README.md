@@ -36,6 +36,7 @@ Configuration is by environment variable:
 | `MODULO_BIND` | `127.0.0.1:4650` | Address the server listens on. |
 | `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`), fetched audio (`audio/`) and pictures (`art/`). |
 | `MODULO_MUSIC_DIR` | none | Folder of audio files to serve. Without it, no local files are served. |
+| `MODULO_SAVE_TO_MUSIC_DIR` | `off` | `on` saves fetched audio into the music folder, filed and tagged, instead of into `audio/` under the data folder. Needs `MODULO_MUSIC_DIR`, and the server needs write access to it. See Saving into the music folder. |
 | `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See Fetching audio and Streaming. |
 | `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
 | `MODULO_CONTACT` | none | A URL or email address sent to MusicBrainz in the User-Agent. MusicBrainz asks every client for one and may throttle clients without it. |
@@ -455,6 +456,35 @@ with the reason, and is tried again the next time the album is asked for.
 Requests survive a restart of the server.
 
 Not there yet: choosing a different YouTube match by hand.
+
+### Saving into the music folder
+
+With `MODULO_SAVE_TO_MUSIC_DIR=on`, audio the server fetches, from any
+source and for any reason, goes into the music folder instead of the data
+folder, where other players and file browsers see it too:
+
+- It is filed as `Album Artist/Album/01 Title.opus`, with the disc first on
+  an album of several (`2-01 Title.opus`), or as `Artist/Title.opus` for a
+  track on no album. A track on several albums is filed under one that
+  someone has in their library, else a studio album over a single or a
+  compilation, else the earliest. Names lose the characters Windows does not
+  allow (`AC/DC` becomes `AC_DC`). A name already taken gets a number:
+  `01 Title (2).opus`. The server never overwrites a file.
+- It is tagged with what the catalog says: title, artist, album, album
+  artist, track and disc number, release date, and MusicBrainz IDs, so a
+  scan, or Picard, or another player, knows exactly what it is.
+- Its rendition is a file of the music folder that remembers the server
+  saved it, so a scan finds it unchanged. When better audio replaces it
+  (see Upgrades), the server deletes it, and the folders it leaves empty.
+  Files the server did not save are never deleted, and they alone are put in
+  each new account's library.
+
+Where the data and music folders are on different drives, the file is
+copied across under a hidden name and renamed into place, so a scan never
+sees half a file. If the music folder cannot take the file, as when the
+server may not write there, the server keeps it in its own folder as before
+and logs why. Audio fetched before the setting was turned on stays where it
+is.
 
 ### Asking YouTube Music directly
 

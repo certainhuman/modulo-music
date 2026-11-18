@@ -345,16 +345,27 @@ impl Fetcher {
                 continue;
             }
 
-            let reference = self
+            let kept = self
                 .keep_read(job.track_id, source.key(), &offer.candidate, file, &audio)
                 .await
                 .map_err(|error| internal(&error))?;
-            // What was fetched before is not needed any more.
-            let replaced = store::remove_other_fetched(&self.db, job.track_id, &reference)
-                .await
-                .map_err(|error| internal(&error))?;
+            // What was fetched before is not needed any more, nor a copy
+            // the server saved into the music folder.
+            let replaced = store::remove_other_fetched(
+                &self.db,
+                job.track_id,
+                (&kept.provider, &kept.reference),
+                self.music.is_some(),
+            )
+            .await
+            .map_err(|error| internal(&error))?;
             for old in replaced {
-                self.store.remove(&old.provider_ref).await;
+                match (&self.music, old.provider.as_str()) {
+                    (Some(music), crate::local::PROVIDER) => {
+                        music.remove_saved(&old.provider_ref).await;
+                    }
+                    _ => self.store.remove(&old.provider_ref).await,
+                }
             }
             return Ok(());
         }

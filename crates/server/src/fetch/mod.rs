@@ -36,6 +36,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::catalog::store::{self, RenditionInput};
+use crate::local::LocalLibrary;
 use crate::storage::AudioStore;
 use jobs::Job;
 
@@ -226,6 +227,11 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 pub struct Fetcher {
     db: SqlitePool,
     store: Arc<AudioStore>,
+    /// The music folder, if there is one: where fetched audio goes when
+    /// `save_to_music` is set, and where a copy saved there before is
+    /// deleted from when better audio replaces it.
+    music: Option<Arc<LocalLibrary>>,
+    save_to_music: bool,
     /// The enabled sources, in the order they are asked.
     sources: RwLock<Vec<Arc<dyn Source>>>,
     /// Signalled when something is queued, or sources change.
@@ -242,11 +248,21 @@ impl Fetcher {
         Self {
             db,
             store,
+            music: None,
+            save_to_music: false,
             sources: RwLock::new(sources),
             wake: Notify::new(),
             wake_upgrade: Notify::new(),
             fetched: OnceLock::new(),
         }
+    }
+
+    /// Gives the fetcher the music folder, and has it save what it fetches
+    /// there if `save` is set.
+    pub fn with_music_folder(mut self, music: Option<Arc<LocalLibrary>>, save: bool) -> Self {
+        self.save_to_music = save && music.is_some();
+        self.music = music;
+        self
     }
 
     /// Replaces the sources, as when the administrator changes them. A
@@ -514,8 +530,9 @@ impl Fetcher {
         Ok(())
     }
 
-    /// Moves a fetched file that has been read into the audio store, records
-    /// it as a rendition of the track, and returns its reference.
+    /// Moves a fetched file that has been read into the music folder or
+    /// the audio store, records it as a rendition of the track, and says
+    /// where it went.
     async fn keep_read(
         &self,
         track_id: Uuid,
@@ -523,7 +540,25 @@ impl Fetcher {
         candidate: &Candidate,
         file: PathBuf,
         audio: &modulo_core::file::AudioFile,
-    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Kept, Box<dyn std::error::Error + Send + Sync>> {
+        if self.save_to_music
+            && let Some(music) = &self.music
+        {
+            match self
+                .save_into(music, track_id, provider, candidate, &file, audio)
+                .await
+            {
+                Ok(kept) => return Ok(kept),
+                Err(Unsaved::Elsewhere(error)) => {
+                    tracing::warn!(
+                        %error,
+                        "could not save fetched audio into the music folder, so the server keeps it"
+                    );
+                }
+                Err(Unsaved::Unrecorded(error)) => return Err(error),
+            }
+        }
+
         let size_bytes = tokio::fs::metadata(&file)
             .await
             .ok()
@@ -554,8 +589,100 @@ impl Fetcher {
             },
         )
         .await?;
-        Ok(reference)
+        Ok(Kept {
+            provider: provider.to_owned(),
+            reference,
+        })
     }
+
+    /// Tags a fetched file with what the catalog says of the track, moves
+    /// it into the music folder under its artist and album, and records it
+    /// as a file of the folder, saved by the server.
+    async fn save_into(
+        &self,
+        music: &LocalLibrary,
+        track_id: Uuid,
+        provider: &str,
+        candidate: &Candidate,
+        file: &Path,
+        audio: &modulo_core::file::AudioFile,
+    ) -> Result<Kept, Unsaved> {
+        let elsewhere = |error: Box<dyn std::error::Error + Send + Sync>| Unsaved::Elsewhere(error);
+        let filing = crate::filing::filing_of(&self.db, track_id)
+            .await
+            .map_err(|error| elsewhere(error.into()))?
+            .ok_or_else(|| elsewhere("the track is not in the catalog".into()))?;
+        let extension = crate::storage::usable_extension(file)
+            .ok_or_else(|| elsewhere("the file has no usable extension".into()))?;
+
+        let tags = filing.tags();
+        let tagged = file.to_owned();
+        match tokio::task::spawn_blocking(move || modulo_core::tags::write_tags(&tagged, &tags))
+            .await
+        {
+            Ok(Ok(())) => {}
+            // Untagged, it is still the track: the rendition says so.
+            Ok(Err(error)) => tracing::warn!(%error, "could not tag fetched audio"),
+            Err(error) => tracing::warn!(%error, "could not tag fetched audio"),
+        }
+
+        let arrival = music
+            .take_in(file, &filing.path(&extension))
+            .await
+            .map_err(|error| elsewhere(error.into()))?;
+
+        // In the folder now: what goes wrong from here is not undone by
+        // keeping the file elsewhere.
+        let format = &audio.format;
+        let duration_ms = i64::try_from(audio.tags.duration.as_millis())
+            .ok()
+            .filter(|&duration| duration > 0);
+        let origin = format!("{provider}:{}", candidate.id);
+        let mut connection = self
+            .db
+            .acquire()
+            .await
+            .map_err(|error| Unsaved::Unrecorded(error.into()))?;
+        store::upsert_rendition(
+            &mut connection,
+            &RenditionInput {
+                track_id,
+                provider: crate::local::PROVIDER,
+                provider_ref: &arrival.provider_ref,
+                origin: Some(&origin),
+                codec: format.codec.as_str(),
+                lossless: format.codec.is_lossless(),
+                bitrate_kbps: format.bitrate_kbps,
+                sample_rate_hz: format.sample_rate_hz,
+                bit_depth: format.bit_depth.map(u32::from),
+                channels: format.channels.map(u32::from),
+                duration_ms,
+                size_bytes: Some(arrival.size),
+                modified_at: Some(arrival.modified_at),
+            },
+        )
+        .await
+        .map_err(|error| Unsaved::Unrecorded(error.into()))?;
+        tracing::info!(file = %arrival.provider_ref, "saved fetched audio into the music folder");
+        Ok(Kept {
+            provider: crate::local::PROVIDER.to_owned(),
+            reference: arrival.provider_ref.clone(),
+        })
+    }
+}
+
+/// Where a fetched file went: the provider and reference of its rendition.
+struct Kept {
+    provider: String,
+    reference: String,
+}
+
+/// Why a file was not saved into the music folder.
+enum Unsaved {
+    /// Before it was moved: it can be kept in the audio store instead.
+    Elsewhere(Box<dyn std::error::Error + Send + Sync>),
+    /// After: it is in the folder, but has no rendition.
+    Unrecorded(Box<dyn std::error::Error + Send + Sync>),
 }
 
 #[cfg(test)]

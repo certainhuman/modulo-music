@@ -56,7 +56,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let audio = Arc::new(AudioStore::new(config.audio_dir()));
-    let fetcher = Arc::new(Fetcher::new(db.clone(), Arc::clone(&audio), Vec::new()));
+    let fetcher = Arc::new(
+        Fetcher::new(db.clone(), Arc::clone(&audio), Vec::new())
+            .with_music_folder(local.clone(), config.save_to_music_dir),
+    );
+    if config.save_to_music_dir {
+        tracing::info!("fetched audio is saved into the music folder");
+    }
     let sources = Arc::new(SourceManager::new(
         db.clone(),
         Environment {

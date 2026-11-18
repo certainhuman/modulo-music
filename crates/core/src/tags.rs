@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use lofty::config::WriteOptions;
 use lofty::file::{AudioFile as _, TaggedFile, TaggedFileExt as _};
 use lofty::tag::{Accessor as _, ItemKey, Tag};
 use uuid::Uuid;
@@ -39,6 +40,85 @@ pub struct MusicBrainzIds {
 /// only `duration` is filled in.
 pub fn read_tags(path: impl AsRef<Path>) -> Result<TrackTags, ReadError> {
     read_audio_file(path).map(|file| file.tags)
+}
+
+/// What [`write_tags`] puts into a file: the catalog's own account of a
+/// track, so that the file says what it is wherever it ends up.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TagsToWrite {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    /// As MusicBrainz gives it: YYYY, YYYY-MM or YYYY-MM-DD.
+    pub date: Option<String>,
+    pub musicbrainz: MusicBrainzIds,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("could not write tags to {}: {source}", path.display())]
+pub struct WriteError {
+    pub path: std::path::PathBuf,
+    #[source]
+    pub source: Box<dyn std::error::Error + Send + Sync>,
+}
+
+/// Writes `tags` into the file at `path`, in the file's own kind of tag,
+/// over whatever those fields held. Other fields are left as they were.
+pub fn write_tags(path: impl AsRef<Path>, tags: &TagsToWrite) -> Result<(), WriteError> {
+    let path = path.as_ref();
+    write(path, tags).map_err(|source| WriteError {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+fn write(path: &Path, tags: &TagsToWrite) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut file = lofty::read_from_path(path)?;
+    let kind = file.primary_tag_type();
+    if file.tag(kind).is_none() {
+        file.insert_tag(Tag::new(kind));
+    }
+    let tag = file.tag_mut(kind).ok_or("the file has no room for tags")?;
+
+    tag.set_title(tags.title.clone());
+    tag.set_artist(tags.artist.clone());
+    let text = |tag: &mut Tag, key: ItemKey, value: Option<String>| match value {
+        Some(value) => {
+            tag.insert_text(key, value);
+        }
+        None => tag.remove_key(key),
+    };
+    text(tag, ItemKey::AlbumTitle, tags.album.clone());
+    text(tag, ItemKey::AlbumArtist, tags.album_artist.clone());
+    text(tag, ItemKey::RecordingDate, tags.date.clone());
+    match tags.track_number {
+        Some(number) => tag.set_track(number),
+        None => tag.remove_track(),
+    }
+    match tags.disc_number {
+        Some(number) => tag.set_disk(number),
+        None => tag.remove_disk(),
+    }
+    let ids = &tags.musicbrainz;
+    let id = |id: Option<Uuid>| id.map(|id| id.to_string());
+    text(tag, ItemKey::MusicBrainzRecordingId, id(ids.recording));
+    text(
+        tag,
+        ItemKey::MusicBrainzReleaseGroupId,
+        id(ids.release_group),
+    );
+    text(tag, ItemKey::MusicBrainzArtistId, id(ids.artist));
+    text(
+        tag,
+        ItemKey::MusicBrainzReleaseArtistId,
+        id(ids.album_artist),
+    );
+
+    file.save_to_path(path, WriteOptions::default())?;
+    Ok(())
 }
 
 impl TrackTags {
@@ -199,6 +279,72 @@ mod tests {
         assert_eq!(ids.artist, None);
         assert_eq!(ids.album_artist, Some(Uuid::from_u128(3)));
         assert_eq!(ids.release_group, None);
+    }
+
+    fn written() -> TagsToWrite {
+        TagsToWrite {
+            title: "Airbag".to_owned(),
+            artist: "Radiohead".to_owned(),
+            album: Some("OK Computer".to_owned()),
+            album_artist: Some("Radiohead".to_owned()),
+            track_number: Some(1),
+            disc_number: Some(1),
+            date: Some("1997-05-21".to_owned()),
+            musicbrainz: MusicBrainzIds {
+                recording: Some(Uuid::from_u128(1)),
+                release_group: Some(Uuid::from_u128(2)),
+                artist: Some(Uuid::from_u128(3)),
+                album_artist: Some(Uuid::from_u128(3)),
+            },
+        }
+    }
+
+    #[test]
+    fn written_tags_read_back_over_what_was_there() {
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.set_title("Airbag (Official Audio)".to_owned());
+        tag.set_artist("RadioheadVEVO".to_owned());
+        tag.set_track(9);
+        let (_dir, path) = wav_with_tag(&tag);
+
+        write_tags(&path, &written()).unwrap();
+
+        assert_eq!(
+            read_tags(&path).unwrap(),
+            TrackTags {
+                title: Some("Airbag".to_owned()),
+                artist: Some("Radiohead".to_owned()),
+                album: Some("OK Computer".to_owned()),
+                album_artist: Some("Radiohead".to_owned()),
+                track_number: Some(1),
+                disc_number: Some(1),
+                musicbrainz: written().musicbrainz,
+                duration: Duration::from_secs(1),
+            }
+        );
+    }
+
+    #[test]
+    fn tags_are_written_into_an_untagged_opus_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.opus");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/audio/opus.opus"),
+            &path,
+        )
+        .unwrap();
+        let mut tags = written();
+        tags.album = None;
+        tags.track_number = None;
+
+        write_tags(&path, &tags).unwrap();
+
+        let read = read_tags(&path).unwrap();
+        assert_eq!(read.title.as_deref(), Some("Airbag"));
+        assert_eq!(read.album, None);
+        assert_eq!(read.track_number, None);
+        assert_eq!(read.musicbrainz, tags.musicbrainz);
+        assert!(read.duration > Duration::ZERO);
     }
 
     #[test]

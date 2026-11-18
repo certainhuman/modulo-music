@@ -38,6 +38,9 @@ pub struct LocalLibrary {
     root: PathBuf,
     db: SqlitePool,
     running: AtomicBool,
+    /// Files the server is putting into the folder this moment, which a
+    /// scan leaves to it.
+    arriving: Mutex<HashSet<String>>,
     last: Mutex<LastScan>,
     /// Signalled after each scan that recorded something.
     changed: OnceLock<Arc<Notify>>,
@@ -115,6 +118,7 @@ impl LocalLibrary {
             root,
             db,
             running: AtomicBool::new(false),
+            arriving: Mutex::new(HashSet::new()),
             last: Mutex::new(LastScan::default()),
             changed: OnceLock::new(),
         }
@@ -212,9 +216,16 @@ impl LocalLibrary {
         }
         report.files = found.len() as u32;
 
+        // Taken after the walk and before the database is read: a file the
+        // walk found that is no longer arriving has its rendition by now.
+        let arriving = self.arriving();
         let known = store::stored_files(&self.db, PROVIDER).await?;
         let mut present = HashSet::with_capacity(found.len());
         for file in found {
+            if arriving.contains(&file.provider_ref) {
+                present.insert(file.provider_ref);
+                continue;
+            }
             let fingerprint = (Some(file.size), Some(file.modified_at));
             let previous = known.get(&file.provider_ref);
             if previous == Some(&fingerprint) {
@@ -245,6 +256,14 @@ impl LocalLibrary {
 
         let mut tx = self.db.begin().await?;
         for provider_ref in known.keys().filter(|known| !present.contains(*known)) {
+            // Put in place by the server since the walk.
+            if arriving.contains(provider_ref)
+                || self
+                    .path_of(provider_ref)
+                    .is_some_and(|path| path.is_file())
+            {
+                continue;
+            }
             store::delete_rendition(&mut tx, PROVIDER, provider_ref).await?;
             report.removed += 1;
         }
@@ -335,11 +354,144 @@ impl LocalLibrary {
         tx.commit().await
     }
 
+    fn arriving(&self) -> HashSet<String> {
+        self.arriving
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Moves `file` into the folder at `wanted`, a relative path with
+    /// forward slashes, or beside it as `Title (2).opus` and so on if that
+    /// is taken. A scan leaves the file alone until the returned
+    /// [`Arrival`] is dropped, which is to be after its rendition is
+    /// recorded.
+    pub async fn take_in(&self, file: &Path, wanted: &str) -> std::io::Result<Arrival<'_>> {
+        let (provider_ref, destination) = self.claim_free_name(wanted)?;
+        let mut arrival = Arrival {
+            library: self,
+            provider_ref,
+            size: 0,
+            modified_at: 0,
+        };
+        if let Some(folder) = destination.parent() {
+            tokio::fs::create_dir_all(folder).await?;
+        }
+        move_into_place(file, &destination).await?;
+        let metadata = tokio::fs::metadata(&destination).await?;
+        arrival.size = i64::try_from(metadata.len()).unwrap_or(i64::MAX);
+        arrival.modified_at = metadata.modified().map(unix_millis).unwrap_or(0);
+        Ok(arrival)
+    }
+
+    fn claim_free_name(&self, wanted: &str) -> std::io::Result<(String, PathBuf)> {
+        let (folder, name) = wanted.rsplit_once('/').unwrap_or(("", wanted));
+        let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+        let mut arriving = self
+            .arriving
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for n in 1..100 {
+            let name = match (n, extension) {
+                (1, _) => name.to_owned(),
+                (n, "") => format!("{stem} ({n})"),
+                (n, extension) => format!("{stem} ({n}).{extension}"),
+            };
+            let reference = match folder {
+                "" => name,
+                folder => format!("{folder}/{name}"),
+            };
+            let path = self.path_of(&reference).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "the name would lead outside the music folder",
+                )
+            })?;
+            if arriving.contains(&reference) || std::fs::symlink_metadata(&path).is_ok() {
+                continue;
+            }
+            arriving.insert(reference.clone());
+            return Ok((reference, path));
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "every name for the file is taken",
+        ))
+    }
+
+    /// Deletes a file the server saved into the folder, and the folders it
+    /// leaves empty, as when better audio has replaced it. Never call it
+    /// for a file the server did not put there.
+    pub async fn remove_saved(&self, provider_ref: &str) {
+        let Some(path) = self.path_of(provider_ref) else {
+            return;
+        };
+        if let Err(error) = tokio::fs::remove_file(&path).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(file = %path.display(), %error, "could not delete a saved file");
+            return;
+        }
+        let mut folder = path.parent();
+        while let Some(current) = folder {
+            if current == self.root
+                || !current.starts_with(&self.root)
+                || tokio::fs::remove_dir(current).await.is_err()
+            {
+                break;
+            }
+            folder = current.parent();
+        }
+    }
+
     /// The file a `local` provider reference points at, or `None` if the
     /// reference would lead outside the music folder.
     pub fn path_of(&self, provider_ref: &str) -> Option<PathBuf> {
         path_under(&self.root, provider_ref)
     }
+}
+
+/// A file just put into the music folder by [`LocalLibrary::take_in`].
+pub struct Arrival<'a> {
+    library: &'a LocalLibrary,
+    /// Its path relative to the music folder, with forward slashes.
+    pub provider_ref: String,
+    pub size: i64,
+    /// Unix milliseconds, as a scan reads it.
+    pub modified_at: i64,
+}
+
+impl Drop for Arrival<'_> {
+    fn drop(&mut self) {
+        self.library
+            .arriving
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.provider_ref);
+    }
+}
+
+/// Moves a file, copying it where it cannot be renamed, as from one drive
+/// to another. The copy is made beside its place under a hidden name, which
+/// a scan skips, so the file only ever appears whole.
+async fn move_into_place(from: &Path, to: &Path) -> std::io::Result<()> {
+    if tokio::fs::rename(from, to).await.is_ok() {
+        return Ok(());
+    }
+    let folder = to.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "nowhere to put the file")
+    })?;
+    let copy = folder.join(format!(".modulo-{}.part", uuid::Uuid::now_v7()));
+    let copied = match tokio::fs::copy(from, &copy).await {
+        Ok(_) => tokio::fs::rename(&copy, to).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = copied {
+        let _ = tokio::fs::remove_file(&copy).await;
+        return Err(error);
+    }
+    let _ = tokio::fs::remove_file(from).await;
+    Ok(())
 }
 
 impl ScanReport {

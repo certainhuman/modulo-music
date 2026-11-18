@@ -24,6 +24,11 @@ pub struct Config {
     /// `MODULO_MUSIC_DIR`: folder of audio files to serve. Local files are
     /// disabled when it is not set.
     pub music_dir: Option<PathBuf>,
+    /// `MODULO_SAVE_TO_MUSIC_DIR`: whether audio the server fetches goes
+    /// into the music folder, as `Artist/Album/01 Title.opus` with tags,
+    /// rather than into its own audio folder. Off unless set to `on`, and
+    /// only allowed with a music folder.
+    pub save_to_music_dir: bool,
     /// `MODULO_MUSICBRAINZ_URL`: MusicBrainz or a mirror of it.
     pub musicbrainz_url: String,
     /// `MODULO_CONTACT`: a URL or email address sent to MusicBrainz in the
@@ -107,6 +112,30 @@ impl Config {
             }
         };
 
+        let music_dir = get("MODULO_MUSIC_DIR").map(PathBuf::from);
+        let save_to_music_dir = match get("MODULO_SAVE_TO_MUSIC_DIR") {
+            None => false,
+            Some(off) if off.eq_ignore_ascii_case("off") => false,
+            Some(on) if on.eq_ignore_ascii_case("on") => {
+                if music_dir.is_none() {
+                    return Err(ConfigError {
+                        name: "MODULO_SAVE_TO_MUSIC_DIR",
+                        value: on,
+                        reason: "there is no music folder to save to: set MODULO_MUSIC_DIR"
+                            .to_owned(),
+                    });
+                }
+                true
+            }
+            Some(other) => {
+                return Err(ConfigError {
+                    name: "MODULO_SAVE_TO_MUSIC_DIR",
+                    value: other,
+                    reason: "it is on or off".to_owned(),
+                });
+            }
+        };
+
         let listenbrainz_url = match get("MODULO_LISTENBRAINZ_URL") {
             Some(off) if off.eq_ignore_ascii_case("off") => None,
             Some(url) => Some(url),
@@ -137,7 +166,8 @@ impl Config {
             data_dir: get("MODULO_DATA_DIR")
                 .unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned())
                 .into(),
-            music_dir: get("MODULO_MUSIC_DIR").map(PathBuf::from),
+            music_dir,
+            save_to_music_dir,
             musicbrainz_url: get("MODULO_MUSICBRAINZ_URL")
                 .unwrap_or_else(|| DEFAULT_MUSICBRAINZ_URL.to_owned()),
             contact: get("MODULO_CONTACT"),
@@ -256,6 +286,35 @@ mod tests {
     fn a_music_folder_can_be_set() {
         let config = config(&[("MODULO_MUSIC_DIR", "/srv/music")]).unwrap();
         assert_eq!(config.music_dir, Some(PathBuf::from("/srv/music")));
+    }
+
+    #[test]
+    fn fetched_audio_goes_into_the_music_folder_only_when_asked() {
+        assert!(!config(&[]).unwrap().save_to_music_dir);
+        let on = config(&[
+            ("MODULO_MUSIC_DIR", "/srv/music"),
+            ("MODULO_SAVE_TO_MUSIC_DIR", "ON"),
+        ])
+        .unwrap();
+        assert!(on.save_to_music_dir);
+        let off = config(&[
+            ("MODULO_MUSIC_DIR", "/srv/music"),
+            ("MODULO_SAVE_TO_MUSIC_DIR", "off"),
+        ])
+        .unwrap();
+        assert!(!off.save_to_music_dir);
+
+        let nowhere = config(&[("MODULO_SAVE_TO_MUSIC_DIR", "on")]).unwrap_err();
+        assert!(
+            nowhere.to_string().contains("MODULO_MUSIC_DIR"),
+            "{nowhere}"
+        );
+        let unclear = config(&[
+            ("MODULO_MUSIC_DIR", "/srv/music"),
+            ("MODULO_SAVE_TO_MUSIC_DIR", "yes"),
+        ])
+        .unwrap_err();
+        assert!(unclear.to_string().contains("on or off"), "{unclear}");
     }
 
     #[test]

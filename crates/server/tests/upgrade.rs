@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{ALBUM, audio_fixture, get, mount_album, post};
+use common::{ALBUM, MusicFolder, audio_fixture, get, mount_album, post};
 use modulo_server::fetch::jobs;
 use modulo_server::fetch::{
     BoxFuture, Candidate, Fetcher, Lane, Quality, Source, SourceError, Wanted,
@@ -213,18 +213,25 @@ struct Setup {
 /// OK Computer in the catalog, with Airbag's audio fetched by [`Filler`],
 /// and `upgrades` set up.
 async fn setup(upgrades: Vec<Arc<dyn Source>>) -> Setup {
+    setup_in(upgrades, None).await
+}
+
+/// As [`setup`], with a music folder that fetched audio is saved into.
+async fn setup_in(upgrades: Vec<Arc<dyn Source>>, music: Option<&MusicFolder>) -> Setup {
     let musicbrainz = MockServer::start().await;
     mount_album(&musicbrainz).await;
     let audio_folder = tempfile::tempdir().unwrap();
-    let mut state = common::state(&musicbrainz).await;
+    let mut state = match music {
+        Some(folder) => common::state_with_music(&musicbrainz, folder).await,
+        None => common::state(&musicbrainz).await,
+    };
     state.audio = Arc::new(AudioStore::new(audio_folder.path().to_owned()));
     let mut sources: Vec<Arc<dyn Source>> = vec![Arc::new(Filler)];
     sources.extend(upgrades);
-    let fetcher = Arc::new(Fetcher::new(
-        state.db.clone(),
-        Arc::clone(&state.audio),
-        sources,
-    ));
+    let fetcher = Arc::new(
+        Fetcher::new(state.db.clone(), Arc::clone(&state.audio), sources)
+            .with_music_folder(state.local.clone(), music.is_some()),
+    );
     state.fetcher = Some(Arc::clone(&fetcher));
     let app = api::router(state.clone());
 
@@ -522,4 +529,27 @@ async fn without_an_upgrade_source_asking_is_refused() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"]["code"], "upgrades_disabled");
     assert_eq!(setup.status().await["available"], false);
+}
+
+#[tokio::test]
+async fn better_audio_replaces_a_copy_saved_into_the_music_folder_but_not_the_owner_s_files() {
+    let music = MusicFolder::new();
+    let source = Offering::new(vec![offer("flac", flac(), Delivers::Lossless)]);
+    let setup = setup_in(vec![source.clone()], Some(&music)).await;
+    let saved = music.path("Radiohead/OK Computer/01 Airbag.opus");
+    assert!(saved.is_file());
+    // The owner's own file of another track, beside it.
+    music.write("Radiohead/OK Computer/cover.jpg", b"a picture");
+
+    setup.request().await;
+    assert!(setup.fetcher.run_next_upgrade().await.unwrap());
+
+    let renditions = setup.renditions().await;
+    assert_eq!(renditions.len(), 1, "{renditions:?}");
+    assert_eq!(renditions[0]["provider"], "local");
+    assert_eq!(renditions[0]["codec"], "wav");
+    assert!(!saved.exists());
+    assert!(music.path("Radiohead/OK Computer/01 Airbag.wav").is_file());
+    assert!(music.path("Radiohead/OK Computer/cover.jpg").is_file());
+    assert!(setup.stored_files().is_empty());
 }

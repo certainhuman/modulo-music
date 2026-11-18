@@ -45,6 +45,8 @@ services:
       # Behind a reverse proxy or a Cloudflare Tunnel, the addresses it
       # connects from (docs/docker.md).
       MODULO_TRUSTED_PROXIES: ${MODULO_TRUSTED_PROXIES:-}
+      # on saves fetched tracks into the music folder, filed and tagged.
+      MODULO_SAVE_TO_MUSIC_DIR: ${MODULO_SAVE_TO_MUSIC_DIR:-off}
       # Any other MODULO_* variable from the README can be set here. Already
       # set by the image: MODULO_BIND, MODULO_DATA_DIR (/data),
       # MODULO_MUSIC_DIR (/music), MODULO_YTDLP and MODULO_FFMPEG.

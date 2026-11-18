@@ -11,6 +11,8 @@ ARG DEBIAN_RELEASE=trixie
 ARG YTDLP_RELEASE_URL=https://github.com/yt-dlp/yt-dlp/releases/latest/download
 # "on" adds Deno, the JavaScript runtime yt-dlp recommends for YouTube.
 ARG DENO=off
+# The Flutter release the web app is built with: the app's own.
+ARG FLUTTER_VERSION=3.50.0
 
 # --- The server ---------------------------------------------------------------
 
@@ -108,6 +110,36 @@ FROM deno-${DENO} AS deno
 
 # --- What runs ----------------------------------------------------------------
 
+# --- The web app -------------------------------------------------------------
+# Flutter from its own repository. The web build is the same for every
+# platform, so it is made on the builder's own. The Rust bridge is not
+# needed: it has no web platform, and the web build never loads it.
+FROM --platform=$BUILDPLATFORM debian:${DEBIAN_RELEASE}-slim AS web
+ARG FLUTTER_VERSION
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends brotli ca-certificates curl git unzip xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git /opt/flutter
+ENV PATH=/opt/flutter/bin:${PATH} \
+    FLUTTER_SUPPRESS_ANALYTICS=true
+RUN flutter --disable-analytics >/dev/null \
+ && flutter precache --web --no-android --no-ios --no-linux --no-windows --no-macos
+WORKDIR /src/app
+# The packages first, in a layer that changes only with them.
+COPY app/pubspec.yaml app/pubspec.lock ./
+COPY app/rust_builder/ rust_builder/
+RUN flutter pub get
+COPY app/ ./
+# --no-web-resources-cdn: CanvasKit and the fonts come from the server, not
+# from Google, so the page loads on a network without the internet. The
+# compressed copies beside each file are what the server sends a browser
+# that takes them.
+RUN flutter build web --release --no-web-resources-cdn \
+ && find build/web -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \
+      -o -name '*.json' -o -name '*.html' -o -name '*.css' -o -name '*.otf' \
+      -o -name '*.ttf' -o -name '*.svg' \) \
+      -exec gzip -k9 {} + -exec brotli -k {} +
+
 FROM debian:${DEBIAN_RELEASE}-slim AS runtime
 
 # - ca-certificates: MusicBrainz, ListenBrainz, LRCLIB, the Cover Art Archive
@@ -161,6 +193,7 @@ RUN case "${TARGETARCH}" in \
  && rm /opt/yt-dlp/SHA2-256SUMS
 
 COPY --from=builder /out/modulo-server /usr/local/bin/modulo-server
+COPY --from=web /src/app/build/web /usr/share/modulo/web
 
 # XDG_CACHE_HOME: where yt-dlp (and Deno) keep their caches, writable whatever
 # the user, since a user given at run time may have no home folder.
@@ -170,6 +203,7 @@ ENV PATH=/opt/yt-dlp:/opt/ffmpeg/bin:${PATH} \
     MODULO_MUSIC_DIR=/music \
     MODULO_YTDLP=/opt/yt-dlp/yt-dlp \
     MODULO_FFMPEG=/opt/ffmpeg/bin/ffmpeg \
+    MODULO_WEB_DIR=/usr/share/modulo/web \
     NO_COLOR=1 \
     XDG_CACHE_HOME=/tmp/cache
 

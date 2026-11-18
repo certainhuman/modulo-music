@@ -2,3 +2,9 @@
 # migration were checked out with different line endings on another machine,
 # its checksum would change and existing databases would refuse to open.
 *.sql text eol=lf
+
+# The Dockerfile holds shell scripts that run in Linux. Checked out with CRLF,
+# as Git does on Windows, each line would end in a carriage return and the
+# scripts would fail inside the image.
+Dockerfile text eol=lf
+.dockerignore text eol=lf

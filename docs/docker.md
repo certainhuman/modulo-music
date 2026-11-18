@@ -91,7 +91,9 @@ Add `--user 568:568` to run as another user.
   and be writable by the user the server runs as. A named volume needs
   nothing: it starts out writable by any user.
 - **The music folder** must be readable by that user, and writable too if
-  the server is to save fetched tracks into it. If the server should only
+  the server is to save fetched tracks into it, which
+  `MODULO_SAVE_TO_MUSIC_DIR=on` asks of it (see the README's Saving into the
+  music folder). If the server should only
   ever read it, mount it read-only: `MODULO_MUSIC_MODE=ro`, or `:ro` on the
   mount. Without a mount, `/music` is an empty folder and no local files are
   served.
@@ -149,6 +151,7 @@ The image sets these, so that the server works as it is:
 | `MODULO_MUSIC_DIR` | `/music` | |
 | `MODULO_YTDLP` | `/opt/yt-dlp/yt-dlp` | The bundled yt-dlp. |
 | `MODULO_FFMPEG` | `/opt/ffmpeg/bin/ffmpeg` | The bundled ffmpeg. |
+| `MODULO_WEB_DIR` | `/usr/share/modulo/web` | The web app, built into the image and served at `/`. Set it empty to serve only the API. |
 | `NO_COLOR` | `1` | Plain log lines, without terminal colours. |
 | `XDG_CACHE_HOME` | `/tmp/cache` | Where yt-dlp keeps its cache, whatever the user. |
 
@@ -160,6 +163,10 @@ worth setting:
   User-Agent. Without it, the server logs a warning at start-up and
   MusicBrainz may throttle it.
 - `MODULO_TRUSTED_PROXIES`: see Behind a reverse proxy.
+- `MODULO_SAVE_TO_MUSIC_DIR`: `on` saves fetched tracks into `/music` as
+  `Artist/Album/01 Title.opus`, tagged, instead of into `/data`. The music
+  folder must then be mounted read-write and be writable by the server's
+  user.
 - `MODULO_LISTENBRAINZ_URL`, `MODULO_LISTENBRAINZ_API_URL`,
   `MODULO_LRCLIB_URL`, `MODULO_YOUTUBE_DIRECT`: `off` turns each off.
 
@@ -228,6 +235,7 @@ services:
       - "4650:4650"
     environment:
       MODULO_CONTACT: you@example.org
+      MODULO_SAVE_TO_MUSIC_DIR: "on"
     volumes:
       - /mnt/tank/apps/modulo/data:/data
       - /mnt/tank/media/music:/music:rw
@@ -387,16 +395,24 @@ within seconds.
 
 ## Building
 
-- **Only the server is built.** The build context is limited by
-  `.dockerignore` to the workspace's manifests, `crates/`, and the app's Rust
-  bridge, which Cargo needs to read the workspace. A local `data/`,
-  `target/` or the rest of `app/` never reaches the image. Note that it is
+- **The server and the web app are built.** The build context is limited by
+  `.dockerignore` to the workspace's manifests, `crates/`, the app's Rust
+  bridge, which Cargo needs to read the workspace, and what the web app is
+  built from (`app/lib/`, `app/web/`, `app/assets/` and its packages). A
+  local `data/`, `target/`, `app/build/` or the app's platform folders never
+  reach the image.
+- **The web app** is built with Flutter, cloned from its own repository at
+  `FLUTTER_VERSION` (`3.50.0`, the app's), and served by the server at `/`.
+  It is built with `--no-web-resources-cdn`, so a browser loads all of it
+  from the server and the page works without the internet. Brotli and gzip
+  copies are built beside each file, which the server sends to browsers
+  that take them. Note that it is
   the checkout as it is, uncommitted changes included, that is built.
 - **Caching.** Dependencies are built in a layer of their own, from the
   manifests and `Cargo.lock` alone, so changing the server's code rebuilds
   only the workspace's own crates. ffmpeg is built once and kept until its
   version changes.
-- **Build arguments**, besides the ones above: `RUST_VERSION` (`1.97`),
+- **Build arguments**, besides the ones above: `FLUTTER_VERSION` (`3.50.0`), `RUST_VERSION` (`1.97`),
   `DEBIAN_RELEASE` (`trixie`), `FFMPEG_VERSION` with `FFMPEG_SHA256`, and
   `CARGO_CHEF_VERSION`.
 - **The image's tag** follows the server's version in `Cargo.toml`
@@ -415,5 +431,6 @@ How long a build takes, measured on a 16-core machine:
 | Build | Time |
 |---|---|
 | The first, with no cache (once the Rust and Debian base images are downloaded) | about 2 minutes 20 seconds |
+| The web app's stage, the first time: Flutter cloned and set up (about 2 minutes), then the app built (about 1 minute 15 seconds), alongside the server's | about 3 minutes 35 seconds in all |
 | After changing the server's code | about 17 seconds |
 | With nothing changed, yt-dlp checked for a new release | about 5 seconds |

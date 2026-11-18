@@ -14,5 +14,14 @@
 !app/rust/Cargo.toml
 !app/rust/src/
 
+# The web app: its packages, code, page and fonts, and the bridge's package,
+# which pub resolves though the web build never loads it.
+!app/pubspec.yaml
+!app/pubspec.lock
+!app/lib/
+!app/web/
+!app/assets/
+!app/rust_builder/
+
 # Build output, should a crate ever be built on its own.
 crates/*/target/

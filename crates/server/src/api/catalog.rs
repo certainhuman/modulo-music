@@ -11,6 +11,7 @@ use crate::AppState;
 use crate::auth::CurrentSession;
 use crate::catalog::{Album, AlbumDetail, Artist, ArtistDetail, Page, Track, import, store};
 use crate::library;
+use crate::lyrics::LyricsError;
 
 const DEFAULT_PAGE_SIZE: u32 = 100;
 const MAX_PAGE_SIZE: u32 = 500;
@@ -89,6 +90,20 @@ pub async fn import_album(
     });
     let album = store::get_album(&state.db, id).await?;
     album.map(Json).ok_or(ApiError::NotFound("album"))
+}
+
+/// A track's lyrics: timed lines when there are, and the words.
+pub async fn lyrics(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::lyrics::Found>, ApiError> {
+    match state.lyrics.for_track(id).await {
+        Ok(Some(found)) => Ok(Json(found)),
+        Ok(None) => Err(ApiError::NoLyrics),
+        Err(LyricsError::NoTrack) => Err(ApiError::NotFound("track")),
+        Err(LyricsError::Unavailable(reason)) => Err(ApiError::LyricsUnavailable(reason)),
+        Err(LyricsError::Database(error)) => Err(error.into()),
+    }
 }
 
 pub async fn get_track(

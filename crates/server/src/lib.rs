@@ -16,6 +16,7 @@ pub mod listen;
 pub mod listenbrainz;
 pub mod local;
 pub mod loudness;
+pub mod lyrics;
 pub mod musicbrainz;
 pub mod plays;
 pub mod proxy;
@@ -34,6 +35,7 @@ use fetch::Fetcher;
 use listen::ListenCache;
 use local::LocalLibrary;
 use loudness::LoudnessWorker;
+use lyrics::Lyrics;
 use musicbrainz::MusicBrainz;
 use proxy::TrustedProxies;
 use sources::SourceManager;
@@ -62,6 +64,8 @@ pub struct AppState {
     pub art: Arc<Art>,
     /// Artists' pages, as MusicBrainz lately said.
     pub artists: Arc<ArtistPages>,
+    /// Tracks' lyrics.
+    pub lyrics: Arc<Lyrics>,
     /// Measures how loud each rendition is.
     pub loudness: Arc<LoudnessWorker>,
     /// Slows down password guessing.

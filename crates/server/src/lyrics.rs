@@ -1,0 +1,621 @@
+//! Lyrics for tracks: from the music folder when a file has them, and
+//! otherwise from LRCLIB (<https://lrclib.net>), a free, open database of
+//! lyrics, many of them timed line by line.
+//!
+//! In the music folder, an `.lrc` file beside the audio, with the same name,
+//! comes first, then lyrics in the file's own tags. Those are read afresh
+//! each time. What LRCLIB says is kept in the database: lyrics for good, and
+//! that there are none for two weeks. LRCLIB is asked by title, artist,
+//! album and length first, as it suggests, and failing that searched by
+//! title and artist, taking a match of about the same length.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use reqwest::{StatusCode, Url};
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use tokio::sync::{OnceCell, Semaphore};
+use uuid::Uuid;
+
+use crate::local::{self, LocalLibrary};
+
+/// How long a lookup may take; LRCLIB looks further afield when it has
+/// nothing, which can take a while.
+const REQUEST_LIMIT: Duration = Duration::from_secs(20);
+/// How long that LRCLIB had nothing is believed.
+const RETRY_MISSING_AFTER: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// How long a failure to reach LRCLIB is remembered.
+const RETRY_FAILED_AFTER: Duration = Duration::from_secs(5 * 60);
+/// Requests to LRCLIB at once.
+const AT_ONCE: usize = 2;
+/// How far a search result's length may be from the track's, in seconds.
+const LENGTH_SLACK: f64 = 3.0;
+
+/// One line of lyrics, and when it is sung.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Line {
+    pub time_ms: u64,
+    /// Empty for a pause.
+    pub text: String,
+}
+
+/// Where lyrics came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    /// An `.lrc` file beside the audio.
+    File,
+    /// The audio file's own tags.
+    Tags,
+    Lrclib,
+}
+
+impl Source {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Tags => "tags",
+            Self::Lrclib => "lrclib",
+        }
+    }
+
+    fn parse(text: &str) -> Self {
+        match text {
+            "file" => Self::File,
+            "tags" => Self::Tags,
+            _ => Self::Lrclib,
+        }
+    }
+}
+
+/// A track's lyrics.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Found {
+    /// Each line with its time, when they are timed.
+    pub lines: Option<Vec<Line>>,
+    /// The words alone, when they are not timed or as well.
+    pub plain: Option<String>,
+    /// A track with no words.
+    pub instrumental: bool,
+    pub source: Source,
+}
+
+impl Found {
+    /// From lyrics as written: LRC if any line has a time, otherwise plain.
+    fn from_text(text: &str, source: Source) -> Option<Self> {
+        let text = text.trim_start_matches('\u{feff}').trim();
+        if text.is_empty() {
+            return None;
+        }
+        let lines = parse_lrc(text);
+        Some(if lines.is_empty() {
+            Self {
+                lines: None,
+                plain: Some(text.to_owned()),
+                instrumental: false,
+                source,
+            }
+        } else {
+            Self {
+                plain: Some(plain_of(&lines)),
+                lines: Some(lines),
+                instrumental: false,
+                source,
+            }
+        })
+    }
+}
+
+/// The words of timed lines, without the times.
+fn plain_of(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
+/// The timed lines of LRC text, in time order: `[mm:ss.xx]words`, a line
+/// sung more than once having several times. Tags such as `[ar:...]` and
+/// the word timings of enhanced LRC (`<mm:ss.xx>`) are left out.
+pub fn parse_lrc(text: &str) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let mut rest = raw.trim();
+        let mut times = Vec::new();
+        while let Some(after) = rest.strip_prefix('[') {
+            let Some(end) = after.find(']') else { break };
+            match parse_time(&after[..end]) {
+                Some(time) => times.push(time),
+                // A tag, not a time: the line is not lyrics.
+                None if times.is_empty() => break,
+                None => {}
+            }
+            rest = &after[end + 1..];
+        }
+        if times.is_empty() {
+            continue;
+        }
+        let text = strip_word_times(rest).trim().to_owned();
+        for time_ms in times {
+            lines.push(Line {
+                time_ms,
+                text: text.clone(),
+            });
+        }
+    }
+    lines.sort_by_key(|line| line.time_ms);
+    lines
+}
+
+/// `mm:ss`, `mm:ss.x`, `mm:ss.xx` or `mm:ss.xxx`, in milliseconds.
+fn parse_time(text: &str) -> Option<u64> {
+    let (minutes, seconds) = text.split_once(':')?;
+    let minutes: u64 = minutes.trim().parse().ok()?;
+    let (whole, fraction) = seconds.split_once(['.', ':']).unwrap_or((seconds, ""));
+    let whole: u64 = whole.trim().parse().ok()?;
+    if whole >= 60 || !fraction.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let fraction_ms = match fraction.len() {
+        0 => 0,
+        1 => fraction.parse::<u64>().ok()? * 100,
+        2 => fraction.parse::<u64>().ok()? * 10,
+        _ => fraction[..3].parse::<u64>().ok()?,
+    };
+    Some(minutes * 60_000 + whole * 1000 + fraction_ms)
+}
+
+fn strip_word_times(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        match rest[start..].find('>') {
+            Some(end) if parse_time(&rest[start + 1..start + end]).is_some() => {
+                rest = &rest[start + end + 1..];
+            }
+            _ => {
+                out.push('<');
+                rest = &rest[start + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LyricsError {
+    #[error("no such track")]
+    NoTrack,
+    /// LRCLIB could not be asked just now; says why.
+    #[error("{0}")]
+    Unavailable(String),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// What LRCLIB says about one track.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    #[serde(default)]
+    duration: Option<f64>,
+    #[serde(default)]
+    instrumental: bool,
+    #[serde(default)]
+    plain_lyrics: Option<String>,
+    #[serde(default)]
+    synced_lyrics: Option<String>,
+}
+
+impl Record {
+    fn has_words(&self) -> bool {
+        [&self.synced_lyrics, &self.plain_lyrics]
+            .iter()
+            .any(|text| text.as_deref().is_some_and(|text| !text.trim().is_empty()))
+    }
+}
+
+/// What a lookup is about.
+struct Wanted {
+    title: String,
+    artist: String,
+    album: Option<String>,
+    seconds: Option<f64>,
+    /// The track's files in the music folder.
+    files: Vec<PathBuf>,
+}
+
+type Lookup = Arc<OnceCell<Result<Option<Found>, String>>>;
+/// A `lyrics` row: synced, plain, instrumental, source and when fetched.
+type KeptRow = (Option<String>, Option<String>, bool, Option<String>, i64);
+
+/// Finds and keeps lyrics.
+pub struct Lyrics {
+    db: SqlitePool,
+    http: reqwest::Client,
+    /// LRCLIB's root, or `None` to ask nobody.
+    lrclib: Option<Url>,
+    local: Option<Arc<LocalLibrary>>,
+    permits: Semaphore,
+    looking: Mutex<HashMap<Uuid, Lookup>>,
+    failed: Mutex<HashMap<Uuid, (String, Instant)>>,
+}
+
+impl Lyrics {
+    /// `user_agent` names the server and how to reach whoever runs it, as
+    /// LRCLIB asks.
+    pub fn new(
+        db: SqlitePool,
+        lrclib: Option<Url>,
+        user_agent: &str,
+        local: Option<Arc<LocalLibrary>>,
+    ) -> Self {
+        Self {
+            db,
+            http: reqwest::Client::builder()
+                .user_agent(user_agent)
+                .timeout(REQUEST_LIMIT)
+                .build()
+                .expect("a plain client can be built"),
+            lrclib,
+            local,
+            permits: Semaphore::new(AT_ONCE),
+            looking: Mutex::new(HashMap::new()),
+            failed: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The lyrics of the catalog track `id`, or `None` if none were found.
+    pub async fn for_track(&self, id: Uuid) -> Result<Option<Found>, LyricsError> {
+        let wanted = self.wanted(id).await?.ok_or(LyricsError::NoTrack)?;
+        if let Some(found) = self.in_music_folder(&wanted).await {
+            return Ok(Some(found));
+        }
+        if let Some(kept) = self.kept(id).await? {
+            return Ok(kept);
+        }
+        if self.lrclib.is_none() {
+            return Ok(None);
+        }
+        if let Some((reason, at)) = lock(&self.failed).get(&id)
+            && at.elapsed() < RETRY_FAILED_AFTER
+        {
+            return Err(LyricsError::Unavailable(reason.clone()));
+        }
+
+        let lookup = Arc::clone(lock(&self.looking).entry(id).or_default());
+        let result = lookup
+            .get_or_init(|| async {
+                let found = self.ask_lrclib(&wanted).await?;
+                self.keep(id, found.as_ref())
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(found)
+            })
+            .await
+            .clone();
+        lock(&self.looking).remove(&id);
+        result.map_err(|reason| {
+            let mut failed = lock(&self.failed);
+            failed.retain(|_, (_, at)| at.elapsed() < RETRY_FAILED_AFTER);
+            failed.insert(id, (reason.clone(), Instant::now()));
+            LyricsError::Unavailable(reason)
+        })
+    }
+
+    /// What there is to go on for the track, or `None` if there is no such
+    /// track.
+    async fn wanted(&self, id: Uuid) -> Result<Option<Wanted>, sqlx::Error> {
+        let track: Option<(String, Option<i64>)> =
+            sqlx::query_as("SELECT title, duration_ms FROM track WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.db)
+                .await?;
+        let Some((title, duration_ms)) = track else {
+            return Ok(None);
+        };
+        let credits: Vec<(String, String)> = sqlx::query_as(
+            "SELECT credited_name, join_phrase FROM track_artist
+             WHERE track_id = ? ORDER BY position",
+        )
+        .bind(id)
+        .fetch_all(&self.db)
+        .await?;
+        let album: Option<String> = sqlx::query_scalar(
+            "SELECT a.title FROM album_track at
+             JOIN album a ON a.id = at.album_id
+             WHERE at.track_id = ?
+             ORDER BY a.mb_release_group_id IS NULL, a.title
+             LIMIT 1",
+        )
+        .bind(id)
+        .fetch_optional(&self.db)
+        .await?;
+        let renditions: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+            "SELECT provider, provider_ref, duration_ms FROM rendition WHERE track_id = ?",
+        )
+        .bind(id)
+        .fetch_all(&self.db)
+        .await?;
+        let files = match &self.local {
+            Some(local) => renditions
+                .iter()
+                .filter(|(provider, _, _)| provider == local::PROVIDER)
+                .filter_map(|(_, reference, _)| local.path_of(reference))
+                .collect(),
+            None => Vec::new(),
+        };
+        let duration_ms =
+            duration_ms.or_else(|| renditions.iter().find_map(|(_, _, duration)| *duration));
+        Ok(Some(Wanted {
+            title,
+            artist: credits
+                .iter()
+                .map(|(name, join)| format!("{name}{join}"))
+                .collect(),
+            album,
+            seconds: duration_ms.map(|ms| ms as f64 / 1000.0),
+            files,
+        }))
+    }
+
+    /// Lyrics in the music folder: beside one of the track's files, or in
+    /// its tags.
+    async fn in_music_folder(&self, wanted: &Wanted) -> Option<Found> {
+        for path in &wanted.files {
+            let beside = path.with_extension("lrc");
+            if let Ok(text) = tokio::fs::read_to_string(&beside).await
+                && let Some(found) = Found::from_text(&text, Source::File)
+            {
+                return Some(found);
+            }
+        }
+        for path in &wanted.files {
+            let path = path.clone();
+            let read =
+                tokio::task::spawn_blocking(move || modulo_core::lyrics::embedded_lyrics(&path))
+                    .await;
+            match read {
+                Ok(Ok(Some(text))) => {
+                    if let Some(found) = Found::from_text(&text, Source::Tags) {
+                        return Some(found);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => tracing::debug!(%error, "could not read a file's lyrics"),
+                Err(error) => tracing::debug!(%error, "reading a file's lyrics stopped"),
+            }
+        }
+        None
+    }
+
+    /// What is kept from LRCLIB: `Some(Some(_))` for lyrics, `Some(None)`
+    /// for knowing lately that there are none, `None` for not knowing.
+    async fn kept(&self, id: Uuid) -> Result<Option<Option<Found>>, sqlx::Error> {
+        let row: Option<KeptRow> = sqlx::query_as(
+            "SELECT synced, plain, instrumental, source, fetched_at FROM lyrics
+                 WHERE track_id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.db)
+        .await?;
+        let Some((synced, plain, instrumental, source, fetched_at)) = row else {
+            return Ok(None);
+        };
+        let source = Source::parse(source.as_deref().unwrap_or_default());
+        let found = found_from(synced, plain, instrumental, source);
+        if found.is_none() && unix_now() - fetched_at >= RETRY_MISSING_AFTER.as_secs() as i64 {
+            return Ok(None);
+        }
+        Ok(Some(found))
+    }
+
+    async fn keep(&self, id: Uuid, found: Option<&Found>) -> Result<(), sqlx::Error> {
+        let synced = found.and_then(|found| found.lines.as_ref()).map(|lines| {
+            lines
+                .iter()
+                .map(|line| {
+                    let ms = line.time_ms;
+                    format!(
+                        "[{:02}:{:02}.{:02}]{}",
+                        ms / 60_000,
+                        ms / 1000 % 60,
+                        ms % 1000 / 10,
+                        line.text
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        sqlx::query(
+            "INSERT INTO lyrics (track_id, synced, plain, instrumental, source, fetched_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (track_id) DO UPDATE SET
+                 synced = excluded.synced,
+                 plain = excluded.plain,
+                 instrumental = excluded.instrumental,
+                 source = excluded.source,
+                 fetched_at = excluded.fetched_at",
+        )
+        .bind(id)
+        .bind(synced)
+        .bind(found.and_then(|found| found.plain.clone()))
+        .bind(found.is_some_and(|found| found.instrumental))
+        .bind(found.map(|found| found.source.as_str()))
+        .bind(unix_now())
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    /// Asks LRCLIB. `Ok(None)` when it has nothing.
+    async fn ask_lrclib(&self, wanted: &Wanted) -> Result<Option<Found>, String> {
+        let Some(root) = &self.lrclib else {
+            return Ok(None);
+        };
+        let _permit = self
+            .permits
+            .acquire()
+            .await
+            .map_err(|error| error.to_string())?;
+
+        if let (Some(album), Some(seconds)) = (&wanted.album, wanted.seconds) {
+            let mut url = root.join("api/get").map_err(|error| error.to_string())?;
+            url.query_pairs_mut()
+                .append_pair("track_name", &wanted.title)
+                .append_pair("artist_name", &wanted.artist)
+                .append_pair("album_name", album)
+                .append_pair("duration", &format!("{}", seconds.round() as i64));
+            if let Some(record) = self.fetch::<Record>(url).await?
+                && (record.has_words() || record.instrumental)
+            {
+                return Ok(found_from_record(record));
+            }
+        }
+
+        let mut url = root.join("api/search").map_err(|error| error.to_string())?;
+        url.query_pairs_mut()
+            .append_pair("track_name", &wanted.title)
+            .append_pair("artist_name", &wanted.artist);
+        let records = self.fetch::<Vec<Record>>(url).await?.unwrap_or_default();
+        let near = |record: &&Record| match (wanted.seconds, record.duration) {
+            (Some(wanted), Some(theirs)) => (wanted - theirs).abs() <= LENGTH_SLACK,
+            // Without a length to go by, any will do.
+            _ => true,
+        };
+        let best = records
+            .iter()
+            .filter(near)
+            .filter(|record| record.has_words())
+            .max_by_key(|record| record.synced_lyrics.is_some())
+            .or_else(|| {
+                records
+                    .iter()
+                    .filter(near)
+                    .find(|record| record.instrumental)
+            });
+        Ok(best.cloned().and_then(found_from_record))
+    }
+
+    /// GETs `url` as JSON: `None` for a 404.
+    async fn fetch<T: serde::de::DeserializeOwned>(&self, url: Url) -> Result<Option<T>, String> {
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|error| format!("could not reach LRCLIB: {error}"))?;
+        match response.status() {
+            StatusCode::NOT_FOUND => Ok(None),
+            status if status.is_success() => response
+                .json()
+                .await
+                .map(Some)
+                .map_err(|error| format!("LRCLIB answered in a way not understood: {error}")),
+            StatusCode::TOO_MANY_REQUESTS => Err("LRCLIB asks to be asked less often".to_owned()),
+            status => Err(format!("LRCLIB answered {status}")),
+        }
+    }
+}
+
+fn found_from_record(record: Record) -> Option<Found> {
+    found_from(
+        record.synced_lyrics,
+        record.plain_lyrics,
+        record.instrumental,
+        Source::Lrclib,
+    )
+}
+
+fn found_from(
+    synced: Option<String>,
+    plain: Option<String>,
+    instrumental: bool,
+    source: Source,
+) -> Option<Found> {
+    let lines = synced
+        .as_deref()
+        .map(parse_lrc)
+        .filter(|lines| !lines.is_empty());
+    let plain = plain
+        .map(|plain| plain.trim().to_owned())
+        .filter(|plain| !plain.is_empty())
+        .or_else(|| lines.as_deref().map(plain_of));
+    if lines.is_none() && plain.is_none() && !instrumental {
+        return None;
+    }
+    Some(Found {
+        lines,
+        plain,
+        instrumental,
+        source,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(time_ms: u64, text: &str) -> Line {
+        Line {
+            time_ms,
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn lrc_lines_are_read_in_time_order() {
+        let text = "[ti:A song]\n[ar:Someone]\n\n[00:12.30]First\n[01:02.5]Third\n\
+                    [00:30.123]<00:30.20>Second <00:31.00>word\n[00:40.00]";
+        assert_eq!(
+            parse_lrc(text),
+            [
+                line(12_300, "First"),
+                line(30_123, "Second word"),
+                line(40_000, ""),
+                line(62_500, "Third"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_sung_twice_has_both_times() {
+        assert_eq!(
+            parse_lrc("[00:10.00][01:10.00]Again"),
+            [line(10_000, "Again"), line(70_000, "Again")]
+        );
+    }
+
+    #[test]
+    fn text_without_times_is_plain() {
+        let found = Found::from_text("\u{feff}One line\nAnother\n", Source::Tags).unwrap();
+        assert_eq!(found.lines, None);
+        assert_eq!(found.plain.as_deref(), Some("One line\nAnother"));
+        assert_eq!(Found::from_text("  \n", Source::Tags), None);
+    }
+
+    #[test]
+    fn times_out_of_range_are_not_times() {
+        assert_eq!(parse_time("01:75.00"), None);
+        assert_eq!(parse_time("ar:Someone"), None);
+        assert_eq!(parse_time("03:07"), Some(187_000));
+    }
+}

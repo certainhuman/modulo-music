@@ -628,6 +628,13 @@ class FakeServer {
     'following': false,
   };
 
+  /// Lyrics the server has, by track ID, as it sends them. Other tracks
+  /// have none.
+  final lyricsOf = <String, Map<String, dynamic>>{};
+
+  /// The tracks whose lyrics were asked for, in order.
+  final lyricsRequests = <String>[];
+
   /// The artists' pages asked for, in order, by MusicBrainz ID.
   final artistPages = <String>[];
 
@@ -1463,6 +1470,19 @@ class FakeServer {
           upgrades[id] = {'state': 'queued', 'error': null, 'offers': []};
         }
         return _json(_albumUpgrade(albumId));
+      case ('GET', ['api', 'v1', 'catalog', 'tracks', final trackId, 'lyrics']):
+        lyricsRequests.add(trackId);
+        if (_trackById(trackId) == null) {
+          return _error(404, 'not_found', 'no such track');
+        }
+        return switch (lyricsOf[trackId]) {
+          final lyrics? => _json(lyrics),
+          null => _error(
+            404,
+            'no_lyrics',
+            'no lyrics were found for this track',
+          ),
+        };
       case ('GET', ['api', 'v1', 'catalog', 'tracks', final trackId]):
         final track = _trackById(trackId);
         if (track == null) return _error(404, 'not_found', 'no such track');

@@ -12,6 +12,7 @@ use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
 use modulo_server::listen::ListenCache;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
+use modulo_server::lyrics::Lyrics;
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
 use modulo_server::proxy::TrustedProxies;
 use modulo_server::sources::{Environment, SourceManager};
@@ -55,6 +56,11 @@ pub fn art_services(server: &MockServer) -> Services {
         wikidata: at("wikidata"),
         commons: at("commons"),
     }
+}
+
+/// LRCLIB, as stood in for under `/lrclib/`.
+pub fn lrclib_url(server: &MockServer) -> reqwest::Url {
+    reqwest::Url::parse(&format!("{}/lrclib/", server.uri())).unwrap()
 }
 
 pub fn client(server: &MockServer) -> MusicBrainz {
@@ -115,6 +121,12 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         )),
         art,
         artists: Arc::new(ArtistPages::new()),
+        lyrics: Arc::new(Lyrics::new(
+            db.clone(),
+            Some(lrclib_url(server)),
+            "modulo-server tests",
+            None,
+        )),
         db,
         musicbrainz,
         local: None,
@@ -379,8 +391,17 @@ fn silent_wav() -> Vec<u8> {
 /// An app whose local-files provider scans `folder`.
 pub async fn state_with_music(server: &MockServer, folder: &MusicFolder) -> AppState {
     let mut state = state(server).await;
-    let library = LocalLibrary::new(folder.root().to_owned(), state.db.clone());
-    state.local = Some(Arc::new(library));
+    let library = Arc::new(LocalLibrary::new(
+        folder.root().to_owned(),
+        state.db.clone(),
+    ));
+    state.local = Some(Arc::clone(&library));
+    state.lyrics = Arc::new(Lyrics::new(
+        state.db.clone(),
+        Some(lrclib_url(server)),
+        "modulo-server tests",
+        Some(library),
+    ));
     remeasure_with(&mut state, "ffmpeg");
     state
 }

@@ -80,6 +80,16 @@ class LibraryRepository {
     await _document(_playlist(id), () => _api.playlistDocument(id)),
   );
 
+  /// A track's lyrics, or `null` if there are none. That there are none is
+  /// saved too, so it is known offline.
+  Future<Lyrics?> lyrics(String trackId) async {
+    final document = await _document(
+      'lyrics-$trackId',
+      () async => await _api.lyricsDocument(trackId) ?? const {'none': true},
+    );
+    return document['none'] == true ? null : Lyrics.fromJson(document);
+  }
+
   /// The saved copy of an album, without asking the server.
   Future<AlbumDetail?> savedAlbum(String id) async {
     final document = await _store.readDocument(_album(id));
@@ -140,6 +150,11 @@ final songsProvider = FutureProvider<List<SavedSong>>(
 /// The artists in the signed-in person's library.
 final libraryArtistsProvider = FutureProvider<List<LibraryArtist>>(
   (ref) => ref.watch(libraryRepositoryProvider).artists(),
+);
+
+/// A track's lyrics, by its catalog ID; `null` when it has none.
+final lyricsProvider = FutureProvider.family<Lyrics?, String>(
+  (ref, trackId) => ref.watch(libraryRepositoryProvider).lyrics(trackId),
 );
 
 /// The catalog IDs of the albums in the signed-in person's library, as far

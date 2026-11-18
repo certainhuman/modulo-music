@@ -51,6 +51,12 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   the track, read back through `GlobalSystemMediaTransportControlsSession`
   (it has none when the app has no cover file to give it). The test only
   reads Windows' side, so it can run beside another copy of the app.
+- Lyrics, against a fresh throwaway server: LRCLIB had timed lyrics for
+  four of OK Computer's tracks, found in 0.15 to 0.5 s and read back from
+  the database in 2 to 3 ms after; a test tone with an `.lrc` file beside
+  it had those, without LRCLIB being asked; one without had none, which
+  was remembered. With `lyrics_test.dart`, the line being sung moved on as
+  the tone played, and tapping a later line played from it.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

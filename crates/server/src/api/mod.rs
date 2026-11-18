@@ -93,6 +93,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/catalog/tracks/{id}/upgrade/choose", post(upgrade::choose))
         .route("/catalog/tracks/{id}", get(catalog::get_track))
+        .route("/catalog/tracks/{id}/lyrics", get(catalog::lyrics))
         .route("/catalog/tracks/{id}/stream", get(library::stream_track))
         .route(
             "/library/scan",

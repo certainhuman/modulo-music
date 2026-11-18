@@ -41,6 +41,7 @@ Configuration is by environment variable:
 | `MODULO_CONTACT` | none | A URL or email address sent to MusicBrainz in the User-Agent. MusicBrainz asks every client for one and may throttle clients without it. |
 | `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. |
 | `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See Recommendations. |
+| `MODULO_LRCLIB_URL` | `https://lrclib.net/` | Where lyrics are looked up. `off` looks up none; lyrics in the music folder are found all the same. See Lyrics. |
 | `MODULO_YOUTUBE_DIRECT` | `on` | Whether YouTube Music is asked directly, before yt-dlp, when searching and streaming. `off` asks only yt-dlp. See Asking YouTube Music directly. |
 | `MODULO_TRUSTED_PROXIES` | none | Reverse proxies in front of the server, as addresses or CIDR ranges separated by commas, such as `127.0.0.1`. Only these are believed when they say, in `X-Forwarded-For`, who a request comes from. See HTTPS. |
 
@@ -171,6 +172,7 @@ a plain `http://` address that is not on the local network.
 | `GET /catalog/albums/{id}/fetch` | Whether the server can fetch at all (`available`), and which of the album's tracks are `queued`, `running` or `failed`, with the reason. |
 | `GET /catalog/artists`, `GET /catalog/artists/{id}` | List artists; one artist with their albums. |
 | `GET /catalog/tracks/{id}` | One track, with its renditions. |
+| `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 502 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
 | `POST /catalog/tracks/{id}/upgrade` | Look for better audio for the track, in the background. 409 `upgrades_disabled` without an upgrade source. |
 | `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done` or `failed`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. |
 | `POST /catalog/tracks/{id}/upgrade/choose` | Fetch one of the offers and keep it whatever the server thinks of it. Body: `{"source", "id"}`. 409 `upgrade_in_progress` while the server is still busy with the track. |
@@ -525,6 +527,26 @@ at a time, so photos never hold up searches for long. That there is no
 picture is remembered for a month, and that a service could not be reached
 for five minutes. Adding an album fetches its cover at once.
 
+### Lyrics
+
+Tracks' lyrics come from, in order:
+
+1. An `.lrc` file beside the track's file in the music folder, with the same
+   name: `03 Night Drive.lrc` for `03 Night Drive.flac`.
+2. Lyrics in the file's own tags (`LYRICS`, `UNSYNCEDLYRICS`, ID3's
+   `USLT`), timed if they are written as LRC.
+3. [LRCLIB](https://lrclib.net), a free, open database of lyrics, many of
+   them timed line by line. It is asked for the track by title, artist,
+   album and length, and failing that searched by title and artist for a
+   match within three seconds of the track's length, timed ones first.
+   Requests carry the User-Agent with `MODULO_CONTACT`, two at most at
+   once.
+
+What LRCLIB says is kept in the database: lyrics for good, that there are
+none for two weeks, and that it could not be reached for five minutes.
+Lyrics in the music folder are read afresh each time, so editing an `.lrc`
+file shows at once.
+
 ### Loudness
 
 Every rendition's loudness is measured in the background, as EBU R 128
@@ -598,6 +620,13 @@ queue:
   meanwhile after it.
 - **Repeat** goes from off, to everything (from the last track back to the
   first), to this track, and stays as set from one album to the next.
+- **Lyrics**, beside Up next (on a phone, a third tab). Timed lyrics follow
+  the song, the line being sung in bold, and tapping a line plays from it;
+  scrolling by hand leaves them where they are for a few seconds. Lyrics
+  without times are shown as they are. Each says where it came from (see
+  Lyrics, under the server). Lyrics once shown are kept on the device, and
+  downloading an album keeps the lyrics of each of its tracks, so they show
+  offline.
 
 The menu of a track, and of an album (on its cover, in its row, or on its
 page), has **Play next**, which puts it right after what is playing, and

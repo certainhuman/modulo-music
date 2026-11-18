@@ -147,7 +147,7 @@ void main() {
 
       expect(find.byType(FullPlayer), findsOneWidget);
       expect(inPlayer(find.text('Now playing')), findsWidgets);
-      expect(inPlayer(find.text('Up next')), findsOneWidget);
+      expect(inPlayer(find.text('Up next')), findsWidgets);
       expect(_playback(tester).current!.track.title, 'Paranoid Android');
       expect(_queued(tester).skip(_playback(tester).index + 1), [
         'Subterranean Homesick Alien',

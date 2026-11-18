@@ -6,6 +6,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_transport.dart';
+import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -246,10 +247,11 @@ class Downloads extends Notifier<DownloadsState> {
       for (final entry in album.tracks) ?DownloadJob.best(entry.track),
     ];
     if (jobs.isEmpty) return;
-    // Its cover too, so the album looks the same offline.
+    // Its cover too, so the album looks the same offline, and its lyrics.
     unawaited(
       ref.read(artCacheProvider).keep(ArtSource.album(album.album.id), 500),
     );
+    unawaited(_keepLyrics(album));
     await _ready;
 
     final tracks = [for (final job in jobs) job.trackId];
@@ -268,6 +270,24 @@ class Downloads extends Notifier<DownloadsState> {
     );
     await _save();
     unawaited(_work());
+  }
+
+  /// Has each track's lyrics looked up, which keeps them on the device.
+  /// Tracks without any, or that cannot be asked about now, are passed by.
+  Future<void> _keepLyrics(AlbumDetail album) async {
+    final library = ref.read(libraryRepositoryProvider);
+    for (final entry in album.tracks) {
+      if (!ref.mounted) return;
+      try {
+        await library.lyrics(entry.track.id);
+      } on ServerException catch (error) {
+        developer.log(
+          'Could not keep the lyrics of a track',
+          name: 'modulo.downloads',
+          error: error,
+        );
+      }
+    }
   }
 
   /// Looks at what the server now says about an album, and if it has

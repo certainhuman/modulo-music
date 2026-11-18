@@ -11,6 +11,7 @@ use modulo_server::listen::ListenCache;
 use modulo_server::listenbrainz::ListenBrainz;
 use modulo_server::local::LocalLibrary;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
+use modulo_server::lyrics::Lyrics;
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
 use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::storage::AudioStore;
@@ -100,6 +101,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let musicbrainz = Arc::new(musicbrainz);
+    let lrclib = match &config.lrclib_url {
+        Some(url) => Some(
+            reqwest::Url::parse(url)
+                .map_err(|error| format!("MODULO_LRCLIB_URL is not a URL ({url}): {error}"))?,
+        ),
+        None => {
+            tracing::info!("MODULO_LRCLIB_URL is off, so lyrics come only from the music folder");
+            None
+        }
+    };
+    let lyrics = Arc::new(Lyrics::new(
+        db.clone(),
+        lrclib,
+        &config.user_agent(),
+        local.clone(),
+    ));
     let art = Arc::new(Art::new(
         db.clone(),
         config.art_dir(),
@@ -127,6 +144,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listening: Arc::new(ListenCache::new()),
         art,
         artists: Arc::new(ArtistPages::new()),
+        lyrics,
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
     };

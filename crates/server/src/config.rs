@@ -12,6 +12,7 @@ const DEFAULT_DATA_DIR: &str = "data";
 const DEFAULT_MUSICBRAINZ_URL: &str = "https://musicbrainz.org";
 const DEFAULT_FFMPEG: &str = "ffmpeg";
 const DEFAULT_LISTENBRAINZ_URL: &str = crate::listenbrainz::DEFAULT_URL;
+const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -44,6 +45,9 @@ pub struct Config {
     /// `MODULO_YOUTUBE_DIRECT`: whether YouTube Music is asked directly
     /// before yt-dlp, which is much quicker. `off` asks only yt-dlp.
     pub youtube_direct: bool,
+    /// `MODULO_LRCLIB_URL`: where lyrics are looked up. `off` looks up
+    /// none; lyrics in the music folder are found all the same.
+    pub lrclib_url: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,10 +107,17 @@ impl Config {
             None => Some(DEFAULT_LISTENBRAINZ_URL.to_owned()),
         };
 
+        let lrclib_url = match get("MODULO_LRCLIB_URL") {
+            Some(off) if off.eq_ignore_ascii_case("off") => None,
+            Some(url) => Some(url),
+            None => Some(DEFAULT_LRCLIB_URL.to_owned()),
+        };
+
         Ok(Self {
             bind,
             trusted_proxies,
             listenbrainz_url,
+            lrclib_url,
             youtube_direct,
             data_dir: get("MODULO_DATA_DIR")
                 .unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned())
@@ -177,6 +188,15 @@ mod tests {
             Some("https://labs.api.listenbrainz.org")
         );
         assert_eq!(config.audio_dir(), PathBuf::from("data").join("audio"));
+        assert_eq!(config.lrclib_url.as_deref(), Some("https://lrclib.net/"));
+    }
+
+    #[test]
+    fn lyrics_can_be_looked_up_elsewhere_or_not_at_all() {
+        let mirror = config(&[("MODULO_LRCLIB_URL", "http://lrclib.lan/")]).unwrap();
+        assert_eq!(mirror.lrclib_url.as_deref(), Some("http://lrclib.lan/"));
+        let off = config(&[("MODULO_LRCLIB_URL", "OFF")]).unwrap();
+        assert_eq!(off.lrclib_url, None);
     }
 
     #[test]

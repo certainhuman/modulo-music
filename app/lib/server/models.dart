@@ -1050,6 +1050,62 @@ class PreviewTrack {
   );
 }
 
+/// One line of lyrics, and when in the track it is sung.
+class LyricLine {
+  const LyricLine({required this.time, required this.text});
+
+  factory LyricLine.fromJson(Json json) => LyricLine(
+    time: Duration(milliseconds: json['time_ms'] as int),
+    text: json['text'] as String,
+  );
+
+  final Duration time;
+
+  /// Empty for a pause.
+  final String text;
+}
+
+/// Where lyrics came from.
+enum LyricsSource {
+  /// An `.lrc` file beside the audio in the server's music folder.
+  file,
+
+  /// The audio file's own tags.
+  tags,
+  lrclib,
+}
+
+/// A track's lyrics.
+class Lyrics {
+  const Lyrics({
+    required this.source,
+    this.lines,
+    this.plain,
+    this.instrumental = false,
+  });
+
+  factory Lyrics.fromJson(Json json) => Lyrics(
+    lines: switch (json['lines']) {
+      final List<dynamic> lines => _list(lines, LyricLine.fromJson),
+      _ => null,
+    },
+    plain: json['plain'] as String?,
+    instrumental: json['instrumental'] as bool? ?? false,
+    source:
+        LyricsSource.values.asNameMap()[json['source']] ?? LyricsSource.lrclib,
+  );
+
+  /// Each line with its time, when they are timed.
+  final List<LyricLine>? lines;
+
+  /// The words, when they are not timed or as well.
+  final String? plain;
+
+  /// A track with no words.
+  final bool instrumental;
+  final LyricsSource source;
+}
+
 /// An artist MusicBrainz knows.
 class ArtistSearchResult {
   const ArtistSearchResult({

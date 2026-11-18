@@ -7,6 +7,7 @@ import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
@@ -16,8 +17,8 @@ import 'package:modulo/widgets/linked_text.dart';
 /// Opens the full player over everything else.
 ///
 /// On a phone it is the playing track, large, with every control at the
-/// foot within reach of the thumb, and what is up next a tab away. In a
-/// wide window the two are side by side.
+/// foot within reach of the thumb, and what is up next and the lyrics a tab
+/// away. In a wide window the track is beside the other two.
 Future<void> showFullPlayer(BuildContext context) => Navigator.of(context).push(
   MaterialPageRoute<void>(
     fullscreenDialog: true,
@@ -52,13 +53,31 @@ class FullPlayer extends ConsumerWidget {
           children: [
             Expanded(flex: 5, child: _Playing()),
             VerticalDivider(width: 1),
-            Expanded(flex: 4, child: QueueView()),
+            Expanded(
+              flex: 4,
+              child: DefaultTabController(
+                length: 2,
+                child: Column(
+                  children: [
+                    TabBar(
+                      tabs: [
+                        Tab(text: 'Up next'),
+                        Tab(text: 'Lyrics'),
+                      ],
+                    ),
+                    Expanded(
+                      child: TabBarView(children: [QueueView(), LyricsView()]),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
       );
     }
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           leading: close,
@@ -66,10 +85,13 @@ class FullPlayer extends ConsumerWidget {
             tabs: [
               Tab(text: 'Playing'),
               Tab(text: 'Up next'),
+              Tab(text: 'Lyrics'),
             ],
           ),
         ),
-        body: const TabBarView(children: [_Playing(), QueueView()]),
+        body: const TabBarView(
+          children: [_Playing(), QueueView(), LyricsView()],
+        ),
       ),
     );
   }

@@ -344,6 +344,26 @@ class ServerApi {
     query: rendition == null ? null : {'rendition': rendition},
   );
 
+  /// A track's lyrics as the server sent them, or `null` if it found none.
+  Future<Json?> lyricsDocument(String trackId) async {
+    try {
+      return await _get([
+        'api',
+        'v1',
+        'catalog',
+        'tracks',
+        trackId,
+        'lyrics',
+      ], timeout: _lyricsTimeout);
+    } on ServerException catch (error) {
+      if (error.code == 'no_lyrics') return null;
+      rethrow;
+    }
+  }
+
+  /// The server may look lyrics up online before it answers.
+  static const _lyricsTimeout = Duration(seconds: 45);
+
   /// One track, with its renditions.
   Future<Track> track(String id) async =>
       Track.fromJson(await _get(['api', 'v1', 'catalog', 'tracks', id]));

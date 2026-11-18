@@ -34,6 +34,9 @@ class AudioServiceSession implements SystemMediaSession {
       config: const service.AudioServiceConfig(
         androidNotificationChannelId: 'com.modulomusic.modulo.playback',
         androidNotificationChannelName: 'Playback',
+        // The status bar shows only an icon's shape, so the launcher
+        // icon, a full square, would be a white block there.
+        androidNotificationIcon: 'drawable/ic_stat_modulo',
         // Stay a foreground service while paused. Android 12 and later
         // refuse to let a backgrounded app start one again, so leaving the
         // foreground on pause would break resuming from the notification.

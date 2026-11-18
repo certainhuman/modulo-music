@@ -35,6 +35,16 @@ static void my_application_activate(GApplication* application) {
 
   gtk_window_set_title(window, "modulo");
 
+  // The window's icon, from the icons the bundle carries in share/icons
+  // beside the executable, in whichever size the desktop asks for.
+  g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
+  if (executable != nullptr) {
+    g_autofree gchar* bundle = g_path_get_dirname(executable);
+    g_autofree gchar* icons = g_build_filename(bundle, "share", "icons", nullptr);
+    gtk_icon_theme_append_search_path(gtk_icon_theme_get_default(), icons);
+  }
+  gtk_window_set_icon_name(window, APPLICATION_ID);
+
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The playback notification's icon is named only from Dart
+     (lib/system/audio_service_session.dart), where resource shrinking
+     cannot see it, so release builds would leave it out without this. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_modulo" />

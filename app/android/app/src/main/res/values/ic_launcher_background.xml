@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made by tool/make_icons.py from the tile in assets/icon/modulo.svg. -->
+<resources>
+    <color name="ic_launcher_background">#0B0B0B</color>
+</resources>

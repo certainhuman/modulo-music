@@ -33,7 +33,7 @@ Future<void> _show(WidgetTester tester, String view) async {
   }
   await tester.tap(
     find.descendant(
-      of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
+      of: find.byType(ChoiceChip),
       matching: find.text(view == 'Favourites' ? 'Playlists' : view),
     ),
   );
@@ -187,6 +187,7 @@ void main() {
       await _open(tester, 'OK Computer');
       await tester.tap(_inRow('Airbag', find.byTooltip(_favourite)));
       await tester.pumpAndSettle();
+      await scrollTo(tester, find.text('Karma Police'));
       await tester.tap(_inRow('Karma Police', find.byTooltip(_favourite)));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
@@ -601,7 +602,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_inRow('OK Computer', find.text('Open')));
       await tester.pumpAndSettle();
-      expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+      expect(inHeader('Radiohead · 1997'), findsOneWidget);
 
       // The library still has its playlist open.
       await tester.tap(inRail('Library'));
@@ -612,7 +613,7 @@ void main() {
       // And search its album, which going back from leads to the results.
       await tester.tap(inRail('Search'));
       await tester.pumpAndSettle();
-      expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+      expect(inHeader('Radiohead · 1997'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.text('Pablo Honey'), findsOneWidget);
@@ -673,6 +674,8 @@ void main() {
       expect(tester.takeException(), isNull);
       await _open(tester, 'A playlist with rather a long name for a phone');
       expect(tester.takeException(), isNull);
+      // The last row is under the playlist's header, down the page.
+      await scrollTo(tester, find.text('Paranoid Android'));
       expect(find.byTooltip('Drag to move'), findsNWidgets(3));
     });
 

@@ -8,11 +8,12 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
-import 'package:modulo/widgets/album_heading.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 /// An album as adding it would bring it in, by its MusicBrainz release
 /// group.
@@ -31,30 +32,49 @@ class AlbumPreviewPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final album = ref.watch(albumPreviewProvider(musicbrainzId));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _Header(musicbrainzId: musicbrainzId, album: album.value),
-        Expanded(
-          child: !ref.watch(onlineProvider) && !album.hasValue
-              ? const EmptyState(
-                  icon: Icons.cloud_off,
-                  title: 'This album needs the server',
-                  message:
-                      'An album not in the library is looked up on the '
-                      'server.',
-                )
-              : album.when(
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator()),
-                  error: (error, _) => ErrorState(
-                    message: '$error',
-                    onRetry: () =>
-                        ref.invalidate(albumPreviewProvider(musicbrainzId)),
-                  ),
-                  data: (album) => _TrackList(album: album),
-                ),
+    Widget filling(Widget child) =>
+        SliverFillRemaining(hasScrollBody: false, child: child);
+    return CollectionPage(
+      art: CoverArt(ArtSource.releaseGroup(musicbrainzId)),
+      title: album.value?.title,
+      slivers: [
+        SliverToBoxAdapter(
+          child: _Header(musicbrainzId: musicbrainzId, album: album.value),
         ),
+        if (!ref.watch(onlineProvider) && !album.hasValue)
+          filling(
+            const EmptyState(
+              icon: Icons.cloud_off,
+              title: 'This album needs the server',
+              message:
+                  'An album not in the library is looked up on the server.',
+            ),
+          )
+        else
+          ...album.when(
+            loading: () => [
+              filling(const Center(child: CircularProgressIndicator())),
+            ],
+            error: (error, _) => [
+              filling(
+                ErrorState(
+                  message: '$error',
+                  onRetry: () =>
+                      ref.invalidate(albumPreviewProvider(musicbrainzId)),
+                ),
+              ),
+            ],
+            data: (album) => [
+              SliverList.list(
+                children: rowsByDisc(
+                  album.tracks,
+                  (track) => track.disc,
+                  (index, _) => _TrackTile(album: album, index: index),
+                ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            ],
+          ),
       ],
     );
   }
@@ -71,60 +91,36 @@ class _Header extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final album = this.album;
-    return AlbumHeading(
-      art: ArtSource.releaseGroup(musicbrainzId),
+    final theme = Theme.of(context);
+    final length = album?.tracks.fold<Duration>(
+      Duration.zero,
+      (total, track) => total + (track.duration ?? Duration.zero),
+    );
+    return CollectionHeader(
+      art: CoverArt(ArtSource.releaseGroup(musicbrainzId)),
       title: album?.title,
-      subtitle: album == null
+      eyebrow: album == null ? null : album.kind ?? 'Album',
+      credits: album == null
           ? null
-          : joinParts([
-              creditParts(album.artists, printed: album.artist),
-              [if (album.year case final year?) LinkPart(year)],
-              [if (album.kind case final kind?) LinkPart(kind)],
-            ]),
-      buttons: [
+          : creditParts(album.artists, printed: album.artist),
+      details: [
+        ?album?.year,
+        if (album != null) songsAndLength(album.tracks.length, length),
+      ],
+      actions: [
         // Once it is added, the catalog's page for it takes this one's
         // place.
-        if (album != null && ref.watch(onlineProvider))
+        if (album != null && ref.watch(onlineProvider)) ...[
           AddOrOpen(
             musicbrainzId: musicbrainzId,
             title: album.title,
             catalogId: null,
             addLabel: 'Add to library',
           ),
+          Text('Not in your library', style: theme.textTheme.bodySmall),
+        ],
       ],
     );
-  }
-}
-
-class _TrackList extends StatelessWidget {
-  const _TrackList({required this.album});
-
-  final AlbumPreview album;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final discs = {for (final track in album.tracks) track.disc};
-    final rows = <Widget>[];
-    int? disc;
-    for (final (index, track) in album.tracks.indexed) {
-      if (discs.length > 1 && track.disc != disc) {
-        rows.add(
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(
-              'Disc ${track.disc}',
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        );
-      }
-      disc = track.disc;
-      rows.add(_TrackTile(album: album, index: index));
-    }
-    return ListView(children: rows);
   }
 }
 
@@ -155,56 +151,38 @@ class _TrackTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final track = album.tracks[index];
     final starting = ref.watch(
       startingProvider.select((id) => id == track.musicbrainzId),
     );
-    final isCurrent = ref.watch(
+    final (isCurrent, playing) = ref.watch(
       playbackProvider.select((state) {
         final current = state.current;
         // Before the server has added it, and after.
-        return current != null &&
+        final isCurrent =
+            current != null &&
             (current.recording == track.musicbrainzId ||
                 current.track.musicbrainzId == track.musicbrainzId);
+        return (isCurrent, state.playing);
       }),
     );
     final online = ref.watch(onlineProvider);
     final streaming = ref.watch(canStreamProvider);
     final duration = track.duration;
-    return ListTile(
+    return TrackRow(
       enabled: online && streaming,
-      selected: isCurrent,
-      leading: SizedBox(
-        width: 32,
-        child: Center(
-          child: switch ((starting, isCurrent)) {
-            (true, _) => SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                semanticsLabel: 'Starting ${track.title}',
-              ),
-            ),
-            (false, true) => Icon(
-              Icons.graphic_eq,
-              color: theme.colorScheme.primary,
-            ),
-            (false, false) => Text('${track.position}'),
-          },
-        ),
-      ),
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      current: isCurrent,
+      playing: isCurrent && playing,
+      busy: starting,
+      busyLabel: 'Starting ${track.title}',
+      leading: TrackNumber(track.position),
+      title: track.title,
       // The artist is only worth a line when it differs from the album's.
       subtitle: track.artist == album.artist
           ? null
           : LinkedText(creditParts(track.artists, printed: track.artist)),
-      trailing: Text(
-        [
-          if (streaming) 'Stream' else 'No audio',
-          if (duration != null) formatDuration(duration),
-        ].join('  '),
-      ),
+      status: streaming ? 'Stream' : 'No audio',
+      duration: duration == null ? null : formatDuration(duration),
       onTap: () => _play(context, ref),
     );
   }

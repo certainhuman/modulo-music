@@ -130,16 +130,22 @@ void main() {
         ('Live', 'Live at The Astoria, London, 27/05/1994'),
         ('Compilations', '5 Album Set'),
       ]) {
+        // The heading comes first, going down the page, and its release
+        // under it.
         await tester.scrollUntilVisible(
-          find.text(release),
+          find.text(heading),
           200,
           scrollable: _page,
         );
-        expect(
-          tester.getTopLeft(find.text(heading)).dy,
-          lessThan(tester.getTopLeft(find.text(release)).dy),
-          reason: release,
-        );
+        final release_ = find.text(release);
+        if (release_.evaluate().isNotEmpty) {
+          expect(
+            tester.getTopLeft(find.text(heading)).dy,
+            lessThan(tester.getTopLeft(release_).dy),
+            reason: release,
+          );
+        }
+        await tester.scrollUntilVisible(release_, 200, scrollable: _page);
       }
       expect(find.text('Single'), findsNothing);
       expect(find.text('2017 · Single'), findsOneWidget);
@@ -328,7 +334,7 @@ void main() {
       final app = await pumpApp(tester, desktop, server: server);
       await tester.tap(
         find.descendant(
-          of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
+          of: find.byType(ChoiceChip),
           matching: find.text('Playlists'),
         ),
       );
@@ -349,8 +355,9 @@ void main() {
       }
 
       await choose('Go to album');
-      expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+      expect(inHeader('Radiohead · 1997'), findsOneWidget);
       // There, going to the album is no use.
+      await scrollTo(tester, _row('Karma Police'));
       await tester.tap(
         find.descendant(
           of: _row('Karma Police'),
@@ -418,8 +425,7 @@ void main() {
   testWidgets('a release of theirs added since is marked', (tester) async {
     final app = await _openRadiohead(tester);
     final pabloHoney = find.text('Pablo Honey');
-    await tester.ensureVisible(pabloHoney);
-    await tester.pumpAndSettle();
+    await scrollTo(tester, pabloHoney);
     await tester.tap(pabloHoney);
     await tester.pumpAndSettle();
 
@@ -427,8 +433,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(pabloHoney);
-    await tester.pumpAndSettle();
+    await scrollTo(tester, pabloHoney);
 
     expect(app.server.imports, [pabloHoneyMusicbrainzId]);
     expect(_markOn('Pablo Honey'), findsOneWidget);

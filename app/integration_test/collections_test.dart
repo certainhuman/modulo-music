@@ -54,7 +54,7 @@ Future<void> _show(WidgetTester tester, String view) async {
   }
   await tester.tap(
     find.descendant(
-      of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
+      of: find.byType(ChoiceChip),
       matching: find.text(view == 'Favourites' ? 'Playlists' : view),
     ),
   );

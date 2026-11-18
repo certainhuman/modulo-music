@@ -10,9 +10,9 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
-import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 /// Something else that can be done with a track, offered in its menu.
 class TrackAction {
@@ -41,66 +41,83 @@ class TrackMenu extends ConsumerWidget {
   /// Whether it is shown on its album's page, so going there is no use.
   final bool onAlbum;
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  /// What the menu offers, for the button and for a right click or long
+  /// press on the row.
+  static List<PopupMenuEntry<VoidCallback>> entries(
+    BuildContext context,
+    WidgetRef ref,
+    ListedTrack track, {
+    List<TrackAction> more = const [],
+    bool onAlbum = false,
+  }) {
     // Playlists are kept on the server, as is all but going elsewhere.
-    final online = ref.watch(onlineProvider);
+    final online = ref.read(onlineProvider);
     final album = track.album;
     final artists = [
       for (final credit in track.track.artists) ?ArtistPlace.of(credit),
     ];
+    return [
+      if (album != null && !onAlbum)
+        PopupMenuItem(
+          value: () => openPlace(ref, AlbumPlace(catalogId: album.id)),
+          child: const Text('Go to album'),
+        ),
+      for (final artist in artists)
+        PopupMenuItem(
+          value: () => openPlace(ref, artist),
+          // Which, when there are several.
+          child: Text(
+            artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
+          ),
+        ),
+      for (final next in [true, false])
+        PopupMenuItem(
+          value: () {
+            final messenger = ScaffoldMessenger.of(context);
+            ref
+                .read(playbackProvider.notifier)
+                .enqueueAndSay(
+                  [QueueItem.listed(track)],
+                  next: next,
+                  what: track.track.title,
+                  say: (message) => messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(SnackBar(content: Text(message))),
+                );
+          },
+          child: Text(next ? 'Play next' : 'Add to queue'),
+        ),
+      PopupMenuItem(
+        enabled: online,
+        value: () => showAddToPlaylist(context, track: track),
+        child: const Text('Add to playlist'),
+      ),
+      PopupMenuItem(
+        enabled: online,
+        value: () => showUpgradeSheet(context, track),
+        child: const Text('Find better audio'),
+      ),
+      for (final action in more)
+        PopupMenuItem(
+          enabled: online,
+          value: action.run,
+          child: Text(action.label),
+        ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Rebuilt when the server comes and goes, for what needs it.
+    ref.watch(onlineProvider);
     return PopupMenuButton<VoidCallback>(
       tooltip: 'More',
       padding: EdgeInsets.zero,
+      icon: const Icon(Icons.more_horiz),
+      style: IconButton.styleFrom(visualDensity: VisualDensity.compact),
       onSelected: (run) => run(),
-      itemBuilder: (context) => [
-        if (album != null && !onAlbum)
-          PopupMenuItem(
-            value: () => openPlace(ref, AlbumPlace(catalogId: album.id)),
-            child: const Text('Go to album'),
-          ),
-        for (final artist in artists)
-          PopupMenuItem(
-            value: () => openPlace(ref, artist),
-            // Which, when there are several.
-            child: Text(
-              artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
-            ),
-          ),
-        for (final next in [true, false])
-          PopupMenuItem(
-            value: () {
-              final messenger = ScaffoldMessenger.of(context);
-              ref
-                  .read(playbackProvider.notifier)
-                  .enqueueAndSay(
-                    [QueueItem.listed(track)],
-                    next: next,
-                    what: track.track.title,
-                    say: (message) => messenger
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(SnackBar(content: Text(message))),
-                  );
-            },
-            child: Text(next ? 'Play next' : 'Add to queue'),
-          ),
-        PopupMenuItem(
-          enabled: online,
-          value: () => showAddToPlaylist(context, track: track),
-          child: const Text('Add to playlist'),
-        ),
-        PopupMenuItem(
-          enabled: online,
-          value: () => showUpgradeSheet(context, track),
-          child: const Text('Find better audio'),
-        ),
-        for (final action in more)
-          PopupMenuItem(
-            enabled: online,
-            value: action.run,
-            child: Text(action.label),
-          ),
-      ],
+      itemBuilder: (context) =>
+          entries(context, ref, track, more: more, onAlbum: onAlbum),
     );
   }
 }
@@ -129,10 +146,11 @@ class ListedTrackTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final track = listed.track;
-    final isCurrent = ref.watch(
-      playbackProvider.select((state) => state.current?.track.id == track.id),
+    final (isCurrent, playing) = ref.watch(
+      playbackProvider.select(
+        (state) => (state.current?.track.id == track.id, state.playing),
+      ),
     );
     final saved = ref.watch(
       downloadsProvider.select((downloads) => downloads.isSaved(track.id)),
@@ -145,25 +163,18 @@ class ListedTrackTile extends ConsumerWidget {
       false => 'No audio',
       // Offline, audio that is only on the server cannot be played.
       true when !online && !saved => 'Not saved',
-      true => duration == null ? '' : formatDuration(duration),
+      true => null,
     };
 
-    return ListTile(
+    return TrackRow(
       enabled: saved || (online && (track.isPlayable || streaming)),
-      selected: isCurrent,
-      leading: isCurrent
-          ? SizedBox.square(
-              dimension: 48,
-              child: Icon(Icons.graphic_eq, color: theme.colorScheme.primary),
-            )
-          : ArtImage(
-              source: switch (listed.album) {
-                final album? => ArtSource.album(album.id),
-                null => null,
-              },
-              icon: Icons.music_note,
-            ),
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      current: isCurrent,
+      playing: isCurrent && playing,
+      leading: TrackCover(switch (listed.album) {
+        final album? => ArtSource.album(album.id),
+        null => null,
+      }),
+      title: track.title,
       subtitle: LinkedText(
         joinParts([
           creditParts(track.artists, printed: track.artist),
@@ -171,15 +182,13 @@ class ListedTrackTile extends ConsumerWidget {
             [LinkPart(album.title, AlbumPlace(catalogId: album.id))],
         ]),
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (status.isNotEmpty) Text(status),
-          FavouriteButton(track: listed),
-          TrackMenu(track: listed, more: more),
-          ?handle,
-        ],
-      ),
+      status: status,
+      duration: duration == null ? null : formatDuration(duration),
+      favourite: FavouriteButton(track: listed),
+      menu: TrackMenu(track: listed, more: more),
+      contextMenu: (context) =>
+          TrackMenu.entries(context, ref, listed, more: more),
+      handle: handle,
       onTap: onPlay,
     );
   }

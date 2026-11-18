@@ -28,10 +28,7 @@ List<String> _shown(WidgetTester tester) {
 
 Future<void> _show(WidgetTester tester, String view) async {
   await tester.tap(
-    find.descendant(
-      of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
-      matching: find.text(view),
-    ),
+    find.descendant(of: find.byType(ChoiceChip), matching: find.text(view)),
   );
   await tester.pumpAndSettle();
 }

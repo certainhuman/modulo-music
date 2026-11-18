@@ -9,11 +9,15 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
+import 'package:modulo/widgets/shelf.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 /// Finds albums, songs and artists on MusicBrainz, to look at, play and add
 /// to the library.
@@ -63,9 +67,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               textInputAction: TextInputAction.search,
               onSubmitted: search.submit,
               decoration: InputDecoration(
-                hintText: 'Album, song or artist',
+                hintText: 'What do you want to listen to?',
                 prefixIcon: const Icon(Icons.search),
-                border: const OutlineInputBorder(),
+                border: const OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: const OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: const OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+                  borderSide: BorderSide(color: Palette.text, width: 1.5),
+                ),
                 suffixIcon: ListenableBuilder(
                   listenable: _text,
                   builder: (context, _) => _text.text.isEmpty
@@ -80,17 +95,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: SegmentedButton<SearchKind>(
-            showSelectedIcon: false,
-            segments: [
-              for (final kind in SearchKind.values)
-                ButtonSegment(value: kind, label: Text(kind.label)),
-            ],
-            selected: {request.kind},
-            onSelectionChanged: (selection) => search.show(selection.single),
-          ),
+        FilterChips<SearchKind>(
+          values: SearchKind.values,
+          selected: request.kind,
+          label: (kind) => kind.label,
+          onSelected: search.show,
         ),
         const SizedBox(height: 8),
         Expanded(
@@ -227,7 +236,10 @@ class _AlbumTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
     return ListTile(
-      leading: ArtImage(source: ArtSource.releaseGroup(album.musicbrainzId)),
+      leading: ArtImage(
+        source: ArtSource.releaseGroup(album.musicbrainzId),
+        size: 52,
+      ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: LinkedText(
         joinParts([
@@ -278,43 +290,32 @@ class _TrackTile extends ConsumerWidget {
     final starting = ref.watch(
       startingProvider.select((id) => id == track.musicbrainzId),
     );
-    final isCurrent = ref.watch(
-      playbackProvider.select(
-        (state) =>
-            state.current != null &&
-            (state.current!.recording == track.musicbrainzId ||
-                state.current!.track.title == track.title &&
-                    state.current!.track.artist == track.artist),
-      ),
+    final (isCurrent, playing) = ref.watch(
+      playbackProvider.select((state) {
+        final current = state.current;
+        final isCurrent =
+            current != null &&
+            (current.recording == track.musicbrainzId ||
+                current.track.title == track.title &&
+                    current.track.artist == track.artist);
+        return (isCurrent, state.playing);
+      }),
     );
     final album = track.album;
     final duration = track.duration;
     final albumId = album == null
         ? null
         : catalogIdOf(ref, album.musicbrainzId, album.catalogId);
-    return ListTile(
-      selected: isCurrent,
-      leading: starting
-          ? SizedBox.square(
-              dimension: 40,
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 24,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    semanticsLabel: 'Starting ${track.title}',
-                  ),
-                ),
-              ),
-            )
-          : ArtImage(
-              source: switch (album) {
-                final album? => ArtSource.releaseGroup(album.musicbrainzId),
-                null => null,
-              },
-              icon: Icons.music_note,
-            ),
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+    return TrackRow(
+      current: isCurrent,
+      playing: isCurrent && playing,
+      busy: starting,
+      busyLabel: 'Starting ${track.title}',
+      leading: TrackCover(switch (album) {
+        final album? => ArtSource.releaseGroup(album.musicbrainzId),
+        null => null,
+      }),
+      title: track.title,
       subtitle: LinkedText(
         joinParts([
           creditParts(track.artists, printed: track.artist),
@@ -333,7 +334,7 @@ class _TrackTile extends ConsumerWidget {
         ]),
       ),
       // A song comes with its album: that is what gets added.
-      trailing: album == null
+      menu: album == null
           ? null
           : AddOrOpen(
               musicbrainzId: album.musicbrainzId,
@@ -380,8 +381,7 @@ class _ArtistTile extends ConsumerWidget {
     return ListTile(
       leading: ArtImage(
         source: likely ? ArtSource.artist(artist.musicbrainzId) : null,
-        // A one-line row is too short for the covers' 48 to leave a gap.
-        size: 40,
+        size: 52,
         icon: Icons.person,
         circle: true,
       ),
@@ -460,13 +460,7 @@ class AddOrOpen extends ConsumerWidget {
     if (adding) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: SizedBox.square(
-          dimension: 24,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            semanticsLabel: 'Adding $title',
-          ),
-        ),
+        child: SmallSpinner(size: 24, label: 'Adding $title'),
       );
     }
     final catalogId = catalogIdOf(ref, musicbrainzId, this.catalogId);

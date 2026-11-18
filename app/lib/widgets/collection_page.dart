@@ -1,0 +1,537 @@
+import 'dart:math' as math;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
+import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/linked_text.dart';
+import 'package:modulo/widgets/play_button.dart';
+
+/// What stands for a collection at the top of its page.
+sealed class CollectionArt {
+  const CollectionArt();
+
+  /// The picture whose colour the page takes on.
+  ArtSource? get tintSource;
+}
+
+/// An album's cover.
+final class CoverArt extends CollectionArt {
+  const CoverArt(this.source);
+
+  final ArtSource? source;
+
+  @override
+  ArtSource? get tintSource => source;
+}
+
+/// An artist's photo, round.
+final class PhotoArt extends CollectionArt {
+  const PhotoArt(this.source);
+
+  final ArtSource? source;
+
+  @override
+  ArtSource? get tintSource => source;
+}
+
+/// The covers of a playlist's first albums, four to a square.
+final class MosaicArt extends CollectionArt {
+  const MosaicArt(this.sources);
+
+  final List<ArtSource> sources;
+
+  @override
+  ArtSource? get tintSource => sources.firstOrNull;
+}
+
+/// Favourite songs: a heart.
+final class FavouritesArt extends CollectionArt {
+  const FavouritesArt();
+
+  @override
+  ArtSource? get tintSource => null;
+}
+
+/// The warm gradient favourites are shown in, everywhere.
+const favouritesGradient = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [Color(0xFFF2B544), Color(0xFFD2465F)],
+);
+
+/// The tint behind favourites, which have no cover to take one from.
+const _favouritesTint = Color(0xFF5A2A1C);
+
+/// Draws [art] [size] across.
+class CollectionArtView extends StatelessWidget {
+  const CollectionArtView({super.key, required this.art, required this.size});
+
+  final CollectionArt art;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => switch (art) {
+    CoverArt(:final source) => ArtImage(source: source, size: size),
+    PhotoArt(:final source) => ArtImage(
+      source: source,
+      size: size,
+      circle: true,
+      icon: Icons.person,
+    ),
+    MosaicArt(:final sources) when sources.length >= 4 => ClipRRect(
+      borderRadius: BorderRadius.circular(Radii.card),
+      child: SizedBox.square(
+        dimension: size,
+        child: Wrap(
+          children: [
+            for (final source in sources.take(4))
+              ArtImage(source: source, size: size / 2, radius: 0),
+          ],
+        ),
+      ),
+    ),
+    MosaicArt(:final sources) => ArtImage(
+      source: sources.firstOrNull,
+      size: size,
+      icon: Icons.queue_music,
+    ),
+    FavouritesArt() => DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: favouritesGradient,
+        borderRadius: BorderRadius.circular(size >= 120 ? 8 : 4),
+      ),
+      child: SizedBox.square(
+        dimension: size,
+        child: Icon(Icons.favorite, color: Colors.white, size: size * 0.42),
+      ),
+    ),
+  };
+}
+
+/// The colour behind a collection's page: its cover's, darkened, or a
+/// neutral grey until that is known.
+Color tintFor(CollectionArt art, ArtColors? colors) => switch (art) {
+  FavouritesArt() => _favouritesTint,
+  _ => colors?.tint ?? const Color(0xFF2E2E2E),
+};
+
+/// The top of an album's, artist's or playlist's page: its picture, what
+/// kind of thing it is, its name as large as fits, who made it, and the
+/// things done most with it, over its colour fading into the page.
+class CollectionHeader extends StatelessWidget {
+  const CollectionHeader({
+    super.key,
+    required this.art,
+    required this.title,
+    this.eyebrow,
+    this.credits,
+    this.details = const [],
+    this.footnote,
+    this.actions = const [],
+  });
+
+  final CollectionArt art;
+
+  /// `null` while it is loading or failed to load.
+  final String? title;
+
+  /// What it is: "Album", "Single", "Artist", "Playlist".
+  final String? eyebrow;
+
+  /// Who made it, linking to their pages.
+  final List<LinkPart>? credits;
+
+  /// After the credits: the year, how many songs and for how long.
+  final List<String> details;
+
+  /// Under it all, small: a photo's credit. Given how large the picture
+  /// is shown, which says which of its sizes was loaded.
+  final Widget Function(double artSize)? footnote;
+
+  /// The row of buttons under it: play first.
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final tint = tintFor(art, ArtColorsScope.of(context));
+    final title = this.title;
+    final line = joinParts([
+      ?credits,
+      for (final detail in details) [LinkPart(detail)],
+    ]);
+    return _TintFade(
+      tint: tint,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final wide = width >= 600;
+          final artSize = wide
+              ? (width * 0.22).clamp(160.0, 232.0)
+              : math.min(width * 0.56, 240.0);
+          final textColumn = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (eyebrow case final eyebrow?)
+                Text(
+                  eyebrow,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              if (title != null)
+                _FittedTitle(
+                  title,
+                  styles: [
+                    if (wide) ...[
+                      theme.textTheme.displayLarge!,
+                      theme.textTheme.displayMedium!,
+                    ],
+                    theme.textTheme.displaySmall!,
+                    theme.textTheme.headlineMedium!,
+                    theme.textTheme.headlineSmall!,
+                  ],
+                ),
+              if (line.isNotEmpty) ...[
+                const SizedBox(height: Space.sm),
+                LinkedText(
+                  line,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 2,
+                ),
+              ],
+              if (footnote case final footnote?) ...[
+                const SizedBox(height: Space.xs),
+                footnote(artSize),
+              ],
+            ],
+          );
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              wide ? Space.xl : Space.lg,
+              (_UnderTopBar.of(context) ? PageTopBar.height : 0) + Space.sm,
+              wide ? Space.xl : Space.lg,
+              Space.lg,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (wide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      _Lifted(
+                        child: CollectionArtView(art: art, size: artSize),
+                      ),
+                      const SizedBox(width: Space.xl),
+                      Expanded(child: textColumn),
+                    ],
+                  )
+                else ...[
+                  Center(
+                    child: _Lifted(
+                      child: CollectionArtView(art: art, size: artSize),
+                    ),
+                  ),
+                  const SizedBox(height: Space.lg),
+                  textColumn,
+                ],
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: Space.lg),
+                  Wrap(
+                    spacing: Space.sm,
+                    runSpacing: Space.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: actions,
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// A shadow under a header's picture, so it stands off its colour.
+class _Lifted extends StatelessWidget {
+  const _Lifted({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      boxShadow: [
+        BoxShadow(
+          color: Color(0x80000000),
+          blurRadius: 40,
+          offset: Offset(0, 8),
+        ),
+      ],
+    ),
+    child: child,
+  );
+}
+
+/// The colour at the top of a page, fading into the page under it, moving
+/// to a new colour when the cover's is known.
+class _TintFade extends StatelessWidget {
+  const _TintFade({required this.tint, required this.child});
+
+  final Color tint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final page = ModuloColors.of(context).panel;
+    return TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: tint),
+      duration: Motion.reduced(context) ? Duration.zero : Motion.tint,
+      builder: (context, tint, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [tint ?? page, Color.lerp(tint, page, 0.75) ?? page],
+          ),
+        ),
+        child: child,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// [text] in the largest of [styles] that fits in two lines.
+class _FittedTitle extends StatelessWidget {
+  const _FittedTitle(this.text, {required this.styles});
+
+  final String text;
+  final List<TextStyle> styles;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final style = styles.firstWhere((style) {
+          final painter = TextPainter(
+            text: TextSpan(text: text, style: style),
+            textDirection: TextDirection.ltr,
+            textScaler: scaler,
+            maxLines: 2,
+          )..layout(maxWidth: constraints.maxWidth);
+          final fits = !painter.didExceedMaxLines;
+          painter.dispose();
+          return fits;
+        }, orElse: () => styles.last);
+        return Text(
+          text,
+          style: style,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+        );
+      },
+    );
+  }
+}
+
+/// The bar at the top of a page reached from another: the way back, and
+/// the page's name once its header has scrolled away.
+/// Marks what is under a [PageTopBar] floating over the top of a page, so
+/// a header can leave room for it.
+class _UnderTopBar extends InheritedWidget {
+  const _UnderTopBar({required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_UnderTopBar>() != null;
+
+  @override
+  bool updateShouldNotify(_UnderTopBar oldWidget) => false;
+}
+
+class PageTopBar extends ConsumerWidget {
+  const PageTopBar({
+    super.key,
+    this.title,
+    this.showTitle = false,
+    this.color,
+    this.actions = const [],
+  });
+
+  final String? title;
+  final bool showTitle;
+
+  /// The page's colour, or none, over the top of the page's header; the
+  /// page's own background unless given.
+  final Color? color;
+  final List<Widget> actions;
+
+  static const height = 56.0;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final title = this.title;
+    return AnimatedContainer(
+      duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
+      color: color ?? colors.panel,
+      height: height,
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            style: IconButton.styleFrom(
+              backgroundColor: const Color(0x66000000),
+              foregroundColor: theme.colorScheme.onSurface,
+            ),
+            onPressed: () => goBack(ref),
+          ),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: Motion.hover,
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.centerLeft,
+                children: [...previous, ?current],
+              ),
+              // Only there once the header's own name has gone, and not
+              // read out twice even then: the header has the same words.
+              child: title != null && showTitle
+                  ? ExcludeSemantics(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.titleLarge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+          ...actions,
+        ],
+      ),
+    );
+  }
+}
+
+/// A page about one collection: an album, an artist, a playlist. Its
+/// header scrolls away under a bar that keeps the way back and, once the
+/// header is gone, the collection's name. Everything on it takes on the
+/// colour of [art].
+class CollectionPage extends ConsumerStatefulWidget {
+  const CollectionPage({
+    super.key,
+    required this.art,
+    required this.title,
+    required this.slivers,
+    this.actions = const [],
+    this.onRefresh,
+  });
+
+  final CollectionArt art;
+
+  /// `null` while it is loading.
+  final String? title;
+
+  /// What pulling the page down does, if anything.
+  final Future<void> Function()? onRefresh;
+
+  /// The header first, then the rest.
+  final List<Widget> slivers;
+
+  /// At the end of the bar.
+  final List<Widget> actions;
+
+  @override
+  ConsumerState<CollectionPage> createState() => _CollectionPageState();
+}
+
+class _CollectionPageState extends ConsumerState<CollectionPage> {
+  final _scroll = ScrollController();
+  bool _scrolled = false;
+
+  /// How far down the name shows in the bar: about where the header's own
+  /// name has gone under it.
+  static const _titleFrom = 200.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      final scrolled = _scroll.offset > _titleFrom;
+      if (scrolled != _scrolled) setState(() => _scrolled = scrolled);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = widget.art.tintSource;
+    final colors = source == null
+        ? null
+        : ref.watch(artColorsProvider(source)).value;
+    final tint = tintFor(widget.art, colors);
+    final scroll = CustomScrollView(
+      controller: _scroll,
+      slivers: widget.slivers,
+    );
+    return ArtColorsScope(
+      colors: colors,
+      // The bar floats over the header, clear, and takes on its colour as
+      // the header goes under it.
+      child: Stack(
+        children: [
+          _UnderTopBar(
+            child: switch (widget.onRefresh) {
+              final onRefresh? => RefreshIndicator(
+                onRefresh: onRefresh,
+                edgeOffset: PageTopBar.height,
+                child: scroll,
+              ),
+              null => scroll,
+            },
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: ListenableBuilder(
+              listenable: _scroll,
+              builder: (context, _) {
+                final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+                final shown = (offset / _titleFrom).clamp(0.0, 1.0);
+                return PageTopBar(
+                  title: widget.title,
+                  showTitle: _scrolled,
+                  color: Color.lerp(tint.withValues(alpha: 0), tint, shown),
+                  actions: widget.actions,
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -21,7 +21,7 @@ import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/server_providers.dart';
-import 'package:modulo/widgets/album_heading.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -137,7 +137,7 @@ void main() {
       await saveScreenshot(tester, 'around-3-album');
 
       // Its artist's name leads back to their page.
-      await _follow(tester, 'Radiohead', within: find.byType(AlbumHeading));
+      await _follow(tester, 'Radiohead', within: find.byType(CollectionHeader));
       await waitFor(
         tester,
         'the artist page again',

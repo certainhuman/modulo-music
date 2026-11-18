@@ -10,6 +10,7 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/widgets/bits.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -172,10 +173,7 @@ class _ServerTile extends ConsumerWidget {
         .watch(serverHealthProvider)
         .when(
           loading: () => ListTile(
-            leading: const SizedBox.square(
-              dimension: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
+            leading: const SmallSpinner(size: 24),
             title: Text(address),
             subtitle: const Text('Checking the server'),
           ),

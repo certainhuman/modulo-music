@@ -1,0 +1,330 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/typography.dart';
+import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/bits.dart';
+
+/// What starts a track's row: its number on the album, or its cover.
+sealed class TrackLeading {
+  const TrackLeading();
+}
+
+/// The track's number, for rows on its own album's page.
+final class TrackNumber extends TrackLeading {
+  const TrackNumber(this.number);
+
+  final int number;
+}
+
+/// A small cover, for rows away from the album: favourites, playlists,
+/// search, the queue.
+final class TrackCover extends TrackLeading {
+  const TrackCover(this.art);
+
+  final ArtSource? art;
+}
+
+/// Whether the pointer is over the row a widget is in. Rows hide what is
+/// only wanted when pointed at, such as the heart of a track that is not a
+/// favourite; outside a row, or on a touch screen, everything shows.
+class RowHover extends InheritedNotifier<ValueNotifier<bool>> {
+  const RowHover({super.key, required super.notifier, required super.child});
+
+  /// `null` outside a row.
+  static bool? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<RowHover>()?.notifier?.value;
+}
+
+/// Shows [child] only while its row is pointed at, unless [always].
+class RevealOnRowHover extends StatelessWidget {
+  const RevealOnRowHover({super.key, required this.child, this.always = false});
+
+  final Widget child;
+  final bool always;
+
+  @override
+  Widget build(BuildContext context) {
+    final hovered = RowHover.of(context);
+    // Narrow windows are usually touch screens, with nothing to hover.
+    final narrow = MediaQuery.sizeOf(context).width < 840;
+    final shown = always || hovered == null || hovered || narrow;
+    // Still there when hidden: a keyboard or screen reader can reach it.
+    return AnimatedOpacity(
+      opacity: shown ? 1 : 0,
+      duration: const Duration(milliseconds: 120),
+      child: child,
+    );
+  }
+}
+
+/// One track in a list, the same everywhere: on its album's page, in
+/// favourites and playlists, in search results and the queue.
+///
+/// Built on a [ListTile], so a track that cannot be played now is greyed
+/// out ([enabled]) and the one playing stands out ([current]).
+class TrackRow extends StatefulWidget {
+  const TrackRow({
+    super.key,
+    required this.title,
+    required this.leading,
+    this.subtitle,
+    this.current = false,
+    this.playing = false,
+    this.enabled = true,
+    this.status,
+    this.duration,
+    this.saved = false,
+    this.favourite,
+    this.menu,
+    this.contextMenu,
+    this.handle,
+    this.onTap,
+    this.busy = false,
+    this.busyLabel,
+  });
+
+  final String title;
+  final TrackLeading leading;
+
+  /// Who made it, its album, or why it cannot be played.
+  final Widget? subtitle;
+
+  /// Whether it is the track the player has.
+  final bool current;
+
+  /// Whether the player is playing it, rather than paused on it.
+  final bool playing;
+  final bool enabled;
+
+  /// A word on where its audio comes from, or why there is none: "FLAC",
+  /// "Stream", "No audio".
+  final String? status;
+
+  /// How long it is, as shown.
+  final String? duration;
+
+  /// Whether its audio is saved on this device.
+  final bool saved;
+
+  /// The heart, for tracks that can be favourites.
+  final Widget? favourite;
+
+  /// The button at the end of the row that opens its menu.
+  final Widget? menu;
+
+  /// The same entries, for a right click or a long press on the row.
+  final List<PopupMenuEntry<VoidCallback>> Function(BuildContext)? contextMenu;
+
+  /// What the row is dragged by, where rows can be reordered.
+  final Widget? handle;
+  final VoidCallback? onTap;
+
+  /// Whether it is being readied to play, as a search result is.
+  final bool busy;
+
+  /// What is under way while [busy], for screen readers.
+  final String? busyLabel;
+
+  @override
+  State<TrackRow> createState() => _TrackRowState();
+}
+
+class _TrackRowState extends State<TrackRow> {
+  final _hovered = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
+
+  Widget _leading(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final current = widget.current;
+    return switch (widget.leading) {
+      TrackNumber(:final number) => SizedBox(
+        width: 28,
+        child: Center(
+          child: widget.busy
+              ? SmallSpinner(size: 18, label: widget.busyLabel)
+              : current
+              ? PlayingBars(playing: widget.playing)
+              : ValueListenableBuilder(
+                  valueListenable: _hovered,
+                  builder: (context, hovered, _) =>
+                      hovered && widget.enabled && widget.onTap != null
+                      ? const Icon(Icons.play_arrow_rounded, size: 20)
+                      : Text(
+                          '$number',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colors.textSecondary,
+                            fontFeatures: tabularFigures,
+                          ),
+                        ),
+                ),
+        ),
+      ),
+      TrackCover(:final art) => SizedBox.square(
+        dimension: 44,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ArtImage(source: art, size: 44, icon: Icons.music_note),
+            if (widget.busy)
+              DecoratedBox(
+                decoration: BoxDecoration(color: Color(0x99000000)),
+                child: SizedBox.square(
+                  dimension: 44,
+                  child: Center(
+                    child: SmallSpinner(size: 18, label: widget.busyLabel),
+                  ),
+                ),
+              )
+            else if (current)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0x99000000),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: SizedBox.square(
+                  dimension: 44,
+                  child: Center(child: PlayingBars(playing: widget.playing)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final contextMenu = widget.contextMenu;
+    final meta = theme.textTheme.bodySmall?.copyWith(
+      color: widget.enabled ? colors.textSecondary : colors.textMuted,
+      fontFeatures: tabularFigures,
+    );
+    return MouseRegion(
+      onEnter: (_) => _hovered.value = true,
+      onExit: (_) => _hovered.value = false,
+      child: RowHover(
+        notifier: _hovered,
+        // Outside the tile, so a track that cannot be played now still has
+        // its menu: going to its artist, finding better audio.
+        child: GestureDetector(
+          onSecondaryTapUp: contextMenu == null
+              ? null
+              : (details) =>
+                    showMenuAt(context, details.globalPosition, contextMenu),
+          onLongPress: contextMenu == null
+              ? null
+              : () => showMenuAt(context, centreOf(context), contextMenu),
+          child: ListTile(
+            enabled: widget.enabled,
+            selected: widget.current,
+            // Close together, as a track list is read down.
+            visualDensity: const VisualDensity(vertical: -2),
+            leading: _leading(context),
+            title: Text(
+              widget.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: widget.subtitle,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.status case final status? when status.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(
+                      status,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: widget.enabled
+                            ? colors.textSecondary
+                            : colors.textMuted,
+                      ),
+                    ),
+                  ),
+                if (widget.saved)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Icon(
+                      Icons.download_done,
+                      size: 16,
+                      semanticLabel: 'Saved on this device',
+                      color: colors.accent,
+                    ),
+                  ),
+                ?widget.favourite,
+                if (widget.duration case final duration?)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 40),
+                    child: Text(
+                      duration,
+                      style: meta,
+                      textAlign: TextAlign.end,
+                    ),
+                  ),
+                ?widget.menu,
+                ?widget.handle,
+              ],
+            ),
+            onTap: widget.onTap,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Disc 2", over the tracks of each disc on an album of more than one.
+class DiscHeading extends StatelessWidget {
+  const DiscHeading({super.key, required this.disc});
+
+  final int disc;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+      child: Row(
+        children: [
+          Icon(
+            Icons.album,
+            size: 18,
+            color: ModuloColors.of(context).textSecondary,
+          ),
+          const SizedBox(width: 12),
+          Text('Disc $disc', style: theme.textTheme.titleSmall),
+        ],
+      ),
+    );
+  }
+}
+
+/// [items] as rows, with a [DiscHeading] before each disc's first when they
+/// are on more than one.
+List<Widget> rowsByDisc<T>(
+  List<T> items,
+  int Function(T item) discOf,
+  Widget Function(int index, T item) row,
+) {
+  final discs = {for (final item in items) discOf(item)};
+  final rows = <Widget>[];
+  int? disc;
+  for (final (index, item) in items.indexed) {
+    final itemDisc = discOf(item);
+    if (discs.length > 1 && itemDisc != disc) {
+      rows.add(DiscHeading(disc: itemDisc));
+    }
+    disc = itemDisc;
+    rows.add(row(index, item));
+  }
+  return rows;
+}

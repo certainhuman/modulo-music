@@ -10,9 +10,14 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
+import 'package:modulo/art/art.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_placeholder.dart';
+import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/play_button.dart';
 
 /// Runs a change to a playlist and says so if the server refuses it.
 Future<void> _attempt(
@@ -202,71 +207,91 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     final answer = ref.watch(playlistProvider(_id));
     final detail = answer.value;
     final entries = _dragged ?? detail?.entries;
+    // The covers of its first four albums, as Modulo shows a playlist.
+    final covers = <ArtSource>[];
+    for (final entry in entries ?? const <PlaylistEntry>[]) {
+      final album = entry.listed.album;
+      if (album == null) continue;
+      final cover = ArtSource.album(album.id);
+      if (!covers.contains(cover)) covers.add(cover);
+      if (covers.length == 4) break;
+    }
+    final art = MosaicArt(covers);
+    void playFrom(int index) => ref.read(playbackProvider.notifier).playList([
+      for (final entry in entries!) QueueItem.listed(entry.listed),
+    ], startAt: index);
+    Widget filling(Widget child) =>
+        SliverFillRemaining(hasScrollBody: false, child: child);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _Header(playlist: detail?.playlist, playlistId: _id),
-        Expanded(
-          child: switch (entries) {
-            null when answer.hasError => ErrorState(
+    return CollectionPage(
+      art: art,
+      title: detail?.playlist.name,
+      slivers: [
+        SliverToBoxAdapter(
+          child: _Header(
+            playlist: detail?.playlist,
+            playlistId: _id,
+            art: art,
+            onPlay: entries == null || entries.isEmpty
+                ? null
+                : () => playFrom(0),
+          ),
+        ),
+        switch (entries) {
+          null when answer.hasError => filling(
+            ErrorState(
               message: '${answer.error}',
               onRetry: () => ref.invalidate(playlistProvider(_id)),
             ),
-            null => const Center(child: CircularProgressIndicator()),
-            [] => const EmptyState(
+          ),
+          null => filling(const Center(child: CircularProgressIndicator())),
+          [] => filling(
+            const EmptyState(
               icon: Icons.queue_music,
               title: 'Nothing in this playlist yet',
               message:
                   'Add tracks from the menu at the end of a track, in an '
                   'album or in your favourites.',
             ),
-            final entries => ReorderableListView.builder(
-              buildDefaultDragHandles: false,
-              itemCount: entries.length,
-              // `to` is the place among the rows once the dragged one is
-              // lifted out, which is also how the server counts it.
-              onReorderItem: (from, to) => _move(entries, from, to),
-              itemBuilder: (context, index) {
-                final entry = entries[index];
-                final canEdit = detail?.playlist.canEdit ?? false;
-                return ListedTrackTile(
-                  key: ValueKey(entry.entryId),
-                  listed: entry.listed,
-                  onPlay: () => ref.read(playbackProvider.notifier).playList([
-                    for (final entry in entries) QueueItem.listed(entry.listed),
-                  ], startAt: index),
-                  more: [
-                    if (canEdit)
-                      TrackAction(
-                        'Remove from this playlist',
-                        () => _attempt(
-                          context,
-                          () => ref
-                              .read(playlistEditorProvider)
-                              .remove(_id, entry.entryId),
-                        ),
-                      ),
-                  ],
-                  // Reordering is a change on the server, and not for those
-                  // it is shared with to listen to.
-                  handle: online && canEdit
-                      ? ReorderableDragStartListener(
-                          index: index,
-                          child: const Tooltip(
-                            message: 'Drag to move',
-                            child: Padding(
-                              padding: EdgeInsets.only(left: 4),
-                              child: Icon(Icons.drag_handle),
-                            ),
-                          ),
-                        )
-                      : null,
-                );
-              },
+          ),
+          final entries => SliverReorderableList(
+            itemCount: entries.length,
+            // `to` is the place among the rows once the dragged one is
+            // lifted out, which is also how the server counts it.
+            onReorderItem: (from, to) => _move(entries, from, to),
+            proxyDecorator: (child, index, animation) => Material(
+              color: Palette.raised,
+              elevation: 6,
+              borderRadius: BorderRadius.circular(Radii.cover),
+              child: child,
             ),
-          },
-        ),
+            itemBuilder: (context, index) {
+              final entry = entries[index];
+              final canEdit = detail?.playlist.canEdit ?? false;
+              return ListedTrackTile(
+                key: ValueKey(entry.entryId),
+                listed: entry.listed,
+                onPlay: () => playFrom(index),
+                more: [
+                  if (canEdit)
+                    TrackAction(
+                      'Remove from this playlist',
+                      () => _attempt(
+                        context,
+                        () => ref
+                            .read(playlistEditorProvider)
+                            .remove(_id, entry.entryId),
+                      ),
+                    ),
+                ],
+                // Reordering is a change on the server, and not for those
+                // it is shared with to listen to.
+                handle: online && canEdit ? DragHandle(index: index) : null,
+              );
+            },
+          ),
+        },
+        const SliverToBoxAdapter(child: SizedBox(height: 32)),
       ],
     );
   }
@@ -275,11 +300,20 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
 enum _PlaylistAction { rename, share, delete, copy, leave }
 
 class _Header extends ConsumerWidget {
-  const _Header({required this.playlist, required this.playlistId});
+  const _Header({
+    required this.playlist,
+    required this.playlistId,
+    required this.art,
+    required this.onPlay,
+  });
 
   /// `null` while the playlist is loading or failed to load.
   final Playlist? playlist;
   final String playlistId;
+  final CollectionArt art;
+
+  /// Plays it from the top; `null` for an empty playlist.
+  final VoidCallback? onPlay;
 
   Future<void> _rename(BuildContext context, WidgetRef ref, String now) async {
     final name = await askPlaylistName(
@@ -350,81 +384,64 @@ class _Header extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final playlist = this.playlist;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back),
-            onPressed: () => goBack(ref),
-          ),
-          const SizedBox(width: 4),
-          if (playlist != null) ...[
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    playlist.name,
-                    style: theme.textTheme.titleLarge,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    [
-                      if (!playlist.isOwner) 'From ${playlist.owner}',
-                      trackCount(playlist.trackCount),
-                    ].join(' · '),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            PopupMenuButton<_PlaylistAction>(
-              tooltip: 'Playlist options',
-              // All of these are changes on the server.
-              enabled: ref.watch(onlineProvider),
-              onSelected: (action) => switch (action) {
-                _PlaylistAction.rename => _rename(context, ref, playlist.name),
-                _PlaylistAction.share => showShareDialog(context, playlist),
-                _PlaylistAction.delete => _delete(context, ref, playlist.name),
-                _PlaylistAction.copy => _copy(context, ref, playlist.name),
-                _PlaylistAction.leave => _leave(context, ref),
-              },
-              itemBuilder: (context) => [
-                if (playlist.isOwner) ...const [
-                  PopupMenuItem(
-                    value: _PlaylistAction.rename,
-                    child: Text('Rename'),
-                  ),
-                  PopupMenuItem(
-                    value: _PlaylistAction.share,
-                    child: Text('Share…'),
-                  ),
-                  PopupMenuItem(
-                    value: _PlaylistAction.delete,
-                    child: Text('Delete'),
-                  ),
-                ] else ...const [
-                  PopupMenuItem(
-                    value: _PlaylistAction.copy,
-                    child: Text('Save a copy'),
-                  ),
-                  PopupMenuItem(
-                    value: _PlaylistAction.leave,
-                    child: Text('Stop seeing it'),
-                  ),
-                ],
+    final onPlay = this.onPlay;
+    return CollectionHeader(
+      art: art,
+      eyebrow: playlist == null
+          ? null
+          : playlist.isOwner
+          ? 'Playlist'
+          : 'Shared playlist',
+      title: playlist?.name,
+      details: [
+        if (playlist != null && !playlist.isOwner) 'From ${playlist.owner}',
+        if (playlist != null) trackCount(playlist.trackCount),
+      ],
+      actions: [
+        if (onPlay != null && playlist != null)
+          PlayButton(tooltip: 'Play ${playlist.name}', onPressed: onPlay),
+        if (playlist != null)
+          PopupMenuButton<_PlaylistAction>(
+            tooltip: 'Playlist options',
+            icon: const Icon(Icons.more_horiz),
+            iconSize: 28,
+            // All of these are changes on the server.
+            enabled: ref.watch(onlineProvider),
+            onSelected: (action) => switch (action) {
+              _PlaylistAction.rename => _rename(context, ref, playlist.name),
+              _PlaylistAction.share => showShareDialog(context, playlist),
+              _PlaylistAction.delete => _delete(context, ref, playlist.name),
+              _PlaylistAction.copy => _copy(context, ref, playlist.name),
+              _PlaylistAction.leave => _leave(context, ref),
+            },
+            itemBuilder: (context) => [
+              if (playlist.isOwner) ...const [
+                PopupMenuItem(
+                  value: _PlaylistAction.rename,
+                  child: Text('Rename'),
+                ),
+                PopupMenuItem(
+                  value: _PlaylistAction.share,
+                  child: Text('Share…'),
+                ),
+                PopupMenuItem(
+                  value: _PlaylistAction.delete,
+                  child: Text('Delete'),
+                ),
+              ] else ...const [
+                PopupMenuItem(
+                  value: _PlaylistAction.copy,
+                  child: Text('Save a copy'),
+                ),
+                PopupMenuItem(
+                  value: _PlaylistAction.leave,
+                  child: Text('Stop seeing it'),
+                ),
               ],
-            ),
-          ],
-        ],
-      ),
+            ],
+          ),
+      ],
     );
   }
 }

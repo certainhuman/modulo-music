@@ -49,7 +49,7 @@ void main() {
       final app = await _lookAtPabloHoney(tester);
 
       expect(app.server.previews, [pabloHoneyMusicbrainzId]);
-      expect(find.text('Radiohead · 1993 · Album'), findsOneWidget);
+      expect(inHeader('Radiohead · 1993'), findsOneWidget);
       expect(find.text('You'), findsOneWidget);
       expect(find.text('Creep'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, 'Add to library'), findsOne);
@@ -71,7 +71,7 @@ void main() {
       tester,
     ) async {
       final app = await _lookAtPabloHoney(tester, streaming: true);
-      expect(find.text('Stream  3:57'), findsOneWidget);
+      expect(trackStatus('Stream  3:57'), findsOneWidget);
 
       await tester.tap(find.text('Creep'));
       await tester.pumpAndSettle();
@@ -112,7 +112,7 @@ void main() {
     testWidgets('without streaming its tracks cannot play, but it can be '
         'added, and becomes the library\'s', (tester) async {
       final app = await _lookAtPabloHoney(tester);
-      expect(find.text('No audio  3:57'), findsOneWidget);
+      expect(trackStatus('No audio  3:57'), findsOneWidget);
       expect(tester.widget<ListTile>(_row('Creep')).enabled, isFalse);
       expect(find.byTooltip('Album options'), findsNothing);
 
@@ -123,8 +123,8 @@ void main() {
       // The library's page for it, in its place.
       expect(find.text('Add to library'), findsNothing);
       expect(find.byTooltip('Album options'), findsOneWidget);
-      expect(find.text('Radiohead · 1993 · Album'), findsOneWidget);
-      expect(find.text('No audio  3:57'), findsOneWidget);
+      expect(inHeader('Radiohead · 1993'), findsOneWidget);
+      expect(trackStatus('No audio  3:57'), findsOneWidget);
       // And going back leads to the results it was opened from.
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();

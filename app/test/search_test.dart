@@ -95,7 +95,7 @@ void main() {
 
     // The library's page for it, without leaving search.
     expect(_onSearch(tester), isTrue);
-    expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+    expect(inHeader('Radiohead · 1997'), findsOneWidget);
     expect(find.text('Paranoid Android'), findsOneWidget);
     expect(app.server.imports, isEmpty);
     expect(app.server.previews, isEmpty);
@@ -138,9 +138,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_onSearch(tester), isTrue);
-    expect(find.text('Radiohead · 1993 · Album'), findsOneWidget);
+    expect(inHeader('Radiohead · 1993'), findsOneWidget);
     expect(find.text('Creep'), findsOneWidget);
-    expect(find.text('No audio  3:57'), findsOneWidget);
+    expect(trackStatus('No audio  3:57'), findsOneWidget);
 
     // And it is in the album list, without the list being asked for by hand.
     await tester.tap(inRail('Library'));
@@ -228,7 +228,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_onSearch(tester), isTrue);
-    expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+    expect(inHeader('Radiohead · 1997'), findsOneWidget);
   });
 
   testWidgets('a search and its results outlast a visit elsewhere', (

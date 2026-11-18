@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -9,6 +10,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/shelf.dart';
 
 /// What the server suggests to the signed-in person. From the server when
 /// it can be reached, and otherwise as it last said.
@@ -39,7 +41,7 @@ class HomePage extends ConsumerWidget {
       for (final section in sections.where((s) => s.kind == 'jump_back_in'))
         _SuggestionRow(section: section),
       if (added.isNotEmpty)
-        _Row(
+        Shelf(
           title: 'Recently added',
           count: added.take(_recentlyAdded).length,
           tile: (index) {
@@ -49,6 +51,7 @@ class HomePage extends ConsumerWidget {
               title: album.title,
               detail: album.artist,
               titleLines: 1,
+              onPlay: () => playAlbum(context, ref, album),
               onTap: () => openPlace(
                 ref,
                 AlbumPlace(
@@ -101,47 +104,6 @@ class HomePage extends ConsumerWidget {
   }
 }
 
-/// A titled row of covers that scrolls sideways.
-class _Row extends StatelessWidget {
-  const _Row({required this.title, required this.count, required this.tile});
-
-  final String title;
-  final int count;
-  final Widget Function(int index) tile;
-
-  static const _width = 150.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final text = MediaQuery.textScalerOf(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-          child: Semantics(
-            header: true,
-            child: Text(title, style: theme.textTheme.titleMedium),
-          ),
-        ),
-        SizedBox(
-          // The cover, a line of title and one of detail.
-          height: _width + 8 + text.scale(20) + text.scale(16) + 8,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: count,
-            separatorBuilder: (_, _) => const SizedBox(width: 16),
-            itemBuilder: (context, index) =>
-                SizedBox(width: _width, child: tile(index)),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 /// A section of suggested albums: from the catalog, or to be added.
 class _SuggestionRow extends ConsumerWidget {
   const _SuggestionRow({required this.section});
@@ -152,7 +114,7 @@ class _SuggestionRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final inLibrary = ref.watch(inLibraryProvider);
     final albums = section.albums;
-    return _Row(
+    return Shelf(
       title: section.title,
       count: albums.length,
       tile: (index) {
@@ -201,7 +163,7 @@ class _ArtistRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final artists = section.artists;
-    return _Row(
+    return Shelf(
       title: section.title,
       count: artists.length,
       tile: (index) {

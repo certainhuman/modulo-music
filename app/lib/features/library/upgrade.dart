@@ -6,6 +6,7 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/widgets/bits.dart';
 
 /// How often the server is asked how an upgrade is going, while one is.
 const upgradePollInterval = Duration(seconds: 3);
@@ -154,10 +155,7 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
           Row(
             children: [
               if (upgrade.isBusy) ...[
-                const SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
+                const SmallSpinner(size: 16),
                 const SizedBox(width: 8),
               ],
               Expanded(

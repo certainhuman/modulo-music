@@ -14,6 +14,7 @@ class ArtImage extends ConsumerStatefulWidget {
     this.size = 48,
     this.icon = Icons.album,
     this.circle = false,
+    this.radius,
   });
 
   /// `null` for something with no picture to look for.
@@ -23,6 +24,10 @@ class ArtImage extends ConsumerStatefulWidget {
 
   /// Round, as artists' photos are shown, rather than a rounded square.
   final bool circle;
+
+  /// How round its corners are, if not as usual for its size: 0 for a
+  /// piece of a mosaic.
+  final double? radius;
 
   @override
   ConsumerState<ArtImage> createState() => _ArtImageState();
@@ -68,11 +73,17 @@ class _ArtImageState extends ConsumerState<ArtImage> {
       _bytes = known.bytes;
       return;
     }
+    // A smaller copy, as a cover in a grid leaves, stands in until this
+    // size comes: a little soft for a moment rather than blank.
+    _bytes = [
+      for (final smaller in const [500, 250])
+        if (smaller < pixels) cache.peek(source, smaller)?.bytes,
+    ].nonNulls.firstOrNull;
     final loading = cache.load(source, pixels);
     _loading = loading;
     loading.then((bytes) {
       if (mounted && identical(_loading, loading)) {
-        setState(() => _bytes = bytes);
+        setState(() => _bytes = bytes ?? _bytes);
       }
     });
   }
@@ -83,7 +94,7 @@ class _ArtImageState extends ConsumerState<ArtImage> {
     final size = widget.size;
     final radius = widget.circle
         ? BorderRadius.circular(size / 2)
-        : BorderRadius.circular(size >= 120 ? 12 : 6);
+        : BorderRadius.circular(widget.radius ?? (size >= 120 ? 8 : 4));
     final bytes = _bytes;
     final placeholder = ColoredBox(
       color: theme.colorScheme.surfaceContainerHighest,

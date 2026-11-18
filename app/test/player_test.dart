@@ -43,6 +43,7 @@ Future<void> _fromTrackMenu(
   String title,
   String item,
 ) async {
+  await scrollTo(tester, _row(title));
   await tester.tap(
     find.descendant(of: _row(title).first, matching: find.byTooltip('More')),
   );

@@ -15,6 +15,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
+import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/error_state.dart';
 
 /// Where the library is looking stays put through switching sections and
@@ -205,18 +206,12 @@ class LibraryPage extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: SegmentedButton<LibraryView>(
-            showSelectedIcon: false,
-            segments: [
-              for (final view in LibraryView.values)
-                ButtonSegment(value: view, label: Text(view.label)),
-            ],
-            selected: {view},
-            onSelectionChanged: (selection) =>
-                ref.read(libraryViewProvider.notifier).show(selection.single),
-          ),
+        FilterChips<LibraryView>(
+          values: LibraryView.values,
+          selected: view,
+          label: (view) => view.label,
+          onSelected: ref.read(libraryViewProvider.notifier).show,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
         ),
         if (view.filterHint != null) _Toolbar(view: view),
         Expanded(
@@ -272,8 +267,7 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: view.filterHint,
-                  prefixIcon: const Icon(Icons.filter_list),
-                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.search, size: 20),
                   suffixIcon: ListenableBuilder(
                     listenable: _filter,
                     builder: (context, _) => _filter.text.isEmpty
@@ -513,6 +507,7 @@ class _Albums extends ConsumerWidget {
                       titleLines: 1,
                       menuTooltip: 'Album options',
                       menu: (context) => albumMenu(context, ref, album),
+                      onPlay: () => playAlbum(context, ref, album),
                       onTap: () => open(album),
                     );
                   },

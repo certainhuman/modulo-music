@@ -2,7 +2,11 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/play_button.dart';
 
 /// What a cover's menu offers: each entry's value is what choosing it does.
 typedef CoverMenu = List<PopupMenuEntry<VoidCallback>> Function(BuildContext);
@@ -13,7 +17,7 @@ typedef CoverBadge = ({IconData icon, String label});
 /// Marks an album in the signed-in person's library.
 const inLibraryBadge = (icon: Icons.check, label: 'In your library');
 
-/// Covers in rows, as many across as fit at about 160 wide, for a
+/// Covers in rows, as many across as fit at about 180 wide, for a
 /// [CustomScrollView].
 class CoverGrid extends StatelessWidget {
   const CoverGrid({
@@ -29,9 +33,9 @@ class CoverGrid extends StatelessWidget {
   /// How many lines each tile's title may take, as [CoverTile] is given.
   final int titleLines;
 
-  static const _padding = 16.0;
-  static const _gap = 16.0;
-  static const _tileWidth = 160.0;
+  static const _padding = Space.sm;
+  static const _gap = Space.xs;
+  static const _tileWidth = 180.0;
 
   @override
   Widget build(BuildContext context) {
@@ -48,13 +52,11 @@ class CoverGrid extends StatelessWidget {
               crossAxisCount: across,
               crossAxisSpacing: _gap,
               mainAxisSpacing: _gap,
-              // The cover, then the title and one line of detail.
-              mainAxisExtent:
-                  tileWidth +
-                  8 +
-                  text.scale(20) * titleLines +
-                  text.scale(16) +
-                  4,
+              mainAxisExtent: CoverTile.heightFor(
+                tileWidth,
+                text,
+                titleLines: titleLines,
+              ),
             ),
             itemCount: count,
             itemBuilder: (context, index) => tile(index),
@@ -65,10 +67,12 @@ class CoverGrid extends StatelessWidget {
   }
 }
 
-/// A cover with its title under it. Tapping it opens what it is of; its
-/// [menu], if it has one, opens from the button beside the title, a long
-/// press, or a right click.
-class CoverTile extends StatelessWidget {
+/// A cover with its title under it, on a card that lights up when pointed
+/// at. Tapping it opens what it is of; [onPlay], if given, is a round
+/// button that comes up over the cover when pointed at. Its [menu], if it
+/// has one, opens from the button beside the title, a long press, or a
+/// right click.
+class CoverTile extends StatefulWidget {
   const CoverTile({
     super.key,
     required this.art,
@@ -81,6 +85,7 @@ class CoverTile extends StatelessWidget {
     this.titleLines = 2,
     this.menu,
     this.menuTooltip = 'More',
+    this.onPlay,
   });
 
   final ArtSource? art;
@@ -100,119 +105,161 @@ class CoverTile extends StatelessWidget {
   final CoverMenu? menu;
   final String menuTooltip;
 
-  Future<void> _showMenu(BuildContext context, Offset at) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final run = await showMenu<VoidCallback>(
-      context: context,
-      position: RelativeRect.fromRect(
-        at & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
-      items: menu!(context),
-    );
-    run?.call();
-  }
+  /// Plays what it is of without opening it.
+  final VoidCallback? onPlay;
+
+  /// The padding around a tile's cover and words.
+  static const padding = Space.sm;
+
+  /// How tall a tile [width] wide is, with [titleLines] of title.
+  static double heightFor(
+    double width,
+    TextScaler text, {
+    int titleLines = 2,
+  }) => width + Space.sm + text.scale(20) * titleLines + text.scale(18) + 2;
+
+  @override
+  State<CoverTile> createState() => _CoverTileState();
+}
+
+class _CoverTileState extends State<CoverTile> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final menu = this.menu;
-    return InkWell(
-      onTap: onTap,
-      onLongPress: menu == null
-          ? null
-          : () {
-              final box = context.findRenderObject()! as RenderBox;
-              _showMenu(
-                context,
-                box.localToGlobal(box.size.center(Offset.zero)),
-              );
-            },
-      onSecondaryTapUp: menu == null
-          ? null
-          : (details) => _showMenu(context, details.globalPosition),
-      borderRadius: BorderRadius.circular(8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          LayoutBuilder(
-            builder: (context, constraints) => Stack(
+    final colors = ModuloColors.of(context);
+    final menu = widget.menu;
+    final centred = widget.circle && menu == null;
+    final onPlay = widget.onPlay;
+    final quick = Motion.reduced(context) ? Duration.zero : Motion.hover;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: quick,
+        decoration: BoxDecoration(
+          color: _hovered ? colors.raised : Colors.transparent,
+          borderRadius: BorderRadius.circular(Radii.card),
+        ),
+        child: InkWell(
+          onTap: widget.onTap,
+          onLongPress: menu == null
+              ? null
+              : () => showMenuAt(context, centreOf(context), menu),
+          onSecondaryTapUp: menu == null
+              ? null
+              : (details) => showMenuAt(context, details.globalPosition, menu),
+          borderRadius: BorderRadius.circular(Radii.card),
+          child: Padding(
+            padding: const EdgeInsets.all(CoverTile.padding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ArtImage(
-                  source: art,
-                  size: constraints.maxWidth,
-                  icon: icon,
-                  circle: circle,
-                ),
-                if (badge case final badge?)
-                  Positioned(
-                    right: 6,
-                    bottom: 6,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        shape: BoxShape.circle,
+                LayoutBuilder(
+                  builder: (context, constraints) => Stack(
+                    children: [
+                      ArtImage(
+                        source: widget.art,
+                        size: constraints.maxWidth,
+                        icon: widget.icon,
+                        circle: widget.circle,
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          badge.icon,
-                          size: 16,
-                          color: theme.colorScheme.onPrimaryContainer,
-                          semanticLabel: badge.label,
+                      if (widget.badge case final badge?)
+                        Positioned(
+                          right: 6,
+                          top: 6,
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              color: Color(0xCC000000),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: Icon(
+                                badge.icon,
+                                size: 14,
+                                color: colors.accent,
+                                semanticLabel: badge.label,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
+                      if (onPlay != null)
+                        Positioned(
+                          right: 8,
+                          bottom: 8,
+                          child: AnimatedSlide(
+                            duration: quick,
+                            offset: _hovered
+                                ? Offset.zero
+                                : const Offset(0, 0.25),
+                            child: AnimatedOpacity(
+                              duration: quick,
+                              opacity: _hovered ? 1 : 0,
+                              child: IgnorePointer(
+                                ignoring: !_hovered,
+                                child: PlayButton(
+                                  size: 44,
+                                  tooltip: 'Play ${widget.title}',
+                                  onPressed: onPlay,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: circle && menu == null
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
+                ),
+                const SizedBox(height: Space.sm),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.bodyMedium,
-                      maxLines: titleLines,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: circle && menu == null
-                          ? TextAlign.center
-                          : TextAlign.start,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: centred
+                            ? CrossAxisAlignment.center
+                            : CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.title,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: widget.titleLines,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: centred
+                                ? TextAlign.center
+                                : TextAlign.start,
+                          ),
+                          if (widget.detail.isNotEmpty)
+                            Text(
+                              widget.detail,
+                              style: theme.textTheme.bodySmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                      ),
                     ),
-                    if (detail.isNotEmpty)
-                      Text(
-                        detail,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                    if (menu != null)
+                      SizedBox.square(
+                        dimension: 28,
+                        child: PopupMenuButton<VoidCallback>(
+                          tooltip: widget.menuTooltip,
+                          padding: EdgeInsets.zero,
+                          iconSize: 18,
+                          icon: const Icon(Icons.more_horiz),
+                          onSelected: (run) => run(),
+                          itemBuilder: menu,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
                   ],
                 ),
-              ),
-              if (menu != null)
-                SizedBox.square(
-                  dimension: 32,
-                  child: PopupMenuButton<VoidCallback>(
-                    tooltip: menuTooltip,
-                    padding: EdgeInsets.zero,
-                    iconSize: 20,
-                    onSelected: (run) => run(),
-                    itemBuilder: menu,
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }

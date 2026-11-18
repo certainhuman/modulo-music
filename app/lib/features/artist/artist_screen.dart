@@ -11,10 +11,12 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/server/server_api.dart';
-import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/shelf.dart';
 
 /// An artist's page, from MusicBrainz, by their MusicBrainz ID.
 final artistPageProvider = FutureProvider.family<ArtistPage, String>(
@@ -71,6 +73,8 @@ class ArtistScreen extends ConsumerWidget {
     if (!online && !page.hasValue) return _FromLibrary(place: place);
     return page.when(
       loading: () => _Scaffold(
+        name: place.name,
+        musicbrainzId: musicbrainzId,
         heading: _Heading(name: place.name, musicbrainzId: musicbrainzId),
         slivers: const [
           SliverFillRemaining(
@@ -80,6 +84,8 @@ class ArtistScreen extends ConsumerWidget {
         ],
       ),
       error: (error, _) => _Scaffold(
+        name: place.name,
+        musicbrainzId: musicbrainzId,
         heading: _Heading(name: place.name, musicbrainzId: musicbrainzId),
         slivers: [
           SliverFillRemaining(
@@ -108,16 +114,29 @@ class _Discography extends ConsumerWidget {
       sections.putIfAbsent(ReleaseSection.of(release), () => []).add(release);
     }
     final popular = page.popular.take(5).toList();
+    void playPopular(int index) => ref.read(playbackProvider.notifier).playList(
+      [for (final listed in popular) QueueItem.listed(listed)],
+      startAt: index,
+    );
     return _Scaffold(
+      name: page.name,
+      musicbrainzId: page.musicbrainzId,
       heading: _Heading(
         name: page.name,
         musicbrainzId: page.musicbrainzId,
-        actions: [_FollowButton(page: page)],
+        actions: [
+          if (popular.isNotEmpty)
+            PlayButton(
+              tooltip: 'Play their popular songs',
+              onPressed: () => playPopular(0),
+            ),
+          _FollowButton(page: page),
+        ],
         details: [
           ?page.kind,
           ?page.country,
           ?_years(page.kind, page.begin, page.end),
-        ].join(' · '),
+        ],
         disambiguation: page.disambiguation,
       ),
       slivers: [
@@ -127,9 +146,7 @@ class _Discography extends ConsumerWidget {
             itemCount: popular.length,
             itemBuilder: (context, index) => ListedTrackTile(
               listed: popular[index],
-              onPlay: () => ref.read(playbackProvider.notifier).playList([
-                for (final listed in popular) QueueItem.listed(listed),
-              ], startAt: index),
+              onPlay: () => playPopular(index),
             ),
           ),
         ],
@@ -211,6 +228,8 @@ class _FromLibrary extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final albums = ref.watch(albumsProvider);
     return _Scaffold(
+      name: place.name,
+      musicbrainzId: place.musicbrainzId,
       heading: _Heading(name: place.name, musicbrainzId: place.musicbrainzId),
       slivers: switch (albums) {
         AsyncData(:final value) => _albums(value),
@@ -234,16 +253,29 @@ class _FromLibrary extends ConsumerWidget {
   }
 }
 
-/// The page around an artist's heading and what follows it.
+/// The page around an artist's heading and what follows it, in the colour
+/// of their photo.
 class _Scaffold extends StatelessWidget {
-  const _Scaffold({required this.heading, required this.slivers});
+  const _Scaffold({
+    required this.name,
+    required this.musicbrainzId,
+    required this.heading,
+    required this.slivers,
+  });
 
+  final String name;
+  final String? musicbrainzId;
   final Widget heading;
   final List<Widget> slivers;
 
   @override
   Widget build(BuildContext context) {
-    return CustomScrollView(
+    final musicbrainzId = this.musicbrainzId;
+    return CollectionPage(
+      art: PhotoArt(
+        musicbrainzId == null ? null : ArtSource.artist(musicbrainzId),
+      ),
+      title: name,
       slivers: [
         SliverToBoxAdapter(child: heading),
         ...slivers,
@@ -252,105 +284,54 @@ class _Scaffold extends StatelessWidget {
   }
 }
 
-class _Heading extends ConsumerWidget {
+class _Heading extends StatelessWidget {
   const _Heading({
     required this.name,
     required this.musicbrainzId,
-    this.details = '',
+    this.details = const [],
     this.disambiguation,
     this.actions = const [],
   });
 
   final String name;
 
-  /// What can be done, beside the way back.
+  /// What can be done: play, follow.
   final List<Widget> actions;
 
   /// `null` for an artist only the library knows, who has no photo.
   final String? musicbrainzId;
-  final String details;
+
+  /// What they are, where from, and when.
+  final List<String> details;
   final String? disambiguation;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final muted = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
     final musicbrainzId = this.musicbrainzId;
     final photo = musicbrainzId == null
         ? null
         : ArtSource.artist(musicbrainzId);
     final disambiguation = this.disambiguation;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.maxWidth >= 600 ? 160.0 : 112.0;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 8, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back',
-                    icon: const Icon(Icons.arrow_back),
-                    onPressed: () => goBack(ref),
-                  ),
-                  const Spacer(),
-                  ...actions,
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                child: Row(
-                  children: [
-                    ArtImage(
-                      source: photo,
-                      size: size,
-                      icon: Icons.person,
-                      circle: true,
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            name,
-                            style: theme.textTheme.headlineSmall,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (details.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(details, style: muted),
-                          ],
-                          if (disambiguation != null &&
-                              disambiguation.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              disambiguation,
-                              style: muted,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                          if (photo != null) ...[
-                            const SizedBox(height: 8),
-                            _PhotoCredit(photo: photo, size: size),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+    return CollectionHeader(
+      art: PhotoArt(photo),
+      eyebrow: 'Artist',
+      title: name,
+      details: details,
+      footnote: (size) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (disambiguation != null && disambiguation.isNotEmpty)
+            Text(
+              disambiguation,
+              style: theme.textTheme.bodySmall,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          if (photo != null) _PhotoCredit(photo: photo, size: size),
+        ],
+      ),
+      actions: actions,
     );
   }
 }
@@ -371,8 +352,9 @@ class _PhotoCredit extends ConsumerWidget {
     if (credit == null) return const SizedBox.shrink();
     return Text(
       credit,
-      style: theme.textTheme.bodySmall?.copyWith(
+      style: theme.textTheme.labelSmall?.copyWith(
         color: theme.colorScheme.onSurfaceVariant,
+        fontWeight: FontWeight.w400,
       ),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
@@ -386,17 +368,8 @@ class _SectionTitle extends StatelessWidget {
   final String title;
 
   @override
-  Widget build(BuildContext context) {
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-        child: Semantics(
-          header: true,
-          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      SliverToBoxAdapter(child: SectionTitle(title));
 }
 
 class _ReleaseTile extends ConsumerWidget {
@@ -494,7 +467,7 @@ class _FollowButtonState extends ConsumerState<_FollowButton> {
     final following = widget.page.following;
     final onPressed = _busy ? null : _toggle;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: following
           ? OutlinedButton.icon(
               onPressed: onPressed,

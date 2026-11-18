@@ -9,6 +9,8 @@ import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/widgets/collection_page.dart';
+import 'package:modulo/widgets/track_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
@@ -57,6 +59,12 @@ Future<TestApp> pumpApp(
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
+  // As a person who asks for less motion would have it: what moves for as
+  // long as music plays, such as the bars by the playing track, keeps
+  // still, so tests can wait for the screen to settle.
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
 
   final app = TestApp(server ?? FakeServer());
   if (token != null) app.tokens.tokens[defaultServer] = token;
@@ -103,5 +111,56 @@ Finder inRail(String label) => find.descendant(
 
 Future<void> openSettings(WidgetTester tester) async {
   await tester.tap(inRail('Settings'));
+  await tester.pumpAndSettle();
+}
+
+/// One of the chips that choose what a page shows: the library's lists,
+/// the kinds of search result.
+Finder chip(String label) =>
+    find.descendant(of: find.byType(ChoiceChip), matching: find.text(label));
+
+/// The track rows that say [shown] at their end: what their audio is, or
+/// why there is none, then how long they are, as in "FLAC  6:24".
+Finder trackStatus(String shown) => find.byWidgetPredicate(
+  (widget) =>
+      widget is TrackRow &&
+      [
+            widget.status,
+            widget.duration,
+          ].whereType<String>().where((part) => part.isNotEmpty).join('  ') ==
+          shown,
+  description: 'track row showing "$shown"',
+);
+
+/// Words in the header at the top of an album's, artist's or playlist's
+/// page: in the line of who made it, when, and how long it is, or on their
+/// own.
+Finder inHeader(String words) => find.descendant(
+  of: find.byType(CollectionHeader),
+  matching: find.textContaining(words),
+);
+
+/// Scrolls the page until [finder] can be tapped: a track lower down an
+/// album, under its header, or, [up], the header again. It is left in the
+/// middle of the page where it can be, clear of the bar at the top.
+Future<void> scrollTo(
+  WidgetTester tester,
+  Finder finder, {
+  bool up = false,
+}) async {
+  await tester.scrollUntilVisible(
+    finder,
+    up ? -200 : 200,
+    // The page's own list, which runs down; shelves of covers run across.
+    scrollable: find
+        .byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        )
+        .first,
+  );
+  await tester.pumpAndSettle();
+  await Scrollable.ensureVisible(tester.element(finder.first), alignment: 0.5);
   await tester.pumpAndSettle();
 }

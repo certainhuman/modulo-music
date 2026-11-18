@@ -67,7 +67,7 @@ void main() {
     );
     // Nothing is asked for until the button is pressed.
     expect(app.server.fetchRequests, isEmpty);
-    expect(find.text('No audio  4:44'), findsOneWidget);
+    expect(trackStatus('No audio  4:44'), findsOneWidget);
   });
 
   testWidgets('a server with nowhere to fetch from offers nothing', (
@@ -76,7 +76,7 @@ void main() {
     await _openOkComputer(tester, fetchAvailable: false);
 
     expect(find.text('Get audio'), findsNothing);
-    expect(find.text('No audio  4:44'), findsOneWidget);
+    expect(trackStatus('No audio  4:44'), findsOneWidget);
   });
 
   testWidgets('an album with audio for everything offers nothing', (
@@ -106,10 +106,10 @@ void main() {
     expect(app.server.fetchRequests, [okComputerAlbumId]);
     expect(find.text('11 to go'), findsOneWidget);
     expect(find.text('Get audio'), findsNothing);
-    expect(find.text('Waiting  4:44'), findsOneWidget);
-    expect(find.text('No audio  4:44'), findsNothing);
+    expect(trackStatus('Waiting  4:44'), findsOneWidget);
+    expect(trackStatus('No audio  4:44'), findsNothing);
     // The track that already had audio is as it was.
-    expect(find.text('FLAC  6:24'), findsOneWidget);
+    expect(trackStatus('FLAC  6:24'), findsOneWidget);
     expect(_tile(tester, 'Airbag').enabled, isFalse);
   });
 
@@ -121,13 +121,13 @@ void main() {
 
     app.server.fetchStarts(airbagTrackId);
     await _nextLook(tester);
-    expect(find.text('Getting audio  4:44'), findsOneWidget);
+    expect(trackStatus('Getting audio  4:44'), findsOneWidget);
     expect(find.text('11 to go'), findsOneWidget);
 
     app.server.fetchSucceeds(airbagTrackId);
     await _nextLook(tester);
 
-    expect(find.text('OPUS  4:44'), findsOneWidget);
+    expect(trackStatus('OPUS  4:44'), findsOneWidget);
     expect(find.text('10 to go'), findsOneWidget);
     expect(_tile(tester, 'Airbag').enabled, isTrue);
 
@@ -150,7 +150,7 @@ void main() {
     await _nextLook(tester);
 
     expect(find.text(reason), findsOneWidget);
-    expect(find.text('No audio  4:44'), findsOneWidget);
+    expect(trackStatus('No audio  4:44'), findsOneWidget);
     expect(find.text('10 to go'), findsOneWidget);
     expect(_tile(tester, 'Airbag').enabled, isFalse);
   });
@@ -172,12 +172,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('to go'), findsNothing);
-    expect(find.text('OPUS  4:44'), findsOneWidget);
-    expect(find.text(reason), findsOneWidget);
-    expect(
-      find.byTooltip('Have the server fetch audio for the track without any'),
-      findsOneWidget,
+    expect(trackStatus('OPUS  4:44'), findsOneWidget);
+    final askAgain = find.byTooltip(
+      'Have the server fetch audio for the track without any',
     );
+    expect(askAgain, findsOneWidget);
+    await scrollTo(tester, find.text(reason));
+    expect(find.text(reason), findsOneWidget);
+    await scrollTo(tester, askAgain, up: true);
     final looks = _looks(app);
 
     // With nothing waiting, the server is left alone.
@@ -238,7 +240,7 @@ void main() {
     await tester.tap(find.text('OK Computer'));
     await _redraw(tester);
     expect(find.text('10 to go'), findsOneWidget);
-    expect(find.text('OPUS  4:44'), findsOneWidget);
+    expect(trackStatus('OPUS  4:44'), findsOneWidget);
   });
 
   testWidgets('offline, getting audio is not offered', (tester) async {

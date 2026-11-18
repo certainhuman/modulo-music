@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/widgets/bits.dart';
 
 /// Every source of audio the server knows, as the administrator has set
 /// them up. Only administrators may ask.
@@ -114,13 +115,7 @@ class _SourceTile extends StatelessWidget {
       SourceLane.upgrade => 'Finds better audio',
     };
     return ListTile(
-      leading: ReorderableDragStartListener(
-        index: index,
-        child: const Tooltip(
-          message: 'Drag to move',
-          child: Icon(Icons.drag_handle),
-        ),
-      ),
+      leading: DragHandle(index: index),
       title: Text(source.name),
       subtitle: Text(
         source.available ? kind : '$kind. Not usable: $reason',

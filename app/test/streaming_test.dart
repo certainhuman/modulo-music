@@ -208,7 +208,7 @@ void main() {
 
       expect(app.server.listens, isEmpty);
       expect(app.engine.queue, isEmpty);
-      expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+      expect(inHeader('Radiohead · 1997'), findsOneWidget);
     });
   });
 
@@ -224,8 +224,8 @@ void main() {
     testWidgets('tracks without audio stream, and say so', (tester) async {
       final app = await openOkComputer(tester);
 
-      expect(find.text('Stream  4:44'), findsOneWidget);
-      expect(find.text('No audio  4:44'), findsNothing);
+      expect(trackStatus('Stream  4:44'), findsOneWidget);
+      expect(trackStatus('No audio  4:44'), findsNothing);
       expect(tester.widget<ListTile>(_row('Airbag')).enabled, isTrue);
 
       await tester.tap(find.text('Airbag'));
@@ -300,7 +300,7 @@ void main() {
       _container(tester).read(onlineProvider.notifier).set(online: false);
       await tester.pumpAndSettle();
 
-      expect(find.text('No audio  4:44'), findsOneWidget);
+      expect(trackStatus('No audio  4:44'), findsOneWidget);
       expect(tester.widget<ListTile>(_row('Airbag')).enabled, isFalse);
     });
 
@@ -310,7 +310,7 @@ void main() {
       final app = await pumpApp(tester, desktop, server: server);
       await tester.tap(
         find.descendant(
-          of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
+          of: find.byType(ChoiceChip),
           matching: find.text('Playlists'),
         ),
       );

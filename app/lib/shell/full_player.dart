@@ -12,6 +12,8 @@ import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/linked_text.dart';
 
 /// Opens the full player over everything else.
@@ -319,16 +321,7 @@ class QueueView extends ConsumerWidget {
                 icon: const Icon(Icons.close),
                 onPressed: () => controller.removeFromQueue(start + index),
               ),
-              ReorderableDragStartListener(
-                index: index,
-                child: const Tooltip(
-                  message: 'Drag to move',
-                  child: Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Icon(Icons.drag_handle),
-                  ),
-                ),
-              ),
+              DragHandle(index: index),
             ],
           ),
         );
@@ -337,7 +330,7 @@ class QueueView extends ConsumerWidget {
   }
 }
 
-class _QueueTile extends StatelessWidget {
+class _QueueTile extends ConsumerWidget {
   const _QueueTile({
     required this.item,
     this.playing = false,
@@ -346,20 +339,21 @@ class _QueueTile extends StatelessWidget {
   });
 
   final QueueItem item;
+
+  /// Whether it is the track the player has.
   final bool playing;
   final VoidCallback? onTap;
   final List<Widget> trailing;
 
   @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      selected: playing,
-      leading: ArtImage(source: item.art, size: 40, icon: Icons.music_note),
-      title: Text(
-        item.track.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final moving =
+        playing && ref.watch(playbackProvider.select((state) => state.playing));
+    return TrackRow(
+      current: playing,
+      playing: moving,
+      leading: TrackCover(item.art),
+      title: item.track.title,
       subtitle: Text(
         [
           item.track.artist,
@@ -368,7 +362,7 @@ class _QueueTile extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: trailing.isEmpty
+      menu: trailing.isEmpty
           ? null
           : Row(mainAxisSize: MainAxisSize.min, children: trailing),
       onTap: onTap,

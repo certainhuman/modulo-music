@@ -12,7 +12,7 @@ Finder _row(String title) =>
 Future<void> _showPlaylists(WidgetTester tester) async {
   await tester.tap(
     find.descendant(
-      of: find.byWidgetPredicate((widget) => widget is SegmentedButton),
+      of: find.byType(ChoiceChip),
       matching: find.text('Playlists'),
     ),
   );

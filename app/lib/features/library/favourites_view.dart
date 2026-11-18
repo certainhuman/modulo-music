@@ -5,90 +5,69 @@ import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
-import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/play_button.dart';
 
-/// The page of the signed-in person's favourite songs.
+/// The page of the signed-in person's favourite songs, newest first.
+/// Tapping one plays them all from there.
 class FavouritesPage extends ConsumerWidget {
   const FavouritesPage({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final count = ref.watch(favouritesProvider).value?.length;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: 'Back',
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => goBack(ref),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Favourite songs', style: theme.textTheme.titleLarge),
-                    if (count != null)
-                      Text(
-                        trackCount(count),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const Expanded(child: FavouritesView()),
-      ],
-    );
-  }
-}
-
-/// The signed-in person's favourite tracks, newest first. Tapping one plays
-/// them all from there.
-class FavouritesView extends ConsumerWidget {
-  const FavouritesView({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final online = ref.watch(onlineProvider);
     final favourites = ref.watch(favouritesProvider);
     final tracks = favourites.value;
-    if (tracks == null) {
-      return favourites.hasError
+    void playFrom(int index) => ref.read(playbackProvider.notifier).playList([
+      for (final listed in tracks!) QueueItem.listed(listed),
+    ], startAt: index);
+    Widget filling(Widget child) =>
+        SliverFillRemaining(hasScrollBody: false, child: child);
+    return CollectionPage(
+      art: const FavouritesArt(),
+      title: 'Favourite songs',
+      onRefresh: () => ref.refresh(favouritesProvider.future),
+      slivers: [
+        SliverToBoxAdapter(
+          child: CollectionHeader(
+            art: const FavouritesArt(),
+            eyebrow: 'Playlist',
+            title: 'Favourite songs',
+            details: [?tracks == null ? null : trackCount(tracks.length)],
+            actions: [
+              if (tracks != null && tracks.isNotEmpty)
+                PlayButton(
+                  tooltip: 'Play favourite songs',
+                  onPressed: () => playFrom(0),
+                ),
+            ],
+          ),
+        ),
+        switch (tracks) {
           // Offline with no saved copy is not a fault to report: the banner
           // above already says why there is nothing.
-          ? (online
+          null when favourites.hasError => filling(
+            online
                 ? ErrorState(
                     message: '${favourites.error}',
                     onRetry: () => ref.invalidate(favouritesProvider),
                   )
-                : const _NoFavourites())
-          : const Center(child: CircularProgressIndicator());
-    }
-    if (tracks.isEmpty) return const _NoFavourites();
-
-    return RefreshIndicator(
-      onRefresh: () => ref.refresh(favouritesProvider.future),
-      child: ListView.builder(
-        itemCount: tracks.length,
-        itemBuilder: (context, index) => ListedTrackTile(
-          listed: tracks[index],
-          onPlay: () => ref.read(playbackProvider.notifier).playList([
-            for (final listed in tracks) QueueItem.listed(listed),
-          ], startAt: index),
-        ),
-      ),
+                : const _NoFavourites(),
+          ),
+          null => filling(const Center(child: CircularProgressIndicator())),
+          [] => filling(const _NoFavourites()),
+          final tracks => SliverList.builder(
+            itemCount: tracks.length,
+            itemBuilder: (context, index) => ListedTrackTile(
+              listed: tracks[index],
+              onPlay: () => playFrom(index),
+            ),
+          ),
+        },
+        const SliverToBoxAdapter(child: SizedBox(height: 32)),
+      ],
     );
   }
 }

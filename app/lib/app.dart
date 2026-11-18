@@ -3,19 +3,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/sign_in_page.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 
 class ModuloApp extends StatelessWidget {
   const ModuloApp({super.key});
 
-  static const _seed = Color(0xFF5B5BD6);
+  // Built once: the theme never changes while the app runs.
+  static final _theme = moduloTheme();
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Modulo',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: _seed, brightness: Brightness.light),
-      darkTheme: ThemeData(colorSchemeSeed: _seed, brightness: Brightness.dark),
+      // Dark only, whatever the system prefers: covers carry the colour.
+      theme: _theme,
+      darkTheme: _theme,
+      themeMode: ThemeMode.dark,
       home: const _Gate(),
     );
   }

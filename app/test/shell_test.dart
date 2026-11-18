@@ -3,6 +3,8 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/widgets/bits.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -57,10 +59,10 @@ void main() {
 
     await _openOkComputer(tester);
 
-    expect(find.text('Radiohead · 1997 · Album'), findsOneWidget);
+    expect(inHeader('Radiohead · 1997'), findsOneWidget);
     expect(find.text('Airbag'), findsOneWidget);
-    expect(find.text('FLAC  6:24'), findsOneWidget);
-    expect(find.text('No audio  4:44'), findsOneWidget);
+    expect(trackStatus('FLAC  6:24'), findsOneWidget);
+    expect(trackStatus('No audio  4:44'), findsOneWidget);
 
     ListTile tile(String title) => tester.widget(
       find.ancestor(of: find.text(title), matching: find.byType(ListTile)),
@@ -101,7 +103,7 @@ void main() {
     expect(find.text('Nothing playing'), findsNothing);
     // Once in the track list, once in the player.
     expect(find.text('Paranoid Android'), findsNWidgets(2));
-    expect(find.byIcon(Icons.graphic_eq), findsOneWidget);
+    expect(find.byType(PlayingBars), findsOneWidget);
     expect(find.byTooltip('Pause'), findsOneWidget);
   });
 
@@ -137,7 +139,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1:05'), findsOneWidget);
-    expect(find.text('6:24'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.text('6:24'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a playback failure is shown in the player', (tester) async {

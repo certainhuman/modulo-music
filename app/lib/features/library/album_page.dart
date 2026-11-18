@@ -14,10 +14,13 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
-import 'package:modulo/widgets/album_heading.dart';
+import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
+import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 /// One album's track list. Tapping a track plays the album from there.
 class AlbumPage extends ConsumerStatefulWidget {
@@ -47,19 +50,37 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
   Widget build(BuildContext context) {
     final albumId = widget.albumId;
     final album = ref.watch(albumProvider(albumId));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _Header(album: album.value),
-        Expanded(
-          child: album.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, _) => ErrorState(
-              message: '$error',
-              onRetry: () => ref.invalidate(albumProvider(albumId)),
+    return CollectionPage(
+      art: CoverArt(ArtSource.album(albumId)),
+      title: album.value?.album.title,
+      slivers: [
+        SliverToBoxAdapter(child: _Header(album: album.value)),
+        ...album.when(
+          loading: () => const [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
             ),
-            data: (album) => _TrackList(album: album),
-          ),
+          ],
+          error: (error, _) => [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: ErrorState(
+                message: '$error',
+                onRetry: () => ref.invalidate(albumProvider(albumId)),
+              ),
+            ),
+          ],
+          data: (album) => [
+            SliverList.list(
+              children: rowsByDisc(
+                album.tracks,
+                (entry) => entry.disc,
+                (_, entry) => _TrackTile(album: album, entry: entry),
+              ),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+          ],
         ),
       ],
     );
@@ -76,37 +97,38 @@ class _Header extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final detail = album;
     final album_ = detail?.album;
-    return AlbumHeading(
-      art: album_ == null ? null : ArtSource.album(album_.id),
+    final length = detail?.tracks.fold<Duration>(
+      Duration.zero,
+      (total, entry) => total + (entry.track.duration ?? Duration.zero),
+    );
+    return CollectionHeader(
+      art: CoverArt(album_ == null ? null : ArtSource.album(album_.id)),
       title: album_?.title,
-      subtitle: album_ == null
+      eyebrow: album_ == null ? null : album_.kind ?? 'Album',
+      credits: album_ == null
           ? null
-          : joinParts([
-              creditParts(album_.artists, printed: album_.artist),
-              [if (album_.year case final year?) LinkPart(year)],
-              [if (album_.kind case final kind?) LinkPart(kind)],
-            ]),
+          : creditParts(album_.artists, printed: album_.artist),
+      details: [
+        ?album_?.year,
+        if (detail != null) songsAndLength(detail.tracks.length, length),
+      ],
       actions: [
         if (detail != null) ...[
-          _FetchControl(album: detail),
-          _DownloadControl(album: detail),
-          _AlbumMenu(album: detail),
-        ],
-      ],
-      buttons: [
-        if (detail != null) ...[
-          FilledButton.icon(
+          PlayButton(
+            tooltip: 'Play ${detail.album.title}',
             onPressed: () => playAlbum(context, ref, detail.album),
-            icon: const Icon(Icons.play_arrow),
-            label: const Text('Play'),
           ),
-          IconButton.outlined(
+          IconButton(
             tooltip: 'Shuffle',
+            iconSize: 28,
             onPressed: () =>
                 playAlbum(context, ref, detail.album, shuffle: true),
             icon: const Icon(Icons.shuffle),
           ),
           _AddToLibrary(album: detail.album),
+          _DownloadControl(album: detail),
+          _FetchControl(album: detail),
+          _AlbumMenu(album: detail),
         ],
       ],
     );
@@ -172,6 +194,8 @@ class _AlbumMenu extends ConsumerWidget {
     final online = ref.watch(onlineProvider);
     return PopupMenuButton<VoidCallback>(
       tooltip: 'Album options',
+      icon: const Icon(Icons.more_horiz),
+      iconSize: 28,
       onSelected: (run) => run(),
       itemBuilder: (context) => [
         PopupMenuItem(
@@ -259,10 +283,7 @@ class _FetchControl extends ConsumerWidget {
             children: [
               Text('$waiting to go', style: theme.textTheme.bodySmall),
               const SizedBox(width: 12),
-              const SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
+              const SmallSpinner(),
             ],
           ),
         ),
@@ -318,13 +339,7 @@ class _DownloadControl extends ConsumerWidget {
           if (status.paused)
             const Icon(Icons.cloud_off, size: 20)
           else
-            SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(
-                value: downloads.progress,
-                strokeWidth: 2,
-              ),
-            ),
+            SmallSpinner(value: downloads.progress),
           IconButton(
             tooltip: 'Stop and remove download',
             icon: const Icon(Icons.close),
@@ -336,7 +351,12 @@ class _DownloadControl extends ConsumerWidget {
     if (status.isComplete) {
       return IconButton(
         tooltip: 'Remove download',
-        icon: Icon(Icons.download_done, color: theme.colorScheme.primary),
+        iconSize: 28,
+        icon: Icon(
+          Icons.download_done,
+          color:
+              ArtColorsScope.of(context)?.accent ?? theme.colorScheme.primary,
+        ),
         onPressed: () => controller.removeAlbum(album.album.id),
       );
     }
@@ -344,51 +364,11 @@ class _DownloadControl extends ConsumerWidget {
     // offered again rather than started over.
     return IconButton(
       tooltip: status.isWanted ? 'Finish download' : 'Download album',
+      iconSize: 28,
       icon: Icon(
-        status.isWanted ? Icons.sync_problem : Icons.download_outlined,
+        status.isWanted ? Icons.sync_problem : Icons.arrow_circle_down,
       ),
       onPressed: online ? () => controller.keepAlbum(album) : null,
-    );
-  }
-}
-
-class _TrackList extends StatelessWidget {
-  const _TrackList({required this.album});
-
-  final AlbumDetail album;
-
-  @override
-  Widget build(BuildContext context) {
-    final discs = {for (final entry in album.tracks) entry.disc};
-    final rows = <Widget>[];
-    int? disc;
-    for (final entry in album.tracks) {
-      if (discs.length > 1 && entry.disc != disc) {
-        rows.add(_DiscHeading(disc: entry.disc));
-      }
-      disc = entry.disc;
-      rows.add(_TrackTile(album: album, entry: entry));
-    }
-    return ListView(children: rows);
-  }
-}
-
-class _DiscHeading extends StatelessWidget {
-  const _DiscHeading({required this.disc});
-
-  final int disc;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-      child: Text(
-        'Disc $disc',
-        style: theme.textTheme.labelLarge?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
     );
   }
 }
@@ -403,8 +383,10 @@ class _TrackTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final track = entry.track;
-    final isCurrent = ref.watch(
-      playbackProvider.select((state) => state.current?.track.id == track.id),
+    final (isCurrent, playing) = ref.watch(
+      playbackProvider.select(
+        (state) => (state.current?.track.id == track.id, state.playing),
+      ),
     );
     final saved = ref.watch(
       downloadsProvider.select((downloads) => downloads.isSaved(track.id)),
@@ -449,18 +431,12 @@ class _TrackTile extends ConsumerWidget {
       album: AlbumRef(id: album.album.id, title: album.album.title),
     );
 
-    return ListTile(
+    return TrackRow(
       enabled: saved || (online && (track.isPlayable || streaming)),
-      selected: isCurrent,
-      leading: SizedBox(
-        width: 32,
-        child: Center(
-          child: isCurrent
-              ? Icon(Icons.graphic_eq, color: theme.colorScheme.primary)
-              : Text('${entry.position}'),
-        ),
-      ),
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      current: isCurrent,
+      playing: isCurrent && playing,
+      leading: TrackNumber(entry.position),
+      title: track.title,
       subtitle: switch (failure) {
         // Why the server could not get audio for it.
         final reason? => Text(
@@ -475,29 +451,13 @@ class _TrackTile extends ConsumerWidget {
         ),
         _ => null,
       },
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (saved)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Icon(
-                Icons.download_done,
-                size: 16,
-                semanticLabel: 'Saved on this device',
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          Text(
-            [
-              description,
-              if (duration != null) formatDuration(duration),
-            ].join('  '),
-          ),
-          FavouriteButton(track: listed),
-          TrackMenu(track: listed, onAlbum: true),
-        ],
-      ),
+      status: description,
+      saved: saved,
+      duration: duration == null ? null : formatDuration(duration),
+      favourite: FavouriteButton(track: listed),
+      menu: TrackMenu(track: listed, onAlbum: true),
+      contextMenu: (context) =>
+          TrackMenu.entries(context, ref, listed, onAlbum: true),
       onTap: () => ref
           .read(playbackProvider.notifier)
           .playAlbum(album, startTrackId: track.id),

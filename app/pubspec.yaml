@@ -47,6 +47,9 @@ dependencies:
   audio_service_mpris: ^0.2.1
   path_provider: ^2.1.6
   background_downloader: 9.6.5
+  # The colour of each cover, for tinting what shows it. Flutter itself
+  # depends on this version.
+  material_color_utilities: ^0.13.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -70,6 +73,13 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # Figtree, under the SIL Open Font License (assets/fonts/OFL.txt). One
+  # variable file covers every weight from 300 to 900.
+  fonts:
+    - family: Figtree
+      fonts:
+        - asset: assets/fonts/Figtree-Variable.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

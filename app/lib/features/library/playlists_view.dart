@@ -19,6 +19,8 @@ import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 
 /// Runs a change to a playlist and says so if the server refuses it.
 Future<void> _attempt(
@@ -63,7 +65,7 @@ class PlaylistsView extends ConsumerWidget {
                     onRetry: () => ref.invalidate(playlistsProvider),
                   )
                 : const _NoPlaylists())
-          : const Center(child: CircularProgressIndicator());
+          : const SkeletonFill(child: SkeletonRows(trailing: false));
     }
 
     return RefreshIndicator(
@@ -245,7 +247,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
               onRetry: () => ref.invalidate(playlistProvider(_id)),
             ),
           ),
-          null => filling(const Center(child: CircularProgressIndicator())),
+          null => const SliverToBoxAdapter(child: SkeletonRows()),
           [] => filling(
             const EmptyState(
               icon: Icons.queue_music,
@@ -354,6 +356,7 @@ class _Header extends ConsumerWidget {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: dangerButton(context),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('Delete'),
           ),

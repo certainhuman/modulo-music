@@ -6,6 +6,7 @@ import 'package:modulo/features/library/album_page.dart';
 import 'package:modulo/features/library/favourites_view.dart';
 import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/features/search/album_preview_page.dart';
+import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/features/settings/settings_page.dart';
 import 'package:modulo/server/models.dart';
@@ -170,6 +171,19 @@ void openPlace(WidgetRef ref, Place place) {
 /// list of the library opens.
 void openInLibrary(WidgetRef ref, Place place) {
   ref.read(pageStacksProvider.notifier).push(Destination.library, place);
+  ref.read(selectedDestinationProvider.notifier).select(Destination.library);
+}
+
+/// Shows Search's own page, ready to type in.
+void goToSearch(WidgetRef ref) {
+  ref.read(pageStacksProvider.notifier).popToRoot(Destination.search);
+  ref.read(selectedDestinationProvider.notifier).select(Destination.search);
+  ref.read(searchFieldRequestsProvider.notifier).request();
+}
+
+/// Shows the library's own page.
+void goToLibrary(WidgetRef ref) {
+  ref.read(pageStacksProvider.notifier).popToRoot(Destination.library);
   ref.read(selectedDestinationProvider.notifier).select(Destination.library);
 }
 

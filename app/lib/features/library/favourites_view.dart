@@ -10,6 +10,7 @@ import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// The page of the signed-in person's favourite songs, newest first.
 /// Tapping one plays them all from there.
@@ -57,7 +58,7 @@ class FavouritesPage extends ConsumerWidget {
                   )
                 : const _NoFavourites(),
           ),
-          null => filling(const Center(child: CircularProgressIndicator())),
+          null => const SliverToBoxAdapter(child: SkeletonRows()),
           [] => filling(const _NoFavourites()),
           final tracks => SliverList.builder(
             // The heads of the columns first, on a wide screen.

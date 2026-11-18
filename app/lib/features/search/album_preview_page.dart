@@ -15,6 +15,7 @@ import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// An album as adding it would bring it in, by its MusicBrainz release
 /// group.
@@ -53,8 +54,10 @@ class AlbumPreviewPage extends ConsumerWidget {
           )
         else
           ...album.when(
-            loading: () => [
-              filling(const Center(child: CircularProgressIndicator())),
+            loading: () => const [
+              SliverToBoxAdapter(
+                child: SkeletonRows(leading: SkeletonLeading.number),
+              ),
             ],
             error: (error, _) => [
               filling(

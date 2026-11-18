@@ -6,6 +6,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// The lyrics of what is playing: timed lines that follow the song, any of
 /// which plays from there when tapped, or the words alone.
@@ -35,7 +36,8 @@ class LyricsView extends ConsumerWidget {
     return ref
         .watch(lyricsProvider(trackId))
         .when(
-          loading: () => const Center(child: CircularProgressIndicator()),
+          loading: () =>
+              SkeletonFill(child: SkeletonLines(lineHeight: large ? 30 : 22)),
           error: (error, _) => online
               ? ErrorState(
                   message: '$error',

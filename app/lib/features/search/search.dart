@@ -59,6 +59,23 @@ class Search extends Notifier<SearchRequest> {
 
 final searchProvider = NotifierProvider<Search, SearchRequest>(Search.new);
 
+/// Whether the search field has been asked to take the keyboard, as by
+/// Ctrl+K, and has not yet: the search page puts the cursor in it, now or
+/// as soon as it is shown.
+class SearchFieldRequests extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void request() => state = true;
+
+  /// Called by the search page once the cursor is in the field.
+  void done() => state = false;
+}
+
+final searchFieldRequestsProvider = NotifierProvider<SearchFieldRequests, bool>(
+  SearchFieldRequests.new,
+);
+
 /// What the signed-in person searched for lately, newest first: offered
 /// again while the search field is empty. Kept on the device with what
 /// else is theirs, so it goes when they sign out.

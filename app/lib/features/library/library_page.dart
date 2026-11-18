@@ -20,6 +20,7 @@ import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// Where the library is looking stays put through switching sections and
 /// resizing between the desktop and mobile shells, which is why it is held
@@ -255,6 +256,13 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
 
   @override
   Widget build(BuildContext context) {
+    // Cleared from elsewhere, as by the button where nothing matches.
+    ref.listen(libraryOptionsProvider.select((options) => options.filter), (
+      _,
+      filter,
+    ) {
+      if (_filter.text != filter) _filter.text = filter;
+    });
     final options = ref.watch(libraryOptionsProvider);
     final change = ref.read(libraryOptionsProvider.notifier);
     final view = widget.view;
@@ -337,10 +345,17 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
 
 /// A list of the library while it loads, if it fails, or once it is there.
 class _Loaded<T> extends ConsumerWidget {
-  const _Loaded({required this.provider, required this.shown});
+  const _Loaded({
+    required this.provider,
+    required this.shown,
+    required this.loading,
+  });
 
   final FutureProvider<List<T>> provider;
   final Widget Function(List<T> items) shown;
+
+  /// Shaped like what will be shown.
+  final Widget loading;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -351,7 +366,7 @@ class _Loaded<T> extends ConsumerWidget {
           // Kept on screen while it is asked for again, as after a change.
           skipLoadingOnRefresh: true,
           skipLoadingOnReload: true,
-          loading: () => const Center(child: CircularProgressIndicator()),
+          loading: () => SkeletonFill(child: loading),
           // Offline with no saved copy of the library is not a fault to
           // report: there is simply nothing here, and the banner above
           // already says why and offers to try again.
@@ -394,6 +409,8 @@ Widget _nothingShown(
       icon: Icons.search_off,
       title: 'Nothing matches "${options.filter.trim()}"',
       message: 'Try fewer words, or clear the filter.',
+      actionLabel: 'Clear the filter',
+      onAction: () => ref.read(libraryOptionsProvider.notifier).filter(''),
     );
   }
   if (ref.watch(_savedOnlyProvider)) return const _NothingSaved();
@@ -415,8 +432,11 @@ class _AlbumsView extends StatelessWidget {
   const _AlbumsView();
 
   @override
-  Widget build(BuildContext context) =>
-      _Loaded(provider: albumsProvider, shown: (albums) => _Albums(albums));
+  Widget build(BuildContext context) => _Loaded(
+    provider: albumsProvider,
+    shown: (albums) => _Albums(albums),
+    loading: const SkeletonGrid(),
+  );
 }
 
 class _Albums extends ConsumerWidget {
@@ -459,12 +479,14 @@ class _Albums extends ConsumerWidget {
       return _nothingShown(
         ref,
         total: albums.length,
-        empty: const EmptyState(
+        empty: EmptyState(
           icon: Icons.library_music_outlined,
           title: 'Your library is empty',
           message:
               'Find albums to add under Search. Music in the server\'s '
               'folder shows up here too.',
+          actionLabel: 'Find music',
+          onAction: () => goToSearch(ref),
         ),
       );
     }
@@ -584,6 +606,7 @@ class _ArtistsView extends StatelessWidget {
   Widget build(BuildContext context) => _Loaded(
     provider: libraryArtistsProvider,
     shown: (artists) => _Artists(artists),
+    loading: const SkeletonGrid(round: true),
   );
 }
 
@@ -622,12 +645,14 @@ class _Artists extends ConsumerWidget {
       return _nothingShown(
         ref,
         total: artists.length,
-        empty: const EmptyState(
+        empty: EmptyState(
           icon: Icons.person_outline,
           title: 'No artists yet',
           message:
               'The artists of the albums you add are here, and those you '
               'follow from their pages.',
+          actionLabel: 'Find music',
+          onAction: () => goToSearch(ref),
         ),
       );
     }
@@ -679,8 +704,11 @@ class _SongsView extends StatelessWidget {
   const _SongsView();
 
   @override
-  Widget build(BuildContext context) =>
-      _Loaded(provider: songsProvider, shown: (songs) => _Songs(songs));
+  Widget build(BuildContext context) => _Loaded(
+    provider: songsProvider,
+    shown: (songs) => _Songs(songs),
+    loading: const SkeletonRows(count: 12),
+  );
 }
 
 class _Songs extends ConsumerWidget {
@@ -720,10 +748,12 @@ class _Songs extends ConsumerWidget {
       return _nothingShown(
         ref,
         total: songs.length,
-        empty: const EmptyState(
+        empty: EmptyState(
           icon: Icons.music_note_outlined,
           title: 'No songs yet',
           message: 'The songs of the albums you add are here.',
+          actionLabel: 'Find music',
+          onAction: () => goToSearch(ref),
         ),
       );
     }

@@ -3,6 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
+import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/collection_page.dart';
 
 /// Asks for a playlist's name. Returns it without space around it, or
 /// `null` if the person thought better of it.
@@ -163,7 +167,16 @@ class _PlaylistPicker extends ConsumerWidget {
               shrinkWrap: true,
               children: [
                 ListTile(
-                  leading: const Icon(Icons.add),
+                  leading: SizedBox.square(
+                    dimension: 44,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: ModuloColors.of(context).selected,
+                        borderRadius: BorderRadius.circular(Radii.cover),
+                      ),
+                      child: const Icon(Icons.add),
+                    ),
+                  ),
                   title: const Text('New playlist'),
                   onTap: () => Navigator.of(context).pop(const _New()),
                 ),
@@ -173,7 +186,10 @@ class _PlaylistPicker extends ConsumerWidget {
                       (playlist) => playlist.canEdit,
                     ))
                       ListTile(
-                        leading: const Icon(Icons.queue_music),
+                        leading: const CollectionArtView(
+                          art: MosaicArt([]),
+                          size: 44,
+                        ),
                         title: Text(
                           playlist.name,
                           maxLines: 1,
@@ -192,12 +208,7 @@ class _PlaylistPicker extends ConsumerWidget {
                       ),
                     ),
                   ],
-                  _ => const [
-                    Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  ],
+                  _ => const [SkeletonRows(count: 3, trailing: false)],
                 },
               ],
             ),

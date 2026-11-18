@@ -4,6 +4,11 @@ import 'package:modulo/auth/address_safety.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/wordmark.dart';
 
 /// Shown while signed out: choose the server, then sign in to it, or create
 /// its first account if it has none yet.
@@ -17,36 +22,91 @@ class SignInPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
     final restoreError = this.restoreError;
+    final form = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: Semantics(
+            header: true,
+            label: 'Modulo',
+            child: const ExcludeSemantics(child: Wordmark(size: 44)),
+          ),
+        ),
+        const SizedBox(height: Space.sm),
+        Text(
+          'Your music, from your own server.',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: colors.textSecondary,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: Space.xxl),
+        const _ServerAddress(),
+        const _InTheClearWarning(),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: Space.xl),
+          child: Divider(),
+        ),
+        if (restoreError != null)
+          _Problem(
+            message: '$restoreError',
+            onRetry: () => ref.invalidate(sessionProvider),
+          )
+        else
+          const _Account(),
+      ],
+    );
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Modulo',
-                    style: theme.textTheme.headlineMedium,
-                    textAlign: TextAlign.center,
+      backgroundColor: colors.canvas,
+      body: DecoratedBox(
+        // A glow of the accent from above, where there is no cover yet to
+        // take a colour from.
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(0, -1.4),
+            radius: 1.3,
+            colors: [colors.accent.withValues(alpha: 0.16), colors.canvas],
+          ),
+        ),
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // A card on a wide screen; the whole screen on a phone.
+              final card = constraints.maxWidth >= 600;
+              return Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(Space.lg),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: card
+                        ? Material(
+                            color: colors.panel,
+                            borderRadius: BorderRadius.circular(
+                              Radii.panel * 2,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                40,
+                                44,
+                                40,
+                                36,
+                              ),
+                              child: form,
+                            ),
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: Space.sm,
+                              vertical: Space.xl,
+                            ),
+                            child: form,
+                          ),
                   ),
-                  const SizedBox(height: 24),
-                  const _ServerAddress(),
-                  const _InTheClearWarning(),
-                  const SizedBox(height: 24),
-                  if (restoreError != null)
-                    _Problem(
-                      message: '$restoreError',
-                      onRetry: () => ref.invalidate(sessionProvider),
-                    )
-                  else
-                    const _Account(),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -99,16 +159,17 @@ class _ServerAddressState extends ConsumerState<_ServerAddress> {
             autocorrect: false,
             decoration: InputDecoration(
               labelText: 'Server address',
-              border: const OutlineInputBorder(),
+              prefixIcon: const Icon(Icons.dns_outlined),
               errorText: _problem,
             ),
             onSubmitted: (_) => _connect(),
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: Space.sm),
         Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: FilledButton.tonal(
+          padding: const EdgeInsets.only(top: 4),
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48)),
             onPressed: _connect,
             child: const Text('Connect'),
           ),
@@ -158,22 +219,8 @@ class _Problem extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      children: [
-        Icon(Icons.cloud_off, size: 40, color: theme.colorScheme.error),
-        const SizedBox(height: 12),
-        Text(message, textAlign: TextAlign.center),
-        const SizedBox(height: 12),
-        TextButton.icon(
-          onPressed: onRetry,
-          icon: const Icon(Icons.refresh),
-          label: const Text('Try again'),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) =>
+      ErrorState(message: message, onRetry: onRetry);
 }
 
 /// Asks the server whether it has been set up, and shows the matching form.
@@ -185,7 +232,12 @@ class _Account extends ConsumerWidget {
     return ref
         .watch(needsSetupProvider)
         .when(
-          loading: () => const Center(child: CircularProgressIndicator()),
+          loading: () => const Padding(
+            padding: EdgeInsets.all(Space.xl),
+            child: Center(
+              child: SmallSpinner(size: 28, label: 'Asking the server'),
+            ),
+          ),
           error: (error, _) => _Problem(
             message: '$error',
             onRetry: () => ref.invalidate(needsSetupProvider),
@@ -270,10 +322,7 @@ class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.firstAccount) ...[
-            Text(
-              'Create the first account',
-              style: theme.textTheme.titleMedium,
-            ),
+            Text('Create the first account', style: theme.textTheme.titleLarge),
             const SizedBox(height: 4),
             Text(
               'This server has no accounts yet. The one you create now will '
@@ -291,7 +340,7 @@ class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
               labelText: 'Username',
-              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.person_outline),
             ),
           ),
           const SizedBox(height: 12),
@@ -309,7 +358,7 @@ class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
                 : TextInputAction.done,
             decoration: const InputDecoration(
               labelText: 'Password',
-              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.lock_outline),
             ),
             onSubmitted: widget.firstAccount ? null : (_) => _submit(),
           ),
@@ -321,17 +370,34 @@ class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
               autofillHints: const [AutofillHints.newPassword],
               decoration: const InputDecoration(
                 labelText: 'Password again',
-                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.lock_outline),
               ),
               onSubmitted: (_) => _submit(),
             ),
           ],
           if (problem != null) ...[
-            const SizedBox(height: 12),
-            Text(problem, style: TextStyle(color: theme.colorScheme.error)),
+            const SizedBox(height: Space.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: 20,
+                  color: theme.colorScheme.error,
+                ),
+                const SizedBox(width: Space.sm),
+                Expanded(
+                  child: Text(
+                    problem,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+              ],
+            ),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: Space.xl),
           FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 52)),
             onPressed: _busy ? null : _submit,
             child: Text(widget.firstAccount ? 'Create account' : 'Sign in'),
           ),

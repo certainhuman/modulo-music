@@ -344,6 +344,9 @@ class FakeServer {
   /// When set, adding an album does not answer until this completes.
   Completer<void>? holdImports;
 
+  /// When set, an album's page does not answer until this completes.
+  Completer<void>? holdAlbums;
+
   /// The MusicBrainz IDs of the albums added, in order. Only "Pablo Honey"
   /// can be added.
   final imports = <String>[];
@@ -1527,6 +1530,7 @@ class FakeServer {
       case ('GET', ['api', 'v1', 'catalog', 'albums']):
         return _albums();
       case ('GET', ['api', 'v1', 'catalog', 'albums', final id]):
+        await holdAlbums?.future;
         final album = _album(id);
         return album == null
             ? _error(404, 'not_found', 'no such album')

@@ -60,6 +60,24 @@ class ModuloColors extends ThemeExtension<ModuloColors> {
   }
 }
 
+/// A ring around whatever has the keyboard's focus, so it can be seen
+/// where Tab has got to; [otherwise], if anything, the rest of the time.
+WidgetStateProperty<BorderSide?> focusRing([BorderSide? otherwise]) =>
+    WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.focused)
+          ? const BorderSide(color: Palette.text, width: 2)
+          : otherwise,
+    );
+
+/// For a button that deletes something for good: in the colour of danger.
+ButtonStyle dangerButton(BuildContext context) {
+  final scheme = Theme.of(context).colorScheme;
+  return FilledButton.styleFrom(
+    backgroundColor: scheme.error,
+    foregroundColor: scheme.onError,
+  );
+}
+
 /// Modulo's one theme: dark, quiet chrome, with colour from the music.
 ThemeData moduloTheme() {
   final text = moduloTextTheme();
@@ -118,7 +136,7 @@ ThemeData moduloTheme() {
     scaffoldBackgroundColor: Palette.panel,
     canvasColor: Palette.panel,
     hoverColor: const Color(0x0FFFFFFF),
-    focusColor: const Color(0x29FFFFFF),
+    focusColor: const Color(0x33FFFFFF),
     highlightColor: const Color(0x0AFFFFFF),
     splashColor: whiteWash,
     splashFactory: InkRipple.splashFactory,
@@ -170,7 +188,7 @@ ThemeData moduloTheme() {
         minimumSize: const Size(64, 44),
         padding: const EdgeInsets.symmetric(horizontal: 22),
         textStyle: label,
-      ),
+      ).copyWith(side: focusRing()),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
@@ -178,23 +196,22 @@ ThemeData moduloTheme() {
         foregroundColor: Palette.text,
         minimumSize: const Size(64, 40),
         padding: const EdgeInsets.symmetric(horizontal: 18),
-        side: const BorderSide(color: Color(0xFF7A7A7A)),
         textStyle: label,
-      ),
+      ).copyWith(side: focusRing(const BorderSide(color: Color(0xFF7A7A7A)))),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         shape: pill,
         foregroundColor: Palette.text,
         textStyle: label,
-      ),
+      ).copyWith(side: focusRing()),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         foregroundColor: Palette.textSecondary,
         hoverColor: const Color(0x14FFFFFF),
         highlightColor: const Color(0x1FFFFFFF),
-      ),
+      ).copyWith(side: focusRing()),
     ),
     listTileTheme: ListTileThemeData(
       iconColor: Palette.textSecondary,
@@ -218,15 +235,21 @@ ThemeData moduloTheme() {
             ? const Color(0xFF333333)
             : Palette.selected,
       ),
-      labelStyle: WidgetStateTextStyle.resolveWith(
-        (states) => text.labelMedium!.copyWith(
-          fontSize: 13,
-          color: states.contains(WidgetState.selected)
+      // Chips look up the state of their label's colour, but not of its
+      // whole style.
+      labelStyle: text.labelMedium!.copyWith(
+        fontSize: 13,
+        color: WidgetStateColor.resolveWith(
+          (states) => states.contains(WidgetState.selected)
               ? Palette.panel
               : Palette.text,
         ),
       ),
-      side: BorderSide.none,
+      side: WidgetStateBorderSide.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? const BorderSide(color: Palette.accent, width: 2)
+            : BorderSide.none,
+      ),
       shape: pill,
       showCheckmark: false,
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
@@ -287,17 +310,19 @@ ThemeData moduloTheme() {
       surfaceTintColor: Colors.transparent,
       dragHandleColor: Color(0xFF6A6A6A),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.sheet)),
       ),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: Palette.menu,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Radii.panel),
+        borderRadius: BorderRadius.circular(Radii.sheet),
       ),
       titleTextStyle: text.titleLarge,
-      contentTextStyle: text.bodyMedium,
+      contentTextStyle: text.bodyMedium!.copyWith(color: Palette.textSecondary),
+      actionsPadding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+      barrierColor: const Color(0xB3000000),
     ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(

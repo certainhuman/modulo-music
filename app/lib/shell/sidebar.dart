@@ -16,6 +16,7 @@ import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/wordmark.dart';
 import 'package:modulo/widgets/collection_page.dart';
 
 /// Which of the library the sidebar lists; everything when none is chosen.
@@ -386,13 +387,7 @@ class _Wordmark extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(20, 6, 16, 10),
-    child: ExcludeSemantics(
-      child: Text(
-        'modulo',
-        style: Theme.of(context).textTheme.headlineSmall
-            ?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5),
-      ),
-    ),
+    child: const ExcludeSemantics(child: Wordmark()),
   );
 }
 

@@ -84,11 +84,8 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final problem = _problem;
-    InputDecoration labelled(String label, {String? helper}) => InputDecoration(
-      labelText: label,
-      helperText: helper,
-      border: const OutlineInputBorder(),
-    );
+    InputDecoration labelled(String label, {String? helper}) =>
+        InputDecoration(labelText: label, helperText: helper);
     return AlertDialog(
       title: const Text('Change password'),
       content: SizedBox(

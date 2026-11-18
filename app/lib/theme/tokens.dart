@@ -25,8 +25,9 @@ abstract final class Palette {
 
   static const text = Color(0xFFF2F2F2);
 
-  /// Supporting text: who made it, when, how long.
-  static const textSecondary = Color(0xFFA7A7A7);
+  /// Supporting text: who made it, when, how long. Light enough to read
+  /// on the darkest colour a cover gives a page, as well as on panels.
+  static const textSecondary = Color(0xFFB3B3B3);
 
   /// Hints, and what cannot be used now. Still 5:1 on [panel].
   static const textMuted = Color(0xFF8C8C8C);
@@ -54,6 +55,9 @@ abstract final class Radii {
   static const cover = 6.0;
   static const card = 8.0;
   static const panel = 10.0;
+
+  /// Dialogs, and the top of sheets.
+  static const sheet = 16.0;
   static const pill = 999.0;
 }
 

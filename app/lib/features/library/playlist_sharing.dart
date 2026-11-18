@@ -4,6 +4,7 @@ import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// How a playlist is shared with one person.
 enum ShareLevel {
@@ -106,9 +107,10 @@ class _ShareDialog extends ConsumerWidget {
             ],
           ),
           AsyncError(:final error) => Text('$error'),
-          _ => const Padding(
-            padding: EdgeInsets.all(16),
-            child: Center(child: CircularProgressIndicator()),
+          _ => const SkeletonRows(
+            count: 2,
+            leading: SkeletonLeading.photo,
+            trailing: false,
           ),
         },
       ),

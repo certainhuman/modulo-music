@@ -585,25 +585,59 @@ Run these from `app/`:
 flutter run -d windows
 ```
 
-The app picks the desktop shell at window widths of 840 and up, and the mobile
-shell below that.
-
 It browses and plays what a Modulo server has. On first launch it asks for
 the server's address and a sign-in; the address defaults to
 `http://127.0.0.1:4650`, a server on the same machine. From an Android
-emulator, the host machine is `http://10.0.2.2:4650`.
+emulator, the host machine is `http://10.0.2.2:4650`. If the address is
+plain `http://` and outside the local network (anything but loopback,
+private and link-local addresses, single-word and `.local` or `.lan` names,
+and Tailscale), the sign-in page warns that the password would cross the
+internet unencrypted.
 
-Settings can change the account's password, which signs the account out on
-every other device. If the server's address is plain `http://` and outside
-the local network (anything but loopback, private and link-local addresses,
-single-word and `.local` or `.lan` names, and Tailscale), the sign-in page
-warns that the password would cross the internet unencrypted.
+In a window 840 wide or more, the app has a sidebar at the left: Home and
+Search, then **Your library**, a list of your playlists, albums and the
+artists you follow, with chips to show one kind, a filter and an order,
+and what is playing marked. It can be folded down to covers alone, and
+folds itself below 1000; the app remembers which. The page is beside it,
+and the player bar along the foot. Narrower, on a phone, there are three
+tabs at the foot (Home, Search, Library) with the mini player above them.
+
+The round button with your initial, at the top right of the page in a
+window and at the top of Home, Search and the Library on a phone, opens
+**Settings** or signs you out.
+Settings, in cards: the account (its password can be changed, which signs
+it out on every other device), the server, how loud tracks play, what is
+saved on the device, and, for administrators, the accounts on the server
+and where audio comes from. On a computer it also lists the keyboard
+shortcuts.
 
 The app keeps the sign-in token, never the password. On Windows, macOS and
 Linux the token goes into the system's credential store (Credential Manager,
 Keychain, Secret Service) through the Rust bridge. On Android it goes into the
 app's private storage, which other apps cannot read and which is excluded
 from backups.
+
+### How it looks
+
+The app is dark, always, so that covers carry the colour. An album's,
+artist's or playlist's page takes its colour from the cover or photo,
+fading down from behind it; so do the player and, on a phone, the mini
+player. The colour is worked out once from a small copy of the picture and
+kept on the device, so it shows at once next time, offline too. Text is
+set in Figtree, bundled with the app (under the SIL Open Font License, in
+`app/assets/fonts/`), and is readable, at 4.5 to 1 or more, on every colour
+a cover can give.
+
+While something loads, grey shapes stand where it will be, shaped like
+rows, covers or lines of lyrics. A page with nothing on it says what would
+be there and, where it can, offers the way to it: an empty library has a
+**Find music** button, and a filter that matches nothing a button that
+clears it. Where the system asks for less movement, nothing moves that
+need not: the bars by the playing track, the light passing over what loads.
+
+Everything fits a phone 360 wide with text 1.3 times its usual size, and
+every button that is only an icon says what it does when pointed at, and
+to screen readers.
 
 ### Covers
 
@@ -613,14 +647,44 @@ and the player. The app keeps the pictures it has shown on the device, up
 to about 300 MB, dropping those not shown for longest, so they show offline
 too. Downloading an album keeps its cover for good, beside its audio.
 
+### Keyboard
+
+On a computer, these work anywhere in the app, over the full player too:
+
+| Keys | What they do |
+|---|---|
+| Space | Play or pause |
+| Ctrl+K, Ctrl+F | Go to Search, ready to type |
+| Alt+← | Back a page, or close the full player |
+| Ctrl+←, Ctrl+→ | The previous or the next track |
+| Esc | Close the full player |
+
+On a Mac, ⌘ takes the place of Ctrl, and ⌘[ also goes back. None of them
+takes a key from a text field with the cursor in it, and Space still
+presses whatever Tab has moved to, which is ringed if it is a button and
+lit up if it is a row or a cover.
+
 ### The player and the queue
 
-The bar at the foot of the window shows what is playing. Its cover, or the
-**Up next** button beside the seek bar, opens the full player; on a phone,
-tapping the mini player anywhere does. The full player has the cover large,
-the artist and album (each opening its page, the player making way), the
-seek bar and controls, and beside them, or a tab away on a phone, the
-queue:
+The bar at the foot of the window has what is playing at its left, with
+its heart; shuffle, previous, play, next and repeat, over the seek bar, in
+the middle; and at its right, buttons for three panels beside the page
+(**Now playing**, with the cover large and an artist card; **Lyrics**; and
+**Up next**), the volume, and the full-screen player. On a phone, the mini
+player has the cover, the title, the heart and play, with how far along it
+is along its foot; tapping it anywhere else opens the player.
+
+The full player says what it is playing from. In a window, it shows over
+the cover blurred: the cover large at the left with the title, the
+artist and album (each opening its page, the player making way), the heart
+and "Add to playlist"; Up next and Lyrics as tabs at the right; and the
+seek bar and controls along the foot. Esc closes it. On a phone, it takes
+the cover's colour; the cover is swiped sideways to go on a track or back
+one; the title and heart, seek bar and controls are under it; and the
+**Lyrics** and **Up next** buttons at the foot show either in the cover's
+place, leaving the controls where they are.
+
+The queue:
 
 - **Now playing**, then **Up next**: everything after it, in order. Drag a
   track by its handle to move it, swipe it away or press its ✕ to take it
@@ -630,8 +694,9 @@ queue:
   meanwhile after it.
 - **Repeat** goes from off, to everything (from the last track back to the
   first), to this track, and stays as set from one album to the next.
-- **Lyrics**, beside Up next (on a phone, a third tab). Timed lyrics follow
-  the song, the line being sung in bold, and tapping a line plays from it;
+- **Lyrics**, beside Up next. Timed lyrics follow the song in large type,
+  the line being sung bright and the rest dimmed, and tapping a line plays
+  from it;
   scrolling by hand leaves them where they are for a few seconds. Lyrics
   without times are shown as they are. Each says where it came from (see
   Lyrics, under the server). Lyrics once shown are kept on the device, and
@@ -647,11 +712,17 @@ so.
 
 ### Getting around
 
-Each section (Home, Library, Search) keeps its own trail of pages:
-an album, an artist, another album of theirs. The back button at the top
-of each page, and the system's back gesture, go back one page at a time;
+Each section (Home, Search, Library) keeps its own trail of pages: an
+album, an artist, another album of theirs. The back button at the top of
+each page, the system's back gesture, and Alt+← go back one page at a time;
 choosing the section you are already in goes back to its top. Going to
-another section and back finds each trail as it was left.
+another section and back finds each trail as it was left. What the
+sidebar's list of your library opens goes on the Library's trail.
+
+An album's, artist's or playlist's page starts with its picture, what it
+is, its name as large as fits and who made it, over its colour; then a
+round play button and what else can be done with it. As the page scrolls,
+the name moves into the bar at the top.
 
 Wherever a song or an album shows, the names in it lead somewhere: each
 credited artist opens their page, and an album's title opens the album, on
@@ -663,10 +734,12 @@ several), which work offline too.
 
 An artist's page has their photo, with the credit its licence asks for;
 what they are, where from and since when; their songs most played on the
-server, under "Popular here"; and everything they have released, from
-MusicBrainz, as covers: albums, singles and EPs, live albums,
-compilations, and other releases, each newest first. What the library has
-is marked with a tick. Any of them opens like an album found in Search.
+server, under "Popular here", five at first; and everything they have
+released, from MusicBrainz, as a shelf of covers with chips for albums,
+singles and EPs, and live albums and compilations, each newest first, or
+all of a kind at once with "Show all". What the library has is marked with
+a tick. Any of them opens like an album found in Search. Under an album's
+tracks come the day it came out and "More by" its artist.
 An artist known only from the server's music folder, or any artist while
 the server cannot be reached, has a page of the library's albums of
 theirs.
@@ -681,8 +754,8 @@ in the music folder are in everyone's library from the start.
 
 The Library has four lists:
 
-- **Albums**, as covers or as a list (the button beside the filter
-  switches, and is remembered), most recently added first, or by title,
+- **Albums**, as covers or as a list (remembered), most recently added
+  first, or by title,
   artist or year. A cover's menu, from its button, a long press or a right
   click, plays the album, shuffles it, downloads it, goes to its artist, or
   removes it from the library; removing it also takes its download off the
@@ -694,9 +767,11 @@ The Library has four lists:
   title, artist or album. Tapping one plays the list as it is shown.
 - **Playlists**, with your favourite songs first.
 
-The filter above each list keeps what matches every word typed, in its
-title, artist or album. Another button lists only what is saved on the
-device, as the Library always does without the server.
+Chips at the top choose the list. The filter under them keeps what matches
+every word typed, in its title, artist or album, and the **Saved** chip
+only what is saved on the device, as the Library always does without the
+server. In a wide window, lists of songs show each song's album in a
+column, under the heads of the columns.
 
 An album's page has Play and Shuffle under its title, and "Add to library"
 when it is in the catalog but not in yours; its menu removes it. An
@@ -708,10 +783,17 @@ your library.
 The Search section looks albums, songs and artists up on MusicBrainz,
 through the server. It searches when Enter is pressed rather than as you
 type, because the server may ask MusicBrainz only one question a second and
-an answer can take several. Results in your library have an Open button,
-and the rest an Add button. An album the catalog has opens as the catalog
-has it, with its audio. Artists open their page; the first three found
-have photos, which each cost the server a lookup.
+an answer can take several. With the field empty, it offers what you
+searched for lately, which is kept with your other things on the device
+and goes when you sign out.
+
+**All**, the first chip, shows everything at once: the likeliest match
+large (an artist of just the name typed, or else the first album), four
+songs, and shelves of albums and artists. The other chips show all of one
+kind. An album in your library has a quiet icon to open it, and the rest
+one to add it. An album the catalog has opens as the catalog has it, with
+its audio. Artists open their page; the first three found have photos,
+which each cost the server a lookup.
 
 Tapping an album that is not in the catalog opens it in Search, as adding
 it would bring it in, without adding it: the same edition, with its tracks.
@@ -723,7 +805,7 @@ library's page for it. Going back returns to the results as they were.
 On a server that can stream (see Streaming), tapping a song plays it at
 once, with a spinner on its row until it starts, and the rest of its album
 follows it. The song is added to the library as a song on its own; the ones
-after it are added as each starts to play. The button at the end of the row
+after it are added as each starts to play. The icon at the end of the row
 still adds or opens the whole album. Without streaming, tapping a song opens
 its album, in the library or as above, and a song is added by adding its
 album.
@@ -748,11 +830,14 @@ track plays once the server has audio for it, which comes one of two ways:
 
 ### Home
 
-The app opens on **Home**: rows of covers, each scrolling sideways, to start
-from. **Jump back in** (albums you played lately), **Recently added** (to
-your library), **New from artists you follow**, and the server's other
-recommendations (see Recommendations, under the server), with **Artists you
-might like** as round photos. An album opens in Home: as the catalog has it,
+The app opens on **Home**, with a greeting for the time of day and up to
+eight shortcuts, two to four across: your favourite songs, the albums you
+played and added lately, and your playlists, each once. In a window, an
+album's shortcut has a play button that comes up when pointed at. Then
+rows of covers, each scrolling sideways: **New from artists you follow**,
+**Jump back in** (albums you played lately), **Recently added** (to your
+library), and the server's other recommendations (see Recommendations,
+under the server), with **Artists you might like** as round photos. An album opens in Home: as the catalog has it,
 with a tick if it is in your library, or else as adding it would bring it
 in, as in Search. An artist opens their page. Recently added comes from the
 copy of your library on the device, and the rest is what the server last
@@ -772,13 +857,13 @@ the album is opened.
 ### Favourites and playlists
 
 - **Favourites.** Every track has a heart: on its row in an album, a
-  playlist or the favourites, and beside whatever is playing. On a phone the
-  heart is on the mini player and at the foot of the full player, within
-  reach of the thumb. "Favourite songs", first among the playlists, lists
+  playlist or the favourites (in a window, it shows when the row is pointed
+  at, or when the track is a favourite), and beside whatever is playing. On
+  a phone the heart is on the mini player and beside the title in the full
+  player, within reach of the thumb. "Favourite songs", first among the playlists, lists
   them newest first, and tapping one plays them all from there.
 - **Playlists.** The menu at the end of a track's row adds it to a playlist,
-  or to a new one made on the spot; the full player on a phone has the same
-  button. A playlist plays from the track tapped, can hold a track more than
+  or to a new one made on the spot; the full player has the same button. A playlist plays from the track tapped, can hold a track more than
   once, and is reordered by dragging a track by its handle. Its own menu
   renames, shares or deletes it. **Share…** lists everyone else on the server,
   each "Not shared", "Can listen" or "Can change".
@@ -795,8 +880,10 @@ skipped when playing.
 The app keeps a copy of what the server tells it about the library, and
 albums can be downloaded to the device from their page. When the server
 cannot be reached, the app opens anyway, lists the albums that have audio
-saved on the device, and plays them from there. A banner says it is offline
-and offers to try again.
+saved on the device, and plays them from there. A strip across the top of
+the page says it is offline and offers to try again. Search, and an album
+not in the library, say they need the server, and Search leads to the
+library instead.
 
 - Saved audio is always played from the device, online or not.
 - Tracks the server streams cannot be played offline, unless they were

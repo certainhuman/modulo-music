@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// Every source of audio the server knows, as the administrator has set
 /// them up. Only administrators may ask.
@@ -34,25 +36,10 @@ class SourcesSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final sources = ref.watch(sourcesProvider);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return SettingsGroup(
+      title: 'Where audio comes from',
+      description: 'Sources are asked in this order. Drag to change it.',
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Text(
-            'Where audio comes from',
-            style: theme.textTheme.titleSmall,
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: Text(
-            'Sources are asked in this order. Drag to change it.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
         switch (sources) {
           AsyncData(:final value) => ReorderableListView.builder(
             shrinkWrap: true,
@@ -84,10 +71,7 @@ class SourcesSection extends ConsumerWidget {
               onPressed: () => ref.invalidate(sourcesProvider),
             ),
           ),
-          _ => const Padding(
-            padding: EdgeInsets.all(16),
-            child: Center(child: CircularProgressIndicator()),
-          ),
+          _ => const SkeletonRows(count: 3, trailing: false),
         },
       ],
     );
@@ -254,7 +238,6 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
                         ? 'Set. Type a new one to replace it.'
                         : field.help,
                     helperMaxLines: 3,
-                    border: const OutlineInputBorder(),
                   ),
                 ),
               ],

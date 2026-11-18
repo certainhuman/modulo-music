@@ -22,6 +22,7 @@ import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// One album's track list. Tapping a track plays the album from there.
 class AlbumPage extends ConsumerStatefulWidget {
@@ -58,9 +59,8 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         SliverToBoxAdapter(child: _Header(album: album.value)),
         ...album.when(
           loading: () => const [
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
+            SliverToBoxAdapter(
+              child: SkeletonRows(leading: SkeletonLeading.number),
             ),
           ],
           error: (error, _) => [

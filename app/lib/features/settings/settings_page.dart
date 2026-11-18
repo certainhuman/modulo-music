@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/features/settings/password_dialog.dart';
+import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/features/settings/sources_section.dart';
 import 'package:modulo/features/settings/users_section.dart';
 import 'package:modulo/offline/connection.dart';
@@ -10,6 +12,9 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 
@@ -20,45 +25,85 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(sessionProvider).value?.user;
     final theme = Theme.of(context);
+    final keyboard = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const PageTopBar(),
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.only(bottom: 24),
+            padding: const EdgeInsets.only(bottom: Space.xxl),
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    'Settings',
-                    style: theme.textTheme.headlineMedium,
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          Space.lg + Space.xs,
+                          0,
+                          Space.lg,
+                          0,
+                        ),
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            'Settings',
+                            style: theme.textTheme.headlineMedium,
+                          ),
+                        ),
+                      ),
+                      const _AccountGroup(),
+                      const SettingsGroup(
+                        title: 'Server',
+                        children: [_ServerTile()],
+                      ),
+                      const SettingsGroup(
+                        title: 'Playback',
+                        children: [_LevelingTile()],
+                      ),
+                      const SettingsGroup(
+                        title: 'On this device',
+                        children: [_DownloadsTile()],
+                      ),
+                      if (user != null && user.isAdmin) ...[
+                        const UsersSection(),
+                        const SourcesSection(),
+                      ],
+                      if (keyboard) const _KeyboardGroup(),
+                      SettingsGroup(
+                        title: 'About',
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.memory),
+                            title: const Text('Core version'),
+                            subtitle: Text(ref.watch(coreVersionProvider)),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              const _AccountTile(),
-              const _ServerTile(),
-              const _DownloadsTile(),
-              const _LevelingTile(),
-              if (user != null && user.isAdmin) ...[
-                const Divider(),
-                const UsersSection(),
-                const Divider(),
-                const SourcesSection(),
-              ],
-              const Divider(),
-              ListTile(
-                leading: const Icon(Icons.memory),
-                title: const Text('Core version'),
-                subtitle: Text(ref.watch(coreVersionProvider)),
               ),
             ],
           ),
         ),
       ],
     );
+  }
+}
+
+/// Who is signed in, and what they can do about it.
+class _AccountGroup extends ConsumerWidget {
+  const _AccountGroup();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(sessionProvider).value?.user;
+    if (user == null) return const SizedBox.shrink();
+    return const SettingsGroup(title: 'Account', children: [_AccountTile()]);
   }
 }
 
@@ -70,11 +115,26 @@ class _AccountTile extends ConsumerWidget {
     final user = ref.watch(sessionProvider).value?.user;
     if (user == null) return const SizedBox.shrink();
     final online = ref.watch(onlineProvider);
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final name = user.username;
     return Column(
       children: [
         ListTile(
-          leading: const Icon(Icons.account_circle),
-          title: Text(user.username),
+          leading: CircleAvatar(
+            radius: 18,
+            backgroundColor: colors.accent,
+            foregroundColor: colors.onAccent,
+            child: ExcludeSemantics(
+              child: Text(
+                name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: colors.onAccent,
+                ),
+              ),
+            ),
+          ),
+          title: Text(name),
           subtitle: Text(user.isAdmin ? 'Administrator' : 'Signed in'),
           trailing: OutlinedButton(
             onPressed: () async {
@@ -85,6 +145,7 @@ class _AccountTile extends ConsumerWidget {
             child: const Text('Sign out'),
           ),
         ),
+        const Divider(indent: Space.lg, endIndent: Space.lg),
         ListTile(
           leading: const Icon(Icons.password),
           title: const Text('Change password'),
@@ -147,29 +208,22 @@ class _LevelingTile extends ConsumerWidget {
         ),
         if (leveling.enabled)
           Padding(
-            padding: const EdgeInsets.fromLTRB(72, 0, 16, 12),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: SegmentedButton<LevelingTarget>(
-                segments: const [
-                  ButtonSegment(
-                    value: LevelingTarget.quieter,
-                    label: Text('Quieter'),
+            padding: const EdgeInsets.fromLTRB(56, 0, Space.lg, Space.md),
+            child: Wrap(
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              children: [
+                for (final (target, label) in const [
+                  (LevelingTarget.quieter, 'Quieter'),
+                  (LevelingTarget.standard, 'Standard'),
+                  (LevelingTarget.louder, 'Louder'),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: leveling.target == target,
+                    onSelected: (_) => setting.setTarget(target),
                   ),
-                  ButtonSegment(
-                    value: LevelingTarget.standard,
-                    label: Text('Standard'),
-                  ),
-                  ButtonSegment(
-                    value: LevelingTarget.louder,
-                    label: Text('Louder'),
-                  ),
-                ],
-                selected: {leveling.target},
-                showSelectedIcon: false,
-                onSelectionChanged: (selected) =>
-                    setting.setTarget(selected.single),
-              ),
+              ],
             ),
           ),
       ],
@@ -211,5 +265,106 @@ class _ServerTile extends ConsumerWidget {
             trailing: retry,
           ),
         );
+  }
+}
+
+/// The keys that work anywhere in the app, on a computer.
+class _KeyboardGroup extends StatelessWidget {
+  const _KeyboardGroup();
+
+  @override
+  Widget build(BuildContext context) {
+    final apple = switch (defaultTargetPlatform) {
+      TargetPlatform.macOS || TargetPlatform.iOS => true,
+      _ => false,
+    };
+    final command = apple ? '⌘' : 'Ctrl';
+    return SettingsGroup(
+      title: 'Keyboard shortcuts',
+      children: [
+        for (final (what, keys) in [
+          (
+            'Play or pause',
+            [
+              ['Space'],
+            ],
+          ),
+          (
+            'Search',
+            [
+              [command, 'K'],
+            ],
+          ),
+          (
+            'Back',
+            [
+              [if (apple) '⌘' else 'Alt', if (apple) '[' else '←'],
+            ],
+          ),
+          (
+            'Previous or next song',
+            [
+              [command, '←'],
+              [command, '→'],
+            ],
+          ),
+          (
+            'Close the player',
+            [
+              ['Esc'],
+            ],
+          ),
+        ])
+          ListTile(dense: true, title: Text(what), trailing: _Keys(keys)),
+      ],
+    );
+  }
+}
+
+/// Key caps: each combination's keys side by side, combinations apart.
+class _Keys extends StatelessWidget {
+  const _Keys(this.combinations);
+
+  final List<List<String>> combinations;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    Widget cap(String key) => Container(
+      constraints: const BoxConstraints(minWidth: 28),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: colors.selected,
+        borderRadius: BorderRadius.circular(Radii.cover),
+        border: Border(bottom: BorderSide(color: colors.canvas, width: 2)),
+      ),
+      child: Text(
+        key,
+        textAlign: TextAlign.center,
+        style: theme.textTheme.labelMedium,
+      ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (index, keys) in combinations.indexed) ...[
+          if (index > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+              child: Text(
+                'or',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
+          for (final (at, key) in keys.indexed) ...[
+            if (at > 0) const SizedBox(width: Space.xs),
+            cap(key),
+          ],
+        ],
+      ],
+    );
   }
 }

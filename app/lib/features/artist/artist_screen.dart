@@ -17,6 +17,7 @@ import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/shelf.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// An artist's page, from MusicBrainz, by their MusicBrainz ID.
 final artistPageProvider = FutureProvider.family<ArtistPage, String>(
@@ -77,9 +78,11 @@ class ArtistScreen extends ConsumerWidget {
         musicbrainzId: musicbrainzId,
         heading: _Heading(name: place.name, musicbrainzId: musicbrainzId),
         slivers: const [
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(child: CircularProgressIndicator()),
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [SkeletonRows(count: 5), SkeletonShelves(count: 1)],
+            ),
           ),
         ],
       ),
@@ -306,12 +309,7 @@ class _FromLibrary extends ConsumerWidget {
             ),
           ),
         ],
-        _ => const [
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(child: CircularProgressIndicator()),
-          ),
-        ],
+        _ => const [SliverToBoxAdapter(child: SkeletonGrid(count: 6))],
       },
     );
   }

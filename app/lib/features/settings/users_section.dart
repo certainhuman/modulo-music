@@ -1,9 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 
 /// The accounts on the server, for administrators to add to and remove from.
 class UsersSection extends ConsumerWidget {
@@ -14,54 +17,40 @@ class UsersSection extends ConsumerWidget {
     final theme = Theme.of(context);
     final me = ref.watch(sessionProvider).value?.user;
     final users = ref.watch(usersProvider);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text('Accounts', style: theme.textTheme.titleSmall),
-              ),
-              TextButton.icon(
-                icon: const Icon(Icons.person_add),
-                label: const Text('Add account'),
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (context) => const _AddAccountDialog(),
-                ),
-              ),
-            ],
+    return SettingsGroup(
+      title: 'Accounts',
+      trailing: TextButton.icon(
+        icon: const Icon(Icons.person_add),
+        label: const Text('Add account'),
+        onPressed: () => showDialog<void>(
+          context: context,
+          builder: (context) => const _AddAccountDialog(),
+        ),
+      ),
+      children: users.when(
+        loading: () => const [
+          SkeletonRows(
+            count: 2,
+            leading: SkeletonLeading.photo,
+            trailing: false,
           ),
-        ),
-        ...users.when(
-          loading: () => const [
-            Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: CircularProgressIndicator()),
+        ],
+        error: (error, _) => [
+          ListTile(
+            leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
+            title: Text('$error'),
+            trailing: IconButton(
+              tooltip: 'Try again',
+              icon: const Icon(Icons.refresh),
+              onPressed: () => ref.invalidate(usersProvider),
             ),
-          ],
-          error: (error, _) => [
-            ListTile(
-              leading: Icon(
-                Icons.error_outline,
-                color: theme.colorScheme.error,
-              ),
-              title: Text('$error'),
-              trailing: IconButton(
-                tooltip: 'Try again',
-                icon: const Icon(Icons.refresh),
-                onPressed: () => ref.invalidate(usersProvider),
-              ),
-            ),
-          ],
-          data: (users) => [
-            for (final user in users)
-              _UserTile(user: user, isMe: user.id == me?.id),
-          ],
-        ),
-      ],
+          ),
+        ],
+        data: (users) => [
+          for (final user in users)
+            _UserTile(user: user, isMe: user.id == me?.id),
+        ],
+      ),
     );
   }
 }
@@ -88,6 +77,7 @@ class _UserTile extends ConsumerWidget {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: dangerButton(context),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete'),
           ),
@@ -108,7 +98,7 @@ class _UserTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final roles = [if (user.isAdmin) 'Administrator', if (isMe) 'You'];
     return ListTile(
-      leading: const Icon(Icons.person),
+      leading: const Icon(Icons.person_outline),
       title: Text(user.username),
       subtitle: roles.isEmpty ? null : Text(roles.join(' · ')),
       // The server refuses to delete the account making the request, so the
@@ -188,10 +178,7 @@ class _AddAccountDialogState extends ConsumerState<_AddAccountDialog> {
               autofocus: true,
               autocorrect: false,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'Username',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: 'Username'),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -200,7 +187,6 @@ class _AddAccountDialogState extends ConsumerState<_AddAccountDialog> {
               decoration: const InputDecoration(
                 labelText: 'Password',
                 helperText: 'At least 8 characters. Tell it to them yourself.',
-                border: OutlineInputBorder(),
               ),
               onSubmitted: (_) => _create(),
             ),

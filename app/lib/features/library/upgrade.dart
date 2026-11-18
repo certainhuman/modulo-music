@@ -7,6 +7,7 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// How often the server is asked how an upgrade is going, while one is.
 const upgradePollInterval = Duration(seconds: 3);
@@ -118,8 +119,8 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
             child: Text('$error'),
           ),
           _ => const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: CircularProgressIndicator()),
+            padding: EdgeInsets.only(bottom: 24),
+            child: SkeletonRows(count: 3),
           ),
         },
       ),

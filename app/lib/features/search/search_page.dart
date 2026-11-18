@@ -21,6 +21,7 @@ import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/shell/page_title.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// Finds albums, songs and artists on MusicBrainz, to look at, play and add
 /// to the library.
@@ -33,23 +34,59 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   late final _text = TextEditingController(text: ref.read(searchProvider).text);
+  final _field = FocusNode(debugLabel: 'Search field');
+
+  @override
+  void initState() {
+    super.initState();
+    if (ref.read(searchFieldRequestsProvider)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _takeKeyboard());
+    }
+  }
 
   @override
   void dispose() {
     _text.dispose();
+    _field.dispose();
     super.dispose();
+  }
+
+  /// Puts the cursor in the field, with what was searched for last chosen
+  /// to type over, as a keyboard shortcut asked.
+  void _takeKeyboard() {
+    if (!mounted) return;
+    ref.read(searchFieldRequestsProvider.notifier).done();
+    _field.requestFocus();
+    _text.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _text.text.length,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(searchFieldRequestsProvider, (_, asked) {
+      if (asked) _takeKeyboard();
+    });
+
     // Searching and adding both happen on the server.
     if (!ref.watch(onlineProvider)) {
-      return const EmptyState(
-        icon: Icons.cloud_off,
-        title: 'Search needs the server',
-        message:
-            'Music is found and added on the server. What is saved on this '
-            'device is in the library.',
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const PageTitle('Search'),
+          Expanded(
+            child: EmptyState(
+              icon: Icons.cloud_off,
+              title: 'Search needs the server',
+              message:
+                  'Music is found and added on the server. What is saved on '
+                  'this device is in the library.',
+              actionLabel: 'Open your library',
+              onAction: () => goToLibrary(ref),
+            ),
+          ),
+        ],
       );
     }
 
@@ -65,6 +102,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             constraints: const BoxConstraints(maxWidth: 560),
             child: TextField(
               controller: _text,
+              focusNode: _field,
               // Ready to type on arrival, but not when coming back to
               // results, where the keyboard would cover them.
               autofocus: request.text.isEmpty,
@@ -183,19 +221,25 @@ class _Searching extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Center(
+    return SkeletonFill(
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const CircularProgressIndicator(),
-          const SizedBox(height: 16),
-          Text(
-            'Asking MusicBrainz. This can take a few seconds.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Space.lg,
+              Space.sm,
+              Space.lg,
+              Space.sm,
             ),
-            textAlign: TextAlign.center,
+            child: Text(
+              'Asking MusicBrainz. This can take a few seconds.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
+          const SkeletonRows(count: 8, trailing: false),
         ],
       ),
     );
@@ -605,11 +649,7 @@ class _AllResults extends ConsumerWidget {
                 )
               : null,
         ),
-        if (tracks.isLoading)
-          const Padding(
-            padding: EdgeInsets.all(Space.lg),
-            child: Center(child: SmallSpinner()),
-          ),
+        if (tracks.isLoading) const SkeletonRows(count: 4),
         for (final track in foundTracks.take(4)) _TrackTile(track: track),
       ],
     );

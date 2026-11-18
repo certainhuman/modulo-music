@@ -185,7 +185,7 @@ void main() {
         field('Server address'),
         'http://192.168.1.10:4650',
       );
-      await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Connect'));
       await tester.pumpAndSettle();
       expect(find.textContaining('not encrypted'), findsNothing);
     });

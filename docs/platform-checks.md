@@ -91,6 +91,12 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   its foot; on a phone, in its cover's colour, the lyrics and Up next took
   the cover's place from the buttons under the controls, and the line
   being sung moved on as the tone played.
+- The finishing touches, the same day, in a tour of every screen against
+  the same throwaway server, at a window's size and a phone's: the sign-in
+  card, Settings in its cards (with the keyboard shortcuts in the window),
+  a filter matching nothing offering to clear itself, and what Tab moved
+  to lit up. The tour's pictures showed the chosen volume chip's
+  label white on white, which a widget test now checks.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

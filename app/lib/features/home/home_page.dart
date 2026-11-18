@@ -16,6 +16,7 @@ import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/shell/page_title.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// What the server suggests to the signed-in person. From the server when
 /// it can be reached, and otherwise as it last said.
@@ -89,12 +90,12 @@ class HomePage extends ConsumerWidget {
           message: '$error',
           onRetry: () => ref.invalidate(recommendationsProvider),
         ),
-        AsyncLoading() when rows.isEmpty => const Center(
-          child: CircularProgressIndicator(),
+        AsyncLoading() when rows.isEmpty => const SkeletonFill(
+          child: SkeletonShelves(),
         ),
         _ when rows.isEmpty => ListView(
-          children: const [
-            SizedBox(height: 32),
+          children: [
+            const SizedBox(height: 32),
             EmptyState(
               icon: Icons.home_outlined,
               title: 'Nothing here yet',
@@ -102,6 +103,8 @@ class HomePage extends ConsumerWidget {
                   'Add some albums and play them, or follow an artist, and '
                   'what you play, what is new and what you might like show '
                   'up here.',
+              actionLabel: 'Find music',
+              onAction: () => goToSearch(ref),
             ),
           ],
         ),

@@ -3,13 +3,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/sign_in_page.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/shell/app_shortcuts.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/widgets/wordmark.dart';
 
-class ModuloApp extends StatelessWidget {
+class ModuloApp extends StatefulWidget {
   const ModuloApp({super.key});
 
+  @override
+  State<ModuloApp> createState() => _ModuloAppState();
+}
+
+class _ModuloAppState extends State<ModuloApp> {
   // Built once: the theme never changes while the app runs.
   static final _theme = moduloTheme();
+
+  final _navigator = GlobalKey<NavigatorState>();
 
   @override
   Widget build(BuildContext context) {
@@ -20,6 +29,9 @@ class ModuloApp extends StatelessWidget {
       theme: _theme,
       darkTheme: _theme,
       themeMode: ThemeMode.dark,
+      navigatorKey: _navigator,
+      builder: (context, child) =>
+          AppShortcuts(navigatorKey: _navigator, child: child!),
       home: const _Gate(),
     );
   }
@@ -35,9 +47,10 @@ class _Gate extends ConsumerWidget {
     return ref
         .watch(sessionProvider)
         .when(
-          // Restoring a saved sign-in at start-up.
-          loading: () =>
-              const Scaffold(body: Center(child: CircularProgressIndicator())),
+          // Restoring a saved sign-in at start-up, which is quick.
+          loading: () => const Scaffold(
+            body: Center(child: ExcludeSemantics(child: Wordmark(size: 40))),
+          ),
           error: (error, _) => SignInPage(restoreError: error),
           data: (session) =>
               session == null ? const SignInPage() : const AdaptiveShell(),

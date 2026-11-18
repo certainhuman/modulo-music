@@ -312,6 +312,7 @@ void main() {
       expect(find.text('Administrator · You'), findsOneWidget);
 
       // A name that is taken is refused, and the dialog says why.
+      await scrollTo(tester, find.text('Add account'));
       await tester.tap(find.text('Add account'));
       await tester.pumpAndSettle();
       await _fillIn(tester, username: 'Admin', password: 'long enough');

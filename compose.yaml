@@ -1,0 +1,69 @@
+# The Modulo server with Docker Compose. From this folder:
+#
+#   docker compose up -d --build
+#
+# builds the image and starts the server on port 4650. docs/docker.md says
+# what each setting does, how to upgrade, and how to run the image on a
+# machine that cannot build it, such as a NAS.
+#
+# Settings marked "compose" are read by Docker Compose from the environment or
+# from a .env file beside this one; the defaults below apply when unset.
+
+name: modulo
+
+services:
+  server:
+    # compose: MODULO_IMAGE. The image's name here; by default the server's
+    # version, as in Cargo.toml. It is never pulled from a registry: it is
+    # built from this checkout (build: below), or loaded with `docker load`.
+    # Without the build: section, this file runs a loaded image as it is.
+    image: ${MODULO_IMAGE:-modulo-server:0.1.0}
+    pull_policy: never
+    build:
+      context: .
+      # args:
+      #   # A yt-dlp release other than the latest (docs/docker.md).
+      #   YTDLP_RELEASE_URL: https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26
+      #   # Deno, the JavaScript runtime yt-dlp recommends for YouTube.
+      #   DENO: "on"
+    restart: unless-stopped
+    # compose: MODULO_UID and MODULO_GID, the user the server runs as. Give
+    # the owner of the folders mounted below, such as 568:568 for TrueNAS's
+    # apps user.
+    user: "${MODULO_UID:-1000}:${MODULO_GID:-1000}"
+    ports:
+      # compose: MODULO_PORT, the port on this machine. The server is
+      # reachable from the network: create the administrator account as soon
+      # as it is up, since until then anyone who can reach it can claim it.
+      # Behind a reverse proxy on this machine, publish it on loopback only:
+      # "127.0.0.1:4650:4650".
+      - "${MODULO_PORT:-4650}:4650"
+    environment:
+      # A URL or email address sent to MusicBrainz, which asks every client
+      # for one and may throttle those without it.
+      MODULO_CONTACT: ${MODULO_CONTACT:-}
+      # Behind a reverse proxy or a Cloudflare Tunnel, the addresses it
+      # connects from (docs/docker.md).
+      MODULO_TRUSTED_PROXIES: ${MODULO_TRUSTED_PROXIES:-}
+      # Any other MODULO_* variable from the README can be set here. Already
+      # set by the image: MODULO_BIND, MODULO_DATA_DIR (/data),
+      # MODULO_MUSIC_DIR (/music), MODULO_YTDLP and MODULO_FFMPEG.
+    volumes:
+      # The database, fetched audio and pictures. Back this up.
+      - data:/data
+      # compose: MODULO_MUSIC_FOLDER, your music. MODULO_MUSIC_MODE is rw, so
+      # that fetched tracks can be saved into it, or ro to only ever read it.
+      - ${MODULO_MUSIC_FOLDER:-./music}:/music:${MODULO_MUSIC_MODE:-rw}
+    # The server needs no privileges of any kind.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # The image's own check, which asks the server's /health route.
+    healthcheck:
+      test: ["CMD", "modulo-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  data:

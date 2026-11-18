@@ -1,0 +1,18 @@
+# Only what building the server needs goes into the build context. Leaving
+# out everything else keeps the context small, and keeps a local database,
+# fetched audio and build output out of the image whatever folders appear
+# here later.
+*
+
+!Cargo.toml
+!Cargo.lock
+!crates/
+
+# The workspace lists the app's Rust bridge as a member, so Cargo needs its
+# manifest and sources to read the workspace, even though only the server is
+# built.
+!app/rust/Cargo.toml
+!app/rust/src/
+
+# Build output, should a crate ever be built on its own.
+crates/*/target/

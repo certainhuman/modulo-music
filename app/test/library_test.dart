@@ -114,6 +114,8 @@ void main() {
       await pumpApp(tester, desktop);
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
+      await tester.tap(chip('Albums'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
@@ -123,7 +125,7 @@ void main() {
             of: find.text('Pablo Honey'),
             matching: find.byType(ListTile),
           ),
-          matching: find.text('Add'),
+          matching: find.byTooltip('Add "Pablo Honey" to your library'),
         ),
       );
       await tester.pumpAndSettle();
@@ -336,25 +338,29 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
+      await tester.tap(chip('Albums'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
-      Finder inRow(String text) => find.descendant(
+      Finder inRow(String tooltip) => find.descendant(
         of: find.ancestor(
           of: find.text('OK Computer'),
           matching: find.byType(ListTile),
         ),
-        matching: find.text(text),
+        matching: find.byTooltip(tooltip),
       );
-      expect(inRow('Add'), findsOneWidget);
+      const add = 'Add "OK Computer" to your library';
+      const open = 'Open "OK Computer"';
+      expect(inRow(add), findsOneWidget);
 
-      await tester.tap(inRow('Add'));
+      await tester.tap(inRow(add));
       await tester.pumpAndSettle();
 
       // Not brought in from MusicBrainz again.
       expect(server.imports, isEmpty);
       expect(server.libraryChanges, ['save $okComputerAlbumId']);
-      expect(inRow('Open'), findsOneWidget);
+      expect(inRow(open), findsOneWidget);
       expect(find.text('Added "OK Computer" to your library.'), findsOneWidget);
     });
 
@@ -362,6 +368,8 @@ void main() {
       final server = withoutOkComputer();
       await pumpApp(tester, desktop, server: server);
       await tester.tap(inNavigation('Search'));
+      await tester.pumpAndSettle();
+      await tester.tap(chip('Albums'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -388,10 +396,12 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
+      await tester.tap(chip('Albums'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Artists'));
+      await tester.tap(chip('Artists'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Radiohead'));
       await tester.pumpAndSettle();

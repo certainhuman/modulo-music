@@ -2,6 +2,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/home/shortcuts.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 
@@ -95,16 +96,24 @@ void main() {
     expect(find.text('Recently added'), findsOneWidget);
   });
 
-  testWidgets('rows: played lately, added lately, new, and to try', (
+  testWidgets('shortcuts, then rows: new, added lately, and to try', (
     tester,
   ) async {
     final server = FakeServer()..recommendations = _suggestions();
     await pumpApp(tester, desktop, server: server, start: Destination.home);
 
-    expect(_rows(tester).take(3), [
-      'Jump back in',
-      'Recently added',
+    // What was played lately is among the shortcuts at the top.
+    expect(
+      find.descendant(
+        of: find.byType(ShortcutGrid),
+        matching: find.text('OK Computer'),
+      ),
+      findsOneWidget,
+    );
+    // Then what is new, then what was added.
+    expect(_rows(tester).take(2), [
       'New from artists you follow',
+      'Recently added',
     ]);
     await _scrollTo(tester, find.text('Artists you might like'));
     expect(_rows(tester).last, 'Artists you might like');
@@ -191,7 +200,8 @@ void main() {
     );
 
     expect(find.textContaining('Offline.'), findsOneWidget);
-    expect(find.text('Jump back in'), findsOneWidget);
+    expect(find.byType(ShortcutGrid), findsOneWidget);
+    expect(find.text('New from artists you follow'), findsOneWidget);
     expect(find.text('Recently added'), findsOneWidget);
   });
 

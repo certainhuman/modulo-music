@@ -29,6 +29,7 @@ import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/features/search/search_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/sign_in.dart';
@@ -113,23 +114,21 @@ void main() {
       }
 
       await tester.tap(section('Search'));
+      // The search page itself: the library has a text field too.
       await waitFor(
         tester,
         'the search page',
-        () => shown(find.byType(TextField)),
+        () => shown(find.byType(SearchPage)),
       );
+      // Songs alone, rather than everything.
+      await tester.tap(chipNamed('Songs'));
+      await tester.pump();
       await tester.enterText(
         find.byType(TextField),
         'letting you nine inch nails',
       );
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pump();
-      await waitThroughBusyAnswers(
-        tester,
-        'the album results',
-        find.text('Songs'),
-      );
-      await tester.tap(find.text('Songs'));
       final onTheSlip = find.textContaining('Nine Inch Nails · on The Slip');
       await waitThroughBusyAnswers(tester, 'the song results', onTheSlip);
       await saveScreenshot(tester, 'stream-1-found');
@@ -234,10 +233,11 @@ void main() {
           container.read(playbackPositionProvider).value ?? Duration.zero;
 
       await tester.tap(section('Search'));
+      // The search page itself: the library has a text field too.
       await waitFor(
         tester,
         'the search page',
-        () => shown(find.byType(TextField)),
+        () => shown(find.byType(SearchPage)),
       );
       await tester.enterText(
         find.byType(TextField),

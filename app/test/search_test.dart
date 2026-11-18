@@ -17,7 +17,13 @@ Future<void> _openSearch(WidgetTester tester) async {
 }
 
 /// Types [text] into the search field and presses the keyboard's search key.
-Future<void> _searchFor(WidgetTester tester, String text) async {
+Future<void> _searchFor(
+  WidgetTester tester,
+  String text, {
+  String kind = 'Albums',
+}) async {
+  await tester.tap(chip(kind));
+  await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), text);
   await tester.testTextInput.receiveAction(TextInputAction.search);
   await tester.pumpAndSettle();
@@ -84,11 +90,28 @@ void main() {
     await _searchFor(tester, 'radiohead');
 
     // In the library: it can be opened, not added again.
-    expect(_inRow('OK Computer', find.text('Open')), findsOneWidget);
-    expect(_inRow('OK Computer', find.text('Add')), findsNothing);
-    expect(_inRow('Pablo Honey', find.text('Add')), findsOneWidget);
+    expect(
+      _inRow('OK Computer', find.byTooltip('Open "OK Computer"')),
+      findsOneWidget,
+    );
+    expect(
+      _inRow(
+        'OK Computer',
+        find.byTooltip('Add "OK Computer" to your library'),
+      ),
+      findsNothing,
+    );
+    expect(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+      findsOneWidget,
+    );
 
-    await tester.tap(_inRow('OK Computer', find.text('Open')));
+    await tester.tap(
+      _inRow('OK Computer', find.byTooltip('Open "OK Computer"')),
+    );
     await tester.pumpAndSettle();
 
     // The library's page for it, without leaving search.
@@ -110,14 +133,31 @@ void main() {
     await _openSearch(tester);
     await _searchFor(tester, 'radiohead');
 
-    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.tap(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(app.server.imports, [pabloHoneyMusicbrainzId]);
-    expect(_inRow('Pablo Honey', find.text('Open')), findsOneWidget);
-    expect(_inRow('Pablo Honey', find.text('Add')), findsNothing);
+    expect(
+      _inRow('Pablo Honey', find.byTooltip('Open "Pablo Honey"')),
+      findsOneWidget,
+    );
+    expect(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+      findsNothing,
+    );
     // The others are untouched.
-    expect(_inRow('The Bends', find.text('Add')), findsOneWidget);
+    expect(
+      _inRow('The Bends', find.byTooltip('Add "The Bends" to your library')),
+      findsOneWidget,
+    );
     // What was added is the album's details, not its audio.
     expect(
       find.text(
@@ -132,7 +172,9 @@ void main() {
       lessThanOrEqualTo(tester.getRect(find.byTooltip('Previous')).top),
     );
 
-    await tester.tap(_inRow('Pablo Honey', find.text('Open')));
+    await tester.tap(
+      _inRow('Pablo Honey', find.byTooltip('Open "Pablo Honey"')),
+    );
     await tester.pumpAndSettle();
 
     expect(_onSearch(tester), isTrue);
@@ -155,7 +197,12 @@ void main() {
     await _openSearch(tester);
     await _searchFor(tester, 'radiohead');
 
-    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.tap(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+    );
     // Not pumpAndSettle: the progress indicator never stops moving.
     await tester.pump();
 
@@ -163,13 +210,25 @@ void main() {
       _inRow('Pablo Honey', find.byType(CircularProgressIndicator)),
       findsOneWidget,
     );
-    expect(_inRow('Pablo Honey', find.text('Add')), findsNothing);
-    expect(_inRow('The Bends', find.text('Add')), findsOneWidget);
+    expect(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+      findsNothing,
+    );
+    expect(
+      _inRow('The Bends', find.byTooltip('Add "The Bends" to your library')),
+      findsOneWidget,
+    );
 
     server.holdImports!.complete();
     await tester.pumpAndSettle();
 
-    expect(_inRow('Pablo Honey', find.text('Open')), findsOneWidget);
+    expect(
+      _inRow('Pablo Honey', find.byTooltip('Open "Pablo Honey"')),
+      findsOneWidget,
+    );
     expect(server.imports, hasLength(1));
   });
 
@@ -182,7 +241,12 @@ void main() {
     await _searchFor(tester, 'radiohead');
     server.musicBrainzBusy = true;
 
-    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.tap(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(
@@ -192,14 +256,28 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(_inRow('Pablo Honey', find.text('Add')), findsOneWidget);
+    expect(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+      findsOneWidget,
+    );
     expect(server.imports, isEmpty);
 
     server.musicBrainzBusy = false;
-    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.tap(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+    );
     await tester.pumpAndSettle();
 
-    expect(_inRow('Pablo Honey', find.text('Open')), findsOneWidget);
+    expect(
+      _inRow('Pablo Honey', find.byTooltip('Open "Pablo Honey"')),
+      findsOneWidget,
+    );
     expect(find.textContaining('Added "Pablo Honey"'), findsOneWidget);
   });
 
@@ -208,7 +286,7 @@ void main() {
     await _openSearch(tester);
     await _searchFor(tester, 'karma police');
 
-    await tester.tap(find.text('Songs'));
+    await tester.tap(chip('Songs'));
     await tester.pumpAndSettle();
 
     expect(app.server.searches, [
@@ -219,10 +297,16 @@ void main() {
     const radiohead = 'Radiohead · on OK Computer · 4:22';
     const cover = 'Pierce the Veil · on The Jaws of Life · 4:28';
     // A song is added by adding its album, and the button says so.
-    expect(_inRow(cover, find.text('Add album')), findsOneWidget);
-    expect(_inRow(radiohead, find.text('Open')), findsOneWidget);
+    expect(
+      _inRow(cover, find.byTooltip('Add "The Jaws of Life" to your library')),
+      findsOneWidget,
+    );
+    expect(
+      _inRow(radiohead, find.byTooltip('Open "OK Computer"')),
+      findsOneWidget,
+    );
 
-    await tester.tap(_inRow(radiohead, find.text('Open')));
+    await tester.tap(_inRow(radiohead, find.byTooltip('Open "OK Computer"')));
     await tester.pumpAndSettle();
 
     expect(_onSearch(tester), isTrue);
@@ -235,7 +319,7 @@ void main() {
     final app = await pumpApp(tester, desktop);
     await _openSearch(tester);
     await _searchFor(tester, 'radiohead');
-    await tester.tap(find.text('Songs'));
+    await tester.tap(chip('Songs'));
     await tester.pumpAndSettle();
     expect(app.server.searches, hasLength(2));
 
@@ -249,7 +333,7 @@ void main() {
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
       'radiohead',
     );
-    await tester.tap(find.text('Albums'));
+    await tester.tap(chip('Albums'));
     await tester.pumpAndSettle();
     expect(find.text('Pablo Honey'), findsOneWidget);
     expect(app.server.searches, hasLength(2));
@@ -365,9 +449,16 @@ void main() {
 
     await _searchFor(tester, 'radiohead');
     expect(tester.takeException(), isNull);
-    await tester.tap(_inRow('Pablo Honey', find.text('Add')));
+    await tester.tap(
+      _inRow(
+        'Pablo Honey',
+        find.byTooltip('Add "Pablo Honey" to your library'),
+      ),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(_inRow('Pablo Honey', find.text('Open')));
+    await tester.tap(
+      _inRow('Pablo Honey', find.byTooltip('Open "Pablo Honey"')),
+    );
     await tester.pumpAndSettle();
 
     expect(app.server.imports, [pabloHoneyMusicbrainzId]);

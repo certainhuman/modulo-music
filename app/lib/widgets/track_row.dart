@@ -82,6 +82,8 @@ class TrackRow extends StatefulWidget {
     this.onTap,
     this.busy = false,
     this.busyLabel,
+    this.album,
+    this.wideSubtitle,
   });
 
   final String title;
@@ -125,6 +127,19 @@ class TrackRow extends StatefulWidget {
 
   /// What is under way while [busy], for screen readers.
   final String? busyLabel;
+
+  /// The album it is on, as a column of its own on a wide screen, for rows
+  /// away from it: songs, favourites, playlists.
+  final Widget? album;
+
+  /// The subtitle when [album] has a column: who made it, without the album.
+  final Widget? wideSubtitle;
+
+  /// The width from which [album] has a column.
+  static const columnsFrom = 900.0;
+
+  /// The album column's share of a row's width.
+  static const albumShare = 0.28;
 
   @override
   State<TrackRow> createState() => _TrackRowState();
@@ -223,60 +238,91 @@ class _TrackRowState extends State<TrackRow> {
           onLongPress: contextMenu == null
               ? null
               : () => showMenuAt(context, centreOf(context), contextMenu),
-          child: ListTile(
-            enabled: widget.enabled,
-            selected: widget.current,
-            // Close together, as a track list is read down.
-            visualDensity: const VisualDensity(vertical: -2),
-            leading: _leading(context),
-            title: Text(
-              widget.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: widget.subtitle,
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.status case final status? when status.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Text(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // In columns, under the heads of a track list's columns, each
+              // part has the same width in every row.
+              final columns =
+                  widget.album != null &&
+                  constraints.maxWidth >= TrackRow.columnsFrom;
+              final status = widget.status;
+              final statusText = status == null || status.isEmpty
+                  ? null
+                  : Text(
                       status,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: widget.enabled
                             ? colors.textSecondary
                             : colors.textMuted,
                       ),
-                    ),
-                  ),
-                if (widget.saved)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Icon(
-                      Icons.download_done,
-                      size: 16,
-                      semanticLabel: 'Saved on this device',
-                      color: colors.accent,
-                    ),
-                  ),
-                ?widget.favourite,
-                if (widget.duration case final duration?)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(minWidth: 40),
-                    child: Text(
-                      duration,
-                      style: meta,
-                      textAlign: TextAlign.end,
-                    ),
-                  ),
-                ?widget.menu,
-                // On a desktop, waiting to be pointed at, as the heart does.
-                if (widget.handle case final handle?)
-                  RevealOnRowHover(child: handle),
-              ],
-            ),
-            onTap: widget.onTap,
+                    );
+              return ListTile(
+                enabled: widget.enabled,
+                selected: widget.current,
+                // Close together, as a track list is read down.
+                visualDensity: const VisualDensity(vertical: -2),
+                leading: _leading(context),
+                title: Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: columns
+                    ? (widget.wideSubtitle ?? widget.subtitle)
+                    : widget.subtitle,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (columns)
+                      SizedBox(
+                        width: constraints.maxWidth * TrackRow.albumShare,
+                        child: DefaultTextStyle.merge(
+                          style: meta,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: widget.album,
+                          ),
+                        ),
+                      ),
+                    if (columns)
+                      SizedBox(
+                        width: TrackListHeader.statusWidth,
+                        child: statusText,
+                      )
+                    else if (statusText != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: statusText,
+                      ),
+                    if (widget.saved)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(
+                          Icons.download_done,
+                          size: 16,
+                          semanticLabel: 'Saved on this device',
+                          color: colors.accent,
+                        ),
+                      ),
+                    ?widget.favourite,
+                    if (widget.duration case final duration?)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 40),
+                        child: Text(
+                          duration,
+                          style: meta,
+                          textAlign: TextAlign.end,
+                        ),
+                      ),
+                    ?widget.menu,
+                    // On a desktop, waiting to be pointed at, as the heart does.
+                    if (widget.handle case final handle?)
+                      RevealOnRowHover(child: handle),
+                  ],
+                ),
+                onTap: widget.onTap,
+              );
+            },
           ),
         ),
       ),
@@ -334,7 +380,17 @@ List<Widget> rowsByDisc<T>(
 /// The heads of a track list's columns, on a wide screen: the number, the
 /// title, and how long. Nothing on a narrow one, where the rows say it all.
 class TrackListHeader extends StatelessWidget {
-  const TrackListHeader({super.key});
+  const TrackListHeader({super.key, this.album = false, this.handles = false});
+
+  /// Whether the rows under it have an album column and covers, rather
+  /// than numbers.
+  final bool album;
+
+  /// Whether the rows under it have drag handles at their ends.
+  final bool handles;
+
+  /// The width of a row's status, in columns.
+  static const statusWidth = 72.0;
 
   @override
   Widget build(BuildContext context) {
@@ -345,7 +401,10 @@ class TrackListHeader extends StatelessWidget {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 600) return const SizedBox.shrink();
+        final width = constraints.maxWidth;
+        if (width < (album ? TrackRow.columnsFrom : 600)) {
+          return const SizedBox.shrink();
+        }
         return ExcludeSemantics(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -353,15 +412,41 @@ class TrackListHeader extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    SizedBox(
-                      width: 28,
-                      child: Center(child: Text('#', style: style)),
-                    ),
+                    if (album)
+                      const SizedBox(width: 44)
+                    else
+                      SizedBox(
+                        width: 28,
+                        child: Center(child: Text('#', style: style)),
+                      ),
                     const SizedBox(width: 12),
                     Expanded(child: Text('Title', style: style)),
-                    Icon(Icons.schedule, size: 16, color: colors.textSecondary),
-                    // Over the lengths, before the menu.
-                    const SizedBox(width: 52),
+                    if (album) ...[
+                      SizedBox(
+                        width: width * TrackRow.albumShare,
+                        child: Text('Album', style: style),
+                      ),
+                      // Over the status and the heart.
+                      const SizedBox(width: statusWidth + 40),
+                      // Over the lengths, then the menu, and the handles.
+                      SizedBox(
+                        width: 40,
+                        child: Icon(
+                          Icons.schedule,
+                          size: 16,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      SizedBox(width: handles ? 80 : 40),
+                    ] else ...[
+                      Icon(
+                        Icons.schedule,
+                        size: 16,
+                        color: colors.textSecondary,
+                      ),
+                      // Over the lengths, before the menu.
+                      const SizedBox(width: 52),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 8),

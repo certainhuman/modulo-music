@@ -182,6 +182,16 @@ class ListedTrackTile extends ConsumerWidget {
             [LinkPart(album.title, AlbumPlace(catalogId: album.id))],
         ]),
       ),
+      // On a wide screen, the album has a column of its own.
+      wideSubtitle: LinkedText(
+        creditParts(track.artists, printed: track.artist),
+      ),
+      album: switch (listed.album) {
+        final album? => LinkedText([
+          LinkPart(album.title, AlbumPlace(catalogId: album.id)),
+        ], maxLines: 1),
+        null => null,
+      },
       status: status,
       duration: duration == null ? null : formatDuration(duration),
       favourite: FavouriteButton(track: listed),

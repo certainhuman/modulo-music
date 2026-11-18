@@ -23,6 +23,7 @@ import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/features/search/search_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/sign_in.dart';
@@ -56,14 +57,17 @@ void main() {
       await signInThroughTheApp(tester, libraryHasAlbums: false);
 
       await tester.tap(section('Search'));
+      // The search page itself: the library has a text field too.
       await waitFor(
         tester,
         'the search page',
-        () => shown(find.byType(TextField)),
+        () => shown(find.byType(SearchPage)),
       );
       await saveScreenshot(tester, 'search-1-empty');
 
-      // Title and artist together, the artist last.
+      // Title and artist together, the artist last: albums alone.
+      await tester.tap(chipNamed('Albums'));
+      await tester.pump();
       await tester.enterText(find.byType(TextField), 'kid a radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pump();
@@ -84,22 +88,22 @@ void main() {
 
       // Add it, unless an earlier run already has.
       final row = find.byType(ListTile).first;
-      Finder inRow(String label) =>
-          find.descendant(of: row, matching: find.text(label));
-      if (!shown(inRow('Open'))) {
-        await tester.tap(inRow('Add'));
+      Finder inRow(String tooltip) =>
+          find.descendant(of: row, matching: find.byTooltip(tooltip));
+      if (!shown(inRow(openTooltip('Kid A')))) {
+        await tester.tap(inRow(addTooltip('Kid A')));
         await tester.pump();
         await waitThroughBusyAnswers(
           tester,
           'the album to be added',
-          inRow('Open'),
-          pressAgain: inRow('Add'),
+          inRow(openTooltip('Kid A')),
+          pressAgain: inRow(addTooltip('Kid A')),
         );
       }
       await saveScreenshot(tester, 'search-3-added');
 
       // The same words find the title song, on the album now in the library.
-      await tester.tap(find.text('Songs'));
+      await tester.tap(chipNamed('Songs'));
       await tester.pump();
       await waitThroughBusyAnswers(tester, 'the song results', kidA);
       await saveScreenshot(tester, 'search-4-songs');
@@ -113,15 +117,14 @@ void main() {
         findsOneWidget,
       );
       final songRow = find.byType(ListTile).first;
-      expect(
-        find.descendant(of: songRow, matching: find.text('Open')),
-        findsOneWidget,
+      final open = find.descendant(
+        of: songRow,
+        matching: find.byTooltip(openTooltip('Kid A')),
       );
+      expect(open, findsOneWidget);
 
       // Open it: the library's page for the album, with its tracks.
-      await tester.tap(
-        find.descendant(of: songRow, matching: find.text('Open')),
-      );
+      await tester.tap(open);
       await waitFor(
         tester,
         'the album in the library',
@@ -130,6 +133,12 @@ void main() {
             shown(find.text('Everything in Its Right Place')),
       );
       await saveScreenshot(tester, 'search-5-in-library');
+      // Further down, under the album's header.
+      await tester.dragUntilVisible(
+        find.text('Idioteque'),
+        find.byType(CustomScrollView),
+        const Offset(0, -200),
+      );
       expect(find.text('Idioteque'), findsOneWidget);
 
       // And the album list has it.

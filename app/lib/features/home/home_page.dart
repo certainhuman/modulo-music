@@ -2,6 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/album_actions.dart';
+import 'package:modulo/widgets/collection_page.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/features/library/collections.dart';
+import 'package:modulo/features/home/shortcuts.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -38,8 +42,11 @@ class HomePage extends ConsumerWidget {
             (b.addedAt ?? DateTime(0)).compareTo(a.addedAt ?? DateTime(0)),
       );
     final sections = recommendations.value ?? const <RecommendationSection>[];
+    final shortcuts = _shortcuts(context, ref, sections, added);
     final rows = <Widget>[
-      for (final section in sections.where((s) => s.kind == 'jump_back_in'))
+      if (shortcuts.isNotEmpty) ShortcutGrid(shortcuts: shortcuts),
+      // What is new first: it changes most.
+      for (final section in sections.where((s) => s.kind == 'new_releases'))
         _SuggestionRow(section: section),
       if (added.isNotEmpty)
         Shelf(
@@ -63,7 +70,9 @@ class HomePage extends ConsumerWidget {
             );
           },
         ),
-      for (final section in sections.where((s) => s.kind != 'jump_back_in'))
+      for (final section in sections.where(
+        (s) => s.kind != 'jump_back_in' && s.kind != 'new_releases',
+      ))
         if (section.artists.isNotEmpty)
           _ArtistRow(section: section)
         else
@@ -110,6 +119,72 @@ class HomePage extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// The places at the top of Home, up to eight: favourite songs, the albums
+/// played lately, playlists, then the albums added lately; each once.
+List<Shortcut> _shortcuts(
+  BuildContext context,
+  WidgetRef ref,
+  List<RecommendationSection> sections,
+  List<Album> added,
+) {
+  final library = {for (final album in added) album.id: album};
+  final favourites = ref.watch(favouritesProvider).value ?? const [];
+  final playlists = ref.watch(playlistsProvider).value ?? const [];
+  final shortcuts = <Shortcut>[];
+  // The same album, whether or not its MusicBrainz ID came with it.
+  Object sameness(Place place) =>
+      place is AlbumPlace ? (AlbumPlace, place.catalogId) : place;
+  void add(Shortcut shortcut) {
+    final it = sameness(shortcut.place);
+    if (!shortcuts.any((known) => sameness(known.place) == it)) {
+      shortcuts.add(shortcut);
+    }
+  }
+
+  Shortcut album(String id, String title, String? musicbrainzId) {
+    final inLibrary = library[id];
+    return Shortcut(
+      title: title,
+      art: CoverArt(ArtSource.album(id)),
+      place: AlbumPlace(catalogId: id, musicbrainzId: musicbrainzId),
+      play: inLibrary == null ? null : () => playAlbum(context, ref, inLibrary),
+    );
+  }
+
+  if (favourites.isNotEmpty) {
+    add(
+      Shortcut(
+        title: 'Favourite songs',
+        art: const FavouritesArt(),
+        place: const FavouritesPlace(),
+        play: () => ref.read(playbackProvider.notifier).playList([
+          for (final listed in favourites) QueueItem.listed(listed),
+        ], startAt: 0),
+      ),
+    );
+  }
+  for (final section in sections.where((s) => s.kind == 'jump_back_in')) {
+    for (final suggestion in section.albums) {
+      if (suggestion.catalogId case final id?) {
+        add(album(id, suggestion.title, suggestion.musicbrainzId));
+      }
+    }
+  }
+  for (final playlist in playlists.take(4)) {
+    add(
+      Shortcut(
+        title: playlist.name,
+        art: const MosaicArt([]),
+        place: PlaylistPlace(playlist.id),
+      ),
+    );
+  }
+  for (final recent in added) {
+    add(album(recent.id, recent.title, recent.musicbrainzId));
+  }
+  return shortcuts.take(8).toList();
 }
 
 /// A section of suggested albums: from the catalog, or to be added.

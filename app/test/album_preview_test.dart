@@ -33,6 +33,8 @@ Future<TestApp> _lookAtPabloHoney(
   final app = await pumpApp(tester, desktop, server: server);
   await tester.tap(inNavigation('Search'));
   await tester.pumpAndSettle();
+  await tester.tap(chip('Albums'));
+  await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), 'radiohead');
   await tester.testTextInput.receiveAction(TextInputAction.search);
   await tester.pumpAndSettle();
@@ -139,7 +141,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'karma police');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Songs'));
+      await tester.tap(chip('Songs'));
       await tester.pumpAndSettle();
       // Without streaming, a song is reached through its album, here one
       // MusicBrainz is busy with.

@@ -18,6 +18,8 @@ import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/shell/page_title.dart';
+import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/theme/tokens.dart';
 
 /// Where the library is looking stays put through switching sections and
 /// resizing between the desktop and mobile shells, which is why it is held
@@ -214,6 +216,7 @@ class LibraryPage extends ConsumerWidget {
           label: (view) => view.label,
           onSelected: ref.read(libraryViewProvider.notifier).show,
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          more: [if (view.filterHint != null) const _SavedChip()],
         ),
         if (view.filterHint != null) _Toolbar(view: view),
         Expanded(
@@ -254,7 +257,6 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
   Widget build(BuildContext context) {
     final options = ref.watch(libraryOptionsProvider);
     final change = ref.read(libraryOptionsProvider.notifier);
-    final online = ref.watch(onlineProvider);
     final view = widget.view;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
@@ -327,16 +329,6 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
               onPressed: () =>
                   change.showAlbumsAsGrid(grid: !options.albumGrid),
             ),
-          // Without the server, only what is saved can be shown anyway.
-          IconButton(
-            tooltip: 'Only what is saved on this device',
-            isSelected: options.savedOnly || !online,
-            icon: const Icon(Icons.download_for_offline_outlined),
-            selectedIcon: const Icon(Icons.download_for_offline),
-            onPressed: online
-                ? () => change.onlySaved(only: !options.savedOnly)
-                : null,
-          ),
         ],
       ),
     );
@@ -738,14 +730,50 @@ class _Songs extends ConsumerWidget {
     return RefreshIndicator(
       onRefresh: () => ref.refresh(songsProvider.future),
       child: ListView.builder(
-        itemCount: shown.length,
-        itemBuilder: (context, index) => ListedTrackTile(
-          listed: shown[index],
-          onPlay: () => ref.read(playbackProvider.notifier).playList([
-            for (final listed in shown) QueueItem.listed(listed),
-          ], startAt: index),
-        ),
+        // The heads of the columns first, on a wide screen.
+        itemCount: shown.length + 1,
+        itemBuilder: (context, index) => index == 0
+            ? const TrackListHeader(album: true)
+            : ListedTrackTile(
+                listed: shown[index - 1],
+                onPlay: () => ref.read(playbackProvider.notifier).playList([
+                  for (final listed in shown) QueueItem.listed(listed),
+                ], startAt: index - 1),
+              ),
       ),
+    );
+  }
+}
+
+/// Shows only what is saved on this device; without the server, that is
+/// all there is to show anyway.
+class _SavedChip extends ConsumerWidget {
+  const _SavedChip();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final options = ref.watch(libraryOptionsProvider);
+    final online = ref.watch(onlineProvider);
+    final selected = options.savedOnly || !online;
+    return FilterChip(
+      tooltip: 'Only what is saved on this device',
+      avatar: Icon(
+        Icons.download_for_offline,
+        size: 18,
+        color: selected ? Palette.panel : Palette.textSecondary,
+      ),
+      label: const Text('Saved'),
+      selected: selected,
+      labelStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
+        fontSize: 13,
+        color: selected ? Palette.panel : Palette.text,
+      ),
+      selectedColor: Palette.text,
+      backgroundColor: Palette.selected,
+      onSelected: online
+          ? (only) =>
+                ref.read(libraryOptionsProvider.notifier).onlySaved(only: only)
+          : null,
     );
   }
 }

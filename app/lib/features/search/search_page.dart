@@ -10,6 +10,8 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/empty_state.dart';
@@ -106,14 +108,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         const SizedBox(height: 8),
         Expanded(
           child: request.text.isEmpty
-              ? const EmptyState(
-                  icon: Icons.search,
-                  title: 'Find music to add',
-                  message:
-                      'Search for an album, a song or an artist. A title '
-                      'with its artist finds the right one fastest.',
+              ? _Recent(
+                  onSearch: (words) {
+                    _text.text = words;
+                    search.submit(words);
+                  },
                 )
               : switch (request.kind) {
+                  SearchKind.all => _AllResults(text: request.text),
                   SearchKind.albums => _Results(
                     results: ref.watch(albumSearchProvider(request.text)),
                     onRetry: () =>
@@ -254,7 +256,6 @@ class _AlbumTile extends ConsumerWidget {
         musicbrainzId: album.musicbrainzId,
         title: album.title,
         catalogId: catalogId,
-        addLabel: 'Add',
       ),
       // The catalog's page for it if it is there, and otherwise as adding
       // it would bring it in.
@@ -342,7 +343,6 @@ class _TrackTile extends ConsumerWidget {
               musicbrainzId: album.musicbrainzId,
               title: album.title,
               catalogId: albumId,
-              addLabel: 'Add album',
             ),
       // Plays straight away where the server can stream; otherwise the
       // song is reached through its album.
@@ -416,7 +416,7 @@ class AddOrOpen extends ConsumerWidget {
     required this.musicbrainzId,
     required this.title,
     required this.catalogId,
-    required this.addLabel,
+    this.addLabel,
   });
 
   final String musicbrainzId;
@@ -427,7 +427,10 @@ class AddOrOpen extends ConsumerWidget {
   /// The album's ID in the catalog, or `null` if it is not there: then
   /// adding it brings it in from MusicBrainz.
   final String? catalogId;
-  final String addLabel;
+
+  /// The words on the button, as at the top of an album's page; in a row of
+  /// results, a quiet icon instead.
+  final String? addLabel;
 
   Future<void> _add(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -466,24 +469,369 @@ class AddOrOpen extends ConsumerWidget {
       );
     }
     final catalogId = catalogIdOf(ref, musicbrainzId, this.catalogId);
+    final colors = ModuloColors.of(context);
+    void open() => openPlace(
+      ref,
+      AlbumPlace(catalogId: catalogId, musicbrainzId: musicbrainzId),
+    );
+    final addLabel = this.addLabel;
     if (catalogId != null && ref.watch(inLibraryProvider).contains(catalogId)) {
-      return Tooltip(
-        message: 'Open "$title"',
-        child: TextButton(
-          onPressed: () => openPlace(
-            ref,
-            AlbumPlace(catalogId: catalogId, musicbrainzId: musicbrainzId),
-          ),
-          child: const Text('Open'),
-        ),
+      return addLabel == null
+          ? IconButton(
+              tooltip: 'Open "$title"',
+              onPressed: open,
+              icon: Icon(Icons.check_circle, color: colors.accent),
+            )
+          : Tooltip(
+              message: 'Open "$title"',
+              child: TextButton(onPressed: open, child: const Text('Open')),
+            );
+    }
+    return addLabel == null
+        ? IconButton(
+            tooltip: 'Add "$title" to your library',
+            onPressed: () => _add(context, ref),
+            icon: const Icon(Icons.add_circle_outline),
+          )
+        : Tooltip(
+            message: 'Add "$title" to your library',
+            child: FilledButton.tonal(
+              onPressed: () => _add(context, ref),
+              child: Text(addLabel),
+            ),
+          );
+  }
+}
+
+/// What was searched for lately, to search for again, while the field is
+/// empty; or what search is for, when nothing has been.
+class _Recent extends ConsumerWidget {
+  const _Recent({required this.onSearch});
+
+  final ValueChanged<String> onSearch;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final recent = ref.watch(recentSearchesProvider);
+    final change = ref.read(recentSearchesProvider.notifier);
+    if (recent.isEmpty) {
+      return const EmptyState(
+        icon: Icons.search,
+        title: 'Find music to add',
+        message:
+            'Search for an album, a song or an artist. A title with its '
+            'artist finds the right one fastest.',
       );
     }
-    return Tooltip(
-      message: 'Add "$title" to your library',
-      child: FilledButton.tonal(
-        onPressed: () => _add(context, ref),
-        child: Text(addLabel),
+    return ListView(
+      children: [
+        SectionTitle(
+          'Recent searches',
+          trailing: TextButton(
+            onPressed: change.clear,
+            child: const Text('Clear all'),
+          ),
+        ),
+        for (final words in recent)
+          ListTile(
+            leading: const Icon(Icons.history),
+            title: Text(words),
+            trailing: IconButton(
+              tooltip: 'Forget "$words"',
+              icon: const Icon(Icons.close),
+              onPressed: () => change.forget(words),
+            ),
+            onTap: () => onSearch(words),
+          ),
+      ],
+    );
+  }
+}
+
+/// Everything found at once: the likeliest match, large, then songs, then
+/// shelves of albums and artists, each shown whole a chip away.
+class _AllResults extends ConsumerWidget {
+  const _AllResults({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final albums = ref.watch(albumSearchProvider(text));
+    final tracks = ref.watch(trackSearchProvider(text));
+    final artists = ref.watch(artistSearchProvider(text));
+    final search = ref.read(searchProvider.notifier);
+    final all = [albums, tracks, artists];
+    if (all.every((results) => results.isLoading)) return const _Searching();
+    if (all.every((results) => results.hasError)) {
+      return ErrorState(
+        message: '${albums.error}',
+        onRetry: () => search.submit(text),
+      );
+    }
+    final foundAlbums = albums.value?.items ?? const <AlbumSearchResult>[];
+    final foundTracks = tracks.value?.items ?? const <TrackSearchResult>[];
+    final foundArtists = artists.value?.items ?? const <ArtistSearchResult>[];
+    if (all.every((results) => results.hasValue) &&
+        foundAlbums.isEmpty &&
+        foundTracks.isEmpty &&
+        foundArtists.isEmpty) {
+      return const EmptyState(
+        icon: Icons.search_off,
+        title: 'Nothing found',
+        message: 'Check the spelling, or try fewer words.',
+      );
+    }
+    // An artist of just that name, else the first album, else the first
+    // artist.
+    final named = foundArtists
+        .where((artist) => artist.name.toLowerCase() == text.toLowerCase())
+        .firstOrNull;
+    final Widget? top = switch ((named, foundAlbums, foundArtists)) {
+      (final artist?, _, _) => _TopArtist(artist: artist),
+      (null, [final album, ...], _) => _TopAlbum(album: album),
+      (null, [], [final artist, ...]) => _TopArtist(artist: artist),
+      _ => null,
+    };
+    final songs = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          'Songs',
+          trailing: foundTracks.length > 4
+              ? TextButton(
+                  onPressed: () => search.show(SearchKind.tracks),
+                  child: const Text('Show all'),
+                )
+              : null,
+        ),
+        if (tracks.isLoading)
+          const Padding(
+            padding: EdgeInsets.all(Space.lg),
+            child: Center(child: SmallSpinner()),
+          ),
+        for (final track in foundTracks.take(4)) _TrackTile(track: track),
+      ],
+    );
+    return ListView(
+      padding: const EdgeInsets.only(bottom: Space.xl),
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 840;
+            final topResult = top == null
+                ? null
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SectionTitle('Top result'),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Space.lg,
+                        ),
+                        child: top,
+                      ),
+                    ],
+                  );
+            if (!wide || topResult == null) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [?topResult, songs],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(width: 420, child: topResult),
+                Expanded(child: songs),
+              ],
+            );
+          },
+        ),
+        if (foundAlbums.isNotEmpty)
+          Shelf(
+            title: 'Albums',
+            action: TextButton(
+              onPressed: () => search.show(SearchKind.albums),
+              child: const Text('Show all'),
+            ),
+            count: foundAlbums.length,
+            tile: (index) => _AlbumCover(album: foundAlbums[index]),
+          ),
+        if (foundArtists.isNotEmpty)
+          Shelf(
+            title: 'Artists',
+            action: TextButton(
+              onPressed: () => search.show(SearchKind.artists),
+              child: const Text('Show all'),
+            ),
+            count: foundArtists.length,
+            tile: (index) =>
+                _ArtistCover(artist: foundArtists[index], photo: index < 3),
+          ),
+      ],
+    );
+  }
+}
+
+/// The likeliest match, large: an album.
+class _TopAlbum extends ConsumerWidget {
+  const _TopAlbum({required this.album});
+
+  final AlbumSearchResult album;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
+    return _TopCard(
+      art: ArtImage(
+        source: ArtSource.releaseGroup(album.musicbrainzId),
+        size: 96,
+      ),
+      title: album.title,
+      kind: [album.kind ?? 'Album', album.artist].join(' · '),
+      trailing: AddOrOpen(
+        musicbrainzId: album.musicbrainzId,
+        title: album.title,
+        catalogId: catalogId,
+      ),
+      onTap: () => openPlace(
+        ref,
+        AlbumPlace(catalogId: catalogId, musicbrainzId: album.musicbrainzId),
       ),
     );
   }
+}
+
+/// The likeliest match, large: an artist.
+class _TopArtist extends ConsumerWidget {
+  const _TopArtist({required this.artist});
+
+  final ArtistSearchResult artist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => _TopCard(
+    art: ArtImage(
+      source: ArtSource.artist(artist.musicbrainzId),
+      size: 96,
+      circle: true,
+      icon: Icons.person,
+    ),
+    title: artist.name,
+    kind: 'Artist',
+    onTap: () => openPlace(
+      ref,
+      ArtistPlace(name: artist.name, musicbrainzId: artist.musicbrainzId),
+    ),
+  );
+}
+
+class _TopCard extends StatelessWidget {
+  const _TopCard({
+    required this.art,
+    required this.title,
+    required this.kind,
+    required this.onTap,
+    this.trailing,
+  });
+
+  final Widget art;
+  final String title;
+  final String kind;
+  final VoidCallback onTap;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: ModuloColors.of(context).raised,
+      borderRadius: BorderRadius.circular(Radii.card),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(Space.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              art,
+              const SizedBox(height: Space.lg),
+              Text(
+                title,
+                style: theme.textTheme.headlineMedium,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: Space.xs),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      kind,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: ModuloColors.of(context).textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  ?trailing,
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An album found, as a cover on the albums shelf.
+class _AlbumCover extends ConsumerWidget {
+  const _AlbumCover({required this.album});
+
+  final AlbumSearchResult album;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
+    return CoverTile(
+      art: ArtSource.releaseGroup(album.musicbrainzId),
+      title: album.title,
+      titleLines: 1,
+      detail: [?album.year, album.artist].join(' · '),
+      badge:
+          catalogId != null && ref.watch(inLibraryProvider).contains(catalogId)
+          ? inLibraryBadge
+          : null,
+      onTap: () => openPlace(
+        ref,
+        AlbumPlace(catalogId: catalogId, musicbrainzId: album.musicbrainzId),
+      ),
+    );
+  }
+}
+
+/// An artist found, as a round photo on the artists shelf. A photo takes a
+/// lookup on the server, so only the likeliest few have one.
+class _ArtistCover extends ConsumerWidget {
+  const _ArtistCover({required this.artist, required this.photo});
+
+  final ArtistSearchResult artist;
+  final bool photo;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => CoverTile(
+    art: photo ? ArtSource.artist(artist.musicbrainzId) : null,
+    icon: Icons.person,
+    circle: true,
+    title: artist.name,
+    titleLines: 1,
+    detail: 'Artist',
+    onTap: () => openPlace(
+      ref,
+      ArtistPlace(name: artist.name, musicbrainzId: artist.musicbrainzId),
+    ),
+  );
 }

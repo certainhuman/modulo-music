@@ -23,6 +23,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/features/home/home_page.dart';
+import 'package:modulo/features/home/shortcuts.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/destination.dart';
@@ -94,18 +95,18 @@ void main() {
       await waitFor(
         tester,
         'Home',
-        () => shown(find.text('Jump back in')),
+        () => shown(find.byType(ShortcutGrid)),
         timeout: const Duration(seconds: 40),
       );
       final homeCame = DateTime.now().difference(asked);
       expect(find.text('Recently added'), findsOneWidget);
 
-      // Covers come in as they are fetched; what was played lately is from
-      // the catalog, which has its cover.
+      // Covers come in as they are fetched; the shortcuts' albums are from
+      // the catalog, which has their covers.
       await waitFor(
         tester,
-        'the cover of what was played lately',
-        () => _drawn(tester, _row('Jump back in')) > 0,
+        'the covers of the shortcuts',
+        () => _drawn(tester, find.byType(ShortcutGrid)) > 0,
         timeout: const Duration(seconds: 40),
       );
       final coversCame = DateTime.now().difference(asked);

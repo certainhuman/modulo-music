@@ -77,6 +77,13 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   and `getting_around_test.dart` passed, the artist's page in 0.31 s, with
   the discography as a shelf under chips, and "More by Radiohead" under OK
   Computer's tracks, asked for once it came on screen.
+- The redesigned Home, Search and library, the same day:
+  `search_test.dart` (asking MusicBrainz live), `getting_around_test.dart`
+  and `home_test.dart` passed. Home opened with its shortcuts, the first
+  cover 0.18 s after; a search for "radiohead" showed the band as the top
+  result, beside four songs and over shelves of albums and artists; an
+  album was added and opened from the quiet add and open icons; the
+  artist's page came in 0.33 s.
 - Streaming, with `stream_test.dart` against a throwaway server started with
   `MODULO_YTDLP` (see the README's Tests section), asking YouTube Music
   directly: a song from a search started 0.6 s after it was tapped, having

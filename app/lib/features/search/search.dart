@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/features/library/library_editor.dart';
+import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 
-/// What a search looks for.
+/// What a search looks for: everything, or one kind.
 enum SearchKind {
+  all('All'),
   albums('Albums'),
   tracks('Songs'),
   artists('Artists');
@@ -17,7 +21,7 @@ enum SearchKind {
 /// The search on screen: the words last searched for, and what kind of thing
 /// is being looked for.
 class SearchRequest {
-  const SearchRequest({this.text = '', this.kind = SearchKind.albums});
+  const SearchRequest({this.text = '', this.kind = SearchKind.all});
 
   /// Empty until something has been searched for.
   final String text;
@@ -46,6 +50,7 @@ class Search extends Notifier<SearchRequest> {
       ref.invalidate(artistSearchProvider(words));
     }
     state = SearchRequest(text: words, kind: state.kind);
+    ref.read(recentSearchesProvider.notifier).remember(words);
   }
 
   void show(SearchKind kind) =>
@@ -53,6 +58,62 @@ class Search extends Notifier<SearchRequest> {
 }
 
 final searchProvider = NotifierProvider<Search, SearchRequest>(Search.new);
+
+/// What the signed-in person searched for lately, newest first: offered
+/// again while the search field is empty. Kept on the device with what
+/// else is theirs, so it goes when they sign out.
+class RecentSearches extends Notifier<List<String>> {
+  static const _document = 'recent-searches';
+  static const _most = 10;
+
+  @override
+  List<String> build() {
+    // Whoever is signed in has their own.
+    ref.watch(serverApiProvider);
+    _load();
+    return const [];
+  }
+
+  Future<void> _load() async {
+    final saved = await ref.read(offlineStoreProvider).readDocument(_document);
+    final words = [
+      for (final item in saved?['words'] as List<dynamic>? ?? const [])
+        if (item is String) item,
+    ];
+    // Unless something was searched for while it loaded.
+    if (ref.mounted && state.isEmpty) state = words;
+  }
+
+  void remember(String words) {
+    state = [
+      words,
+      for (final earlier in state)
+        if (earlier.toLowerCase() != words.toLowerCase()) earlier,
+    ].take(_most).toList();
+    _save();
+  }
+
+  void forget(String words) {
+    state = [
+      for (final earlier in state)
+        if (earlier != words) earlier,
+    ];
+    _save();
+  }
+
+  void clear() {
+    state = const [];
+    _save();
+  }
+
+  void _save() => unawaited(
+    ref.read(offlineStoreProvider).writeDocument(_document, {'words': state}),
+  );
+}
+
+final recentSearchesProvider = NotifierProvider<RecentSearches, List<String>>(
+  RecentSearches.new,
+);
 
 // Results are kept for as long as the sign-in lasts, so that switching
 // between albums and songs, or leaving the section and coming back, does not

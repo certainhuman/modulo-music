@@ -51,10 +51,10 @@ Future<void> _follow(WidgetTester tester, String link, {Finder? where}) async {
 Future<void> _searchFor(WidgetTester tester, String words, String kind) async {
   await tester.tap(inNavigation('Search'));
   await tester.pumpAndSettle();
+  await tester.tap(chip(kind));
+  await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), words);
   await tester.testTextInput.receiveAction(TextInputAction.search);
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(kind));
   await tester.pumpAndSettle();
 }
 
@@ -84,7 +84,7 @@ void main() {
 
       await _searchFor(tester, 'radiohead', 'Artists');
 
-      expect(server.searches, ['albums: radiohead', 'artists: radiohead']);
+      expect(server.searches, ['artists: radiohead']);
       expect(find.text('Radiohead'), findsOneWidget);
       expect(find.text('Group · GB'), findsOneWidget);
       // Told apart from others of the same name.

@@ -23,6 +23,8 @@ import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/features/search/search_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/sign_in.dart';
@@ -78,11 +80,12 @@ void main() {
 
       // Artists, by searching.
       await tester.tap(section('Search'));
-      await waitFor(tester, 'search', () => shown(find.byType(TextField)));
+      // The search page itself: the library has a text field too.
+      await waitFor(tester, 'search', () => shown(find.byType(SearchPage)));
+      await tester.tap(chipNamed('Artists'));
+      await tester.pump();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
-      await tester.pump();
-      await tester.tap(find.text('Artists'));
       await tester.pump();
       final radiohead = find.widgetWithText(ListTile, 'Radiohead');
       await waitThroughBusyAnswers(tester, 'the artists found', radiohead);
@@ -126,7 +129,11 @@ void main() {
       expect(find.text('Albums'), findsOneWidget);
 
       // An album of theirs, looked at without adding it.
-      final okComputer = find.text('OK Computer');
+      // Its cover in the discography; its songs show it too, in a column.
+      final okComputer = find.descendant(
+        of: find.byType(CoverTile),
+        matching: find.text('OK Computer'),
+      );
       await tester.dragUntilVisible(
         okComputer,
         find.byType(CustomScrollView),
@@ -165,7 +172,7 @@ void main() {
       expect(shown(radiohead), isTrue);
 
       // A song's album, from its row.
-      await tester.tap(find.text('Songs'));
+      await tester.tap(chipNamed('Songs'));
       await tester.pump();
       final song = find.textContaining('Radiohead · on ');
       await waitThroughBusyAnswers(tester, 'the songs found', song);

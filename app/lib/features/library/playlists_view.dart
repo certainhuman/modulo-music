@@ -18,6 +18,7 @@ import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 /// Runs a change to a playlist and says so if the server refuses it.
 Future<void> _attempt(
@@ -254,41 +255,51 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                   'album or in your favourites.',
             ),
           ),
-          final entries => SliverReorderableList(
-            itemCount: entries.length,
-            // `to` is the place among the rows once the dragged one is
-            // lifted out, which is also how the server counts it.
-            onReorderItem: (from, to) => _move(entries, from, to),
-            proxyDecorator: (child, index, animation) => Material(
-              color: Palette.raised,
-              elevation: 6,
-              borderRadius: BorderRadius.circular(Radii.cover),
-              child: child,
-            ),
-            itemBuilder: (context, index) {
-              final entry = entries[index];
-              final canEdit = detail?.playlist.canEdit ?? false;
-              return ListedTrackTile(
-                key: ValueKey(entry.entryId),
-                listed: entry.listed,
-                onPlay: () => playFrom(index),
-                more: [
-                  if (canEdit)
-                    TrackAction(
-                      'Remove from this playlist',
-                      () => _attempt(
-                        context,
-                        () => ref
-                            .read(playlistEditorProvider)
-                            .remove(_id, entry.entryId),
-                      ),
-                    ),
-                ],
-                // Reordering is a change on the server, and not for those
-                // it is shared with to listen to.
-                handle: online && canEdit ? DragHandle(index: index) : null,
-              );
-            },
+          final entries => SliverMainAxisGroup(
+            slivers: [
+              SliverToBoxAdapter(
+                child: TrackListHeader(
+                  album: true,
+                  handles: online && (detail?.playlist.canEdit ?? false),
+                ),
+              ),
+              SliverReorderableList(
+                itemCount: entries.length,
+                // `to` is the place among the rows once the dragged one is
+                // lifted out, which is also how the server counts it.
+                onReorderItem: (from, to) => _move(entries, from, to),
+                proxyDecorator: (child, index, animation) => Material(
+                  color: Palette.raised,
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(Radii.cover),
+                  child: child,
+                ),
+                itemBuilder: (context, index) {
+                  final entry = entries[index];
+                  final canEdit = detail?.playlist.canEdit ?? false;
+                  return ListedTrackTile(
+                    key: ValueKey(entry.entryId),
+                    listed: entry.listed,
+                    onPlay: () => playFrom(index),
+                    more: [
+                      if (canEdit)
+                        TrackAction(
+                          'Remove from this playlist',
+                          () => _attempt(
+                            context,
+                            () => ref
+                                .read(playlistEditorProvider)
+                                .remove(_id, entry.entryId),
+                          ),
+                        ),
+                    ],
+                    // Reordering is a change on the server, and not for those
+                    // it is shared with to listen to.
+                    handle: online && canEdit ? DragHandle(index: index) : null,
+                  );
+                },
+              ),
+            ],
           ),
         },
         const SliverToBoxAdapter(child: SizedBox(height: 32)),

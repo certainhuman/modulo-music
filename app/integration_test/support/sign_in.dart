@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/features/search/search_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// The account the end-to-end tests use on their test server. It is created
@@ -32,6 +33,15 @@ Future<void> waitFor(
 }
 
 bool shown(Finder finder) => finder.evaluate().isNotEmpty;
+
+/// One of the chips that choose what a page shows: a kind of search result,
+/// a list of the library.
+Finder chipNamed(String label) => find.widgetWithText(ChoiceChip, label);
+
+/// The button in a search result's row that adds [title]'s album to the
+/// library, or, once it is there, opens it.
+String addTooltip(String title) => 'Add "$title" to your library';
+String openTooltip(String title) => 'Open "$title"';
 
 /// A section's entry in whichever navigation the window's size gives: the
 /// desktop's sidebar, folded or not, or a phone's tabs.
@@ -84,7 +94,15 @@ Future<void> addAndOpenAlbum(
   required String title,
 }) async {
   await tester.tap(section('Search'));
-  await waitFor(tester, 'the search page', () => shown(find.byType(TextField)));
+  // The search page itself: the library has a text field too.
+  await waitFor(
+    tester,
+    'the search page',
+    () => shown(find.byType(SearchPage)),
+  );
+  // Albums alone, rather than everything.
+  await tester.tap(chipNamed('Albums'));
+  await tester.pump();
   await tester.enterText(find.byType(TextField), words);
   await tester.testTextInput.receiveAction(TextInputAction.search);
   await tester.pump();
@@ -96,19 +114,19 @@ Future<void> addAndOpenAlbum(
 
   final row = find.byType(ListTile).first;
   expect((tester.widget<ListTile>(row).title! as Text).data, title);
-  Finder inRow(String label) =>
-      find.descendant(of: row, matching: find.text(label));
-  if (!shown(inRow('Open'))) {
-    await tester.tap(inRow('Add'));
+  Finder inRow(String tooltip) =>
+      find.descendant(of: row, matching: find.byTooltip(tooltip));
+  if (!shown(inRow(openTooltip(title)))) {
+    await tester.tap(inRow(addTooltip(title)));
     await tester.pump();
     await waitThroughBusyAnswers(
       tester,
       'the album to be added',
-      inRow('Open'),
-      pressAgain: inRow('Add'),
+      inRow(openTooltip(title)),
+      pressAgain: inRow(addTooltip(title)),
     );
   }
-  await tester.tap(inRow('Open'));
+  await tester.tap(inRow(openTooltip(title)));
   await waitFor(
     tester,
     'the album',

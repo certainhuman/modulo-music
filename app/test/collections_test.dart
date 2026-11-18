@@ -119,7 +119,15 @@ void main() {
       await _show(tester, 'Favourites');
 
       expect(_titles(tester), ['Paranoid Android']);
-      expect(find.text('Radiohead · OK Computer'), findsOneWidget);
+      // Who made it, and on a wide screen its album in a column of its own.
+      expect(
+        _inRow('Paranoid Android', find.text('Radiohead')),
+        findsOneWidget,
+      );
+      expect(
+        _inRow('Paranoid Android', find.text('OK Computer')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a track without audio can be a favourite all the same', (
@@ -209,7 +217,11 @@ void main() {
       final app = await pumpApp(tester, desktop, server: server);
       await _show(tester, 'Favourites');
       expect(_titles(tester), ['Night Drive', 'Airbag', 'Paranoid Android']);
-      expect(find.text('The Placeholders · Fixtures'), findsOneWidget);
+      expect(
+        _inRow('Night Drive', find.text('The Placeholders')),
+        findsOneWidget,
+      );
+      expect(_inRow('Night Drive', find.text('Fixtures')), findsOneWidget);
 
       await tester.tap(_row('Paranoid Android'));
       await tester.pumpAndSettle();
@@ -597,10 +609,14 @@ void main() {
 
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
+      await tester.tap(chip('Albums'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
-      await tester.tap(_inRow('OK Computer', find.text('Open')));
+      await tester.tap(
+        _inRow('OK Computer', find.byTooltip('Open "OK Computer"')),
+      );
       await tester.pumpAndSettle();
       expect(inHeader('Radiohead · 1997'), findsOneWidget);
 

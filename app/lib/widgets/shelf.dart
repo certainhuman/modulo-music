@@ -178,7 +178,11 @@ class FilterChips<T> extends StatelessWidget {
     required this.label,
     required this.onSelected,
     this.padding = const EdgeInsets.symmetric(horizontal: Space.lg),
+    this.more = const [],
   });
+
+  /// After the chips that choose: one that filters, say.
+  final List<Widget> more;
 
   final List<T> values;
   final T selected;
@@ -206,6 +210,7 @@ class FilterChips<T> extends StatelessWidget {
             backgroundColor: Palette.selected,
             onSelected: (_) => onSelected(value),
           ),
+        ...more,
       ],
     ),
   );

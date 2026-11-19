@@ -168,7 +168,7 @@ void main() {
             of: find.text('OK Computer'),
             matching: find.byType(CoverTile),
           ),
-          matching: find.byIcon(Icons.download_done),
+          matching: find.byIcon(Icons.download_for_offline),
         ),
         findsOneWidget,
       );
@@ -207,23 +207,27 @@ void main() {
       expect(find.text('Group · GB · Since 1991'), findsOneWidget);
     });
 
-    testWidgets('only those saved on the device, when asked', (tester) async {
+    testWidgets('only those downloaded to the device, when asked', (
+      tester,
+    ) async {
       final app = await pumpApp(tester, desktop);
       await _fromMenu(tester, 'OK Computer', 'Download');
       expect(app.offline.audio, isNotEmpty);
 
-      await tester.tap(find.byTooltip('Only what is saved on this device'));
+      await tester.tap(
+        find.byTooltip('Only what is downloaded to this device'),
+      );
       await tester.pumpAndSettle();
 
       expect(_shown(tester), ['OK Computer']);
     });
 
-    testWidgets('offline, only those saved on the device', (tester) async {
+    testWidgets('offline, only those downloaded to the device', (tester) async {
       await pumpApp(tester, desktop);
       _container(tester).read(onlineProvider.notifier).set(online: false);
       await tester.pumpAndSettle();
 
-      expect(find.text('Nothing is saved on this device'), findsOneWidget);
+      expect(find.text('Nothing is downloaded to this device'), findsOneWidget);
     });
 
     testWidgets('are each person\'s own', (tester) async {

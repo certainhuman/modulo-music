@@ -61,7 +61,7 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Get audio'), findsOneWidget);
     expect(
       find.byTooltip(
-        'Have the server fetch audio for the 11 tracks without any',
+        'Have your server get audio for the 11 tracks without any',
       ),
       findsOneWidget,
     );
@@ -174,7 +174,7 @@ void main() {
     expect(find.textContaining('to go'), findsNothing);
     expect(trackStatus('OPUS  4:44'), findsOneWidget);
     final askAgain = find.byTooltip(
-      'Have the server fetch audio for the track without any',
+      'Have your server get audio for the track without any',
     );
     expect(askAgain, findsOneWidget);
     await scrollTo(tester, find.text(reason));

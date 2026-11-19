@@ -161,7 +161,8 @@ class _AccountTile extends ConsumerWidget {
   }
 }
 
-/// How much audio is saved on this device, with a way to free the space.
+/// How much audio is downloaded to this device, with a way to free the
+/// space.
 class _DownloadsTile extends ConsumerWidget {
   const _DownloadsTile();
 
@@ -171,8 +172,8 @@ class _DownloadsTile extends ConsumerWidget {
       downloadsProvider.select((downloads) => downloads.saved.length),
     );
     return ListTile(
-      leading: const Icon(Icons.download_done),
-      title: const Text('Saved on this device'),
+      leading: const Icon(Icons.download_for_offline),
+      title: const Text('Downloaded to this device'),
       subtitle: Text(switch (count) {
         0 => 'Nothing yet. Download an album to play it without the server.',
         1 => '1 track',

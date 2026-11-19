@@ -82,8 +82,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               icon: Icons.cloud_off,
               title: 'Search needs the server',
               message:
-                  'Music is found and added on the server. What is saved on '
-                  'this device is in the library.',
+                  'Music is found and added on the server. What is '
+                  'downloaded to this device is in the library.',
               actionLabel: 'Open your library',
               onAction: () => goToLibrary(ref),
             ),

@@ -155,13 +155,16 @@ void main() {
   });
 
   group('the library', () {
-    testWidgets('shows only what is saved from its chip', (tester) async {
+    testWidgets('shows only what is downloaded from its chip', (tester) async {
       await pumpApp(tester, desktop);
 
-      expect(find.byTooltip('Only what is saved on this device'), findsOne);
-      await tester.tap(find.widgetWithText(FilterChip, 'Saved'));
+      expect(
+        find.byTooltip('Only what is downloaded to this device'),
+        findsOne,
+      );
+      await tester.tap(find.widgetWithText(FilterChip, 'Downloaded'));
       await tester.pumpAndSettle();
-      expect(find.text('Nothing is saved on this device'), findsOneWidget);
+      expect(find.text('Nothing is downloaded to this device'), findsOneWidget);
     });
 
     testWidgets('lists songs with their albums in a column, on a wide '

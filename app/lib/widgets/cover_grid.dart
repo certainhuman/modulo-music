@@ -12,10 +12,15 @@ import 'package:modulo/widgets/play_button.dart';
 typedef CoverMenu = List<PopupMenuEntry<VoidCallback>> Function(BuildContext);
 
 /// A mark in the corner of a cover, and what it means.
-typedef CoverBadge = ({IconData icon, String label});
+/// A mark on a cover. A [muted] one is grey rather than in the accent.
+typedef CoverBadge = ({IconData icon, String label, bool muted});
 
 /// Marks an album in the signed-in person's library.
-const inLibraryBadge = (icon: Icons.check, label: 'In your library');
+const inLibraryBadge = (
+  icon: Icons.check,
+  label: 'In your library',
+  muted: false,
+);
 
 /// Covers in rows, as many across as fit at about 180 wide, for a
 /// [CustomScrollView].
@@ -179,7 +184,9 @@ class _CoverTileState extends State<CoverTile> {
                               child: Icon(
                                 badge.icon,
                                 size: 14,
-                                color: colors.accent,
+                                color: badge.muted
+                                    ? colors.textSecondary
+                                    : colors.accent,
                                 semanticLabel: badge.label,
                               ),
                             ),

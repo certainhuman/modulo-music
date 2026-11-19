@@ -203,7 +203,9 @@ void main() {
       // Straight into the app, not back to the sign-in page.
       expect(find.byType(Sidebar), findsOneWidget);
       expect(
-        find.textContaining('Offline. Showing what is saved on this device'),
+        find.textContaining(
+          'Offline. Showing what is downloaded to this device',
+        ),
         findsOneWidget,
       );
       // Being offline is no reason to forget who was signed in.

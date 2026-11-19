@@ -13,6 +13,7 @@ import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/shell/window_frame.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -180,6 +181,28 @@ Finder trackStatus(String shown) => find.byWidgetPredicate(
           shown,
   description: 'track row showing "$shown"',
 );
+
+/// The marks saying a track's or album's audio is [availability]:
+/// streamed, on the server, downloaded.
+Finder mark(Availability availability) => find.byWidgetPredicate(
+  (widget) => widget is AvailabilityMark && widget.availability == availability,
+  description: '"${availability.label}" mark',
+);
+
+/// The track rows marked [availability] that say [shown] at their end, as
+/// [trackStatus] reads them.
+Finder trackShowing(Availability availability, String shown) =>
+    find.byWidgetPredicate(
+      (widget) =>
+          widget is TrackRow &&
+          widget.availability == availability &&
+          [widget.status, widget.duration]
+                  .whereType<String>()
+                  .where((part) => part.isNotEmpty)
+                  .join('  ') ==
+              shown,
+      description: '${availability.label} track row showing "$shown"',
+    );
 
 /// Words in the header at the top of an album's, artist's or playlist's
 /// page: in the line of who made it, when, and how long it is, or on their

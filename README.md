@@ -909,9 +909,9 @@ The Library has four lists:
 - **Playlists**, with your favourite songs first.
 
 Chips at the top choose the list. The filter under them keeps what matches
-every word typed, in its title, artist or album, and the **Saved** chip
-only what is saved on the device, as the Library always does without the
-server. In a wide window, lists of songs show each song's album in a
+every word typed, in its title, artist or album, and the **Downloaded**
+chip only what is downloaded to the device, as the Library always does
+without the server. In a wide window, lists of songs show each song's album in a
 column, under the heads of the columns.
 
 An album's page has Play and Shuffle under its title, and "Add to library"
@@ -959,15 +959,39 @@ player says why, as the server tells it, until another track plays.
 
 Adding brings in what an album is: its artists, tracks and their order. It
 does not bring audio. Where the server can stream, every track plays all the
-same, its row saying "Stream" until the server has kept a copy. Otherwise a
+same, marked as streaming until the server has kept a copy. Otherwise a
 track plays once the server has audio for it, which comes one of two ways:
 
 - On a server set up to fetch audio, an album with tracks that have none
-  shows a "Get audio" button. The server then fetches them in the
-  background, and the album's page shows each track waiting, being fetched,
-  and becoming playable. A track it could not get says why.
+  shows a "Keep on server" button ("Get audio" where the server cannot
+  stream). The server then fetches them in the background, and the album's
+  page shows each track waiting, being fetched, and becoming playable. A
+  track it could not get says why.
 - A file in the server's music folder that matches the track (see Local
   files), after a scan.
+
+### Where the audio is
+
+Every track says where its audio is, with one mark at the end of its row,
+the same in every list. The words are the same everywhere too:
+
+| Mark | Says | Means |
+|---|---|---|
+| Waves | Streams | Neither the server nor this device has a copy. It plays by streaming, where the server can. |
+| Cloud with a tick | On your server | The server has its audio, fetched or from the music folder; its format follows, as "FLAC". |
+| Circled arrow, in colour | Downloaded | This device has its audio too, and plays it without the server. |
+
+While audio is on its way, a track is marked as the server getting it, or
+upgrading it, or as downloading. Offline, a track that is not downloaded is
+marked so and greyed out. A track nothing can play says "No audio".
+
+An album's page sums its tracks up beside the year: "On your server", "10 of
+12 on your server" or "Streams", then "Downloaded" or "Partly downloaded".
+In the library, a cover is marked only where it differs from the usual, on
+the server and not downloaded: downloaded (in colour), partly downloaded,
+or only streaming. The server lists with each album how many of its tracks
+it has audio for (`track_count`, `tracks_with_audio` in
+`GET /api/v1/me/albums`).
 
 ### Home
 
@@ -1021,12 +1045,12 @@ skipped when playing.
 The app keeps a copy of what the server tells it about the library, and
 albums can be downloaded to the device from their page. When the server
 cannot be reached, the app opens anyway, lists the albums that have audio
-saved on the device, and plays them from there. A strip across the top of
+downloaded to the device, and plays them from there. A strip across the top of
 the page says it is offline and offers to try again. Search, and an album
 not in the library, say they need the server, and Search leads to the
 library instead.
 
-- Saved audio is always played from the device, online or not.
+- Downloaded audio is always played from the device, online or not.
 - Tracks the server streams cannot be played offline, unless they were
   downloaded after the server kept a copy.
 - Downloads are the server's best rendition as it is, so lossless albums take

@@ -162,7 +162,7 @@ void main() {
   group('nothing offers to save music on the device', () {
     testWidgets('not an album', (tester) async {
       await pumpApp(tester, desktop, browser: true);
-      expect(find.text('Saved'), findsNothing);
+      expect(find.text('Downloaded'), findsNothing);
 
       await tester.tap(find.text('OK Computer'));
       await tester.pumpAndSettle();

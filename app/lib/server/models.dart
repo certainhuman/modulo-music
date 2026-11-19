@@ -197,6 +197,8 @@ class Album {
     this.firstReleaseDate,
     this.musicbrainzId,
     this.addedAt,
+    this.trackCount,
+    this.tracksWithAudio,
   });
 
   factory Album.fromJson(Json json) => Album(
@@ -207,10 +209,17 @@ class Album {
     artists: _list(json['artists'], ArtistCredit.fromJson),
     musicbrainzId: json['musicbrainz_id'] as String?,
     addedAt: _time(json['added_at']),
+    trackCount: json['track_count'] as int?,
+    tracksWithAudio: json['tracks_with_audio'] as int?,
   );
 
   final String id;
   final String title;
+
+  /// How many tracks it has, and how many of them the server has audio
+  /// for, for an album listed as in the library.
+  final int? trackCount;
+  final int? tracksWithAudio;
 
   /// When it was added to the signed-in person's library, for an album
   /// listed as in it.

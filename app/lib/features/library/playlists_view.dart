@@ -151,7 +151,7 @@ class _NoPlaylists extends StatelessWidget {
   Widget build(BuildContext context) {
     return const EmptyState(
       icon: Icons.cloud_off,
-      title: 'No playlists are saved on this device',
+      title: 'No playlists are downloaded to this device',
       message: 'Playlists you have opened while connected show up here.',
     );
   }

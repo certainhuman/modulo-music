@@ -3,6 +3,8 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/widgets/availability.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/shell/account_button.dart';
 
 import 'support/app_harness.dart';
@@ -22,8 +24,14 @@ Future<void> _downloadOkComputer(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// The marks shown on things that are saved on this device.
-final _savedMarks = find.byIcon(Icons.download_done);
+/// The marks on tracks downloaded to this device.
+final _downloadedTracks = mark(Availability.downloaded);
+
+/// The marks on album covers downloaded to this device.
+final _downloadedCovers = find.descendant(
+  of: find.byType(CoverTile),
+  matching: find.byIcon(Icons.download_for_offline),
+);
 
 ListTile _tile(WidgetTester tester, String title) => tester.widget(
   find.ancestor(of: find.text(title), matching: find.byType(ListTile)),
@@ -34,19 +42,19 @@ void main() {
     final app = await pumpApp(tester, desktop);
     await _open(tester, 'OK Computer');
     expect(find.byTooltip('Download album'), findsOneWidget);
-    expect(_savedMarks, findsNothing);
+    expect(_downloadedTracks, findsNothing);
 
     await tester.tap(find.byTooltip('Download album'));
     await tester.pumpAndSettle();
 
     expect(app.offline.audio.keys, [_paranoidAndroid]);
     expect(find.byTooltip('Remove download'), findsOneWidget);
-    // Marked on the album itself and on its one saved track.
-    expect(_savedMarks, findsNWidgets(2));
+    // Marked on its one track with audio.
+    expect(_downloadedTracks, findsOneWidget);
     // And on the album in the list.
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(_savedMarks, findsOneWidget);
+    expect(_downloadedCovers, findsOneWidget);
   });
 
   testWidgets('a downloaded track plays from the device', (tester) async {
@@ -68,7 +76,7 @@ void main() {
 
     expect(app.offline.audio, isEmpty);
     expect(find.byTooltip('Download album'), findsOneWidget);
-    expect(_savedMarks, findsNothing);
+    expect(_downloadedTracks, findsNothing);
   });
 
   testWidgets('a download the server refuses can be finished later', (
@@ -129,7 +137,9 @@ void main() {
       await restartOffline(tester);
 
       expect(
-        find.textContaining('Offline. Showing what is saved on this device'),
+        find.textContaining(
+          'Offline. Showing what is downloaded to this device',
+        ),
         findsOneWidget,
       );
       expect(find.text('OK Computer'), findsOneWidget);
@@ -177,7 +187,7 @@ void main() {
       final server = FakeServer()..unreachable = true;
       await pumpApp(tester, desktop, server: server);
 
-      expect(find.text('Nothing is saved on this device'), findsOneWidget);
+      expect(find.text('Nothing is downloaded to this device'), findsOneWidget);
       // One way to retry, in the banner, not a second one below it.
       expect(find.text('Try again'), findsOneWidget);
     });

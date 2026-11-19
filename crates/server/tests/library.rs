@@ -420,3 +420,29 @@ async fn upgrading_leaves_everyone_every_album_they_had() {
         .unwrap();
     assert_eq!(saved, 4);
 }
+
+#[tokio::test]
+async fn the_library_says_how_much_of_each_album_the_server_has_audio_for() {
+    let setup = Setup::new().await;
+    let album = setup.import(ADMIN_TOKEN).await;
+
+    let listed = &setup.get("/me/albums", ADMIN_TOKEN).await["items"][0];
+    assert_eq!(listed["track_count"], 12);
+    assert_eq!(listed["tracks_with_audio"], 0);
+
+    // The server comes to have audio for the first track.
+    let first: uuid::Uuid = album["tracks"][0]["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query(
+        "INSERT INTO rendition (id, track_id, provider, provider_ref, codec, lossless)
+         VALUES (?, ?, 'youtube', 'youtube/first.opus', 'opus', 0)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(first)
+    .execute(&setup.state.db)
+    .await
+    .unwrap();
+
+    let listed = &setup.get("/me/albums", ADMIN_TOKEN).await["items"][0];
+    assert_eq!(listed["track_count"], 12);
+    assert_eq!(listed["tracks_with_audio"], 1);
+}

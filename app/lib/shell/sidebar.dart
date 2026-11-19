@@ -25,8 +25,8 @@ enum SidebarShows {
   albums('Albums'),
   artists('Artists'),
 
-  /// Albums saved on this device.
-  downloaded('Saved');
+  /// Albums downloaded to this device.
+  downloaded('Downloaded');
 
   const SidebarShows(this.label);
 

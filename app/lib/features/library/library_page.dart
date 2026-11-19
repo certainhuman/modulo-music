@@ -12,6 +12,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
@@ -19,6 +20,7 @@ import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
@@ -109,7 +111,7 @@ class LibraryOptions {
   /// Albums as covers, or as a list.
   final bool albumGrid;
 
-  /// Only what is saved on this device.
+  /// Only what is downloaded to this device.
   final bool savedOnly;
 
   LibraryOptions copyWith({
@@ -190,7 +192,7 @@ final libraryOptionsProvider =
       LibraryOptionsNotifier.new,
     );
 
-/// Whether only what is saved on this device is listed: when asked for,
+/// Whether only what is downloaded to this device is listed: when asked for,
 /// and always without the server, since nothing else can be played then.
 /// Never where nothing can be saved, as in a web browser.
 final _savedOnlyProvider = Provider<bool>(
@@ -394,7 +396,7 @@ class _NothingSaved extends StatelessWidget {
   Widget build(BuildContext context) {
     return const EmptyState(
       icon: Icons.cloud_off,
-      title: 'Nothing is saved on this device',
+      title: 'Nothing is downloaded to this device',
       message:
           'Albums you download while connected can be played without the '
           'server.',
@@ -515,17 +517,12 @@ class _Albums extends ConsumerWidget {
                       art: ArtSource.album(album.id),
                       title: album.title,
                       detail: album.artist,
-                      badge: switch (downloads.album(album.id)) {
-                        AlbumDownload(isComplete: true) => (
-                          icon: Icons.download_done,
-                          label: 'Saved on this device',
-                        ),
-                        AlbumDownload(isWanted: true) => (
-                          icon: Icons.downloading,
-                          label: 'Partly saved on this device',
-                        ),
-                        _ => null,
-                      },
+                      badge: albumBadge(
+                        downloaded: downloads.album(album.id).isComplete,
+                        partlyDownloaded: downloads.album(album.id).isWanted,
+                        tracks: album.trackCount,
+                        tracksWithAudio: album.tracksWithAudio,
+                      ),
                       titleLines: 1,
                       menuTooltip: 'Album options',
                       menu: (context) => albumMenu(context, ref, album),
@@ -576,20 +573,26 @@ class _AlbumRow extends ConsumerWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ?switch (download) {
-            AlbumDownload(isComplete: true) => Icon(
-              Icons.download_done,
-              size: 20,
-              semanticLabel: 'Saved on this device',
-              color: theme.colorScheme.onSurfaceVariant,
+          ?switch (albumBadge(
+            downloaded: download.isComplete,
+            partlyDownloaded: download.isWanted,
+            tracks: album.trackCount,
+            tracksWithAudio: album.tracksWithAudio,
+          )) {
+            final badge? => Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Tooltip(
+                message: badge.label,
+                child: Icon(
+                  badge.icon,
+                  size: 20,
+                  color: badge.muted
+                      ? theme.colorScheme.onSurfaceVariant
+                      : ModuloColors.of(context).accent,
+                ),
+              ),
             ),
-            AlbumDownload(isWanted: true) => Icon(
-              Icons.downloading,
-              size: 20,
-              semanticLabel: 'Partly saved on this device',
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            _ => null,
+            null => null,
           },
           PopupMenuButton<VoidCallback>(
             tooltip: 'Album options',
@@ -625,7 +628,7 @@ class _Artists extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final options = ref.watch(libraryOptionsProvider);
     final savedOnly = ref.watch(_savedOnlyProvider);
-    // Those with an album saved on this device.
+    // Those with an album downloaded to this device.
     final Set<String>? saved;
     if (savedOnly) {
       final downloads = ref.watch(downloadsProvider);
@@ -781,7 +784,7 @@ class _Songs extends ConsumerWidget {
   }
 }
 
-/// Shows only what is saved on this device; without the server, that is
+/// Shows only what is downloaded to this device; without the server, that is
 /// all there is to show anyway.
 class _SavedChip extends ConsumerWidget {
   const _SavedChip();
@@ -792,13 +795,13 @@ class _SavedChip extends ConsumerWidget {
     final online = ref.watch(onlineProvider);
     final selected = options.savedOnly || !online;
     return FilterChip(
-      tooltip: 'Only what is saved on this device',
+      tooltip: 'Only what is downloaded to this device',
       avatar: Icon(
         Icons.download_for_offline,
         size: 18,
         color: selected ? Palette.panel : Palette.textSecondary,
       ),
-      label: const Text('Saved'),
+      label: const Text('Downloaded'),
       selected: selected,
       labelStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
         fontSize: 13,

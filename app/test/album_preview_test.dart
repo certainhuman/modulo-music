@@ -5,6 +5,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -73,7 +74,7 @@ void main() {
       tester,
     ) async {
       final app = await _lookAtPabloHoney(tester, streaming: true);
-      expect(trackStatus('Stream  3:57'), findsOneWidget);
+      expect(trackShowing(Availability.streams, '3:57'), findsOneWidget);
 
       await tester.tap(find.text('Creep'));
       await tester.pumpAndSettle();

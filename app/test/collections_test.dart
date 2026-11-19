@@ -4,6 +4,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -398,8 +399,14 @@ void main() {
       ]);
       expect(find.text('4 tracks'), findsOneWidget);
 
-      // The second "Night Drive", which is the last thing in the playlist.
-      await tester.tap(_row('Night Drive').last);
+      // The second "Night Drive", which is the last thing in the playlist,
+      // by its title: the middle of a wide row is its album's link.
+      await tester.tap(
+        find.descendant(
+          of: _row('Night Drive').last,
+          matching: find.text('Night Drive'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(_queued(app), [
@@ -783,7 +790,7 @@ void main() {
 
       expect(_titles(tester), ['Night Drive', 'Paranoid Android']);
       // Nothing was downloaded, so nothing can be played.
-      expect(find.text('Not saved'), findsNWidgets(2));
+      expect(mark(Availability.notDownloaded), findsNWidgets(2));
     });
 
     testWidgets('a heart changed offline reaches the server when it is back', (

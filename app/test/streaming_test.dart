@@ -4,6 +4,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -224,7 +225,7 @@ void main() {
     testWidgets('tracks without audio stream, and say so', (tester) async {
       final app = await openOkComputer(tester);
 
-      expect(trackStatus('Stream  4:44'), findsOneWidget);
+      expect(trackShowing(Availability.streams, '4:44'), findsOneWidget);
       expect(trackStatus('No audio  4:44'), findsNothing);
       expect(tester.widget<ListTile>(_row('Airbag')).enabled, isTrue);
 
@@ -318,7 +319,7 @@ void main() {
       await tester.tap(find.text('Favourite songs'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Stream'), findsOneWidget);
+      expect(mark(Availability.streams), findsOneWidget);
       expect(tester.widget<ListTile>(_row('Airbag')).enabled, isTrue);
       await tester.tap(find.text('Airbag'));
       await tester.pumpAndSettle();

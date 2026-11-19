@@ -7,7 +7,7 @@
 //! albums. Taking an album out of a library leaves the catalog, and its
 //! audio, as they were.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -32,6 +32,11 @@ pub struct SavedAlbum {
     pub album: Album,
     /// When it was added, in Unix seconds.
     pub added_at: i64,
+    /// How many tracks it has.
+    pub track_count: u32,
+    /// How many of them the server has audio for: none, and the album
+    /// only streams.
+    pub tracks_with_audio: u32,
 }
 
 /// A song on an album in someone's library.
@@ -86,12 +91,31 @@ pub async fn albums(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<SavedAlb
     .await?;
     let ids: Vec<Uuid> = saved.iter().map(|(id, _)| *id).collect();
     let mut albums = store::albums_by_id(db, &ids).await?;
+    let counts: HashMap<Uuid, (i64, i64)> = sqlx::query_as(
+        "SELECT at.album_id, COUNT(*),
+                COALESCE(SUM(EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = at.track_id)), 0)
+         FROM library_album la
+         JOIN album_track at ON at.album_id = la.album_id
+         WHERE la.account_id = ?
+         GROUP BY at.album_id",
+    )
+    .bind(account)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .map(|(album, tracks, with_audio)| (album, (tracks, with_audio)))
+    .collect();
+    let count = |n: i64| u32::try_from(n).unwrap_or(0);
     Ok(saved
         .into_iter()
         .filter_map(|(id, added_at)| {
-            albums
-                .remove(&id)
-                .map(|album| SavedAlbum { album, added_at })
+            let (tracks, with_audio) = counts.get(&id).copied().unwrap_or_default();
+            albums.remove(&id).map(|album| SavedAlbum {
+                album,
+                added_at,
+                track_count: count(tracks),
+                tracks_with_audio: count(with_audio),
+            })
         })
         .collect())
 }

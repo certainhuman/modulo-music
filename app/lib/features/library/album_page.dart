@@ -15,6 +15,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/error_state.dart';
@@ -121,6 +122,12 @@ class _Header extends ConsumerWidget {
       Duration.zero,
       (total, entry) => total + (entry.track.duration ?? Duration.zero),
     );
+    final download = album_ == null
+        ? null
+        : ref.watch(
+            downloadsProvider.select((downloads) => downloads.album(album_.id)),
+          );
+    final streaming = ref.watch(canStreamProvider);
     return CollectionHeader(
       art: CoverArt(album_ == null ? null : ArtSource.album(album_.id)),
       title: album_?.title,
@@ -131,6 +138,16 @@ class _Header extends ConsumerWidget {
       details: [
         ?album_?.year,
         if (detail != null) songsAndLength(detail.tracks.length, length),
+        if (detail != null)
+          ...albumAudioWords(
+            tracks: detail.tracks.length,
+            tracksWithAudio: detail.tracks
+                .where((entry) => entry.track.isPlayable)
+                .length,
+            streaming: streaming,
+            downloaded: download?.isComplete ?? false,
+            partlyDownloaded: download?.isWanted ?? false,
+          ),
       ],
       actions: [
         if (detail != null) ...[
@@ -315,16 +332,25 @@ class _FetchControl extends ConsumerWidget {
         ),
       );
     }
+    // Where the server can stream, what it has no audio for plays all the
+    // same: asking keeps a copy on the server. Where it cannot, asking is
+    // the only way to hear it.
+    final streaming = ref.watch(canStreamProvider);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Tooltip(
-        message: missing == 1
-            ? 'Have the server fetch audio for the track without any'
-            : 'Have the server fetch audio for the $missing tracks without any',
+        message: switch ((streaming, missing)) {
+          (true, 1) => 'Have your server keep a copy of the track that streams',
+          (true, _) =>
+            'Have your server keep copies of the $missing tracks that stream',
+          (false, 1) => 'Have your server get audio for the track without any',
+          (false, _) =>
+            'Have your server get audio for the $missing tracks without any',
+        },
         child: FilledButton.tonalIcon(
           onPressed: () => _request(context, ref),
           icon: const Icon(Icons.cloud_download_outlined),
-          label: const Text('Get audio'),
+          label: Text(streaming ? 'Keep on server' : 'Get audio'),
         ),
       ),
     );
@@ -381,7 +407,7 @@ class _DownloadControl extends ConsumerWidget {
         tooltip: 'Remove download',
         iconSize: 28,
         icon: Icon(
-          Icons.download_done,
+          Availability.downloaded.icon,
           color:
               ArtColorsScope.of(context)?.accent ?? theme.colorScheme.primary,
         ),
@@ -437,19 +463,36 @@ class _TrackTile extends ConsumerWidget {
               ).select((upgrade) => upgrade.value?.tracks[track.id]?.isWaiting),
             ) ??
             false);
+    // Whether the album is on its way to this device.
+    final downloading = ref.watch(
+      downloadsProvider.select(
+        (downloads) => downloads.album(album.album.id).inProgress,
+      ),
+    );
     final duration = track.duration;
     final best = track.renditions.firstOrNull;
+    final availability = switch (best) {
+      _ when saved => Availability.downloaded,
+      // Offline, audio that is only on the server cannot be played.
+      _ when !online => Availability.notDownloaded,
+      null => switch (fetch?.state) {
+        FetchState.queued || FetchState.running => Availability.gettingAudio,
+        // Played by streaming it from a source, which also keeps it.
+        FetchState.failed ||
+        null => streaming ? Availability.streams : Availability.none,
+      },
+      _ when upgrading => Availability.upgrading,
+      _ when downloading => Availability.downloading,
+      _ => Availability.onServer,
+    };
+    // The format of the audio there is, or what is under way.
     final description = switch (best) {
-      _ when upgrading => 'Upgrading',
       null => switch (fetch?.state) {
         FetchState.queued => 'Waiting',
         FetchState.running => 'Getting audio',
-        FetchState.failed => 'No audio',
-        // Played by streaming it from a source, which also keeps it.
-        null => streaming ? 'Stream' : 'No audio',
+        FetchState.failed || null => streaming ? null : 'No audio',
       },
-      // Offline, audio that is only on the server cannot be played.
-      _ when !online && !saved => 'Not saved',
+      _ when upgrading => 'Upgrading',
       final rendition => rendition.codec.toUpperCase(),
     };
     final failure = fetch?.state == FetchState.failed ? fetch?.error : null;
@@ -480,7 +523,7 @@ class _TrackTile extends ConsumerWidget {
         _ => null,
       },
       status: description,
-      saved: saved,
+      availability: availability,
       duration: duration == null ? null : formatDuration(duration),
       favourite: FavouriteButton(track: listed),
       menu: TrackMenu(track: listed, onAlbum: true),

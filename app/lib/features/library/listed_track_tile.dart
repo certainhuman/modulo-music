@@ -10,6 +10,7 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -167,13 +168,16 @@ class ListedTrackTile extends ConsumerWidget {
     final online = ref.watch(onlineProvider);
     final streaming = ref.watch(canStreamProvider);
     final duration = track.duration;
-    final status = switch (track.isPlayable) {
-      false when streaming => 'Stream',
-      false => 'No audio',
+    final availability = switch (track.isPlayable) {
+      _ when saved => Availability.downloaded,
       // Offline, audio that is only on the server cannot be played.
-      true when !online && !saved => 'Not saved',
-      true => null,
+      _ when !online => Availability.notDownloaded,
+      true => Availability.onServer,
+      false when streaming => Availability.streams,
+      false => Availability.none,
     };
+    // Why a row that cannot be played is greyed out.
+    final status = availability == Availability.none ? 'No audio' : null;
 
     return TrackRow(
       enabled: saved || (online && (track.isPlayable || streaming)),
@@ -202,6 +206,7 @@ class ListedTrackTile extends ConsumerWidget {
         null => null,
       },
       status: status,
+      availability: availability,
       duration: duration == null ? null : formatDuration(duration),
       favourite: FavouriteButton(track: listed),
       menu: TrackMenu(track: listed, more: more),

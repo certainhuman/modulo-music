@@ -9,6 +9,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
@@ -197,7 +198,8 @@ class _TrackTile extends ConsumerWidget {
       subtitle: track.artist == album.artist
           ? null
           : LinkedText(creditParts(track.artists, printed: track.artist)),
-      status: streaming ? 'Stream' : 'No audio',
+      status: streaming ? null : 'No audio',
+      availability: streaming ? Availability.streams : Availability.none,
       duration: duration == null ? null : formatDuration(duration),
       onTap: () => _play(context, ref),
     );

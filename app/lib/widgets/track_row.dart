@@ -3,6 +3,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/typography.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
 
 /// What starts a track's row: its number on the album, or its cover.
@@ -78,7 +79,7 @@ class TrackRow extends StatefulWidget {
     this.enabled = true,
     this.status,
     this.duration,
-    this.saved = false,
+    this.availability,
     this.favourite,
     this.menu,
     this.contextMenu,
@@ -103,15 +104,15 @@ class TrackRow extends StatefulWidget {
   final bool playing;
   final bool enabled;
 
-  /// A word on where its audio comes from, or why there is none: "FLAC",
-  /// "Stream", "No audio".
+  /// A word on its audio: its format, such as "FLAC", or what is under
+  /// way, such as "Getting audio".
   final String? status;
 
   /// How long it is, as shown.
   final String? duration;
 
-  /// Whether its audio is saved on this device.
-  final bool saved;
+  /// Where its audio is: streamed, on the server, or downloaded.
+  final Availability? availability;
 
   /// The heart, for tracks that can be favourites.
   final Widget? favourite;
@@ -298,14 +299,12 @@ class _TrackRowState extends State<TrackRow> {
                         padding: const EdgeInsets.only(right: 8),
                         child: statusText,
                       ),
-                    if (widget.saved)
+                    if (widget.availability case final availability?)
                       Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: Icon(
-                          Icons.download_done,
-                          size: 16,
-                          semanticLabel: 'Saved on this device',
-                          color: colors.accent,
+                        padding: const EdgeInsets.only(right: 8),
+                        child: AvailabilityMark(
+                          availability,
+                          detail: widget.status,
                         ),
                       ),
                     ?widget.favourite,

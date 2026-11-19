@@ -537,6 +537,24 @@ class FakeServer {
 
   /// Each person's library. Returns `null` for a request about something
   /// else.
+  /// How many tracks an album has, and how many of them have audio, as the
+  /// library lists it.
+  Map<String, int> _audioCounts(String albumId) {
+    final tracks = (_album(albumId)?['tracks'] as List<dynamic>?) ?? const [];
+    return {
+      'track_count': tracks.length,
+      'tracks_with_audio': tracks
+          .where(
+            (track) =>
+                ((track as Map<String, dynamic>)['renditions']
+                        as List<dynamic>?)
+                    ?.isNotEmpty ??
+                false,
+          )
+          .length,
+    };
+  }
+
   http.Response? _library(
     http.Request request,
     Map<String, dynamic> body,
@@ -550,7 +568,7 @@ class FakeServer {
           'items': [
             for (final (id, addedAt) in library)
               if (_albumSummary(id) case final album?)
-                {...album, 'added_at': addedAt},
+                {...album, 'added_at': addedAt, ..._audioCounts(id)},
           ],
         });
       case ('PUT', ['api', 'v1', 'me', 'albums', final id]):

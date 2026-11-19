@@ -883,6 +883,71 @@ pub async fn rendition_of_track(
 }
 
 /// The catalog track of a MusicBrainz recording, if there is one.
+/// Remembers where the audio of a song added from a link is.
+pub async fn set_track_source(
+    conn: &mut SqliteConnection,
+    track_id: Uuid,
+    source: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO track_source (track_id, source) VALUES (?, ?)
+         ON CONFLICT (track_id) DO UPDATE SET source = excluded.source",
+    )
+    .bind(track_id)
+    .bind(source)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Where a song added from a link has its audio, if it was.
+pub async fn track_source(db: &SqlitePool, track_id: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT source FROM track_source WHERE track_id = ?")
+        .bind(track_id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Fills in what a link says of an album that its songs could not: its
+/// kind and year, where nothing else has, and its cover's address.
+pub async fn set_album_details(
+    conn: &mut SqliteConnection,
+    album_id: Uuid,
+    kind: &str,
+    year: Option<&str>,
+    cover: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE album SET kind = COALESCE(kind, ?),
+                          first_release_date = COALESCE(first_release_date, ?)
+         WHERE id = ?",
+    )
+    .bind(kind)
+    .bind(year)
+    .bind(album_id)
+    .execute(&mut *conn)
+    .await?;
+    if let Some(cover) = cover {
+        sqlx::query(
+            "INSERT INTO album_cover_source (album_id, url) VALUES (?, ?)
+             ON CONFLICT (album_id) DO UPDATE SET url = excluded.url",
+        )
+        .bind(album_id)
+        .bind(cover)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The address of an album's cover on the site it came from, if any.
+pub async fn album_cover_source(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT url FROM album_cover_source WHERE album_id = ?")
+        .bind(album_id)
+        .fetch_optional(db)
+        .await
+}
+
 /// Remembers the album a song added on its own comes from.
 pub async fn set_lone_album(
     conn: &mut SqliteConnection,
@@ -968,6 +1033,111 @@ pub async fn tracks_by_recording(
     query.push(")");
     let rows: Vec<(Uuid, Uuid)> = query.build_query_as().fetch_all(db).await?;
     Ok(rows.into_iter().collect())
+}
+
+/// Remembers the page an album came from, to refresh it from.
+pub async fn set_album_page(
+    conn: &mut SqliteConnection,
+    album_id: Uuid,
+    url: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO album_page (album_id, url) VALUES (?, ?)
+         ON CONFLICT (album_id) DO UPDATE SET url = excluded.url",
+    )
+    .bind(album_id)
+    .bind(url)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The page an album came from, if it came from one.
+pub async fn album_page(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT url FROM album_page WHERE album_id = ?")
+        .bind(album_id)
+        .fetch_optional(db)
+        .await
+}
+
+/// The album's songs that came from links, in order, each with its title,
+/// its first artist as credited, and its source.
+pub async fn album_link_songs(
+    db: &SqlitePool,
+    album_id: Uuid,
+) -> sqlx::Result<Vec<(String, String, String)>> {
+    sqlx::query_as(
+        "SELECT t.title, coalesce(ta.credited_name, ''), ts.source
+         FROM album_track at
+         JOIN track t ON t.id = at.track_id
+         JOIN track_source ts ON ts.track_id = t.id
+         LEFT JOIN track_artist ta ON ta.track_id = t.id AND ta.position = 0
+         WHERE at.album_id = ?
+         ORDER BY at.disc, at.position",
+    )
+    .bind(album_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The music folder's files of the album's tracks.
+pub async fn album_files(
+    db: &SqlitePool,
+    album_id: Uuid,
+    provider: &str,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT r.provider_ref FROM rendition r
+         JOIN album_track at ON at.track_id = r.track_id
+         WHERE at.album_id = ? AND r.provider = ?
+         ORDER BY at.disc, at.position",
+    )
+    .bind(album_id)
+    .bind(provider)
+    .fetch_all(db)
+    .await
+}
+
+/// The catalog track that came from `source` (a link's page, or a YouTube
+/// video's ID), if any.
+pub async fn track_by_source(
+    conn: &mut SqliteConnection,
+    source: &str,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar("SELECT track_id FROM track_source WHERE source = ? LIMIT 1")
+        .bind(source)
+        .fetch_optional(conn)
+        .await
+}
+
+/// The catalog's tracks for `sources`, by source, each with the album it is
+/// on that has the most tracks: a song added on its own and then with its
+/// album is on both. Sources the catalog has no track from are left out.
+pub async fn tracks_by_source(
+    db: &SqlitePool,
+    sources: &[String],
+) -> sqlx::Result<HashMap<String, (Uuid, Option<Uuid>)>> {
+    if sources.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut query = sqlx::QueryBuilder::new(
+        "SELECT s.source, s.track_id,
+                (SELECT at.album_id FROM album_track at
+                 WHERE at.track_id = s.track_id
+                 ORDER BY (SELECT count(*) FROM album_track o WHERE o.album_id = at.album_id) DESC
+                 LIMIT 1)
+         FROM track_source s WHERE s.source IN (",
+    );
+    let mut ids = query.separated(", ");
+    for source in sources {
+        ids.push_bind(source.as_str());
+    }
+    query.push(")");
+    let rows: Vec<(String, Uuid, Option<Uuid>)> = query.build_query_as().fetch_all(db).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(source, track, album)| (source, (track, album)))
+        .collect())
 }
 
 /// Whether anyone has the track among their favourites, or on an album in

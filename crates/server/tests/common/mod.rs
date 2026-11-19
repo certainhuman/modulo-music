@@ -132,6 +132,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
             )
             .unwrap(),
         ))),
+        links: Arc::new(modulo_server::links::Links::with(None, None)),
         lyrics: Arc::new(Lyrics::new(
             db.clone(),
             Some(lrclib_url(server)),

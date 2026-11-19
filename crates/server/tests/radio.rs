@@ -462,7 +462,7 @@ async fn with_nothing_at_all_radio_says_why() {
         json!({"seed": {"kind": "artist", "musicbrainz_id": PIXIES}}),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["error"]["code"], "radio_unavailable");
 }
 

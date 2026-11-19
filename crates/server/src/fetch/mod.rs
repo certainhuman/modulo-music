@@ -35,6 +35,8 @@ use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use crate::names;
+
 use crate::catalog::store::{self, RenditionInput};
 use crate::local::LocalLibrary;
 use crate::storage::AudioStore;
@@ -205,6 +207,89 @@ pub fn choose<'a>(wanted: &Wanted, candidates: &'a [Candidate]) -> Option<&'a Ca
         .filter(as_long)
         .find(title_fits)
         .or_else(|| candidates.iter().find(as_long))
+}
+
+/// Whether a candidate fits the track well: about as long, where the
+/// track's length is known, and with all the words of its title. A song
+/// that only fits by length is still taken, but a video that fits well
+/// comes before it.
+pub fn fits_well(wanted: &Wanted, candidate: &Candidate) -> bool {
+    let wanted_words: Vec<String> = words(&wanted.title).collect();
+    let theirs: Vec<String> = words(&candidate.title).collect();
+    let title_fits =
+        !wanted_words.is_empty() && wanted_words.iter().all(|word| theirs.contains(word));
+    title_fits
+        && wanted.duration_ms.is_none_or(|wanted_ms| {
+            candidate
+                .duration_ms
+                .is_some_and(|theirs| lengths_match(wanted_ms, theirs))
+        })
+}
+
+/// Words of an artist's or an album's name that say too little to show a
+/// video is of them.
+const COMMON_WORDS: &[&str] = &[
+    "the",
+    "and",
+    "feat",
+    "with",
+    "original",
+    "soundtrack",
+    "ost",
+    "game",
+    "music",
+    "songs",
+    "vol",
+    "volume",
+    "part",
+    "edition",
+    "deluxe",
+    "remastered",
+    "version",
+    "collection",
+];
+
+/// Whether a video, where YouTube Music has no song, can stand for the
+/// track. Anyone may upload a video, so more must fit than for a song: it
+/// is as long as the track, its title has all the words of the track's,
+/// it is no other take ("Piano Cover", "Extended", "sped up") unless the
+/// track or its album is one or the artist put it up, and something
+/// besides the title says it is this song, the artist's name or the
+/// album's, as in "Katawa Shoujo OST - Lullaby of Open Eyes" for a song of
+/// "Katawa Shoujo Enigmatic Box of Sound".
+pub fn video_fits(wanted: &Wanted, video: &Candidate) -> bool {
+    if wanted.duration_ms.is_none() || !fits_well(wanted, video) {
+        return false;
+    }
+    let artist = format!(" {} ", names::key(&wanted.artist));
+    let by_the_artist = video.detail.as_deref().is_some_and(|channel| {
+        let channel = names::key(&names::clean_artist(channel));
+        !channel.is_empty() && artist.contains(&format!(" {channel} "))
+    });
+    let mut takes = names::versions(&wanted.title);
+    takes.extend(names::unwanted_in(&wanted.title));
+    if let Some(album) = &wanted.album {
+        takes.extend(names::versions(album));
+    }
+    let other_take = names::versions(&video.title)
+        .into_iter()
+        .chain(names::unwanted_in(&video.title))
+        .any(|take| !takes.contains(&take));
+    if other_take && !by_the_artist {
+        return false;
+    }
+    let title_words: Vec<String> = words(&wanted.title).collect();
+    let theirs: Vec<String> = words(&video.title)
+        .chain(video.detail.iter().flat_map(|detail| words(detail)))
+        .collect();
+    words(&wanted.artist)
+        .chain(wanted.album.iter().flat_map(|album| words(album)))
+        .filter(|word| {
+            word.chars().count() >= 3
+                && !title_words.contains(word)
+                && !COMMON_WORDS.contains(&word.as_str())
+        })
+        .any(|word| theirs.contains(&word))
 }
 
 /// Whether something `theirs` milliseconds long can be a track of `wanted`
@@ -774,6 +859,97 @@ mod tests {
             .as_deref(),
             Some("only")
         );
+    }
+
+    #[test]
+    fn a_video_stands_for_a_track_only_when_more_than_its_title_fits() {
+        let lullaby = Wanted {
+            title: "Lullaby of Open Eyes".to_owned(),
+            artist: "NicolArmarfi & CplCrud".to_owned(),
+            duration_ms: Some(189_000),
+            album: Some("Katawa Shoujo Enigmatic Box of Sound".to_owned()),
+        };
+        let video = |title: &str, seconds: i64, channel: Option<&str>| Candidate {
+            title: title.to_owned(),
+            duration_ms: Some(seconds * 1000),
+            detail: channel.map(str::to_owned),
+            ..Candidate::default()
+        };
+
+        // The game's name, or the artist's, in the title or the channel.
+        assert!(video_fits(
+            &lullaby,
+            &video("Katawa Shoujo OST - Lullaby of Open Eyes", 190, None)
+        ));
+        assert!(video_fits(
+            &lullaby,
+            &video("NicolArmarfi & CplCrud // Lullaby of Open Eyes", 189, None)
+        ));
+        assert!(video_fits(
+            &lullaby,
+            &video("Lullaby of Open Eyes", 189, Some("NicolArmarfi"))
+        ));
+        // Nothing but the title.
+        assert!(!video_fits(
+            &lullaby,
+            &video("Lullaby of Open Eyes", 189, Some("Someone"))
+        ));
+        // Not as long.
+        assert!(!video_fits(
+            &lullaby,
+            &video(
+                "Katawa Shoujo OST - Lullaby of Open Eyes [Extended 1.8 hour]",
+                6480,
+                None
+            )
+        ));
+        // Another take, however long.
+        assert!(!video_fits(
+            &lullaby,
+            &video(
+                "Katawa Shoujo - Lullaby of Open Eyes (Piano Cover)",
+                189,
+                None
+            )
+        ));
+        // Only "Original Soundtrack" in common says nothing.
+        let theme = Wanted {
+            title: "Main Theme".to_owned(),
+            artist: "Someone".to_owned(),
+            duration_ms: Some(120_000),
+            album: Some("Some Game Original Soundtrack".to_owned()),
+        };
+        assert!(!video_fits(
+            &theme,
+            &video("Another Game Original Soundtrack - Main Theme", 120, None)
+        ));
+        // The artist's own upload of their piano take, or one from an album
+        // of them.
+        let raindrops = Wanted {
+            title: "Raindrops and Puddles".to_owned(),
+            artist: "88Bit".to_owned(),
+            duration_ms: Some(396_977),
+            album: Some("Katawa Shoujo Enigmatic Box of Sound".to_owned()),
+        };
+        let upload = "Raindrops and Puddles from Katawa Shoujo - Official Piano Collections";
+        assert!(video_fits(&raindrops, &video(upload, 401, Some("88bit"))));
+        assert!(!video_fits(
+            &raindrops,
+            &video(upload, 401, Some("Someone"))
+        ));
+        let mut collection = raindrops.clone();
+        collection.album = Some("Katawa Shoujo Piano Collections".to_owned());
+        assert!(video_fits(
+            &collection,
+            &video(upload, 401, Some("Someone"))
+        ));
+        // Without the track's length, a video is never taken.
+        let mut unmeasured = lullaby.clone();
+        unmeasured.duration_ms = None;
+        assert!(!video_fits(
+            &unmeasured,
+            &video("Katawa Shoujo OST - Lullaby of Open Eyes", 190, None)
+        ));
     }
 
     #[test]

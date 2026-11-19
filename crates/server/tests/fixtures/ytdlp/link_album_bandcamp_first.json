@@ -1,0 +1,28 @@
+{
+ "_type": "playlist",
+ "title": "Minecraft - Volume Alpha",
+ "webpage_url": "https://c418.bandcamp.com/album/minecraft-volume-alpha",
+ "entries": [
+  {
+   "title": "C418 - Key",
+   "track": "Key",
+   "artist": "C418",
+   "album_artist": "C418",
+   "album": "Minecraft - Volume Alpha",
+   "uploader": "C418",
+   "duration": 65.0,
+   "thumbnail": "https://f4.bcbits.com/img/a3390257927_5.jpg",
+   "thumbnails": [
+    {
+     "url": "https://f4.bcbits.com/img/a3390257927_5.jpg",
+     "id": "0"
+    }
+   ],
+   "release_year": 2011,
+   "release_date": "20110304",
+   "track_number": 1,
+   "id": "1660675500",
+   "webpage_url": "https://c418.bandcamp.com/track/key"
+  }
+ ]
+}

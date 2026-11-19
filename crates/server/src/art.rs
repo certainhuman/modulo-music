@@ -26,6 +26,7 @@ use sqlx::SqlitePool;
 use tokio::sync::{OnceCell, Semaphore};
 use uuid::Uuid;
 
+use crate::catalog::store;
 use crate::local::{self, LocalLibrary};
 use crate::musicbrainz::{self, MusicBrainz};
 
@@ -254,12 +255,44 @@ impl Art {
             }
         }
         match self
-            .kept_or((Kind::Album, id, 0), || self.find_in_music_folder(id))
+            .kept_or((Kind::Album, id, 0), || self.find_own(id))
             .await?
         {
             Some(picture) => Ok(Some(picture)),
             None => failure.map_or(Ok(None), Err),
         }
+    }
+
+    /// Forgets what is kept of an album's cover, and that it had none, so
+    /// that it is looked for afresh: in the Cover Art Archive, the music
+    /// folder, and the page it came from. Files fetched again replace those
+    /// kept.
+    pub async fn forget_album(&self, id: Uuid) -> Result<(), String> {
+        let row: Option<(Option<Uuid>, Option<Uuid>)> =
+            sqlx::query_as("SELECT mb_release_group_id, mb_release_id FROM album WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(|error| error.to_string())?;
+        let (release_group, release) = row.unwrap_or_default();
+        let keys = [
+            (Kind::Album, Some(id)),
+            (Kind::ReleaseGroup, release_group),
+            (Kind::Release, release),
+        ];
+        for (kind, key) in keys {
+            let Some(key) = key else { continue };
+            sqlx::query("DELETE FROM artwork WHERE kind = ? AND key = ?")
+                .bind(kind.as_str())
+                .bind(key)
+                .execute(&self.db)
+                .await
+                .map_err(|error| error.to_string())?;
+            lock(&self.failed).retain(|(failed_kind, failed_key, _), _| {
+                (*failed_kind, *failed_key) != (kind, key)
+            });
+        }
+        Ok(())
     }
 
     /// A photo of a MusicBrainz artist, from Wikimedia Commons, with its
@@ -446,6 +479,55 @@ impl Art {
 
     /// A cover from the music folder: a `cover.jpg` or the like beside the
     /// album's files, or else a picture inside one of them.
+    /// An album's own cover, for one without the Cover Art Archive's: from
+    /// the music folder, or from the site a link brought it from.
+    async fn find_own(&self, album: Uuid) -> Result<Option<Fetched>, String> {
+        if let Some(found) = self.find_in_music_folder(album).await? {
+            return Ok(Some(found));
+        }
+        let cover = store::album_cover_source(&self.db, album)
+            .await
+            .map_err(|error| error.to_string())?;
+        match cover.as_deref().and_then(crate::links::picture_allowed) {
+            Some(url) => Ok(self
+                .download_picture(url)
+                .await?
+                .and_then(|data| picture_of(data, None))),
+            None => Ok(None),
+        }
+    }
+
+    /// A picture from one of the music sites, by its address: a song's
+    /// thumbnail in search results. Not kept: browsers keep it a while.
+    pub async fn remote(&self, address: &str) -> Result<Option<(Vec<u8>, String)>, String> {
+        let Some(url) = crate::links::picture_allowed(address) else {
+            return Ok(None);
+        };
+        Ok(self.download_picture(url).await?.and_then(|data| {
+            let mime_type = modulo_core::picture::image_type(&data)?;
+            Some((data, mime_type.to_owned()))
+        }))
+    }
+
+    async fn download_picture(&self, url: Url) -> Result<Option<Vec<u8>>, String> {
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| "The picture's site could not be reached.".to_owned())?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(format!(
+                "The picture's site answered HTTP {}.",
+                response.status().as_u16()
+            ));
+        }
+        read_limited(response).await.map(Some)
+    }
+
     async fn find_in_music_folder(&self, album: Uuid) -> Result<Option<Fetched>, String> {
         let Some(library) = self.local.clone() else {
             return Ok(None);

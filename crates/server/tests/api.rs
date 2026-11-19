@@ -117,6 +117,43 @@ async fn album_search_says_which_results_are_already_in_the_catalog() {
 }
 
 #[tokio::test]
+async fn an_album_from_musicbrainz_is_refreshed_from_it() {
+    let server = MockServer::start().await;
+    mount_album(&server).await;
+    let app = app(&server).await;
+    let imported = import_album(&app).await;
+    let id = imported["id"].as_str().unwrap();
+
+    let (status, refreshed) = post(
+        &app,
+        &format!("/api/v1/catalog/albums/{id}/refresh"),
+        json!({}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["refreshed"], json!(["musicbrainz"]));
+    assert_eq!(refreshed["added"], 0);
+    assert_eq!(refreshed["album"]["id"], imported["id"]);
+    assert_eq!(refreshed["album"]["tracks"], imported["tracks"]);
+}
+
+#[tokio::test]
+async fn an_album_from_nowhere_or_nothing_cannot_be_refreshed() {
+    let server = MockServer::start().await;
+    let app = app(&server).await;
+
+    let missing = "01a1e33e-1a88-7148-9dac-000000000000";
+    let (status, body) = post(
+        &app,
+        &format!("/api/v1/catalog/albums/{missing}/refresh"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test]
 async fn track_search_names_an_album_the_track_is_on() {
     let server = MockServer::start().await;
     Mock::given(path("/ws/2/recording"))
@@ -159,6 +196,8 @@ async fn track_search_names_an_album_the_track_is_on() {
                 "title": "Psychoasis",
                 "catalog_id": null,
             },
+            // Not played or added here yet.
+            "track_id": null,
         })
     );
     assert_eq!(body["items"][1]["duration_ms"], 364_720);
@@ -459,7 +498,7 @@ async fn a_failing_musicbrainz_is_reported_as_a_gateway_error() {
     let app = app(&server).await;
 
     let (status, body) = get(&app, "/api/v1/metadata/artists?q=x").await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["error"]["code"], "musicbrainz_unavailable");
 
     let (status, body) = get(&app, "/api/v1/metadata/tracks?q=x").await;

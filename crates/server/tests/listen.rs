@@ -412,7 +412,7 @@ async fn a_song_nothing_matches_says_why_before_it_plays() {
 
     let (status, body) = get(&setup.app, &format!("/api/v1/listen/{first}/ready")).await;
 
-    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["error"]["code"], "stream_failed");
     assert_eq!(
         body["error"]["message"],

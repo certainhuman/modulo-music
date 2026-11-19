@@ -214,7 +214,7 @@ async fn lrclib_out_of_reach_says_why_and_is_not_asked_again_at_once() {
     let airbag = setup.track("Airbag").await;
 
     let (status, body) = setup.lyrics(&airbag).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["error"]["code"], "lyrics_unavailable");
     assert!(
         body["error"]["message"]
@@ -225,7 +225,7 @@ async fn lrclib_out_of_reach_says_why_and_is_not_asked_again_at_once() {
     );
 
     let (status, _) = setup.lyrics(&airbag).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(setup.asked("/lrclib/api/get").await, 1);
 }
 

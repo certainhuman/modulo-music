@@ -169,6 +169,12 @@ pub async fn stream_from_source(
     let fetcher = state.streams.fetcher().ok_or(ApiError::NoAudio)?;
     let wanted = fetcher.wanted(track.clone()).await?;
     let key = StreamKey::of_track(track);
+    if let Some(source) = store::track_source(&state.db, track.id).await? {
+        state.streams.pin(
+            key,
+            crate::links::exact_candidate(&source, &track.title, track.duration_ms),
+        );
+    }
     // The source is always asked for a range: YouTube sends a file asked
     // for without one at a crawl. A request for all of it gets all of it.
     let asked_for_part = request.headers().contains_key(RANGE);

@@ -756,6 +756,50 @@ class FakeServer {
   /// how many songs.
   final radioRequests = <Map<String, dynamic>>[];
 
+  /// Songs YouTube Music offers with every song search.
+  List<Map<String, dynamic>> youtubeMusic = [];
+
+  /// What each `POST /links` asked: the link, and whether for the library.
+  final linksAdded = <Map<String, dynamic>>[];
+
+  /// The albums refreshed, in turn.
+  final refreshes = <String>[];
+
+  /// What a refresh says it added, and what it could not read.
+  int refreshAdded = 0;
+  List<Map<String, dynamic>> refreshProblems = [];
+
+  /// The songs `POST /links` brings in for a song's link, each with the
+  /// page it came from: here, ones the catalog has, with audio, so they
+  /// play.
+  List<(String, String)> linkSongs = [(paranoidAndroidTrackId, 'qj9kRCH6VY0')];
+
+  /// The same for a YouTube Music album's link: the song a search found
+  /// second.
+  List<(String, String)> linkAlbumSongs = [
+    (airbagTrackId, 'RaZnFWM-C60'),
+    (paranoidAndroidTrackId, 'qj9kRCH6VY0'),
+  ];
+
+  /// What a link's page has on it, as `POST /links/preview` says.
+  Map<String, dynamic> linkPreview = {
+    'url': 'https://www.youtube.com/watch?v=qj9kRCH6VY0',
+    'title': 'A New Beginning',
+    'artist': 'bookworm',
+    'kind': 'Album',
+    'year': '2026',
+    'picture': null,
+    'tracks': [
+      {
+        'position': 1,
+        'title': 'DEMISE',
+        'artist': 'bookworm',
+        'duration_ms': 124000,
+        'source': 'qj9kRCH6VY0',
+      },
+    ],
+  };
+
   /// When set, radio fails as it would with ListenBrainz unreachable and
   /// nothing in the library like the seed.
   bool radioBroken = false;
@@ -1164,6 +1208,7 @@ class FakeServer {
     final results = jsonDecode(fixture(recording)) as Map<String, dynamic>;
     if (nothingFound) results['items'] = <Object?>[];
     results['partial'] = searchesArePartial;
+    if (kind == 'tracks') results['youtube_music'] = youtubeMusic;
     // As on the real server, an album added since shows as in the library.
     for (final item in results['items'] as List<dynamic>) {
       final album = item as Map<String, dynamic>;
@@ -1519,6 +1564,21 @@ class FakeServer {
           200,
           headers: {'content-type': 'audio/webm', 'x-modulo-streamed': 'true'},
         );
+      case ('POST', ['api', 'v1', 'links', 'preview']):
+        return _json(linkPreview);
+      case ('POST', ['api', 'v1', 'links']):
+        linksAdded.add(body);
+        final songs = (body['url'] as String).contains('/browse/')
+            ? linkAlbumSongs
+            : linkSongs;
+        if (body['library'] != false) _save(me, okComputerAlbumId);
+        return _json({
+          'album_id': okComputerAlbumId,
+          'tracks': [
+            for (final (id, source) in songs)
+              if (_listed(id) case final listed?) {...listed, 'source': source},
+          ],
+        });
       case ('POST', ['api', 'v1', 'radio']):
         radioRequests.add(body);
         await holdRadio?.future;
@@ -1649,6 +1709,16 @@ class FakeServer {
         return album == null
             ? _error(404, 'not_found', 'no such album')
             : _json(album);
+      case ('POST', ['api', 'v1', 'catalog', 'albums', final id, 'refresh']):
+        refreshes.add(id);
+        final album = _album(id);
+        if (album == null) return _error(404, 'not_found', 'no such album');
+        return _json({
+          'album': album,
+          'refreshed': ['musicbrainz'],
+          'problems': refreshProblems,
+          'added': refreshAdded,
+        });
       case ('GET', ['api', 'v1', 'catalog', 'albums', final id, 'fetch']):
         final album = _album(id);
         return album == null

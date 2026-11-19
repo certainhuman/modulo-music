@@ -38,8 +38,13 @@ const VISIONOS_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3
 
 /// YouTube Music's search filter for songs, as ytmusicapi builds it.
 const SONGS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
+/// The same, for videos only: uploads not released as songs.
+const VIDEOS: &str = "EgWKAQIQAWoMEA4QChADEAQQCRAF";
 /// How many songs of a search are offered, as many as yt-dlp is asked for.
 const CANDIDATES: usize = 4;
+/// How many videos: all of one answer, about twenty. A song may be uploaded
+/// many times, and the upload of the right take need not come first.
+const VIDEO_CANDIDATES: usize = 40;
 /// Opus at around 130 to 160 kbps: what yt-dlp's `bestaudio` picks.
 const OPUS: i64 = 251;
 
@@ -193,7 +198,64 @@ impl Direct {
         let result = self
             .search_for(&format!("{} {}", wanted.artist, wanted.title))
             .await
-            .map(|answer| songs(&answer));
+            .map(|answer| songs(&answer, CANDIDATES));
+        self.note(&result);
+        result
+    }
+
+    /// The videos YouTube Music finds for `words`, for a song it has no song
+    /// of: uploads of game soundtracks, say.
+    pub async fn search_videos(&self, words: &str) -> Result<Vec<Candidate>, DirectError> {
+        let result = self
+            .search_with(words, VIDEOS)
+            .await
+            .map(|answer| songs(&answer, VIDEO_CANDIDATES));
+        self.note(&result);
+        result
+    }
+
+    /// The YouTube Music ID of the album the song `video_id` is on, found by
+    /// searching its songs for `words` (its artist and title): `None` if no
+    /// song found is that video, or it names no album.
+    pub async fn album_of(
+        &self,
+        video_id: &str,
+        words: &str,
+    ) -> Result<Option<String>, DirectError> {
+        let result = self.search_with(words, SONGS).await.map(|answer| {
+            let mut items = Vec::new();
+            collect(&answer, "musicResponsiveListItemRenderer", &mut items);
+            items
+                .into_iter()
+                .filter_map(|item| music_row(item, RowKind::Song))
+                .find(|row| row.video_id == video_id)
+                .and_then(|row| row.album_id)
+        });
+        self.note(&result);
+        result
+    }
+
+    /// What YouTube Music finds for `words`, as songs and as videos, each
+    /// row as it describes it. For searches people make, not for matching.
+    pub async fn find(&self, words: &str) -> Result<Vec<MusicRow>, DirectError> {
+        let (songs, videos) = tokio::join!(
+            self.search_with(words, SONGS),
+            self.search_with(words, VIDEOS),
+        );
+        let result = match (songs, videos) {
+            (Err(error), Err(_)) => Err(error),
+            (songs, videos) => {
+                let mut rows = Vec::new();
+                for (answer, kind) in [(songs, RowKind::Song), (videos, RowKind::Video)] {
+                    if let Ok(answer) = answer {
+                        let mut items = Vec::new();
+                        collect(&answer, "musicResponsiveListItemRenderer", &mut items);
+                        rows.extend(items.into_iter().filter_map(|item| music_row(item, kind)));
+                    }
+                }
+                Ok(rows)
+            }
+        };
         self.note(&result);
         result
     }
@@ -233,6 +295,10 @@ impl Direct {
     }
 
     async fn search_for(&self, words: &str) -> Result<Value, DirectError> {
+        self.search_with(words, SONGS).await
+    }
+
+    async fn search_with(&self, words: &str, filter: &str) -> Result<Value, DirectError> {
         let answer = self
             .call(
                 endpoint(&self.music, "youtubei/v1/search?prettyPrint=false"),
@@ -245,7 +311,7 @@ impl Direct {
                         "hl": "en",
                     } },
                     "query": words,
-                    "params": SONGS,
+                    "params": filter,
                 }),
             )
             .await?;
@@ -370,15 +436,119 @@ pub fn from_visionos(url: &str) -> bool {
     })
 }
 
-/// The songs in a YouTube Music search answer, at most [`CANDIDATES`].
-fn songs(answer: &Value) -> Vec<Candidate> {
+/// Whether a row of a search is a song, as released, or a video, as
+/// uploaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowKind {
+    Song,
+    Video,
+}
+
+/// One row of a YouTube Music search, as it describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicRow {
+    pub kind: RowKind,
+    pub video_id: String,
+    pub title: String,
+    /// Each artist, or for a video, the channel.
+    pub artists: Vec<String>,
+    /// The album a song is on.
+    pub album: Option<String>,
+    /// That album's YouTube Music ID (`MPREb_…`), which opens it as
+    /// `https://music.youtube.com/browse/<id>`.
+    pub album_id: Option<String>,
+    pub duration_ms: Option<i64>,
+    /// How often it has been played or watched.
+    pub plays: Option<u64>,
+    /// Its picture: a song's album cover, a video's frame.
+    pub picture: Option<String>,
+}
+
+/// A row of a song or video search: its title in the first column, then
+/// "Artist • Album • 4:20" for a song or "Channel • 1.2M views • 4:20" for
+/// a video, with a song's plays in a third.
+fn music_row(item: &Value, kind: RowKind) -> Option<MusicRow> {
+    if item["musicItemRendererDisplayPolicy"] == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" {
+        return None;
+    }
+    let video_id = item["playlistItemData"]["videoId"]
+        .as_str()
+        .filter(|id| is_video_id(id))?
+        .to_owned();
+    let columns = item["flexColumns"].as_array()?;
+    let title: String = runs(columns.first()?).concat().trim().to_owned();
+    if title.is_empty() {
+        return None;
+    }
+    let mut artists = Vec::new();
+    let mut album = None;
+    let mut album_id = None;
+    let mut duration_ms = None;
+    let mut plays = None;
+    for column in columns.iter().skip(1) {
+        for run in column["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(text) = run["text"].as_str().map(str::trim) else {
+                continue;
+            };
+            let page = run["navigationEndpoint"]["browseEndpoint"]
+                ["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]
+                ["pageType"]
+                .as_str()
+                .unwrap_or_default();
+            if text.is_empty() || text == "•" || text == "&" || text == "," {
+                continue;
+            }
+            match page {
+                "MUSIC_PAGE_TYPE_ALBUM" => {
+                    album = Some(text.to_owned());
+                    album_id = run["navigationEndpoint"]["browseEndpoint"]["browseId"]
+                        .as_str()
+                        .filter(|id| id.starts_with("MPREb_") && is_video_id(id))
+                        .map(str::to_owned);
+                }
+                "MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL" => {
+                    artists.push(text.to_owned());
+                }
+                _ => {
+                    if let Some(length) = clock(text) {
+                        duration_ms = Some(length);
+                    } else if text.ends_with("plays") || text.ends_with("views") {
+                        plays = crate::names::count(text);
+                    } else if artists.is_empty() && album.is_none() && duration_ms.is_none() {
+                        // An artist the row does not link to.
+                        artists.push(text.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let picture = item["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
+        .as_array()
+        .and_then(|pictures| pictures.last())
+        .and_then(|picture| picture["url"].as_str())
+        .map(str::to_owned);
+    Some(MusicRow {
+        kind,
+        video_id,
+        title,
+        artists,
+        album,
+        album_id,
+        duration_ms,
+        plays,
+        picture,
+    })
+}
+
+/// The songs (or videos) in a YouTube Music search answer, at most `most`.
+fn songs(answer: &Value, most: usize) -> Vec<Candidate> {
     let mut items = Vec::new();
     collect(answer, "musicResponsiveListItemRenderer", &mut items);
-    items
-        .into_iter()
-        .filter_map(song)
-        .take(CANDIDATES)
-        .collect()
+    items.into_iter().filter_map(song).take(most).collect()
 }
 
 /// Everything under `key`, anywhere in `value`.
@@ -402,8 +572,9 @@ fn collect<'a>(value: &'a Value, key: &str, found: &mut Vec<&'a Value>) {
     }
 }
 
-/// One row of a search: its video, its title, and its length, which is the
-/// last thing in its second column, as in "Artist • Album • 4:20".
+/// One row of a search: its video, its title, who it is by (the first thing
+/// in its second column, the artist or the channel), and its length, the
+/// last thing there, as in "Artist • Album • 4:20".
 fn song(item: &Value) -> Option<Candidate> {
     if item["musicItemRendererDisplayPolicy"] == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" {
         // Shown, but YouTube Music will not play it.
@@ -423,10 +594,16 @@ fn song(item: &Value) -> Option<Candidate> {
         .flat_map(runs)
         .filter_map(|text| clock(&text))
         .next_back();
+    let by = columns
+        .get(1)
+        .map(runs)
+        .and_then(|runs| runs.into_iter().next())
+        .filter(|by| !by.trim().is_empty());
     Some(Candidate {
         id: id.to_owned(),
         title,
         duration_ms,
+        detail: by,
         ..Candidate::default()
     })
 }
@@ -592,6 +769,7 @@ mod tests {
                     id: DISCIPLINE.to_owned(),
                     title: "Discipline".to_owned(),
                     duration_ms: Some(260_000),
+                    detail: Some("Nine Inch Nails".to_owned()),
                     ..Candidate::default()
                 },
                 // The greyed-out song between these is passed over.
@@ -599,18 +777,21 @@ mod tests {
                     id: "O7gRpIKfSCM".to_owned(),
                     title: "Closer".to_owned(),
                     duration_ms: Some(374_000),
+                    detail: Some("Nine Inch Nails".to_owned()),
                     ..Candidate::default()
                 },
                 Candidate {
                     id: "N_YYbJn5ts8".to_owned(),
                     title: "All Time Low".to_owned(),
                     duration_ms: Some(378_000),
+                    detail: Some("Nine Inch Nails".to_owned()),
                     ..Candidate::default()
                 },
                 Candidate {
                     id: "Gz-fYWDRubk".to_owned(),
                     title: "Into The Void".to_owned(),
                     duration_ms: Some(290_000),
+                    detail: Some("Nine Inch Nails".to_owned()),
                     ..Candidate::default()
                 },
             ]
@@ -867,5 +1048,56 @@ mod tests {
             "https://rr1---sn-test.googlevideo.com/videoplayback?itag=251&c=WEB_REMIX"
         ));
         assert!(!from_visionos("not an address"));
+    }
+}
+
+#[cfg(test)]
+mod finding {
+    use super::*;
+    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const SONGS_ANSWER: &str =
+        include_str!("../../tests/fixtures/youtube_music/search_bookworm_songs.json");
+    const VIDEOS_ANSWER: &str =
+        include_str!("../../tests/fixtures/youtube_music/search_bookworm_videos.json");
+
+    #[tokio::test]
+    async fn finding_reads_songs_and_videos_as_youtube_music_describes_them() {
+        let server = MockServer::start().await;
+        for (filter, answer) in [(SONGS, SONGS_ANSWER), (VIDEOS, VIDEOS_ANSWER)] {
+            Mock::given(method("POST"))
+                .and(path("/youtubei/v1/search"))
+                .and(body_partial_json(serde_json::json!({ "params": filter })))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(answer, "application/json"))
+                .mount(&server)
+                .await;
+        }
+        let url = Url::parse(&server.uri()).unwrap();
+
+        let rows = Direct::with_hosts(url.clone(), url)
+            .find("bookworm DEMISE")
+            .await
+            .unwrap();
+
+        let demise_song = rows
+            .iter()
+            .find(|row| row.kind == RowKind::Song && row.title == "DEMISE")
+            .unwrap();
+        assert_eq!(demise_song.video_id, "qj9kRCH6VY0");
+        assert_eq!(demise_song.artists, ["bookworm"]);
+        assert_eq!(demise_song.album.as_deref(), Some("A New Beginning"));
+        assert_eq!(demise_song.duration_ms, Some(124_000));
+        assert_eq!(demise_song.plays, Some(19_000));
+        assert!(demise_song.picture.is_some());
+        let demise_video = rows
+            .iter()
+            .find(|row| row.kind == RowKind::Video && row.title == "DEMISE")
+            .unwrap();
+        assert_eq!(demise_video.video_id, "rc5zZYwzwaQ");
+        assert_eq!(demise_video.artists, ["bookworm"]);
+        assert_eq!(demise_video.album, None);
+        assert_eq!(demise_video.plays, Some(130_000));
+        assert!(rows.len() > 20, "{}", rows.len());
     }
 }

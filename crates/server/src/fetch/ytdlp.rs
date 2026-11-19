@@ -26,6 +26,9 @@ pub const PROVIDER: &str = "youtube";
 /// How many search results are looked at for one track. Each costs a request
 /// to YouTube, and the right one is nearly always among the first few.
 const CANDIDATES: u32 = 4;
+/// The same for videos: a song may be uploaded many times, and the upload of
+/// the right length need not come first.
+const VIDEO_CANDIDATES: u32 = 8;
 const SEARCH_LIMIT: Duration = Duration::from_secs(120);
 const FETCH_LIMIT: Duration = Duration::from_secs(600);
 /// Finding where a video's audio streams from takes a few seconds.
@@ -137,6 +140,55 @@ impl YtDlp {
         tracing::debug!(%error, doing, "asking yt-dlp instead, this time");
     }
 
+    /// The first few songs YouTube Music has for the track, or the videos
+    /// it has for `words`: asked of it directly, and of yt-dlp if that fails
+    /// or finds nothing.
+    async fn search(
+        &self,
+        wanted: &Wanted,
+        words: &str,
+        section: Section,
+    ) -> Result<Vec<Candidate>, SourceError> {
+        if let Some(direct) = self.direct() {
+            let found = match section {
+                Section::Songs => direct.search(wanted).await,
+                Section::Videos => direct.search_videos(words).await,
+            };
+            match found {
+                Ok(candidates) if !candidates.is_empty() => return Ok(candidates),
+                // Same search as yt-dlp's, but an answer that changed
+                // shape could read as nothing.
+                Ok(_) => tracing::debug!(
+                    title = %wanted.title,
+                    ?section,
+                    "nothing found asking directly; asking yt-dlp"
+                ),
+                Err(error) => Self::direct_failed("searching", &error),
+            }
+        }
+        let mut arguments = common_arguments();
+        arguments.extend([
+            // Describe each result instead of fetching it.
+            "--dump-json".to_owned(),
+            "--playlist-end".to_owned(),
+            match section {
+                Section::Songs => CANDIDATES,
+                Section::Videos => VIDEO_CANDIDATES,
+            }
+            .to_string(),
+            "--".to_owned(),
+            search_url(words, section),
+        ]);
+        let output = self.run(&arguments, SEARCH_LIMIT).await?;
+        let candidates = parse_candidates(&output.stdout);
+        // yt-dlp reports failure if any one result could not be read,
+        // which is no reason to throw away the ones that could.
+        if candidates.is_empty() && !output.success {
+            return Err(SourceError(reason(&output.stderr)));
+        }
+        Ok(candidates)
+    }
+
     async fn run(&self, arguments: &[String], limit: Duration) -> Result<Output, SourceError> {
         self.runner.run(arguments, limit).await.map_err(|error| {
             SourceError(match error {
@@ -177,26 +229,32 @@ pub(super) fn expiry(url: &str) -> Option<i64> {
         .ok()
 }
 
-/// The page of YouTube Music's search that lists songs for these words.
-///
-/// The "songs" section holds the album recordings as the labels supplied
-/// them, which is what a track in the catalog is. A plain YouTube search
-/// would mostly find music videos, with their intros and different lengths.
-fn search_url(wanted: &Wanted) -> String {
-    let words = format!("{} {}", wanted.artist, wanted.title);
-    let mut url = Url::parse_with_params("https://music.youtube.com/search", [("q", words)])
-        .expect("the address is fixed and the words are encoded");
-    url.set_fragment(Some("songs"));
-    url.into()
+/// Which part of YouTube Music's search to look in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    /// The album recordings as the labels supplied them, which is what a
+    /// track in the catalog is.
+    Songs,
+    /// Uploads: music videos, with their intros and different lengths, but
+    /// also music that YouTube Music has no song of.
+    Videos,
 }
 
-fn watch_url(id: &str) -> String {
-    format!("https://music.youtube.com/watch?v={id}")
+/// The page of YouTube Music's search that lists songs, or videos, for
+/// these words.
+fn search_url(words: &str, section: Section) -> String {
+    let mut url = Url::parse_with_params("https://music.youtube.com/search", [("q", words)])
+        .expect("the address is fixed and the words are encoded");
+    url.set_fragment(Some(match section {
+        Section::Songs => "songs",
+        Section::Videos => "videos",
+    }));
+    url.into()
 }
 
 /// A video's ID as YouTube writes them. Checked before an ID goes back to
 /// yt-dlp inside an address.
-pub(super) fn is_video_id(id: &str) -> bool {
+pub(crate) fn is_video_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 32
         && id
@@ -216,6 +274,11 @@ struct Video {
     /// Seconds.
     #[serde(default)]
     duration: Option<f64>,
+    /// Who it is by, as YouTube knows it.
+    #[serde(default)]
+    artist: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
 }
 
 /// Reads the videos yt-dlp described, one JSON object to a line. Lines that
@@ -226,6 +289,7 @@ fn parse_candidates(stdout: &str) -> Vec<Candidate> {
         .filter_map(|line| serde_json::from_str::<Video>(line.trim()).ok())
         .filter(|video| is_video_id(&video.id))
         .map(|video| Candidate {
+            detail: video.artist.or(video.channel),
             title: video.track.or(video.title).unwrap_or_default(),
             duration_ms: video
                 .duration
@@ -274,11 +338,13 @@ impl Source for YtDlp {
         candidate: &'a Candidate,
     ) -> BoxFuture<'a, Result<StreamTarget, SourceError>> {
         Box::pin(async move {
-            if !is_video_id(&candidate.id) {
+            // A YouTube video, or a song's page from a link.
+            let Some(address) = crate::links::audio_address(&candidate.id) else {
                 return Err(SourceError("That is not a YouTube video.".to_owned()));
-            }
+            };
             if let Some(direct) = self
                 .direct()
+                .filter(|_| is_video_id(&candidate.id))
                 .filter(|direct| direct.asks_for(&candidate.id))
             {
                 match direct.audio(&candidate.id, &candidate.title).await {
@@ -294,7 +360,7 @@ impl Source for YtDlp {
                 // Only where the audio is: nothing is downloaded.
                 "--get-url".to_owned(),
                 "--".to_owned(),
-                watch_url(&candidate.id),
+                address,
             ]);
             let output = self.run(&arguments, STREAM_LIMIT).await?;
             if !output.success {
@@ -340,40 +406,49 @@ impl Source for YtDlp {
         })
     }
 
+    /// YouTube Music's songs for the track, or, where none fits it well,
+    /// the videos that do (see [`super::video_fits`]): much music is there
+    /// only as uploads, game soundtracks among it. Videos are searched for
+    /// by the artist and title, and then by the album and title, which
+    /// finds uploads of a game's soundtrack named after the game. A song
+    /// that fits only by length comes after a video that fits.
     fn find<'a>(
         &'a self,
         wanted: &'a Wanted,
     ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
         Box::pin(async move {
-            if let Some(direct) = self.direct() {
-                match direct.search(wanted).await {
-                    Ok(candidates) if !candidates.is_empty() => return Ok(candidates),
-                    // Same search as yt-dlp's, but an answer that changed
-                    // shape could read as nothing.
-                    Ok(_) => tracing::debug!(
-                        title = %wanted.title,
-                        "nothing found asking directly; asking yt-dlp"
-                    ),
-                    Err(error) => Self::direct_failed("searching", &error),
+            let by_artist = format!("{} {}", wanted.artist, wanted.title);
+            let songs = self.search(wanted, &by_artist, Section::Songs).await;
+            if let Ok(found) = &songs
+                && found.iter().any(|song| super::fits_well(wanted, song))
+            {
+                return songs;
+            }
+            let mut searches = vec![by_artist];
+            if let Some(album) = wanted.album.as_deref().map(str::trim)
+                && !album.is_empty()
+                && !album.eq_ignore_ascii_case(wanted.title.trim())
+            {
+                searches.push(format!("{album} {}", wanted.title));
+            }
+            for words in &searches {
+                match self.search(wanted, words, Section::Videos).await {
+                    Ok(videos) => {
+                        let mut fitting: Vec<Candidate> = videos
+                            .into_iter()
+                            .filter(|video| super::video_fits(wanted, video))
+                            .collect();
+                        if !fitting.is_empty() {
+                            fitting.extend(songs.unwrap_or_default());
+                            return Ok(fitting);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "could not search YouTube Music's videos");
+                    }
                 }
             }
-            let mut arguments = common_arguments();
-            arguments.extend([
-                // Describe each result instead of fetching it.
-                "--dump-json".to_owned(),
-                "--playlist-end".to_owned(),
-                CANDIDATES.to_string(),
-                "--".to_owned(),
-                search_url(wanted),
-            ]);
-            let output = self.run(&arguments, SEARCH_LIMIT).await?;
-            let candidates = parse_candidates(&output.stdout);
-            // yt-dlp reports failure if any one result could not be read,
-            // which is no reason to throw away the ones that could.
-            if candidates.is_empty() && !output.success {
-                return Err(SourceError(reason(&output.stderr)));
-            }
-            Ok(candidates)
+            songs
         })
     }
 
@@ -383,9 +458,10 @@ impl Source for YtDlp {
         into: &'a Path,
     ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
         Box::pin(async move {
-            if !is_video_id(&candidate.id) {
+            // A YouTube video, or a song's page from a link.
+            let Some(address) = crate::links::audio_address(&candidate.id) else {
                 return Err(SourceError("That is not a YouTube video.".to_owned()));
-            }
+            };
             let mut arguments = common_arguments();
             arguments.extend([
                 "--no-playlist".to_owned(),
@@ -401,7 +477,7 @@ impl Source for YtDlp {
                 "--output".to_owned(),
                 "audio.%(ext)s".to_owned(),
                 "--".to_owned(),
-                watch_url(&candidate.id),
+                address,
             ]);
             let output = self.run(&arguments, FETCH_LIMIT).await?;
             if !output.success {
@@ -438,6 +514,8 @@ mod tests {
     struct FakeProgram {
         runs: Mutex<Vec<Vec<String>>>,
         answer: Result<Output, &'static str>,
+        /// The answers to searches of videos, in turn, then `answer`.
+        videos: Mutex<Vec<Output>>,
         /// A file to leave in the folder named after `--paths`.
         leaves: Option<&'static str>,
     }
@@ -447,6 +525,7 @@ mod tests {
             Self {
                 runs: Mutex::new(Vec::new()),
                 answer: Ok(answer),
+                videos: Mutex::new(Vec::new()),
                 leaves: None,
             }
         }
@@ -467,6 +546,12 @@ mod tests {
                         .map(|at| PathBuf::from(&arguments[at + 1]))
                         .unwrap();
                     std::fs::write(folder.join(name), b"sound").unwrap();
+                }
+                if arguments.last().is_some_and(|url| url.ends_with("#videos")) {
+                    let mut videos = self.videos.lock().unwrap();
+                    if !videos.is_empty() {
+                        return Ok(videos.remove(0));
+                    }
                 }
                 match &self.answer {
                     Ok(output) => Ok(output.clone()),
@@ -518,10 +603,107 @@ mod tests {
             album: None,
         };
 
+        let words = format!("{} {}", wanted.artist, wanted.title);
         assert_eq!(
-            search_url(&wanted),
+            search_url(&words, Section::Songs),
             "https://music.youtube.com/search?q=AC%2FDC+Either%2FOr+%26+%231+Crush%3F#songs"
         );
+        assert_eq!(
+            search_url(&words, Section::Videos),
+            "https://music.youtube.com/search?q=AC%2FDC+Either%2FOr+%26+%231+Crush%3F#videos"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_fitting_song_the_videos_that_fit_are_looked_at() {
+        let mut program = FakeProgram::answering(ok(concat!(
+            r#"{"id": "rPD0u2wESbA", "title": "Lullaby", "duration": 110}"#,
+            "\n",
+        )));
+        program.videos = Mutex::new(vec![ok(concat!(
+            r#"{"id": "pRzpTZnzXWc", "title": "Katawa Shoujo OST - Lullaby of Open Eyes", "duration": 190, "channel": "Ravenholme"}"#,
+            "\n",
+            r#"{"id": "oSMrq-hLp78", "title": "Katawa Shoujo OST - Lullaby of Open Eyes [Extended 1.8 hour]", "duration": 6480}"#,
+            "\n",
+            r#"{"id": "someoneelse", "title": "Lullaby of Open Eyes", "duration": 189}"#,
+            "\n",
+        ))]);
+        let (source, program) = ytdlp(program);
+        let wanted = Wanted {
+            title: "Lullaby of Open Eyes".to_owned(),
+            artist: "NicolArmarfi & CplCrud".to_owned(),
+            duration_ms: Some(189_000),
+            album: Some("Katawa Shoujo Enigmatic Box of Sound".to_owned()),
+        };
+
+        let candidates = source.find(&wanted).await.unwrap();
+
+        // The upload that names the game, then the songs, which fit only
+        // if nothing else does; not the hour-long one, nor one that says
+        // nothing of the artist or the game.
+        let ids: Vec<&str> = candidates.iter().map(|found| found.id.as_str()).collect();
+        assert_eq!(ids, ["pRzpTZnzXWc", "rPD0u2wESbA"]);
+        assert_eq!(candidates[0].detail.as_deref(), Some("Ravenholme"));
+        assert_eq!(
+            super::super::choose(&wanted, &candidates).map(|found| found.id.as_str()),
+            Some("pRzpTZnzXWc")
+        );
+        let runs = program.runs.lock().unwrap();
+        assert!(runs[1].last().unwrap().ends_with("#videos"));
+    }
+
+    #[tokio::test]
+    async fn videos_are_looked_for_by_the_album_too() {
+        let mut program = FakeProgram::answering(ok(""));
+        program.videos = Mutex::new(vec![
+            // By the artist: the game's final soundtrack, a different take.
+            ok(concat!(
+                r#"{"id": "final", "title": "Katawa Shoujo OST - Daylight", "duration": 106}"#,
+                "\n",
+            )),
+            // By the album: the take on it.
+            ok(concat!(
+                r#"{"id": "beta", "title": "Katawa Shoujo Beta OST #9 | Daylight", "duration": 145}"#,
+                "\n",
+            )),
+        ]);
+        let (source, program) = ytdlp(program);
+        let wanted = Wanted {
+            title: "Daylight".to_owned(),
+            artist: "NicolArmarfi".to_owned(),
+            duration_ms: Some(146_000),
+            album: Some("Katawa Shoujo Enigmatic Box of Sound".to_owned()),
+        };
+
+        let candidates = source.find(&wanted).await.unwrap();
+
+        let ids: Vec<&str> = candidates.iter().map(|found| found.id.as_str()).collect();
+        assert_eq!(ids, ["beta"]);
+        let runs = program.runs.lock().unwrap();
+        let searched: Vec<&str> = runs
+            .iter()
+            .map(|run| run.last().unwrap().as_str())
+            .collect();
+        assert_eq!(
+            searched,
+            [
+                "https://music.youtube.com/search?q=NicolArmarfi+Daylight#songs",
+                "https://music.youtube.com/search?q=NicolArmarfi+Daylight#videos",
+                "https://music.youtube.com/search?q=Katawa+Shoujo+Enigmatic+Box+of+Sound+Daylight#videos",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_song_that_fits_is_enough() {
+        let (source, program) = ytdlp(FakeProgram::answering(ok(concat!(
+            r#"{"id": "1uYWYWPc9HU", "title": "Karma Police", "duration": 264}"#,
+            "\n",
+        ))));
+
+        source.find(&karma_police()).await.unwrap();
+
+        assert_eq!(program.runs.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -584,6 +766,7 @@ mod tests {
                 id: "wHxOiAz4NF8".to_owned(),
                 title: "Discipline".to_owned(),
                 duration_ms: Some(259_000),
+                detail: Some("Nine Inch Nails".to_owned()),
                 ..Candidate::default()
             }
         );

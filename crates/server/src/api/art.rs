@@ -72,6 +72,36 @@ pub async fn artist(
     serve(picture, request).await
 }
 
+#[derive(Deserialize)]
+pub struct RemoteQuery {
+    url: String,
+}
+
+/// A picture from one of the music sites links lead to, by its address, as
+/// YouTube Music's search results show: through the server, so that pages
+/// ask only it.
+pub async fn remote(
+    State(state): State<AppState>,
+    Query(query): Query<RemoteQuery>,
+) -> Result<Response, ApiError> {
+    let (data, mime_type) = state
+        .art
+        .remote(&query.url)
+        .await
+        .map_err(ApiError::ArtUnavailable)?
+        .ok_or(ApiError::NoArt)?;
+    let mut response = data.into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&mime_type) {
+        headers.insert(axum::http::header::CONTENT_TYPE, value);
+    }
+    headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    Ok(response)
+}
+
 async fn serve(picture: Option<Picture>, request: Request) -> Result<Response, ApiError> {
     let picture = picture.ok_or(ApiError::NoArt)?;
     let mime = picture.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);

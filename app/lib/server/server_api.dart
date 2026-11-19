@@ -71,6 +71,10 @@ class ServerApi {
   /// times.
   static const _musicBrainzTimeout = Duration(seconds: 45);
 
+  /// Reading a link's page takes the server a few seconds, a long playlist
+  /// longer.
+  static const _linkTimeout = Duration(seconds: 100);
+
   /// The most albums the server returns for one request.
   static const _pageSize = 500;
 
@@ -317,6 +321,11 @@ class ServerApi {
     query: {'size': '$size'},
   );
 
+  /// Where a picture on one of the music sites links lead to is, through
+  /// the server: a YouTube Music song's in search results.
+  Uri remoteArtUrl(String address) =>
+      _url(['api', 'v1', 'art', 'remote'], query: {'url': address});
+
   /// Where a photo of a MusicBrainz artist is.
   Uri artistArtUrl(String musicbrainzId, int size) => _url(
     ['api', 'v1', 'art', 'artists', musicbrainzId],
@@ -442,6 +451,40 @@ class ServerApi {
           timeout: _musicBrainzTimeout,
         ),
         TrackSearchResult.fromJson,
+      );
+
+  /// What the page at a link to YouTube, YouTube Music, Bandcamp or
+  /// SoundCloud has on it, as adding it would bring it in. The server reads
+  /// the page, which takes a few seconds.
+  Future<LinkPreview> previewLink(String url) async => LinkPreview.fromJson(
+    await _post(
+      ['api', 'v1', 'links', 'preview'],
+      {'url': url},
+      timeout: _linkTimeout,
+    ),
+  );
+
+  /// Reads a catalog album again from wherever it came from: MusicBrainz,
+  /// the music folder, or the page it was added from.
+  Future<RefreshedAlbum> refreshAlbum(String albumId) async =>
+      RefreshedAlbum.fromJson(
+        await _post(
+          ['api', 'v1', 'catalog', 'albums', albumId, 'refresh'],
+          const {},
+          timeout: _linkTimeout,
+        ),
+      );
+
+  /// Adds what the page at a link has on it: to the library, with its
+  /// audio fetched from the page, or with [library] false only to the
+  /// catalog, to play it.
+  Future<AddedFromLink> addLink(String url, {bool library = true}) async =>
+      AddedFromLink.fromJson(
+        await _post(
+          ['api', 'v1', 'links'],
+          {'url': url, 'library': library},
+          timeout: _linkTimeout,
+        ),
       );
 
   /// Adds an album to the library, with its artists and tracks, from a
@@ -765,8 +808,11 @@ class ServerApi {
     Duration timeout = _timeout,
   }) => _send('GET', path, query: query, timeout: timeout);
 
-  Future<Json> _post(List<String> path, Json? body) =>
-      _send('POST', path, body: body);
+  Future<Json> _post(
+    List<String> path,
+    Json? body, {
+    Duration timeout = _timeout,
+  }) => _send('POST', path, body: body, timeout: timeout);
 
   /// Sends a request and returns the JSON object in the answer, or an empty
   /// one when the server answers with no content.
@@ -815,6 +861,15 @@ class ServerApi {
     try {
       decoded = jsonDecode(utf8.decode(response.bodyBytes));
     } on FormatException {
+      // A server error without the server's words is a proxy's page in
+      // front of it: Cloudflare's, say, which puts its own in place of a
+      // 502 or 504, or says the server could not be reached.
+      if (response.statusCode >= 500) {
+        throw ServerException(
+          'The server, or a proxy in front of it, failed without saying why '
+          '(HTTP ${response.statusCode}).',
+        );
+      }
       throw ServerException(
         '$baseUrl answered, but not like a Modulo server '
         '(HTTP ${response.statusCode}).',

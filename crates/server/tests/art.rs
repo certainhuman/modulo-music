@@ -173,10 +173,10 @@ async fn a_service_that_fails_is_not_asked_again_at_once() {
         .get(&format!("/api/v1/art/release-groups/{ALBUM}"))
         .await;
 
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["error"]["code"], "art_unavailable");
-    assert_eq!(again, StatusCode::BAD_GATEWAY);
+    assert_eq!(again, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(setup.asked(&at).await, 1);
 }
 

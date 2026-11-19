@@ -84,6 +84,9 @@ pub struct StreamResolver {
     permits: Semaphore,
     /// Tracks a copy has been asked for since the server started.
     kept: Mutex<HashSet<Uuid>>,
+    /// The very match of tracks added from a link: their own pages, which
+    /// are streamed from rather than searched for.
+    pinned: Mutex<HashMap<StreamKey, Candidate>>,
 }
 
 impl StreamResolver {
@@ -99,7 +102,17 @@ impl StreamResolver {
             looking: Mutex::new(HashMap::new()),
             permits: Semaphore::new(LOOKUPS_AT_ONCE),
             kept: Mutex::new(HashSet::new()),
+            pinned: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Has `key` stream from `candidate`, its own page, rather than from
+    /// what a search finds.
+    pub fn pin(&self, key: StreamKey, candidate: Candidate) {
+        self.pinned
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, candidate);
     }
 
     pub fn fetcher(&self) -> Option<&Arc<Fetcher>> {
@@ -139,7 +152,7 @@ impl StreamResolver {
                     .acquire()
                     .await
                     .map_err(|error| error.to_string())?;
-                self.look_up(wanted).await
+                self.look_up(key, wanted).await
             })
             .await
             .clone();
@@ -228,7 +241,13 @@ impl StreamResolver {
             .cloned()
     }
 
-    async fn look_up(&self, wanted: &Wanted) -> Result<Found, String> {
+    async fn look_up(&self, key: StreamKey, wanted: &Wanted) -> Result<Found, String> {
+        let pinned = self
+            .pinned
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned();
         let sources: Vec<_> = self
             .fetcher
             .as_ref()
@@ -238,6 +257,30 @@ impl StreamResolver {
             .filter(|source| source.can_stream())
             .collect();
         let mut reason = "Nothing on the server can stream.".to_owned();
+        if let Some(candidate) = pinned {
+            // Its own page, through yt-dlp.
+            let Some(source) = sources
+                .iter()
+                .find(|source| source.key() == crate::fetch::ytdlp::PROVIDER)
+            else {
+                return Err("Streaming from a link needs yt-dlp as a source.".to_owned());
+            };
+            let target = source
+                .stream(&candidate)
+                .await
+                .map_err(|error| format!("{}: {error}", source.name()))?;
+            let usable_until = target
+                .expires_at
+                .map_or(now() + UNDATED_LIFETIME.as_secs() as i64, |expires| {
+                    expires - EXPIRY_MARGIN.as_secs() as i64
+                });
+            return Ok(Found {
+                source: source.key().to_owned(),
+                candidate,
+                target,
+                usable_until,
+            });
+        }
         for source in sources {
             let candidates = match source.find(wanted).await {
                 Ok(candidates) => candidates,

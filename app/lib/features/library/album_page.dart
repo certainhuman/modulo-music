@@ -255,6 +255,7 @@ class _AlbumMenu extends ConsumerWidget {
           value: () => upgradeAlbum(context, ref, album),
           child: const Text('Find better audio for the album'),
         ),
+        refreshMenuItem(context, ref, album.album),
         if (inLibrary)
           PopupMenuItem(
             enabled: online,

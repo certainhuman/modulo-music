@@ -160,7 +160,8 @@ pub async fn after(
     recording: Uuid,
     release_group: Uuid,
 ) -> Result<Vec<Upcoming>, ImportError> {
-    let tracks = import::recordings_of(&cache.album(musicbrainz, release_group).await?);
+    let release = cache.album(musicbrainz, release_group).await?;
+    let tracks = import::recordings_of(&release);
     let title = cache
         .recording(recording)
         .map(|found| found.title.to_lowercase());
@@ -172,7 +173,10 @@ pub async fn after(
             .collect(),
     };
     if let Some(next) = rest.first() {
-        streams.warm(StreamKey::Recording(next.id), wanted(next, None));
+        streams.warm(
+            StreamKey::Recording(next.id),
+            wanted(next, Some(&release.release_group.title)),
+        );
     }
     Ok(rest.into_iter().map(Upcoming::of).collect())
 }

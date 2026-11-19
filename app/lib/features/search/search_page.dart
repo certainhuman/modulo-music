@@ -1,13 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
+import 'package:modulo/features/search/found_tracks.dart';
+import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/features/search/search.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
+import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -154,6 +158,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     search.submit(words);
                   },
                 )
+              : isMusicLink(request.text)
+              ? LinkResult(link: request.text.trim())
               : switch (request.kind) {
                   SearchKind.all => _AllResults(text: request.text),
                   SearchKind.albums => _Results(
@@ -167,6 +173,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     onRetry: () =>
                         ref.invalidate(trackSearchProvider(request.text)),
                     tile: (track) => _TrackTile(track: track),
+                    // Below MusicBrainz's: what YouTube Music has and it
+                    // lacks.
+                    more: (results) =>
+                        YoutubeMusicSection(songs: results.youtubeMusic),
+                    hasMore: (results) => results.youtubeMusic.isNotEmpty,
                   ),
                   SearchKind.artists => _Results(
                     results: ref.watch(artistSearchProvider(request.text)),
@@ -187,11 +198,17 @@ class _Results<T> extends StatelessWidget {
     required this.results,
     required this.onRetry,
     required this.tile,
+    this.more,
+    this.hasMore,
   });
 
   final AsyncValue<SearchResults<T>> results;
   final VoidCallback onRetry;
   final Widget Function(T result) tile;
+
+  /// Under the list: results from elsewhere.
+  final Widget Function(SearchResults<T> results)? more;
+  final bool Function(SearchResults<T> results)? hasMore;
 
   @override
   Widget build(BuildContext context) {
@@ -201,7 +218,8 @@ class _Results<T> extends StatelessWidget {
       skipLoadingOnRefresh: false,
       loading: () => const _Searching(),
       error: (error, _) => ErrorState(message: '$error', onRetry: onRetry),
-      data: (results) => results.items.isEmpty
+      data: (results) =>
+          results.items.isEmpty && !(hasMore?.call(results) ?? false)
           ? const EmptyState(
               icon: Icons.search_off,
               title: 'Nothing found',
@@ -211,6 +229,7 @@ class _Results<T> extends StatelessWidget {
               children: [
                 if (results.isPartial) const _PartialNote(),
                 for (final result in results.items) tile(result),
+                ?more?.call(results),
               ],
             ),
     );
@@ -355,11 +374,31 @@ class _TrackTile extends ConsumerWidget {
     final albumId = album == null
         ? null
         : catalogIdOf(ref, album.musicbrainzId, album.catalogId);
+    final key = recordingKey(track.musicbrainzId);
+    final trackId =
+        ref.watch(foundTracksProvider.select((found) => found[key]?.trackId)) ??
+        track.trackId;
     return TrackRow(
       current: isCurrent,
       playing: isCurrent && playing,
       busy: starting,
       busyLabel: 'Starting ${track.title}',
+      // Hearting a song the catalog has not got adds it as a song on its
+      // own, as playing it does.
+      favourite: FoundFavouriteButton(
+        trackId: trackId,
+        title: track.title,
+        obtain: () async {
+          final added = await ref
+              .read(serverApiProvider)
+              .listen(track.musicbrainzId);
+          ref.read(foundTracksProvider.notifier).learn(key, (
+            trackId: added.id,
+            albumId: null,
+          ));
+          return ListedTrack(track: added);
+        },
+      ),
       leading: TrackCover(switch (album) {
         final album? => ArtSource.releaseGroup(album.musicbrainzId),
         null => null,
@@ -640,10 +679,13 @@ class _AllResults extends ConsumerWidget {
     final foundAlbums = albums.value?.items ?? const <AlbumSearchResult>[];
     final foundTracks = tracks.value?.items ?? const <TrackSearchResult>[];
     final foundArtists = artists.value?.items ?? const <ArtistSearchResult>[];
+    final fromYoutubeMusic =
+        tracks.value?.youtubeMusic ?? const <YoutubeMusicSong>[];
     if (all.every((results) => results.hasValue) &&
         foundAlbums.isEmpty &&
         foundTracks.isEmpty &&
-        foundArtists.isEmpty) {
+        foundArtists.isEmpty &&
+        fromYoutubeMusic.isEmpty) {
       return const EmptyState(
         icon: Icons.search_off,
         title: 'Nothing found',
@@ -712,6 +754,7 @@ class _AllResults extends ConsumerWidget {
             );
           },
         ),
+        YoutubeMusicSection(songs: fromYoutubeMusic, limit: 4),
         if (foundAlbums.isNotEmpty)
           Shelf(
             title: 'Albums',

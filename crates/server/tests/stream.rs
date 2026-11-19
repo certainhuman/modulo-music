@@ -266,7 +266,7 @@ async fn a_track_nothing_matches_fails_at_once_when_asked_again() {
     let (second, _, _) = setup.stream(None).await;
     let (third, _, _) = setup.stream(Some("bytes=1000-")).await;
 
-    assert_eq!(first, StatusCode::BAD_GATEWAY);
+    assert_eq!(first, StatusCode::SERVICE_UNAVAILABLE);
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
         body["error"]["message"],
@@ -274,7 +274,10 @@ async fn a_track_nothing_matches_fails_at_once_when_asked_again() {
     );
     assert_eq!(
         (second, third),
-        (StatusCode::BAD_GATEWAY, StatusCode::BAD_GATEWAY)
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::SERVICE_UNAVAILABLE
+        )
     );
     assert_eq!(setup.source.searched.lock().unwrap().len(), 1);
 }
@@ -318,7 +321,7 @@ async fn a_source_that_fails_says_so() {
 
     let (status, _, body) = setup.stream(None).await;
 
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["error"]["code"], "stream_failed");
 }

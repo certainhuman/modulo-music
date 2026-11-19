@@ -435,15 +435,27 @@ class PlaylistDetail {
 
 /// What a search of MusicBrainz found, best match first.
 class SearchResults<T> {
-  const SearchResults({required this.items, required this.isPartial});
+  const SearchResults({
+    required this.items,
+    required this.isPartial,
+    this.youtubeMusic = const [],
+  });
 
   factory SearchResults.fromJson(Json json, T Function(Json) parse) =>
       SearchResults(
         items: _list(json['items'], parse),
         isPartial: json['partial'] as bool? ?? false,
+        // Only song searches have them.
+        youtubeMusic: json['youtube_music'] == null
+            ? const []
+            : _list(json['youtube_music'], YoutubeMusicSong.fromJson),
       );
 
   final List<T> items;
+
+  /// For a song search: songs YouTube Music has that MusicBrainz did not
+  /// find, cleaned up, each once, best first.
+  final List<YoutubeMusicSong> youtubeMusic;
 
   /// Whether more matched than the server could look at, so that the best
   /// match may be missing. Searching for a title together with its artist is
@@ -505,6 +517,7 @@ class TrackSearchResult {
     this.artists = const [],
     this.duration,
     this.album,
+    this.trackId,
   });
 
   factory TrackSearchResult.fromJson(Json json) {
@@ -517,6 +530,7 @@ class TrackSearchResult {
       artists: _creditsOf(json),
       duration: durationMs == null ? null : Duration(milliseconds: durationMs),
       album: album == null ? null : TrackSearchAlbum.fromJson(album),
+      trackId: json['track_id'] as String?,
     );
   }
 
@@ -530,6 +544,9 @@ class TrackSearchResult {
 
   /// `null` when MusicBrainz lists the song on no album.
   final TrackSearchAlbum? album;
+
+  /// The catalog's track for it, if it has been played or added before.
+  final String? trackId;
 }
 
 class TrackSearchAlbum {
@@ -1346,4 +1363,206 @@ class ArtistPage {
 
   /// Their songs most played on the server, most first.
   final List<ListedTrack> popular;
+}
+
+/// A song YouTube Music has that MusicBrainz does not, as a search offers
+/// it.
+class YoutubeMusicSong {
+  const YoutubeMusicSong({
+    required this.videoId,
+    required this.title,
+    required this.artist,
+    this.album,
+    this.albumLink,
+    this.duration,
+    this.official = false,
+    this.picture,
+    this.trackId,
+    this.catalogAlbumId,
+  });
+
+  factory YoutubeMusicSong.fromJson(Json json) => YoutubeMusicSong(
+    videoId: json['video_id'] as String,
+    title: json['title'] as String,
+    artist: json['artist'] as String,
+    album: json['album'] as String?,
+    albumLink: json['album_link'] as String?,
+    trackId: json['track_id'] as String?,
+    catalogAlbumId: json['catalog_album_id'] as String?,
+    duration: switch (json['duration_ms'] as int?) {
+      final ms? => Duration(milliseconds: ms),
+      null => null,
+    },
+    official: json['official'] as bool? ?? false,
+    picture: json['picture'] as String?,
+  );
+
+  final String videoId;
+  final String title;
+  final String artist;
+  final String? album;
+
+  /// Its album on YouTube Music, to play or add the whole of.
+  final String? albumLink;
+  final Duration? duration;
+
+  /// Released as a song, rather than uploaded as a video.
+  final bool official;
+
+  /// The catalog's track for it, if it has been played or added before.
+  final String? trackId;
+
+  /// The album of the catalog that track is on.
+  final String? catalogAlbumId;
+
+  /// Its picture's address on YouTube's own sites.
+  final String? picture;
+
+  /// The link that plays or adds it.
+  String get link => 'https://music.youtube.com/watch?v=$videoId';
+}
+
+/// What a link's page has on it, as adding it would bring it in.
+class LinkPreview {
+  const LinkPreview({
+    required this.url,
+    required this.title,
+    required this.artist,
+    required this.kind,
+    required this.tracks,
+    this.year,
+    this.picture,
+  });
+
+  factory LinkPreview.fromJson(Json json) => LinkPreview(
+    url: json['url'] as String,
+    title: json['title'] as String,
+    artist: json['artist'] as String,
+    kind: json['kind'] as String? ?? 'Album',
+    year: json['year'] as String?,
+    picture: json['picture'] as String?,
+    tracks: _list(json['tracks'], LinkTrack.fromJson),
+  );
+
+  final String url;
+  final String title;
+  final String artist;
+
+  /// Album, or Single for a song on its own.
+  final String kind;
+  final String? year;
+  final String? picture;
+  final List<LinkTrack> tracks;
+}
+
+class LinkTrack {
+  const LinkTrack({
+    required this.position,
+    required this.title,
+    required this.artist,
+    this.duration,
+  });
+
+  factory LinkTrack.fromJson(Json json) => LinkTrack(
+    position: json['position'] as int,
+    title: json['title'] as String,
+    artist: json['artist'] as String,
+    duration: switch (json['duration_ms'] as int?) {
+      final ms? => Duration(milliseconds: ms),
+      null => null,
+    },
+  );
+
+  final int position;
+  final String title;
+  final String artist;
+  final Duration? duration;
+}
+
+/// What adding a link brought in: its album, and its songs.
+/// An album read again from wherever it came from.
+class RefreshedAlbum {
+  const RefreshedAlbum({
+    required this.album,
+    this.refreshed = const [],
+    this.problems = const [],
+    this.added = 0,
+  });
+
+  factory RefreshedAlbum.fromJson(Json json) => RefreshedAlbum(
+    album: AlbumDetail.fromJson(json['album'] as Json),
+    refreshed: [
+      for (final source in (json['refreshed'] as List<dynamic>? ?? const []))
+        source as String,
+    ],
+    problems: [
+      for (final problem in (json['problems'] as List<dynamic>? ?? const []))
+        (
+          source: (problem as Json)['source'] as String,
+          message: problem['message'] as String,
+        ),
+    ],
+    added: json['added'] as int? ?? 0,
+  );
+
+  /// The album as it is now.
+  final AlbumDetail album;
+
+  /// Where it was read from again: `musicbrainz`, `music_folder`, `link`.
+  final List<String> refreshed;
+
+  /// Where it could not be, and why.
+  final List<({String source, String message})> problems;
+
+  /// How many songs it gained.
+  final int added;
+
+  /// What happened, in words: what was added, and what could not be read.
+  String describe(String title) {
+    final done = switch (added) {
+      0 => 'Refreshed "$title".',
+      1 => 'Refreshed "$title": 1 song added.',
+      _ => 'Refreshed "$title": $added songs added.',
+    };
+    return [
+      done,
+      for (final problem in problems)
+        '${_sourceNames[problem.source] ?? problem.source}: ${problem.message}',
+    ].join(' ');
+  }
+
+  static const _sourceNames = {
+    'musicbrainz': 'MusicBrainz',
+    'music_folder': 'Music folder',
+    'link': 'Its page',
+  };
+}
+
+class AddedFromLink {
+  const AddedFromLink({
+    required this.albumId,
+    required this.tracks,
+    this.sources = const [],
+  });
+
+  factory AddedFromLink.fromJson(Json json) => AddedFromLink(
+    albumId: json['album_id'] as String,
+    tracks: _list(json['tracks'], ListedTrack.fromJson),
+    sources: [
+      for (final track in (json['tracks'] as List<dynamic>? ?? const []))
+        (track as Json)['source'] as String? ?? '',
+    ],
+  );
+
+  final String albumId;
+  final List<ListedTrack> tracks;
+
+  /// The page (or YouTube video) each of [tracks] came from, in order.
+  final List<String> sources;
+
+  /// Where the song from [source] is among [tracks], or `null`.
+  int? indexOf(String source) {
+    final index = sources.indexOf(source);
+    return index < 0 || index >= tracks.length ? null : index;
+  }
 }

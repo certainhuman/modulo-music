@@ -136,6 +136,30 @@ void main() {
       expect(app.server.favourites, [_fitterHappierTrackId]);
     });
 
+    testWidgets('a song found can be a favourite before it is played', (
+      tester,
+    ) async {
+      final app = await _searchForSongs(tester);
+      final heart = find.descendant(
+        of: _row(_radiohead),
+        matching: find.byTooltip('Add to favourites'),
+      );
+
+      await tester.tap(heart);
+      await tester.pumpAndSettle();
+
+      // Added as a song on its own, as playing it would, then hearted.
+      expect(app.server.listens, [_karmaPolice]);
+      expect(app.server.favourites, hasLength(1));
+      expect(
+        find.descendant(
+          of: _row(_radiohead),
+          matching: find.byTooltip('Remove from favourites'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('when what follows cannot be found, the song plays alone', (
       tester,
     ) async {

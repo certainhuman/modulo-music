@@ -90,6 +90,19 @@ class _ArtImageState extends ConsumerState<ArtImage> {
 
   @override
   Widget build(BuildContext context) {
+    // Forgotten, as after its album was refreshed: loaded again, the old
+    // picture shown until the new one comes.
+    ref.listen(
+      artVersionsProvider.select((versions) => versions[widget.source]),
+      (_, _) {
+        final shown = _bytes;
+        setState(() {
+          _source = null;
+          _load();
+          _bytes ??= shown;
+        });
+      },
+    );
     final theme = Theme.of(context);
     final size = widget.size;
     final radius = widget.circle

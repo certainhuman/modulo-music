@@ -209,8 +209,11 @@ under `/api/v1`:
 | `GET /metadata/artists?q=` | Search MusicBrainz for artists. |
 | `GET /metadata/artists/{id}` | An artist's page: who they are (`kind`, `country`, `begin`, `end`), their `catalog_id` if the catalog has them, whether you are `following` them, everything they have released (`releases`, up to 300 release groups, newest first, leaving out those with no official release, such as bootlegs, unless that is all there is; each with its `kind`, `secondary_kinds` such as `Live` or `Compilation`, and `catalog_id` if it is in the catalog), and their songs most played on this server (`popular`, up to 10). What MusicBrainz says is kept for an hour. |
 | `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. |
-| `GET /metadata/tracks?q=` | Search MusicBrainz for tracks (recordings), best match first. Each names the `album` to import to get it. |
-| `GET /art/release-groups/{id}?size=` | The cover of a MusicBrainz release group, at least `size` pixels wide (250, 500 or 1200; 500 if not said). 404 `no_art` when there is none, 502 `art_unavailable` when it could not be fetched just now. See Pictures. |
+| `GET /metadata/tracks?q=` | Search MusicBrainz for tracks (recordings), best match first. Each names the `album` to import to get it, and its catalog `track_id` if it has been played or added before. Also `youtube_music`: up to eight songs YouTube Music has that MusicBrainz did not find, each `{"video_id", "title", "artist", "album", "album_link", "duration_ms", "official", "picture", "track_id", "catalog_album_id"}`, best first (see Songs from YouTube Music); `album_link` is its album's YouTube Music page, to pass to `POST /links`, and `track_id` and `catalog_album_id` say what the catalog has of it. Empty where the server cannot read links. |
+| `POST /links/preview` | What the page at a link has on it, as adding it would bring it in, without adding it: `{"url", "title", "artist", "kind", "year", "picture", "tracks"}`, each track with its `position`, `title`, `artist`, `duration_ms` and `source`. Body: `{"url"}`. 400 for a link to another site, 409 `links_unavailable` without yt-dlp, 503 `link_unreadable` with why when the page could not be read. See Adding from a link. |
+| `POST /links` | Add what the page at a link has on it: an album and its songs, put in your library, with their audio fetched from the page itself. Body: `{"url", "library"}`; with `"library": false` it is only added to the catalog, as for a song played from a search. Answers `{"album_id", "tracks"}`, the songs as lists show them, each with the `source` it came from: a YouTube video's ID or a page's address. |
+| `GET /art/remote?url=` | A picture from YouTube, YouTube Music, Bandcamp or SoundCloud, by its address, as YouTube Music's search results give them, fetched through the server. 404 `no_art` for an address on another site. |
+| `GET /art/release-groups/{id}?size=` | The cover of a MusicBrainz release group, at least `size` pixels wide (250, 500 or 1200; 500 if not said). 404 `no_art` when there is none, 503 `art_unavailable` when it could not be fetched just now. See Pictures. |
 | `GET /catalog/albums/{id}/art?size=` | The cover of a catalog album: its release group's, its edition's, or the music folder's own. |
 | `GET /art/artists/{id}?size=` | A photo of a MusicBrainz artist (250, 500 or 960 wide), with whom to credit in `X-Modulo-Credit`, percent-encoded. |
 | `GET /metadata/albums/{id}` | An album (release group) as adding it would bring it in, without adding it: the same edition, with its `tracks` in order, each with its recording's `musicbrainz_id`, `disc` and `position`. `catalog_id` says if it is in the catalog already. Its tracks stream at `/listen/{recording}/stream`, and the first is got ready to stream. |
@@ -224,21 +227,27 @@ under `/api/v1`:
 | `POST /catalog/tracks` | Import a single track. Body: `{"musicbrainz_id": "<recording>"}`. |
 | `GET /catalog/albums`, `GET /catalog/albums/{id}` | List albums; one album with its tracks. |
 | `POST /catalog/albums/{id}/fetch` | Queue a fetch of audio for each of the album's tracks that has none. |
+| `POST /catalog/albums/{id}/refresh` | Read the album again from wherever it came from: MusicBrainz, the music folder, the page it was added from. Answers `{"album", "refreshed", "problems", "added"}`. See Refreshing an album. |
 | `GET /catalog/albums/{id}/fetch` | Whether the server can fetch at all (`available`), and which of the album's tracks are `queued`, `running` or `failed`, with the reason. |
 | `GET /catalog/artists`, `GET /catalog/artists/{id}` | List artists; one artist with their albums. |
 | `GET /catalog/tracks/{id}` | One track, with its renditions. |
-| `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 502 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
+| `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 503 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
 | `POST /catalog/tracks/{id}/upgrade` | Look for better audio for the track, in the background. 409 `upgrades_disabled` without an upgrade source. |
 | `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done` or `failed`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. |
 | `POST /catalog/tracks/{id}/upgrade/choose` | Fetch one of the offers and keep it whatever the server thinks of it. Body: `{"source", "id"}`. 409 `upgrade_in_progress` while the server is still busy with the track. |
 | `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting or failed to get better audio; ask for every track of it. |
-| `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 502 `stream_failed` if that fails. |
+| `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 503 `stream_failed` if that fails. |
 | `GET /capabilities` | What the server can do: `{"streaming", "upgrades"}`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
-| `GET /listen/{recording}/ready` | Whether a recording can be played now: 204 if the catalog has audio for it or a source can stream it, which is then found and kept so the stream asked for next starts at once. Otherwise 502 `stream_failed` with why, as "Nothing on YouTube Music matches this track.", or 404 `no_audio` on a server that cannot stream. Adds nothing. |
+| `GET /listen/{recording}/ready` | Whether a recording can be played now: 204 if the catalog has audio for it or a source can stream it, which is then found and kept so the stream asked for next starts at once. Otherwise 503 `stream_failed` with why, as "Nothing on YouTube Music matches this track.", or 404 `no_audio` on a server that cannot stream. Adds nothing. |
 | `GET /listen/{recording}/next?album=<release group>` | The songs after the recording on that album, as `{"items": [{"musicbrainz_id", "title", "artist", "artists", "duration_ms"}]}`. They are not added until they are played. |
 | `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result. |
+
+When something the server depends on fails, MusicBrainz, YouTube Music, a
+picture's site, it answers 503 with a code saying what, never 502 or 504:
+Cloudflare, which many servers sit behind, puts its own page in place of
+those, and the reason would be lost.
 
 Who made something comes two ways: `artist`, the credit as printed ("Easy
 Star All-Stars feat. Citizen Cope"), and `artists`, each artist credited
@@ -297,6 +306,44 @@ corrected.
 
 A track result names one album to import: the earliest official studio album
 the recording is on, or failing that an EP, a single, or a compilation.
+
+#### Songs from YouTube Music
+
+MusicBrainz lacks much: game soundtracks, songs only their artist has put
+up. So where the server can read links (see Adding from a link) and asks
+YouTube Music directly, a song search also asks YouTube Music, at the same
+time, for its songs and its videos, and offers up to eight that MusicBrainz
+did not find. YouTube Music lists the same song many times over, under
+names made for videos, so what it says is tidied first:
+
+- **Names are cleaned.** What says what an upload is rather than what the
+  song is called goes: "(Official Video)", "[HD]", "| Lyrics", "out now".
+  "Artist - Song" and "Artist // Song" give up their artist, "Game OST #01
+  - Song" and "Song - Game (OST)" their game, and a channel's name gives its
+  artist: "Radiohead - Topic", "RadioheadVEVO" and "Radiohead Official" are
+  all Radiohead. Brackets that say something about the song, "(Live)" or
+  "(feat. Someone)", stay, and artists listed twice are listed once.
+- **Each song is offered once.** Songs are told apart by artist and title,
+  compared in lower case, without accents or featured artists. A video's
+  channel is often not the artist, so a video of the same title and length
+  as another result is the same song, whoever put it up. Of the same song
+  twice, the song as released wins over a video of it. A different
+  take, live, a remix, acoustic, sped up, is a different song.
+- **What MusicBrainz found is left out**: the same title by the same artist
+  within ten seconds of the same length, or a video of the same title and
+  length by anyone. Its own result has the album.
+- **Ranking is by** how many of the words asked for the song's title,
+  artist and album have (more than half of them, with at least one in the
+  title, or it is not offered at all), then a title that is exactly the
+  words, a song as released over a video, and how often it has been played.
+  Takes rarely meant, sped up, slowed, nightcore, karaoke, an hour on loop,
+  are pushed down unless the search names them, as are uploads over a
+  quarter of an hour (unless it asks for a "full" album, an "OST" or a
+  "mix") and under thirty seconds.
+
+So "bookworm DEMISE", which MusicBrainz knows nothing of, offers DEMISE by
+bookworm once, from its album A New Beginning, rather than its song, its
+video and its lyric video.
 
 ### Local files
 
@@ -500,7 +547,18 @@ track at a time, about ten seconds each. For each track the server:
    percent, preferring one whose title has all the words of the track's.
    That is what tells the album recording from a live version or an edit. A
    track whose length the catalog does not know must match by title.
-3. Fetches its best audio as it is, usually Opus at around 130 kbps, without
+3. Where no song fits both ways, looks at the first eight of YouTube
+   Music's videos too: much music, game soundtracks among it, is there
+   only as uploads. Anyone can upload a video, so one must fit more
+   closely than a song: as long as the track, with all the words of its
+   title, no other take ("Piano Cover", "Extended", "sped up") unless the
+   track or its album is one or the artist's own channel put it up, and
+   something besides the title that says it is this song, the artist's
+   name or a word of the album's, in its title or its channel's name. So "Katawa
+   Shoujo OST - Lullaby of Open Eyes" stands for the song on "Katawa Shoujo
+   Enigmatic Box of Sound". A video that fits comes before a song that fits
+   only by length. The track needs a known length for this.
+4. Fetches its best audio as it is, usually Opus at around 130 kbps, without
    re-encoding, into `audio/youtube/` under the data folder, and records it
    as a rendition. From then on the track plays like any other.
 
@@ -509,6 +567,67 @@ with the reason, and is tried again the next time the album is asked for.
 Requests survive a restart of the server.
 
 Not there yet: choosing a different YouTube match by hand.
+
+### Adding from a link
+
+A link to a song, an album or a playlist on YouTube, YouTube Music, Bandcamp
+or SoundCloud can be added as it is, for music MusicBrainz has not got. Only
+links to those sites are read: yt-dlp would follow any address, and the
+server must not be made to visit others, such as the machines beside it.
+This needs yt-dlp (see Fetching audio).
+
+The server has yt-dlp list what the page has, without downloading
+anything, which takes two or three seconds:
+
+- A song is added as a single of its own name, or, where YouTube Music
+  names its album, on that album, with its year.
+- An album or a playlist is added as an album of its songs, up to 200, in
+  their order, credited to its uploader. "Album - " before a YouTube
+  album's name goes. Where the quick listing leaves out the artist or
+  the cover, as Bandcamp's does, the first song is read in full for them.
+- Names are cleaned as YouTube Music's search results are (see Songs from
+  YouTube Music).
+
+What is added has no MusicBrainz IDs, like what the music folder brings in.
+Each song remembers the page it came from, and its audio comes from there,
+to be streamed or kept, rather than from a search for its name. The album's
+cover is the page's own picture, fetched from the site it is on. Adding a
+link again adds nothing more. A song the catalog has from the same page is
+that song, as a MusicBrainz ID would say: one added on its own and then
+with its album takes its place on the album rather than coming twice.
+
+An album or playlist page added is remembered, to refresh the album from.
+
+### Refreshing an album
+
+Any album can be refreshed (`POST /catalog/albums/{id}/refresh`, or
+Refresh in its menu): read again from wherever it came from, one or more
+of these:
+
+- **MusicBrainz**, for an album added from it: its edition is asked for
+  again, and the titles, artists and track list brought up to date. A song
+  added on its own, with an album of one song named after its release
+  group, gets the rest of that album.
+- **The music folder**, for an album with files there: those changed since
+  they were last read are read again, as a scan would, without scanning the
+  whole folder, so retagged files show, and a new `cover.jpg` too. A
+  changed file is matched afresh, as a scan matches it. A file that has
+  gone loses its audio. Refused while a scan of the folder is running.
+- **A link's page**, for an album added from one: the album's page is read
+  again and what it has put on this album, whatever the page now calls it.
+  An album that began as one song from YouTube has no album page
+  remembered; YouTube Music is asked which album that song is on, and its
+  page is remembered from then on. New songs on an album in someone's
+  library have their audio fetched from the page.
+
+Its cover is looked for afresh too, wherever it came from. Refreshing adds
+and updates; from MusicBrainz and links it takes nothing away that people
+have made of the album: plays, favourites, playlists and kept audio stay. It answers what the album
+is now, where it was read from again (`refreshed`), what could not be and
+why (`problems`), and how many songs it gained (`added`); 503
+`refresh_failed` when nothing it came from could be read, and 409
+`nothing_to_refresh` for an album that came from nowhere it can be read
+from again.
 
 ### Saving into the music folder
 
@@ -593,7 +712,7 @@ waits up to 30 seconds for a track to start. So that a song starts at once:
   looked up wait for that lookup rather than start another.
 - A lookup that failed is remembered for two minutes, so the player
   opening a track early and again when it is reached, or the app asking
-  why, get the answer at once. A failed stream answers 502 `stream_failed`
+  why, get the answer at once. A failed stream answers 503 `stream_failed`
   with the reason, as "Nothing on YouTube Music matches this track."
 
 The first time a track streams, the server also fetches it in the
@@ -652,8 +771,9 @@ kept in the data folder's `art/` folder, and sent from there:
   album, or failing that the one of the edition the catalog has. An album
   from the music folder can also have a `cover.jpg`, `folder.jpg`,
   `front.jpg` or `album.jpg` beside its files (or `.jpeg`, `.png`), or a
-  picture inside one of them. The Cover Art Archive makes them 250, 500 and
-  1200 pixels wide; the music folder's are sent as they are.
+  picture inside one of them. An album added from a link has the page's
+  own picture. The Cover Art Archive makes them 250, 500 and 1200 pixels
+  wide; the music folder's and links' are sent as they are.
 - **Artist photos** come from Wikimedia Commons: the image of the artist's
   Wikidata entry, which MusicBrainz names, or, where that has none, the
   freely licensed picture leading the artist's Wikipedia article, as
@@ -910,8 +1030,9 @@ The Library has four lists:
 - **Albums**, as covers or as a list (remembered), most recently added
   first, or by title,
   artist or year. A cover's menu, from its button, a long press or a right
-  click, plays the album, shuffles it, downloads it, goes to its artist, or
-  removes it from the library; removing it also takes its download off the
+  click, plays the album, shuffles it, downloads it, goes to its artist,
+  refreshes it (see the server's Refreshing an album), or removes it from
+  the library; removing it also takes its download off the
   device, and can be undone from the message that says so. A row's menu
   has the same.
 - **Artists**: those credited on your albums and those you follow, with
@@ -927,7 +1048,10 @@ without the server. In a wide window, lists of songs show each song's album in a
 column, under the heads of the columns.
 
 An album's page has Play and Shuffle under its title, and "Add to library"
-when it is in the catalog but not in yours; its menu removes it. An
+when it is in the catalog but not in yours; its menu refreshes it, saying
+what it gained and what could not be read again, and removes it. A
+refreshed album's cover changes where it is shown at once, on the device
+too for an album downloaded. An
 artist's page has Follow, and the ticks on their releases mark what is in
 your library.
 
@@ -962,6 +1086,28 @@ after it are added as each starts to play. The icon at the end of the row
 still adds or opens the whole album. Without streaming, tapping a song opens
 its album, in the library or as above, and a song is added by adding its
 album.
+
+Under the songs MusicBrainz found, the Songs chip lists those it did not,
+from YouTube Music, and All shows four of them. They are named,
+deduplicated and ranked as the server's Search section says, and behave as
+the songs MusicBrainz found do:
+
+- Tapping one plays it at once, and the rest of its album after it, all
+  added to the catalog as the album YouTube Music has, but not to your
+  library. A video, or a song YouTube Music names no album for, plays on
+  its own.
+- Its "+" adds its album to your library, the server keeping the audio,
+  and then opens it instead.
+- The row shows when it is playing.
+
+Every song a search finds, from MusicBrainz or YouTube Music, has a heart.
+Hearting one the catalog has not got adds it first, as playing it would,
+and the server keeps a copy, as of every favourite.
+
+A link to YouTube, YouTube Music, Bandcamp or SoundCloud typed or pasted
+into Search is read rather than searched for, and what the page has is
+shown, its cover, name, artist and songs, with "Add to your library". The
+library's "+" has "Add from a link" too.
 
 Before a song tapped in Search, or on an album looked at, starts, the
 server makes sure it can be played (`GET /listen/{recording}/ready`). A

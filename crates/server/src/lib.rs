@@ -13,12 +13,15 @@ pub mod discover;
 pub mod fetch;
 pub mod filing;
 pub mod library;
+pub mod links;
 pub mod listen;
 pub mod listenbrainz;
 pub mod local;
 pub mod loudness;
 pub mod lyrics;
+pub mod music_search;
 pub mod musicbrainz;
+pub mod names;
 pub mod plays;
 pub mod proxy;
 pub mod radio;
@@ -70,6 +73,8 @@ pub struct AppState {
     pub artists: Arc<ArtistPages>,
     /// Stations of songs like a song, an album, an artist or a playlist.
     pub radio: Arc<Radio>,
+    /// Reading links, and asking YouTube Music for searches.
+    pub links: Arc<links::Links>,
     /// Tracks' lyrics.
     pub lyrics: Arc<Lyrics>,
     /// Measures how loud each rendition is.

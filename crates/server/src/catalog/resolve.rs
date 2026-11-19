@@ -30,6 +30,9 @@ pub struct AlbumDescription<'a> {
     pub release_group_mbid: Option<Uuid>,
     pub disc: u32,
     pub position: Option<u32>,
+    /// The catalog's album, when it is known: as when an album is refreshed
+    /// from the page it came from, whatever that page now calls it.
+    pub catalog_id: Option<Uuid>,
 }
 
 /// Returns the catalog track matching the description, creating the track
@@ -164,12 +167,61 @@ async fn resolve_artist(
     Ok(id)
 }
 
+/// The catalog's album for the description, added if it has none.
+pub async fn album_for(
+    conn: &mut SqliteConnection,
+    album: &AlbumDescription<'_>,
+) -> sqlx::Result<Uuid> {
+    resolve_album(conn, album).await
+}
+
+/// Puts a track known to be the described one some other way, such as the
+/// page it came from, at its place on the album: moved there if the album
+/// has it elsewhere, as a song added on its own and then with its album is,
+/// where the place is free. Returns the album.
+pub async fn place_known_track(
+    conn: &mut SqliteConnection,
+    album: &AlbumDescription<'_>,
+    track_id: Uuid,
+) -> sqlx::Result<Uuid> {
+    let album_id = resolve_album(conn, album).await?;
+    let at: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT disc, position FROM album_track WHERE album_id = ? AND track_id = ? LIMIT 1",
+    )
+    .bind(album_id)
+    .bind(track_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match (at, album.position) {
+        (None, _) => place_on_album(conn, album_id, album, track_id).await?,
+        (Some(place), Some(wanted)) if place != (i64::from(album.disc), i64::from(wanted)) => {
+            sqlx::query(
+                "UPDATE album_track SET disc = ?1, position = ?2
+                 WHERE album_id = ?3 AND track_id = ?4
+                   AND NOT EXISTS (SELECT 1 FROM album_track
+                                   WHERE album_id = ?3 AND disc = ?1 AND position = ?2)",
+            )
+            .bind(album.disc)
+            .bind(wanted)
+            .bind(album_id)
+            .bind(track_id)
+            .execute(&mut *conn)
+            .await?;
+        }
+        _ => {}
+    }
+    Ok(album_id)
+}
+
 /// An album with this release group ID, else one with this title whose first
 /// credited artist is the described album artist.
 async fn resolve_album(
     conn: &mut SqliteConnection,
     album: &AlbumDescription<'_>,
 ) -> sqlx::Result<Uuid> {
+    if let Some(id) = album.catalog_id {
+        return Ok(id);
+    }
     if let Some(mbid) = album.release_group_mbid {
         let by_mbid: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM album WHERE mb_release_group_id = ?")

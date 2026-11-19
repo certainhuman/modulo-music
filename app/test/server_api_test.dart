@@ -669,6 +669,26 @@ void main() {
     );
   });
 
+  test('a proxy\'s error page in front of the server is not called a '
+      'stranger', () async {
+    final api = _apiWith(
+      MockClient(
+        (_) async =>
+            http.Response('<html>Bad gateway · Cloudflare</html>', 502),
+      ),
+    );
+
+    await expectLater(
+      api.health(),
+      throwsA(
+        _serverError(
+          'The server, or a proxy in front of it, failed without saying why '
+          '(HTTP 502).',
+        ),
+      ),
+    );
+  });
+
   test('accepts only http and https addresses with a host', () {
     Uri? parse(String text) => ServerApi.parseBaseUrl(text);
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
@@ -544,13 +545,22 @@ class _Library extends ConsumerWidget {
               ),
             ),
           ),
-          IconButton(
-            tooltip: 'New playlist',
-            // Playlists are kept on the server.
-            onPressed: ref.watch(onlineProvider)
-                ? () => _newPlaylist(context, ref)
-                : null,
+          // Playlists and music from links are kept on the server.
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'Add to your library',
+            enabled: ref.watch(onlineProvider),
             icon: const Icon(Icons.add),
+            onSelected: (run) => run(),
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: () => _newPlaylist(context, ref),
+                child: const Text('New playlist'),
+              ),
+              PopupMenuItem(
+                value: () => showAddFromLink(context),
+                child: const Text('Add from a link'),
+              ),
+            ],
           ),
         ],
       ],

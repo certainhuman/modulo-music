@@ -11,7 +11,7 @@ use super::Items;
 use super::error::ApiError;
 use super::library::{Keeping, stream_by_id};
 use crate::AppState;
-use crate::catalog::{Track, store};
+use crate::catalog::{Track, import, store};
 use crate::listen::{self, Upcoming};
 use crate::stream::StreamKey;
 
@@ -77,11 +77,14 @@ pub async fn ready(
         Some(found) => found,
         None => state.musicbrainz.recording(recording).await?,
     };
+    // The album it is on, as it would be added: what is not on YouTube
+    // Music as a song may be found by it, as a game's soundtrack is.
+    let album = import::best_album(&found.releases).map(|(_, title)| title);
     state
         .streams
         .resolve(
             StreamKey::Recording(recording),
-            &listen::wanted(&found, None),
+            &listen::wanted(&found, album.as_deref()),
         )
         .await
         .map_err(ApiError::StreamFailed)?;

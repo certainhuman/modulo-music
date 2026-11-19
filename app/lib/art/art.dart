@@ -23,6 +23,10 @@ sealed class ArtSource {
   /// A photo of an artist known by their MusicBrainz ID.
   const factory ArtSource.artist(String musicbrainzId) = ArtistArt;
 
+  /// A picture on one of the music sites links lead to, by its address, as
+  /// a YouTube Music song in search results has.
+  const factory ArtSource.remote(String address) = RemoteArt;
+
   /// What the picture is kept under on the device, [size] wide.
   String key(int size);
 
@@ -139,9 +143,31 @@ class ArtCache {
     });
   }
 
+  /// What of each picture forgotten lately has been had afresh since, by
+  /// the start its keys share. The rest are not read from the device.
+  final _forgotten = <String, Set<String>>{};
+
+  /// Forgets the pictures of [source] at every size, in memory and on the
+  /// device, so that each is asked of the server again, as after an album
+  /// was refreshed. Pictures of it on screen load again.
+  void forget(ArtSource source) {
+    final small = source.key(0);
+    // Keys end in the size, except where every size is the same picture.
+    final start = small == source.key(1)
+        ? small
+        : small.substring(0, small.length - 1);
+    _memory.removeWhere((key, _) => key.startsWith(start));
+    _loading.removeWhere((key, _) => key.startsWith(start));
+    _forgotten[start] = {};
+    _ref.read(artVersionsProvider.notifier).bump(source);
+  }
+
   Future<Uint8List?> _fetch(ArtSource source, int size, String key) async {
     final store = _ref.read(offlineStoreProvider);
-    final stored = await store.readArt(key);
+    final forgotten = _forgotten.keys.where(key.startsWith).firstOrNull;
+    final outOfDate =
+        forgotten != null && !_forgotten[forgotten]!.contains(key);
+    final stored = outOfDate ? null : await store.readArt(key);
     if (stored != null) {
       _remember(key, stored);
       return stored;
@@ -162,6 +188,7 @@ class ArtCache {
       return null;
     }
     final bytes = picture?.bytes;
+    if (forgotten != null) _forgotten[forgotten]?.add(key);
     _remember(key, bytes);
     if (picture?.credit case final credit?) {
       final credits = await _readCredits();
@@ -227,8 +254,42 @@ class ArtCache {
 
 final artCacheProvider = Provider<ArtCache>(ArtCache.new);
 
+/// How often each picture has been forgotten, for those on screen to load
+/// again when it is: see [ArtCache.forget].
+class ArtVersions extends Notifier<Map<ArtSource, int>> {
+  @override
+  Map<ArtSource, int> build() => const {};
+
+  void bump(ArtSource source) =>
+      state = {...state, source: (state[source] ?? 0) + 1};
+}
+
+final artVersionsProvider = NotifierProvider<ArtVersions, Map<ArtSource, int>>(
+  ArtVersions.new,
+);
+
 /// Whom to credit for a picture, by what it is of and how wide, once it has
 /// been loaded; `null` for none needed.
 final artCreditProvider = FutureProvider.family<String?, (ArtSource, int)>(
   (ref, picture) => ref.read(artCacheProvider).credit(picture.$1, picture.$2),
 );
+
+final class RemoteArt extends ArtSource {
+  const RemoteArt(this.address);
+
+  final String address;
+
+  // Sized by the site, the same picture at every size.
+  @override
+  String key(int size) => 'remote-${address.hashCode}';
+
+  @override
+  Uri url(ServerApi server, int size) => server.remoteArtUrl(address);
+
+  @override
+  bool operator ==(Object other) =>
+      other is RemoteArt && other.address == address;
+
+  @override
+  int get hashCode => Object.hash(RemoteArt, address);
+}

@@ -74,6 +74,12 @@ pub enum ApiError {
     /// Radio found nothing, and could not ask ListenBrainz; says why.
     #[error("{0}")]
     RadioUnavailable(String),
+    /// A link's page could not be read; says why.
+    #[error("{0}")]
+    LinkUnreadable(String),
+    /// Nothing an album came from could be read again; says why.
+    #[error("{0}")]
+    RefreshFailed(String),
     #[error("internal error")]
     Database(#[from] sqlx::Error),
     /// Something went wrong that the caller cannot do anything about.
@@ -88,6 +94,9 @@ impl From<HashError> for ApiError {
 }
 
 impl ApiError {
+    /// Something the server depends on failing is 503, never 502 or 504:
+    /// Cloudflare, in front of many servers, puts its own page in place of
+    /// a 502 or a 504, and the reason given here would be lost.
     fn status_and_code(&self) -> (StatusCode, &'static str) {
         match self {
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
@@ -100,14 +109,16 @@ impl ApiError {
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             Self::NoAudio => (StatusCode::NOT_FOUND, "no_audio"),
             Self::NoArt => (StatusCode::NOT_FOUND, "no_art"),
-            Self::ArtUnavailable(_) => (StatusCode::BAD_GATEWAY, "art_unavailable"),
+            Self::ArtUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "art_unavailable"),
             Self::NoLyrics => (StatusCode::NOT_FOUND, "no_lyrics"),
-            Self::LyricsUnavailable(_) => (StatusCode::BAD_GATEWAY, "lyrics_unavailable"),
+            Self::LyricsUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "lyrics_unavailable"),
             Self::LocalFilesDisabled => (StatusCode::CONFLICT, "local_files_disabled"),
             Self::FetchDisabled => (StatusCode::CONFLICT, "fetch_disabled"),
             Self::UpgradesDisabled => (StatusCode::CONFLICT, "upgrades_disabled"),
-            Self::StreamFailed(_) => (StatusCode::BAD_GATEWAY, "stream_failed"),
-            Self::RadioUnavailable(_) => (StatusCode::BAD_GATEWAY, "radio_unavailable"),
+            Self::StreamFailed(_) => (StatusCode::SERVICE_UNAVAILABLE, "stream_failed"),
+            Self::RadioUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "radio_unavailable"),
+            Self::LinkUnreadable(_) => (StatusCode::SERVICE_UNAVAILABLE, "link_unreadable"),
+            Self::RefreshFailed(_) => (StatusCode::SERVICE_UNAVAILABLE, "refresh_failed"),
             Self::Conflict { code, .. } => (StatusCode::CONFLICT, code),
             Self::Import(ImportError::NoTrackList) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "no_track_list")
@@ -119,7 +130,7 @@ impl ApiError {
                 musicbrainz::Error::Status(_)
                 | musicbrainz::Error::Transport(_)
                 | musicbrainz::Error::Decode(_) => {
-                    (StatusCode::BAD_GATEWAY, "musicbrainz_unavailable")
+                    (StatusCode::SERVICE_UNAVAILABLE, "musicbrainz_unavailable")
                 }
             },
             Self::Import(ImportError::Database(_)) | Self::Database(_) | Self::Internal(_) => {

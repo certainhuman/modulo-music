@@ -38,6 +38,15 @@ impl Harness {
         }
     }
 
+    async fn refresh(&self, album: &str) -> (StatusCode, Value) {
+        post(
+            &self.app,
+            &format!("/api/v1/catalog/albums/{album}/refresh"),
+            json!({}),
+        )
+        .await
+    }
+
     async fn scan(&self) -> ScanReport {
         self.state.local.as_ref().unwrap().scan().await.unwrap()
     }
@@ -658,4 +667,44 @@ async fn scanning_needs_a_configured_music_folder() {
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["error"]["code"], "local_files_disabled");
     }
+}
+
+#[tokio::test]
+async fn refreshing_an_album_reads_its_files_again() {
+    let h = Harness::new().await;
+    let song = Song {
+        title: Some("Old Name"),
+        artist: Some("Someone"),
+        album: Some("Home Recordings"),
+        track: Some(1),
+        ..Song::default()
+    };
+    h.folder.write_song("home/01.wav", song);
+    h.scan().await;
+    let album = h.only_album().await;
+    let id = album["id"].as_str().unwrap();
+    assert_eq!(album["tracks"][0]["title"], "Old Name");
+
+    // Unchanged, it is left as it is: the same track, favourites and all.
+    let (status, refreshed) = h.refresh(id).await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["refreshed"], json!(["music_folder"]));
+    assert_eq!(
+        refreshed["album"]["tracks"][0]["id"],
+        album["tracks"][0]["id"]
+    );
+
+    // Retagged since, which no scan has seen.
+    h.folder.write_song(
+        "home/01.wav",
+        Song {
+            title: Some("A Newer Name"),
+            ..song
+        },
+    );
+    let (status, refreshed) = h.refresh(id).await;
+
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["album"]["tracks"][0]["title"], "A Newer Name");
+    assert_eq!(h.only_album().await["tracks"].as_array().unwrap().len(), 1);
 }

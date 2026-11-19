@@ -274,6 +274,75 @@ impl LocalLibrary {
         Ok(report)
     }
 
+    /// Reads the files at `provider_refs` again where they have changed
+    /// since they were last read, as a scan would, without walking the
+    /// whole folder: what refreshing an album from the music folder does. A
+    /// file that has gone loses its rendition. Unchanged files are left as
+    /// they are: a scan matches a changed file afresh, which a track known
+    /// only from the folder does not survive. Refused while a scan is
+    /// running.
+    pub async fn rescan(&self, provider_refs: &[String]) -> Result<ScanReport, ScanError> {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return Err(ScanError::AlreadyRunning);
+        }
+        let _claim = Claim(&self.running);
+        let mut report = ScanReport {
+            started_at: unix_now(),
+            ..ScanReport::default()
+        };
+        let known = store::stored_files(&self.db, PROVIDER).await?;
+        let mut gone = Vec::new();
+        for provider_ref in provider_refs {
+            let Some(path) = self.path_of(provider_ref) else {
+                continue;
+            };
+            let metadata = match std::fs::metadata(&path) {
+                Ok(metadata) if metadata.is_file() => metadata,
+                _ => {
+                    gone.push(provider_ref.clone());
+                    continue;
+                }
+            };
+            report.files += 1;
+            let file = FoundFile {
+                path: path.clone(),
+                provider_ref: provider_ref.clone(),
+                size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
+                modified_at: metadata.modified().map(unix_millis).unwrap_or(0),
+            };
+            let previous = known.get(&file.provider_ref);
+            if previous == Some(&(Some(file.size), Some(file.modified_at))) {
+                report.unchanged += 1;
+                continue;
+            }
+            let audio = tokio::task::spawn_blocking(move || read_audio_file(path)).await?;
+            match audio {
+                Ok(audio) => {
+                    self.record(&file, &audio, previous.is_none()).await?;
+                    report.updated += 1;
+                }
+                Err(error) => report.fail(ScanFailure {
+                    path: file.provider_ref,
+                    error: error.source.to_string(),
+                }),
+            }
+        }
+        let mut tx = self.db.begin().await?;
+        for provider_ref in &gone {
+            store::delete_rendition(&mut tx, PROVIDER, provider_ref).await?;
+            report.removed += 1;
+        }
+        store::prune_unanchored(&mut tx).await?;
+        tx.commit().await?;
+        if report.updated > 0
+            && let Some(changed) = self.changed.get()
+        {
+            changed.notify_one();
+        }
+        report.finished_at = unix_now();
+        Ok(report)
+    }
+
     /// Matches one file to a catalog track and records it as a rendition.
     /// A file not seen before puts its album in everyone's library.
     async fn record(
@@ -315,6 +384,7 @@ impl LocalLibrary {
                 release_group_mbid: tags.musicbrainz.release_group,
                 disc: tags.disc_number.unwrap_or(1),
                 position: tags.track_number,
+                catalog_id: None,
             }),
         };
 

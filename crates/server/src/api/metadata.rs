@@ -15,6 +15,7 @@ use crate::auth::CurrentSession;
 use crate::catalog::import::best_album;
 use crate::catalog::store;
 use crate::listen;
+use crate::music_search::{self, Known, Offered};
 use crate::musicbrainz::model::{Credit, credits, display_credit};
 use crate::musicbrainz::{Found, Matching};
 use crate::stream::StreamKey;
@@ -58,6 +59,16 @@ pub struct SearchResults<T> {
     partial: bool,
 }
 
+/// A song search: MusicBrainz's songs, and YouTube Music's that it lacks.
+#[derive(Debug, Serialize)]
+pub struct TrackSearch {
+    #[serde(flatten)]
+    results: SearchResults<TrackResult>,
+    /// Songs YouTube Music has that MusicBrainz did not find, cleaned,
+    /// each once, best first. Empty where the server cannot read links.
+    youtube_music: Vec<Offered>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ArtistResult {
     musicbrainz_id: Uuid,
@@ -99,6 +110,9 @@ pub struct TrackResult {
     /// The album to add in order to get this track, when MusicBrainz lists
     /// one.
     album: Option<TrackResultAlbum>,
+    /// The catalog's track for the recording, if it has been played or added
+    /// before: what a favourite is of.
+    track_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
@@ -289,9 +303,24 @@ pub async fn search_albums(
 pub async fn search_tracks(
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
-) -> Result<Json<SearchResults<TrackResult>>, ApiError> {
+) -> Result<Json<TrackSearch>, ApiError> {
     let text = params.text()?;
-    let found = state.musicbrainz.search_tracks(text).await?;
+    // YouTube Music is asked at the same time, for what MusicBrainz lacks:
+    // a game's soundtrack, a song only its artist has put up.
+    let youtube = async {
+        match state.links.direct().filter(|_| state.links.can_read()) {
+            Some(direct) => match direct.find(text).await {
+                Ok(rows) => Some(rows),
+                Err(error) => {
+                    tracing::info!(%error, "could not ask YouTube Music for a search");
+                    None
+                }
+            },
+            None => None,
+        }
+    };
+    let (found, rows) = tokio::join!(state.musicbrainz.search_tracks(text), youtube);
+    let found = found?;
     let partial = !found.complete;
     let recordings = rank(found, text, |recording| Standing {
         title: &recording.title,
@@ -339,9 +368,40 @@ pub async fn search_tracks(
         .filter_map(|(_, _, album)| Some(album.as_ref()?.0))
         .collect();
     let in_catalog = store::albums_by_musicbrainz_id(&state.db, &ids).await?;
+    let known: Vec<Known<'_>> = tracks
+        .iter()
+        .map(|(recording, artist, _)| Known {
+            title: &recording.title,
+            artist,
+            duration_ms: recording
+                .length
+                .and_then(|length| i64::try_from(length).ok()),
+        })
+        .collect();
+    let mut youtube_music = rows
+        .map(|rows| music_search::offer(rows, text, &known))
+        .unwrap_or_default();
+    // What of YouTube Music's the catalog has, from playing or adding it.
+    let sources: Vec<String> = youtube_music
+        .iter()
+        .map(|song| song.video_id.clone())
+        .collect();
+    let from_sources = store::tracks_by_source(&state.db, &sources).await?;
+    for song in &mut youtube_music {
+        if let Some((track, album)) = from_sources.get(&song.video_id) {
+            song.track_id = Some(*track);
+            song.catalog_album_id = *album;
+        }
+    }
+    let recordings: Vec<Uuid> = tracks
+        .iter()
+        .map(|(recording, _, _)| recording.id)
+        .collect();
+    let track_ids = store::tracks_by_recording(&state.db, &recordings).await?;
     let items = tracks
         .into_iter()
         .map(|(recording, artist, album)| TrackResult {
+            track_id: track_ids.get(&recording.id).copied(),
             musicbrainz_id: recording.id,
             artists: credits(&recording.artist_credit),
             title: recording.title,
@@ -355,7 +415,10 @@ pub async fn search_tracks(
             }),
         })
         .collect();
-    Ok(Json(SearchResults { items, partial }))
+    Ok(Json(TrackSearch {
+        results: SearchResults { items, partial },
+        youtube_music,
+    }))
 }
 
 #[cfg(test)]

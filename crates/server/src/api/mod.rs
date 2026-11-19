@@ -7,12 +7,14 @@ mod collections;
 mod error;
 mod fetch;
 mod library;
+mod links;
 mod listen;
 mod me;
 mod metadata;
 mod plays;
 mod radio;
 mod recommend;
+mod refresh;
 mod sources;
 mod upgrade;
 
@@ -66,6 +68,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/sources/{key}", put(sources::update))
         .route("/admin/sources/{key}/check", post(sources::check))
         .route("/art/release-groups/{id}", get(art::release_group))
+        .route("/art/remote", get(art::remote))
         .route("/art/artists/{id}", get(art::artist))
         .route("/catalog/albums/{id}/art", get(art::album))
         .route("/metadata/artists", get(metadata::search_artists))
@@ -80,6 +83,7 @@ pub fn router(state: AppState) -> Router {
             get(catalog::list_albums).post(catalog::import_album),
         )
         .route("/catalog/albums/{id}", get(catalog::get_album))
+        .route("/catalog/albums/{id}/refresh", post(refresh::refresh_album))
         .route(
             "/catalog/albums/{id}/fetch",
             get(fetch::album_status).post(fetch::request_album),
@@ -104,6 +108,8 @@ pub fn router(state: AppState) -> Router {
         .route("/library/loudness", get(library::loudness_status))
         .route("/recommendations", get(recommend::recommendations))
         .route("/radio", post(radio::radio))
+        .route("/links/preview", post(links::preview))
+        .route("/links", post(links::add))
         .route("/capabilities", get(listen::capabilities))
         .route("/listen", post(listen::listen))
         .route("/listen/{recording}/stream", get(listen::stream))

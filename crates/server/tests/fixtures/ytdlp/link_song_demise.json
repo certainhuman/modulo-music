@@ -1,0 +1,59 @@
+{
+ "_type": "video",
+ "id": "qj9kRCH6VY0",
+ "title": "DEMISE",
+ "track": "DEMISE",
+ "artist": "bookworm, bookworm, bookworm",
+ "artists": [
+  "bookworm",
+  "bookworm",
+  "bookworm"
+ ],
+ "creator": "bookworm, bookworm, bookworm",
+ "creators": [
+  "bookworm",
+  "bookworm",
+  "bookworm"
+ ],
+ "uploader": "bookworm",
+ "channel": "bookworm",
+ "album": "A New Beginning",
+ "release_year": 2026,
+ "release_date": "20260822",
+ "duration": 124,
+ "webpage_url": "https://www.youtube.com/watch?v=qj9kRCH6VY0",
+ "original_url": "https://music.youtube.com/watch?v=qj9kRCH6VY0",
+ "extractor_key": "Youtube",
+ "thumbnail": "https://i.ytimg.com/vi_webp/qj9kRCH6VY0/maxresdefault.webp",
+ "thumbnails": [
+  {
+   "url": "https://i.ytimg.com/vi/qj9kRCH6VY0/hq720.jpg",
+   "height": 720,
+   "width": 1280,
+   "preference": -3,
+   "id": "38",
+   "resolution": "1280x720"
+  },
+  {
+   "url": "https://i.ytimg.com/vi_webp/qj9kRCH6VY0/hq720.webp",
+   "preference": -2,
+   "id": "39"
+  },
+  {
+   "url": "https://i.ytimg.com/vi/qj9kRCH6VY0/maxresdefault.jpg",
+   "height": 720,
+   "width": 1280,
+   "preference": -1,
+   "id": "40",
+   "resolution": "1280x720"
+  },
+  {
+   "url": "https://i.ytimg.com/vi_webp/qj9kRCH6VY0/maxresdefault.webp",
+   "height": 1080,
+   "width": 1920,
+   "preference": 0,
+   "id": "41",
+   "resolution": "1920x1080"
+  }
+ ]
+}

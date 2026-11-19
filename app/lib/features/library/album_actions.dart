@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
@@ -7,6 +10,7 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
+import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
@@ -62,12 +66,57 @@ List<PopupMenuEntry<VoidCallback>> albumMenu(
         ),
       ),
     const PopupMenuDivider(),
+    refreshMenuItem(context, ref, album),
     PopupMenuItem(
       enabled: online,
       value: () => removeFromLibrary(context, ref, album),
       child: const Text('Remove from library'),
     ),
   ];
+}
+
+/// The menu entry that refreshes [album]: see [refreshAlbum].
+PopupMenuItem<VoidCallback> refreshMenuItem(
+  BuildContext context,
+  WidgetRef ref,
+  Album album,
+) => PopupMenuItem(
+  // Reading it again is the server's doing.
+  enabled: ref.read(onlineProvider),
+  value: () => refreshAlbum(context, ref, album),
+  child: const Text('Refresh'),
+);
+
+/// Has the server read [album] again from wherever it came from, and says
+/// what changed. Its page, the lists it is in, and its cover show it at
+/// once; a cover kept on the device for offline play is kept afresh.
+Future<void> refreshAlbum(
+  BuildContext context,
+  WidgetRef ref,
+  Album album,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  void say(String message) => messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+  say('Refreshing "${album.title}"…');
+  final RefreshedAlbum refreshed;
+  try {
+    refreshed = await ref.read(serverApiProvider).refreshAlbum(album.id);
+  } on ServerException catch (error) {
+    say('Could not refresh "${album.title}". ${error.message}');
+    return;
+  }
+  ref
+    ..invalidate(albumProvider(album.id))
+    ..invalidate(albumsProvider)
+    ..invalidate(songsProvider);
+  final cover = ArtSource.album(album.id);
+  final art = ref.read(artCacheProvider)..forget(cover);
+  if (ref.read(downloadsProvider).album(album.id).isWanted) {
+    unawaited(art.keep(cover, 500));
+  }
+  say(refreshed.describe(refreshed.album.album.title));
 }
 
 /// Plays the album from its start, or shuffled, and says so if none of it

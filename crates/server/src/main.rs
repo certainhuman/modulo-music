@@ -177,6 +177,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         art,
         artists: Arc::new(ArtistPages::new()),
         radio: Arc::new(Radio::new(listenbrainz_api)),
+        links: Arc::new(modulo_server::links::Links::new(
+            config.ytdlp.clone(),
+            config.youtube_direct,
+        )),
         lyrics,
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),

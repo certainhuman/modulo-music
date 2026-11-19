@@ -12,6 +12,10 @@ services:
     restart: unless-stopped
     environment:
       BUILDKIT_HOST: tcp://buildkit:1234
+      # GitHub's image prints the runner's whole diagnostic log; this keeps
+      # the container's log to the jobs it takes and how they end. The full
+      # log stays in /home/runner/_diag.
+      ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT: "false"
       # Caches that outlive a job: Dart packages and Gradle's downloads.
       PUB_CACHE: /work/_cache/pub
       GRADLE_USER_HOME: /work/_cache/gradle

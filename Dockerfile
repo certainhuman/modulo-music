@@ -119,6 +119,12 @@ ARG FLUTTER_VERSION
 RUN apt-get update \
  && apt-get install -y --no-install-recommends brotli ca-certificates curl git unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
+# Flutter runs as a user of its own, as it asks to. As root, it unpacks its
+# downloads keeping their owners' IDs, which a rootless BuildKit cannot give
+# files, and the build fails.
+RUN useradd --create-home --shell /bin/bash flutter \
+ && install -d -o flutter -g flutter /opt/flutter /src/app
+USER flutter
 RUN git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git /opt/flutter
 ENV PATH=/opt/flutter/bin:${PATH} \
     FLUTTER_SUPPRESS_ANALYTICS=true
@@ -126,10 +132,10 @@ RUN flutter --disable-analytics >/dev/null \
  && flutter precache --web --no-android --no-ios --no-linux --no-windows --no-macos
 WORKDIR /src/app
 # The packages first, in a layer that changes only with them.
-COPY app/pubspec.yaml app/pubspec.lock ./
-COPY app/rust_builder/ rust_builder/
+COPY --chown=flutter:flutter app/pubspec.yaml app/pubspec.lock ./
+COPY --chown=flutter:flutter app/rust_builder/ rust_builder/
 RUN flutter pub get
-COPY app/ ./
+COPY --chown=flutter:flutter app/ ./
 # --no-web-resources-cdn: CanvasKit and the fonts come from the server, not
 # from Google, so the page loads on a network without the internet. The
 # compressed copies beside each file are what the server sends a browser
@@ -193,7 +199,8 @@ RUN case "${TARGETARCH}" in \
  && rm /opt/yt-dlp/SHA2-256SUMS
 
 COPY --from=builder /out/modulo-server /usr/local/bin/modulo-server
-COPY --from=web /src/app/build/web /usr/share/modulo/web
+# Owned by root, so that the server, whatever its user, cannot change them.
+COPY --from=web --chown=root:root /src/app/build/web /usr/share/modulo/web
 
 # XDG_CACHE_HOME: where yt-dlp (and Deno) keep their caches, writable whatever
 # the user, since a user given at run time may have no home folder.

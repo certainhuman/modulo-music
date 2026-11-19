@@ -69,10 +69,15 @@ jobs:
         env:
           # Kept between runs, so only what changed is built again.
           CARGO_TARGET_DIR: /work/_cache/target
+          # The tests' databases go on the runner's work volume, not the
+          # container's own layered /tmp, which is far slower to write.
+          TMPDIR: ${{ runner.temp }}
         run: cargo test --locked -p modulo-server -p modulo-core
 
       - name: App tests
         working-directory: app
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: |
           flutter pub get --enforce-lockfile
           flutter analyze

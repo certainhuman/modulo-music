@@ -16,6 +16,13 @@ pub enum DbError {
     Migrate(#[from] sqlx::migrate::MigrateError),
 }
 
+/// How many times opening the database is tried, each for the pool's 30
+/// seconds, before giving up. A disk busy writing other things, as a NAS's
+/// is just after a build or a large copy, can hold up the first write that
+/// long. Only opening is given longer: once open, a request that cannot
+/// have a connection in 30 seconds still fails.
+const OPENING_TRIES: u32 = 4;
+
 /// Opens the database at `path`, creating it if needed, and applies any
 /// pending migrations.
 pub async fn open(path: &Path) -> Result<SqlitePool, DbError> {
@@ -24,7 +31,21 @@ pub async fn open(path: &Path) -> Result<SqlitePool, DbError> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true);
-    let pool = SqlitePoolOptions::new().connect_with(options).await?;
+    let mut tries = 1;
+    let pool = loop {
+        match SqlitePoolOptions::new().connect_with(options.clone()).await {
+            Ok(pool) => break pool,
+            Err(sqlx::Error::PoolTimedOut) if tries < OPENING_TRIES => {
+                tracing::warn!(
+                    path = %path.display(),
+                    tries,
+                    "the database is slow to open, as on a busy disk; trying again"
+                );
+                tries += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
     MIGRATOR.run(&pool).await?;
     Ok(pool)
 }

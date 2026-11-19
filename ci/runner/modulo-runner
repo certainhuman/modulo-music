@@ -1,0 +1,41 @@
+#!/bin/bash
+# Registers the runner with GitHub once, or runs it.
+#
+#   modulo-runner register   reads a registration token on standard input,
+#                            registers the runner, and keeps what GitHub
+#                            gave it in /state
+#   modulo-runner run        runs the runner registered before (the default)
+#
+# The registration lives in /state, a volume, so that the runner keeps it
+# when its container is replaced, as by a newer image.
+set -euo pipefail
+cd /home/runner
+
+kept=(.runner .credentials .credentials_rsaparams)
+
+case "${1:-run}" in
+  register)
+    : "${RUNNER_URL:?set RUNNER_URL to the repository, such as https://github.com/you/modulo-music}"
+    IFS= read -r token
+    ./config.sh --unattended --replace \
+      --url "${RUNNER_URL}" \
+      --token "${token}" \
+      --name "${RUNNER_NAME:-$(hostname)}" \
+      --labels "${RUNNER_LABELS:-modulo-linux}" \
+      --work /work
+    cp "${kept[@]}" /state/
+    echo "Registered; the registration is kept in /state."
+    ;;
+  run)
+    if [ ! -f /state/.runner ]; then
+      echo "This runner is not registered yet: see docs/releasing.md." >&2
+      exit 1
+    fi
+    for file in "${kept[@]}"; do cp "/state/${file}" .; done
+    exec ./run.sh
+    ;;
+  *)
+    echo "usage: modulo-runner [register|run]" >&2
+    exit 2
+    ;;
+esac

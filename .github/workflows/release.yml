@@ -1,0 +1,217 @@
+# Builds a release of Modulo and publishes it on GitHub. See docs/releasing.md.
+#
+# Pushing a tag such as v0.2.0, whose version matches Cargo.toml's, runs the
+# tests, builds the server's Docker image (with the web app), the Android and
+# Linux apps on the self-hosted runner, and the Windows app on GitHub's own
+# Windows runner, then makes a GitHub release of them. Run by hand from the
+# Actions tab, it builds everything without publishing: the builds can be
+# downloaded from the run's page for a day.
+#
+# Only tags and people with write access can start it: a self-hosted runner
+# must never run code from pull requests.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Make a GitHub release (only when run on a v* tag)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.50.0
+
+jobs:
+  check:
+    name: Version and tests
+    runs-on: [self-hosted, modulo-linux]
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ -z "$version" ]; then
+            echo "::error::Cargo.toml has no workspace version."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match the version in Cargo.toml, $version. Change one of them."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version"
+
+      - name: The runner's Flutter
+        run: |
+          found=$(flutter --version 2>&1)
+          sed -n 1p <<< "$found"
+          if ! grep -q "Flutter $FLUTTER_VERSION " <<< "$found"; then
+            echo "::error::The runner has another Flutter than $FLUTTER_VERSION: rebuild its image (docs/releasing.md)."
+            exit 1
+          fi
+
+      - name: Server tests
+        env:
+          # Kept between runs, so only what changed is built again.
+          CARGO_TARGET_DIR: /work/_cache/target
+        run: cargo test --locked -p modulo-server -p modulo-core
+
+      - name: App tests
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+
+  linux:
+    name: Server image, Android and Linux apps
+    needs: check
+    runs-on: [self-hosted, modulo-linux]
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Server image
+        run: |
+          mkdir -p dist
+          # Built by the BuildKit beside the runner, as an archive that
+          # `docker load` takes: the image needs no registry.
+          buildctl build \
+            --frontend dockerfile.v0 \
+            --local context=. \
+            --local dockerfile=. \
+            --output "type=docker,name=modulo-server:$VERSION,dest=dist/modulo-server-$VERSION.tar"
+          gzip -1 "dist/modulo-server-$VERSION.tar"
+
+      - name: Android release key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::There is no ANDROID_KEYSTORE_BASE64 secret, so the APKs are signed with a debug key, and one will not install over another. See docs/releasing.md."
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/release.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" \
+            > app/android/key.properties
+
+      - name: Android app
+        working-directory: app
+        run: |
+          # Gradle's own default asks for 8 GB; the runner has 10 in all.
+          mkdir -p "$GRADLE_USER_HOME"
+          printf 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g\n' > "$GRADLE_USER_HOME/gradle.properties"
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --split-per-abi \
+            --target-platform android-arm64,android-arm \
+            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../dist/Modulo-$VERSION-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../dist/Modulo-$VERSION-android-arm32.apk"
+
+      - name: Forget the release key
+        if: always()
+        run: rm -f app/android/key.properties "$RUNNER_TEMP/release.jks"
+
+      - name: Linux app
+        working-directory: app
+        run: |
+          flutter build linux --release \
+            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          tar -czf "../dist/Modulo-$VERSION-linux-x64.tar.gz" \
+            -C build/linux/x64/release --transform "s,^bundle,modulo-$VERSION," bundle
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-builds
+          path: dist/
+          retention-days: 1
+          compression-level: 0
+
+  windows:
+    name: Windows app
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - name: Windows app
+        working-directory: app
+        shell: pwsh
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build windows --release --build-name $env:VERSION --build-number $env:GITHUB_RUN_NUMBER
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          Compress-Archive -Path build/windows/x64/runner/Release/* `
+            -DestinationPath "../dist/Modulo-$env:VERSION-windows-x64.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-build
+          path: dist/
+          retention-days: 1
+          compression-level: 0
+
+  release:
+    name: GitHub release
+    needs: [check, linux, windows]
+    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
+    runs-on: [self-hosted, modulo-linux]
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Modulo $VERSION" \
+            --generate-notes \
+            --verify-tag

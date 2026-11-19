@@ -1,0 +1,50 @@
+# Modulo's release runner, as a Compose project or a TrueNAS custom app
+# (Install via YAML): GitHub's runner, and BuildKit beside it to build the
+# server's image. Neither gets the host's Docker or runs privileged: the
+# runner reaches only this BuildKit, and BuildKit runs rootless. See
+# docs/releasing.md for building the image and registering the runner.
+name: modulo-runner
+
+services:
+  runner:
+    image: modulo-runner:2.338.2
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      BUILDKIT_HOST: tcp://buildkit:1234
+      # Caches that outlive a job: Dart packages and Gradle's downloads.
+      PUB_CACHE: /work/_cache/pub
+      GRADLE_USER_HOME: /work/_cache/gradle
+    volumes:
+      # The runner's registration with GitHub.
+      - state:/state
+      # Checkouts, and the caches above.
+      - work:/work
+    # Room for a Rust release build and Gradle at once, leaving the rest of
+    # the machine its own.
+    mem_limit: 10g
+    cpus: 12
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on: [buildkit]
+
+  buildkit:
+    image: moby/buildkit:v0.35.0-rootless
+    restart: unless-stopped
+    # Reached only on this project's own network, by the runner.
+    command: ["--addr", "tcp://0.0.0.0:1234", "--oci-worker-no-process-sandbox"]
+    volumes:
+      # Built layers, kept between builds: the server's dependencies are
+      # built once.
+      - buildkit:/home/user/.local/share/buildkit
+    mem_limit: 8g
+    # Rootless BuildKit makes its own user namespace, which Docker's default
+    # seccomp and AppArmor profiles do not allow. It gets no privileges.
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+
+volumes:
+  state:
+  work:
+  buildkit:

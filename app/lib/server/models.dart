@@ -268,25 +268,53 @@ class AlbumRef {
   Json toJson() => {'id': id, 'title': title};
 }
 
+/// An album as MusicBrainz knows it, not in the catalog: the one a song
+/// added on its own comes from.
+class ReleaseGroupRef {
+  const ReleaseGroupRef({required this.musicbrainzId, required this.title});
+
+  factory ReleaseGroupRef.fromJson(Json json) => ReleaseGroupRef(
+    musicbrainzId: json['musicbrainz_id'] as String,
+    title: json['title'] as String,
+  );
+
+  final String musicbrainzId;
+  final String title;
+
+  Json toJson() => {'musicbrainz_id': musicbrainzId, 'title': title};
+}
+
 /// A track as it stands in someone's favourites or in a playlist: by
 /// itself, so it says which album it is from.
 class ListedTrack {
-  const ListedTrack({required this.track, this.album});
+  const ListedTrack({required this.track, this.album, this.releaseGroup});
 
   factory ListedTrack.fromJson(Json json) {
     final album = json['album'] as Json?;
+    final releaseGroup = json['release_group'] as Json?;
     return ListedTrack(
       track: Track.fromJson(json),
       album: album == null ? null : AlbumRef.fromJson(album),
+      releaseGroup: releaseGroup == null
+          ? null
+          : ReleaseGroupRef.fromJson(releaseGroup),
     );
   }
 
   final Track track;
 
-  /// `null` for a track that is on no album.
+  /// `null` for a track that is on no album of the catalog.
   final AlbumRef? album;
 
-  Json toJson() => {...track.toJson(), 'album': album?.toJson()};
+  /// For a song on no album of the catalog, added on its own: the album it
+  /// comes from, whose cover and name it shows.
+  final ReleaseGroupRef? releaseGroup;
+
+  Json toJson() => {
+    ...track.toJson(),
+    'album': album?.toJson(),
+    if (releaseGroup case final group?) 'release_group': group.toJson(),
+  };
 }
 
 /// A song on an album in the signed-in person's library.

@@ -31,6 +31,17 @@ pub struct ListedTrack {
     pub track: Track,
     /// `None` for a track that is on no album.
     pub album: Option<AlbumRef>,
+    /// For a song on no album of the catalog, added on its own, the album
+    /// MusicBrainz says it comes from: its cover and name are the song's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_group: Option<ReleaseGroupRef>,
+}
+
+/// An album as MusicBrainz knows it, not in the catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReleaseGroupRef {
+    pub musicbrainz_id: Uuid,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -153,11 +164,33 @@ pub(crate) async fn listed(
 ) -> sqlx::Result<HashMap<Uuid, ListedTrack>> {
     let tracks = store::tracks_by_id(db, ids).await?;
     let mut albums = store::albums_of_tracks(db, ids).await?;
+    let lone: Vec<Uuid> = ids
+        .iter()
+        .filter(|id| !albums.contains_key(*id))
+        .copied()
+        .collect();
+    let mut lone_albums = store::lone_albums(db, &lone).await?;
     Ok(tracks
         .into_iter()
         .map(|(id, track)| {
             let album = albums.remove(&id).map(|(id, title)| AlbumRef { id, title });
-            (id, ListedTrack { track, album })
+            let release_group = match album {
+                Some(_) => None,
+                None => lone_albums
+                    .remove(&id)
+                    .map(|(musicbrainz_id, title)| ReleaseGroupRef {
+                        musicbrainz_id,
+                        title,
+                    }),
+            };
+            (
+                id,
+                ListedTrack {
+                    track,
+                    album,
+                    release_group,
+                },
+            )
         })
         .collect())
 }

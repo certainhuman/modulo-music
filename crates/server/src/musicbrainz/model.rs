@@ -198,6 +198,20 @@ impl ArtistLookup {
                     && entity[1..].chars().all(|c| c.is_ascii_digit())
             })
     }
+
+    /// The artist's Wikipedia articles MusicBrainz links to, as addresses,
+    /// the English one first.
+    pub fn wikipedia(&self) -> Vec<&str> {
+        let mut articles: Vec<&str> = self
+            .relations
+            .iter()
+            .filter(|relation| relation.kind == "wikipedia")
+            .filter_map(|relation| relation.url.as_ref())
+            .map(|url| url.resource.as_str())
+            .collect();
+        articles.sort_by_key(|article| !article.contains("//en.wikipedia.org/"));
+        articles
+    }
 }
 
 /// When an artist was born or formed, and died or split up.
@@ -238,7 +252,8 @@ pub struct Recording {
     pub artist_credit: Vec<ArtistCredit>,
     #[serde(default, deserialize_with = "empty_as_none")]
     pub first_release_date: Option<String>,
-    /// Releases the recording appears on. Only present in search results.
+    /// Releases the recording appears on: in search results and lookups,
+    /// and the edition itself for a recording of an edition's track list.
     #[serde(default)]
     pub releases: Vec<RecordingRelease>,
     #[serde(default)]

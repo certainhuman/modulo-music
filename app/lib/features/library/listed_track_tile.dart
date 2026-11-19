@@ -17,6 +17,27 @@ import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 
+/// Where a listed track's album is: in the catalog, or, for a song added on
+/// its own, as MusicBrainz knows it.
+extension ListedTrackAlbum on ListedTrack {
+  /// The cover it shows: its album's.
+  ArtSource? get art => switch ((album, releaseGroup)) {
+    (final album?, _) => ArtSource.album(album.id),
+    (null, final group?) => ArtSource.releaseGroup(group.musicbrainzId),
+    _ => null,
+  };
+
+  /// Its album's name, and the place its album is opened at.
+  (String, AlbumPlace)? get albumLink => switch ((album, releaseGroup)) {
+    (final album?, _) => (album.title, AlbumPlace(catalogId: album.id)),
+    (null, final group?) => (
+      group.title,
+      AlbumPlace(musicbrainzId: group.musicbrainzId),
+    ),
+    _ => null,
+  };
+}
+
 /// Something else that can be done with a track, offered in its menu.
 class TrackAction {
   const TrackAction(this.label, this.run);
@@ -55,14 +76,14 @@ class TrackMenu extends ConsumerWidget {
   }) {
     // Playlists are kept on the server, as is all but going elsewhere.
     final online = ref.read(onlineProvider);
-    final album = track.album;
+    final album = track.albumLink;
     final artists = [
       for (final credit in track.track.artists) ?ArtistPlace.of(credit),
     ];
     return [
       if (album != null && !onAlbum)
         PopupMenuItem(
-          value: () => openPlace(ref, AlbumPlace(catalogId: album.id)),
+          value: () => openPlace(ref, album.$2),
           child: const Text('Go to album'),
         ),
       for (final artist in artists)
@@ -183,25 +204,22 @@ class ListedTrackTile extends ConsumerWidget {
       enabled: saved || (online && (track.isPlayable || streaming)),
       current: isCurrent,
       playing: isCurrent && playing,
-      leading: TrackCover(switch (listed.album) {
-        final album? => ArtSource.album(album.id),
-        null => null,
-      }),
+      leading: TrackCover(listed.art),
       title: track.title,
       subtitle: LinkedText(
         joinParts([
           creditParts(track.artists, printed: track.artist),
-          if (listed.album case final album?)
-            [LinkPart(album.title, AlbumPlace(catalogId: album.id))],
+          if (listed.albumLink case (final title, final place)?)
+            [LinkPart(title, place)],
         ]),
       ),
       // On a wide screen, the album has a column of its own.
       wideSubtitle: LinkedText(
         creditParts(track.artists, printed: track.artist),
       ),
-      album: switch (listed.album) {
-        final album? => LinkedText([
-          LinkPart(album.title, AlbumPlace(catalogId: album.id)),
+      album: switch (listed.albumLink) {
+        (final title, final place)? => LinkedText([
+          LinkPart(title, place),
         ], maxLines: 1),
         null => null,
       },

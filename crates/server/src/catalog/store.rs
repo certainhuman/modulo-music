@@ -883,6 +883,66 @@ pub async fn rendition_of_track(
 }
 
 /// The catalog track of a MusicBrainz recording, if there is one.
+/// Remembers the album a song added on its own comes from.
+pub async fn set_lone_album(
+    conn: &mut SqliteConnection,
+    track_id: Uuid,
+    release_group: Uuid,
+    title: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO track_release_group (track_id, mb_release_group_id, title)
+         VALUES (?, ?, ?)
+         ON CONFLICT (track_id) DO UPDATE SET
+             mb_release_group_id = excluded.mb_release_group_id,
+             title = excluded.title",
+    )
+    .bind(track_id)
+    .bind(release_group)
+    .bind(title)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The albums songs on no catalog album come from, as MusicBrainz release
+/// groups and their titles, for those of `ids` that have one.
+pub async fn lone_albums(
+    db: &SqlitePool,
+    ids: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, (Uuid, String)>> {
+    let mut albums = HashMap::new();
+    for ids in ids.chunks(IDS_PER_QUERY) {
+        let mut query = sqlx::QueryBuilder::new(
+            "SELECT track_id, mb_release_group_id, title FROM track_release_group
+             WHERE track_id IN (",
+        );
+        let mut list = query.separated(", ");
+        for id in ids {
+            list.push_bind(*id);
+        }
+        query.push(")");
+        let rows: Vec<(Uuid, Uuid, String)> = query.build_query_as().fetch_all(db).await?;
+        for (track, release_group, title) in rows {
+            albums.insert(track, (release_group, title));
+        }
+    }
+    Ok(albums)
+}
+
+/// Songs of MusicBrainz on no catalog album and without a remembered album
+/// of their own, as their catalog and MusicBrainz IDs.
+pub async fn lone_tracks(db: &SqlitePool) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
+    sqlx::query_as(
+        "SELECT t.id, t.mb_recording_id FROM track t
+         WHERE t.mb_recording_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM album_track at WHERE at.track_id = t.id)
+           AND NOT EXISTS (SELECT 1 FROM track_release_group trg WHERE trg.track_id = t.id)",
+    )
+    .fetch_all(db)
+    .await
+}
+
 pub async fn track_id_by_recording(db: &SqlitePool, recording: Uuid) -> sqlx::Result<Option<Uuid>> {
     sqlx::query_scalar("SELECT id FROM track WHERE mb_recording_id = ?")
         .bind(recording)

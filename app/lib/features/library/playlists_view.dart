@@ -215,9 +215,8 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     // The covers of its first four albums, as Modulo shows a playlist.
     final covers = <ArtSource>[];
     for (final entry in entries ?? const <PlaylistEntry>[]) {
-      final album = entry.listed.album;
-      if (album == null) continue;
-      final cover = ArtSource.album(album.id);
+      final cover = entry.listed.art;
+      if (cover == null) continue;
       if (!covers.contains(cover)) covers.add(cover);
       if (covers.length == 4) break;
     }

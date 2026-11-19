@@ -260,6 +260,12 @@ async fn mount_radiohead(server: &MockServer) {
         ))
         .mount(server)
         .await;
+    mount_commons_photo(server).await;
+}
+
+/// Commons as it answered about Radiohead's photo, and the photo itself,
+/// at the stand-in's address.
+async fn mount_commons_photo(server: &MockServer) {
     let info = fixture_art("commons_imageinfo_radiohead.json").replace(
         "https://thumb.wikimedia.org/",
         &format!("{}/", server.uri()),
@@ -345,4 +351,126 @@ async fn an_artist_musicbrainz_does_not_know_has_no_photo() {
     let (status, _, _) = setup.get(&format!("/api/v1/art/artists/{RADIOHEAD}")).await;
 
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Radiohead as MusicBrainz knows them, with only the links given.
+async fn mount_artist_linking(server: &MockServer, relations: serde_json::Value) {
+    let mut artist: serde_json::Value =
+        serde_json::from_str(&fixture_art("artist_radiohead.json")).unwrap();
+    artist["relations"] = relations;
+    Mock::given(method("GET"))
+        .and(path(format!("/ws/2/artist/{RADIOHEAD}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(artist))
+        .mount(server)
+        .await;
+}
+
+/// Wikipedia's article on Radiohead, led by their photo on Commons, named
+/// as Wikipedia names files, with underscores.
+async fn mount_wikipedia_article(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/wikipedia/w/api.php"))
+        .and(query_param("prop", "pageimages"))
+        .and(query_param("pilicense", "free"))
+        .and(query_param("titles", "Radiohead"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "query": { "pages": [
+                { "title": "Radiohead", "pageimage": "RadioheadO2211125_composite.jpg" }
+            ] }
+        })))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn without_wikidata_the_free_picture_leading_the_wikipedia_article_is_used() {
+    let setup = setup().await;
+    mount_artist_linking(
+        &setup.server,
+        json!([{
+            "type": "wikipedia",
+            "url": { "resource": "https://en.wikipedia.org/wiki/Radiohead" }
+        }]),
+    )
+    .await;
+    mount_wikipedia_article(&setup.server).await;
+    mount_commons_photo(&setup.server).await;
+
+    let (status, headers, body) = setup
+        .get(&format!("/api/v1/art/artists/{RADIOHEAD}?size=500"))
+        .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, PHOTO);
+    assert_eq!(
+        headers["x-modulo-credit"],
+        "Photo: Raph_PH, CC BY 4.0, via Wikimedia Commons"
+    );
+    assert_eq!(setup.asked("/wikidata/w/api.php").await, 0);
+}
+
+#[tokio::test]
+async fn a_wikidata_entry_without_an_image_leads_to_its_wikipedia_article() {
+    let setup = setup().await;
+    mount_artist_linking(
+        &setup.server,
+        json!([{
+            "type": "wikidata",
+            "url": { "resource": "https://www.wikidata.org/wiki/Q44190" }
+        }]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/wikidata/w/api.php"))
+        .and(query_param("action", "wbgetclaims"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "claims": {} })))
+        .mount(&setup.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/wikidata/w/api.php"))
+        .and(query_param("action", "wbgetentities"))
+        .and(query_param("ids", "Q44190"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "entities": { "Q44190": { "sitelinks": { "enwiki": {
+                "site": "enwiki",
+                "title": "Radiohead",
+                "url": "https://en.wikipedia.org/wiki/Radiohead"
+            } } } }
+        })))
+        .mount(&setup.server)
+        .await;
+    mount_wikipedia_article(&setup.server).await;
+    mount_commons_photo(&setup.server).await;
+
+    let (status, _, body) = setup
+        .get(&format!("/api/v1/art/artists/{RADIOHEAD}?size=500"))
+        .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, PHOTO);
+}
+
+#[tokio::test]
+async fn an_article_led_by_no_free_picture_gives_no_photo() {
+    let setup = setup().await;
+    mount_artist_linking(
+        &setup.server,
+        json!([{
+            "type": "wikipedia",
+            "url": { "resource": "https://en.wikipedia.org/wiki/Radiohead" }
+        }]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/wikipedia/w/api.php"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "query": { "pages": [ { "title": "Radiohead" } ] }
+        })))
+        .mount(&setup.server)
+        .await;
+
+    let (status, _, _) = setup.get(&format!("/api/v1/art/artists/{RADIOHEAD}")).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(setup.asked("/commons/w/api.php").await, 0);
 }

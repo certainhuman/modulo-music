@@ -606,6 +606,15 @@ A song played from a search is added to the catalog as a song on its own
 without asking MusicBrainz again. The songs after it on its album are added
 only as each starts to play (`GET /listen/{recording}/stream`).
 
+A song added on its own, from a search or the radio, remembers the album
+it comes from: of the releases MusicBrainz lists it on, the official studio
+album before an EP, a single, or a compilation or live album, the earliest
+first. Lists of songs give it as `release_group` (`musicbrainz_id`,
+`title`) where the song is on no album of the catalog, and the app shows
+that album's cover and name, leading to the album. At start-up, the server
+asks MusicBrainz once about songs added on their own before their albums
+were remembered.
+
 Without yt-dlp, or with YouTube Music turned off, nothing streams, and
 `GET /capabilities` says so. Soulseek and torrents take too long to start to
 stream from.
@@ -645,9 +654,12 @@ kept in the data folder's `art/` folder, and sent from there:
   `front.jpg` or `album.jpg` beside its files (or `.jpeg`, `.png`), or a
   picture inside one of them. The Cover Art Archive makes them 250, 500 and
   1200 pixels wide; the music folder's are sent as they are.
-- **Artist photos** come from Wikimedia Commons: MusicBrainz names the
-  artist's Wikidata entry, whose image is a file on Commons, fetched 250,
-  500 or 960 pixels wide. Their licences ask for their authors to be named,
+- **Artist photos** come from Wikimedia Commons: the image of the artist's
+  Wikidata entry, which MusicBrainz names, or, where that has none, the
+  freely licensed picture leading the artist's Wikipedia article, as
+  MusicBrainz or Wikidata links it. Many artists have an article with a
+  photo and an entry without one. Photos are fetched 250, 500 or 960 pixels
+  wide. Their licences ask for their authors to be named,
   so each comes with a credit, such as "Photo: Raph_PH, CC BY 4.0, via
   Wikimedia Commons", which the app shows beside it. Requests carry the
   User-Agent with `MODULO_CONTACT`, as Wikimedia asks.

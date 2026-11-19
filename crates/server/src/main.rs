@@ -148,6 +148,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ))
     .start();
 
+    // Songs added on their own before their albums were remembered learn
+    // them now, at MusicBrainz's pace, while the server serves.
+    {
+        let db = db.clone();
+        let musicbrainz = Arc::clone(&musicbrainz);
+        tokio::spawn(async move {
+            match modulo_server::catalog::import::fill_in_lone_albums(&db, &musicbrainz).await {
+                Ok(0) => {}
+                Ok(found) => tracing::info!(found, "found the albums of songs added on their own"),
+                Err(error) => {
+                    tracing::warn!(%error, "could not find the albums of songs added on their own");
+                }
+            }
+        });
+    }
+
     let state = AppState {
         db,
         musicbrainz,

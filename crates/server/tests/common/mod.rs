@@ -57,6 +57,7 @@ pub fn art_services(server: &MockServer) -> Services {
         cover_art: at("caa"),
         wikidata: at("wikidata"),
         commons: at("commons"),
+        wikipedia: Some(at("wikipedia")),
     }
 }
 
@@ -185,7 +186,7 @@ pub async fn mount_album(server: &MockServer) {
 pub async fn mount_recording(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path(format!("/ws/2/recording/{RECORDING}")))
-        .and(query_param("inc", "artist-credits"))
+        .and(query_param("inc", "artist-credits releases release-groups"))
         .respond_with(recorded("recording.json"))
         .mount(server)
         .await;

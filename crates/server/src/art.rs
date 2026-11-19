@@ -3,9 +3,10 @@
 //! Album covers come from the Cover Art Archive, by MusicBrainz release
 //! group or edition, or from the music folder: a `cover.jpg` beside the
 //! files, or a picture inside one. Artist photos come from Wikimedia
-//! Commons, found through the artist's Wikidata entry, which MusicBrainz
-//! links to; their licences ask for their authors to be named, so each
-//! carries a credit.
+//! Commons: the "image" of the artist's Wikidata entry, which MusicBrainz
+//! links to, or else the freely licensed picture that leads the artist's
+//! Wikipedia article. Their licences ask for their authors to be named, so
+//! each carries a credit.
 //!
 //! Each picture is fetched once, kept in the data folder's `art/` folder
 //! and served from there. That none could be found is remembered too, and
@@ -91,6 +92,9 @@ pub struct Services {
     pub cover_art: Url,
     pub wikidata: Url,
     pub commons: Url,
+    /// Every Wikipedia, in place of each language's own. `None` asks the
+    /// one an article is on.
+    pub wikipedia: Option<Url>,
 }
 
 impl Default for Services {
@@ -99,6 +103,7 @@ impl Default for Services {
             cover_art: Url::parse("https://coverartarchive.org/").expect("a fixed address"),
             wikidata: Url::parse("https://www.wikidata.org/").expect("a fixed address"),
             commons: Url::parse("https://commons.wikimedia.org/").expect("a fixed address"),
+            wikipedia: None,
         }
     }
 }
@@ -479,8 +484,10 @@ impl Art {
         .map_err(|error| error.to_string())
     }
 
-    /// A photo of an artist: MusicBrainz names their Wikidata entry, whose
-    /// "image" is a file on Wikimedia Commons.
+    /// A photo of an artist, as a file on Wikimedia Commons: the "image" of
+    /// the Wikidata entry MusicBrainz names, or else the free picture that
+    /// leads their Wikipedia article, as MusicBrainz or Wikidata links it.
+    /// Many artists have an article with a photo and an entry without one.
     async fn fetch_from_commons(&self, artist: Uuid, px: u32) -> Result<Option<Fetched>, String> {
         let lookup = {
             let _permit = self
@@ -494,31 +501,36 @@ impl Art {
                 Err(error) => return Err(error.to_string()),
             }
         };
-        let Some(entity) = lookup.wikidata() else {
+        let entity = lookup.wikidata();
+        let articles = lookup.wikipedia();
+        if entity.is_none() && articles.is_empty() {
             return Ok(None);
-        };
+        }
         let _permit = self
             .wikimedia
             .acquire()
             .await
             .map_err(|error| error.to_string())?;
 
-        let mut claims = self
-            .services
-            .wikidata
-            .join("w/api.php")
-            .map_err(|e| e.to_string())?;
-        claims
-            .query_pairs_mut()
-            .append_pair("action", "wbgetclaims")
-            .append_pair("entity", entity)
-            .append_pair("property", "P18")
-            .append_pair("format", "json");
-        let claims = self.json(claims, "Wikidata").await?;
-        let Some(file) = claims["claims"]["P18"][0]["mainsnak"]["datavalue"]["value"].as_str()
-        else {
+        let mut file = match entity {
+            Some(entity) => self.wikidata_image(entity).await?,
+            None => None,
+        };
+        if file.is_none() {
+            let article = match (articles.first(), entity) {
+                (Some(article), _) => Some((*article).to_owned()),
+                (None, Some(entity)) => self.wikipedia_article_of(entity).await?,
+                (None, None) => None,
+            };
+            if let Some(article) = article {
+                file = self.wikipedia_lead_image(&article).await?;
+            }
+        }
+        let Some(file) = file else {
             return Ok(None);
         };
+        // Wikidata names files with spaces, Wikipedia with underscores.
+        let file = file.replace('_', " ");
 
         let mut info = self
             .services
@@ -578,6 +590,82 @@ impl Art {
         Ok(picture_of(read_limited(response).await?, Some(credit)))
     }
 
+    /// The file Wikidata gives as the entity's "image" (P18), if any.
+    async fn wikidata_image(&self, entity: &str) -> Result<Option<String>, String> {
+        let mut claims = self
+            .services
+            .wikidata
+            .join("w/api.php")
+            .map_err(|e| e.to_string())?;
+        claims
+            .query_pairs_mut()
+            .append_pair("action", "wbgetclaims")
+            .append_pair("entity", entity)
+            .append_pair("property", "P18")
+            .append_pair("format", "json");
+        let claims = self.json(claims, "Wikidata").await?;
+        Ok(claims["claims"]["P18"][0]["mainsnak"]["datavalue"]["value"]
+            .as_str()
+            .map(str::to_owned))
+    }
+
+    /// The English Wikipedia article on the entity, as Wikidata links it.
+    async fn wikipedia_article_of(&self, entity: &str) -> Result<Option<String>, String> {
+        let mut links = self
+            .services
+            .wikidata
+            .join("w/api.php")
+            .map_err(|e| e.to_string())?;
+        links
+            .query_pairs_mut()
+            .append_pair("action", "wbgetentities")
+            .append_pair("ids", entity)
+            .append_pair("props", "sitelinks/urls")
+            .append_pair("sitefilter", "enwiki")
+            .append_pair("format", "json");
+        let links = self.json(links, "Wikidata").await?;
+        Ok(links["entities"][entity]["sitelinks"]["enwiki"]["url"]
+            .as_str()
+            .map(str::to_owned))
+    }
+
+    /// The file of the picture that leads a Wikipedia article, if it is
+    /// freely licensed, as only those are on Commons with a credit to give.
+    async fn wikipedia_lead_image(&self, article: &str) -> Result<Option<String>, String> {
+        let Ok(article) = Url::parse(article) else {
+            return Ok(None);
+        };
+        let host = article.host_str().unwrap_or_default();
+        let Some(title) = article
+            .path()
+            .strip_prefix("/wiki/")
+            .and_then(percent_decoded)
+            .filter(|title| !title.is_empty())
+        else {
+            return Ok(None);
+        };
+        let mut api = match &self.services.wikipedia {
+            Some(stand_in) => stand_in.join("w/api.php").map_err(|e| e.to_string())?,
+            None if host.ends_with(".wikipedia.org") => {
+                Url::parse(&format!("https://{host}/w/api.php")).map_err(|e| e.to_string())?
+            }
+            None => return Ok(None),
+        };
+        api.query_pairs_mut()
+            .append_pair("action", "query")
+            .append_pair("prop", "pageimages")
+            .append_pair("piprop", "name")
+            .append_pair("pilicense", "free")
+            .append_pair("redirects", "1")
+            .append_pair("titles", &title)
+            .append_pair("format", "json")
+            .append_pair("formatversion", "2");
+        let pages = self.json(api, "Wikipedia").await?;
+        Ok(pages["query"]["pages"][0]["pageimage"]
+            .as_str()
+            .map(str::to_owned))
+    }
+
     async fn json(&self, url: Url, service: &str) -> Result<Value, String> {
         let response = self
             .http
@@ -607,6 +695,24 @@ impl Art {
 }
 
 /// A `cover.jpg` or the like in the folder `file` is in.
+/// A path segment with its `%XX` escapes undone, as an article's title.
+fn percent_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let hex = text.get(at + 1..at + 3)?;
+            decoded.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            decoded.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
 fn folder_cover(file: &Path) -> Option<Fetched> {
     let folder = file.parent()?;
     let entries = std::fs::read_dir(folder).ok()?;

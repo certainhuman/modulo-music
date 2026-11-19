@@ -7,7 +7,9 @@ use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use super::store::{self, AlbumInput, AlbumTrackInput, ArtistInput, CreditInput, TrackInput};
-use crate::musicbrainz::model::{ArtistCredit, Recording, Release, ReleaseSummary};
+use crate::musicbrainz::model::{
+    ArtistCredit, Recording, RecordingRelease, RecordingReleaseGroup, Release, ReleaseSummary,
+};
 use crate::musicbrainz::{self, MusicBrainz};
 
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +51,7 @@ pub async fn import_track(
 
     let mut tx = db.begin().await?;
     let track_id = store_recording(&mut tx, &recording, None).await?;
+    keep_its_album(&mut tx, track_id, &recording).await?;
     tx.commit().await?;
     Ok(track_id)
 }
@@ -58,8 +61,77 @@ pub async fn import_track(
 pub async fn import_recording(db: &SqlitePool, recording: &Recording) -> sqlx::Result<Uuid> {
     let mut tx = db.begin().await?;
     let track_id = store_recording(&mut tx, recording, None).await?;
+    keep_its_album(&mut tx, track_id, recording).await?;
     tx.commit().await?;
     Ok(track_id)
+}
+
+/// Remembers the album a song added on its own comes from, as the releases
+/// MusicBrainz gave with it say, for its rows to show until the album is
+/// added.
+async fn keep_its_album(
+    conn: &mut SqliteConnection,
+    track_id: Uuid,
+    recording: &Recording,
+) -> sqlx::Result<()> {
+    match best_album(&recording.releases) {
+        Some((release_group, title)) => {
+            store::set_lone_album(conn, track_id, release_group, &title).await
+        }
+        None => Ok(()),
+    }
+}
+
+/// Finds the albums of songs added on their own before their albums were
+/// remembered, asking MusicBrainz about each in turn. Returns how many it
+/// found. Run in the background: MusicBrainz is asked at its own pace.
+pub async fn fill_in_lone_albums(
+    db: &SqlitePool,
+    musicbrainz: &MusicBrainz,
+) -> Result<usize, ImportError> {
+    let mut found = 0;
+    for (track_id, recording_id) in store::lone_tracks(db).await? {
+        let recording = match musicbrainz.recording(recording_id).await {
+            Ok(recording) => recording,
+            Err(musicbrainz::Error::NotFound) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some((release_group, title)) = best_album(&recording.releases) {
+            let mut connection = db.acquire().await?;
+            store::set_lone_album(&mut connection, track_id, release_group, &title).await?;
+            found += 1;
+        }
+    }
+    Ok(found)
+}
+
+/// Of the releases a recording appears on, picks the album a listener would
+/// expect it to come from, as a release group's ID and title.
+///
+/// Official releases come before bootlegs and promos. Then a plain studio
+/// album is preferred to an EP, an EP to a single, and all of those to
+/// anything with a secondary type (compilation, live, soundtrack). Among
+/// equals the earliest wins, which favours the original album over reissues.
+pub(crate) fn best_album(releases: &[RecordingRelease]) -> Option<(Uuid, String)> {
+    releases
+        .iter()
+        .filter_map(|release| Some((release, release.release_group.as_ref()?)))
+        .min_by_key(|(release, group)| {
+            let unofficial = release.status.as_deref() != Some("Official");
+            let plain = group.secondary_types.as_ref().is_none_or(Vec::is_empty);
+            let kind = match (group.primary_type.as_deref(), plain) {
+                (Some("Album"), true) => 0,
+                (Some("EP"), true) => 1,
+                (Some("Single"), true) => 2,
+                (Some("Album"), false) => 3,
+                _ => 4,
+            };
+            (unofficial, kind, date_sort_key(release.date.as_deref()))
+        })
+        .map(|(release, group)| {
+            let title = group.title.clone().unwrap_or_else(|| release.title.clone());
+            (group.id, title)
+        })
 }
 
 /// The edition of an album that adding it brings in, the album as most
@@ -76,8 +148,22 @@ pub async fn chosen_release(
 }
 
 /// The recordings of an edition, in order. Each has the length it has on
-/// the edition when MusicBrainz gives none of its own.
+/// the edition when MusicBrainz gives none of its own, and the edition
+/// among its releases, so that one played before the album is added knows
+/// the album it comes from.
 pub fn recordings_of(release: &Release) -> Vec<Recording> {
+    let group = &release.release_group;
+    let on_this = RecordingRelease {
+        title: group.title.clone(),
+        status: Some("Official".to_owned()),
+        date: group.first_release_date.clone(),
+        release_group: Some(RecordingReleaseGroup {
+            id: group.id,
+            title: Some(group.title.clone()),
+            primary_type: group.primary_type.clone(),
+            secondary_types: None,
+        }),
+    };
     release
         .media
         .iter()
@@ -85,6 +171,9 @@ pub fn recordings_of(release: &Release) -> Vec<Recording> {
         .map(|track| {
             let mut recording = track.recording.clone();
             recording.length = recording.length.or(track.length);
+            if recording.releases.is_empty() {
+                recording.releases = vec![on_this.clone()];
+            }
             recording
         })
         .collect()

@@ -344,7 +344,8 @@ impl MusicBrainz {
     pub async fn recording(&self, recording_id: Uuid) -> Result<Recording, Error> {
         self.get(
             &format!("recording/{recording_id}"),
-            &[("inc", "artist-credits".to_owned())],
+            // Its releases, to tell the album it comes from.
+            &[("inc", "artist-credits releases release-groups".to_owned())],
         )
         .await
     }

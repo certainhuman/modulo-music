@@ -12,10 +12,10 @@ use super::error::ApiError;
 use crate::AppState;
 use crate::artists::{ArtistPage, PageError};
 use crate::auth::CurrentSession;
-use crate::catalog::import::date_sort_key;
+use crate::catalog::import::best_album;
 use crate::catalog::store;
 use crate::listen;
-use crate::musicbrainz::model::{Credit, RecordingRelease, credits, display_credit};
+use crate::musicbrainz::model::{Credit, credits, display_credit};
 use crate::musicbrainz::{Found, Matching};
 use crate::stream::StreamKey;
 
@@ -358,39 +358,10 @@ pub async fn search_tracks(
     Ok(Json(SearchResults { items, partial }))
 }
 
-/// Of the releases a recording appears on, picks the album a listener would
-/// expect it to come from, as a release group's ID and title.
-///
-/// Official releases come before bootlegs and promos. Then a plain studio
-/// album is preferred to an EP, an EP to a single, and all of those to
-/// anything with a secondary type (compilation, live, soundtrack). Among
-/// equals the earliest wins, which favours the original album over reissues.
-fn best_album(releases: &[RecordingRelease]) -> Option<(Uuid, String)> {
-    releases
-        .iter()
-        .filter_map(|release| Some((release, release.release_group.as_ref()?)))
-        .min_by_key(|(release, group)| {
-            let unofficial = release.status.as_deref() != Some("Official");
-            let plain = group.secondary_types.as_ref().is_none_or(Vec::is_empty);
-            let kind = match (group.primary_type.as_deref(), plain) {
-                (Some("Album"), true) => 0,
-                (Some("EP"), true) => 1,
-                (Some("Single"), true) => 2,
-                (Some("Album"), false) => 3,
-                _ => 4,
-            };
-            (unofficial, kind, date_sort_key(release.date.as_deref()))
-        })
-        .map(|(release, group)| {
-            let title = group.title.clone().unwrap_or_else(|| release.title.clone());
-            (group.id, title)
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::musicbrainz::model::RecordingReleaseGroup;
+    use crate::musicbrainz::model::{RecordingRelease, RecordingReleaseGroup};
 
     /// (title, artist, MusicBrainz score, popularity)
     type Result = (&'static str, &'static str, Option<u8>, usize);

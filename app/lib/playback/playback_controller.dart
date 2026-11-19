@@ -53,10 +53,12 @@ class QueueItem {
   /// From a track in a list of the person's own, such as a playlist.
   QueueItem.listed(ListedTrack listed, {this.fromRadio = false})
     : track = listed.track,
-      albumTitle = listed.album?.title ?? '',
+      albumTitle = listed.album?.title ?? listed.releaseGroup?.title ?? '',
       albumId = listed.album?.id,
       recording = null,
-      albumMusicbrainzId = null;
+      albumMusicbrainzId = listed.album == null
+          ? listed.releaseGroup?.musicbrainzId
+          : null;
 
   final Track track;
 
@@ -90,6 +92,13 @@ class QueueItem {
     album: switch (albumId) {
       final id? => AlbumRef(id: id, title: albumTitle),
       null => null,
+    },
+    releaseGroup: switch ((albumId, albumMusicbrainzId)) {
+      (null, final musicbrainzId?) => ReleaseGroupRef(
+        musicbrainzId: musicbrainzId,
+        title: albumTitle,
+      ),
+      _ => null,
     },
   );
 }

@@ -21,8 +21,7 @@ class PageTitle extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(
         narrow ? Space.md : Space.xl,
         narrow ? Space.md : Space.lg,
-        // Room for the account button in the corner.
-        narrow ? Space.lg : 64,
+        narrow ? Space.lg : AccountButton.cornerRoom,
         Space.sm,
       ),
       child: Row(

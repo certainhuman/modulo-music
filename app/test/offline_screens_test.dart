@@ -3,6 +3,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/shell/account_button.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -179,6 +180,30 @@ void main() {
       expect(find.text('Nothing is saved on this device'), findsOneWidget);
       // One way to retry, in the banner, not a second one below it.
       expect(find.text('Try again'), findsOneWidget);
+    });
+
+    testWidgets('on a desktop the banner keeps clear of the account button', (
+      tester,
+    ) async {
+      final server = FakeServer()..unreachable = true;
+      await pumpApp(tester, desktop, server: server);
+
+      final retry = find.widgetWithText(TextButton, 'Try again');
+      final account = find.byType(AccountButton);
+      expect(account, findsOneWidget);
+      final retryBox = tester.getRect(retry);
+      final accountBox = tester.getRect(account);
+      expect(
+        retryBox.overlaps(accountBox),
+        isFalse,
+        reason: '"Try again" at $retryBox, the account button at $accountBox',
+      );
+      // What a pointer at the middle of "Try again" reaches is the button.
+      final hits = tester.hitTestOnBinding(retryBox.center);
+      expect(
+        hits.path.any((entry) => entry.target == tester.renderObject(retry)),
+        isTrue,
+      );
     });
   });
 

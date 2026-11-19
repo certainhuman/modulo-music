@@ -7,7 +7,11 @@ import 'package:modulo/theme/tokens.dart';
 /// A strip across the top of the page while the server cannot be reached,
 /// saying so and offering to try again. Takes no space otherwise.
 class OfflineBanner extends ConsumerWidget {
-  const OfflineBanner({super.key});
+  const OfflineBanner({super.key, this.endRoom = 0});
+
+  /// Room left free at the strip's end, for what the shell puts over the
+  /// page there: the account button, on a desktop.
+  final double endRoom;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -17,9 +21,9 @@ class OfflineBanner extends ConsumerWidget {
     return Material(
       color: colors.raised,
       child: Padding(
-        padding: const EdgeInsetsDirectional.only(
+        padding: EdgeInsetsDirectional.only(
           start: Space.lg,
-          end: Space.xs,
+          end: endRoom > Space.xs ? endRoom : Space.xs,
           top: Space.xs,
           bottom: Space.xs,
         ),

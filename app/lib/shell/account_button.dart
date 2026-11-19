@@ -12,6 +12,10 @@ class AccountButton extends ConsumerWidget {
 
   final double size;
 
+  /// On a desktop the button sits at the top right of the page, over it:
+  /// whatever runs along the page's top leaves this much room at its end.
+  static const cornerRoom = 64.0;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);

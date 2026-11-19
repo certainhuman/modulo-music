@@ -4,6 +4,7 @@ import 'package:modulo/features/home/home_page.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/desktop_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/mobile_shell.dart';
@@ -43,10 +44,13 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
       }
     }
 
+    final isDesktop = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
     final page = CurrentPage(
       child: Column(
         children: [
-          const OfflineBanner(),
+          // The desktop shell's account button sits over the page's top
+          // right, where the banner's "Try again" would otherwise be.
+          OfflineBanner(endRoom: isDesktop ? AccountButton.cornerRoom : 0),
           Expanded(
             child: KeyedSubtree(
               key: _pageKey,
@@ -73,7 +77,6 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
       ),
     );
 
-    final isDesktop = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
     return isDesktop
         ? DesktopShell(selected: selected, onSelected: select, child: page)
         : MobileShell(selected: selected, onSelected: select, child: page);

@@ -1887,6 +1887,9 @@ class FakeEngine implements PlaybackEngine {
   /// Where the engine is in [queue].
   int get current => _current;
 
+  /// The track playing comes to its end, and the one after it starts.
+  void finishTrack() => _index.add(++_current);
+
   @override
   Future<void> previous() async {
     calls.add('previous');

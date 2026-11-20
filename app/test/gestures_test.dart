@@ -48,13 +48,21 @@ Future<void> _run(
   }
 }
 
-/// Plays Paranoid Android, then Night Drive, from favourites.
+/// Plays Paranoid Android, then Night Drive, from favourites, and then
+/// Karma Police if [three].
 Future<TestApp> _playFavourites(
   WidgetTester tester, {
   bool motion = false,
+  bool three = false,
 }) async {
   final server = FakeServer()
-    ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+    ..favourites.addAll([
+      paranoidAndroidTrackId,
+      nightDriveTrackId,
+      if (three) karmaPoliceTrackId,
+    ]);
+  // Fetched since the recordings were made, so it has audio to queue.
+  if (three) server.fetched.add(karmaPoliceTrackId);
   final app = await pumpApp(tester, phone, server: server, motion: motion);
   await tester.tap(chip('Playlists'));
   await tester.pumpAndSettle();
@@ -669,6 +677,34 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('moving: follows the player through the queue while out of '
+        'sight under it', (tester) async {
+      // Under the full player nothing it shows can move, and on the second
+      // track it had to catch up all at once, which it took for a swipe
+      // back to the first and played that again.
+      final app = await _playFavourites(tester, motion: true, three: true);
+      await tester.tap(find.byType(NowPlayingBar));
+      await _run(tester);
+
+      app.engine.finishTrack();
+      await _run(tester);
+      app.engine.finishTrack();
+      await _run(tester);
+
+      expect(app.engine.calls, everyElement(isNot(startsWith('jump'))));
+      expect(app.engine.current, 2);
+      await tester.tap(find.byTooltip('Close the player'));
+      await _run(tester);
+      expect(
+        find.descendant(
+          of: find.byType(NowPlayingBar),
+          matching: find.text('Karma Police'),
+        ),
+        findsOneWidget,
+      );
+      expect(app.engine.current, 2);
     });
 
     testWidgets('still says what is playing, as a button that opens it', (

@@ -25,6 +25,11 @@ class _QueuePagerState extends ConsumerState<QueuePager> {
     initialPage: ref.read(playbackProvider).index,
   );
 
+  /// Whether a finger set the pages moving, so that where they come to rest
+  /// is the track to play. Otherwise they are on their way to the one that
+  /// is playing, or were stopped on the way.
+  bool _swiped = false;
+
   @override
   void dispose() {
     _pages.dispose();
@@ -36,11 +41,29 @@ class _QueuePagerState extends ConsumerState<QueuePager> {
     if (!_pages.hasClients) return;
     final at = _pages.page?.round();
     if (at == index) return;
+    // The player has moved on, whatever a finger was doing: the pages stop
+    // where they were, which is no choice of track, and go to its new one.
+    // Out of sight, as under the full player or with the screen off, they
+    // cannot move, so where they stop can be any track before it.
+    _swiped = false;
     if (at != null && (at - index).abs() == 1 && !Motion.reduced(context)) {
       _pages.animateToPage(index, duration: Motion.slide, curve: Motion.enter);
     } else {
       _pages.jumpToPage(index);
     }
+  }
+
+  bool _moved(ScrollNotification notification) {
+    // Only these pages, not anything scrolling on one of them.
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _swiped = true;
+    } else if (notification is ScrollEndNotification && _swiped) {
+      _swiped = false;
+      _play();
+    }
+    return false;
   }
 
   /// Plays the track whose page a swipe came to rest on.
@@ -68,11 +91,8 @@ class _QueuePagerState extends ConsumerState<QueuePager> {
     final queue = ref.watch(playbackProvider.select((state) => state.queue));
     final index = ref.watch(playbackProvider.select((state) => state.index));
     return ExcludeSemantics(
-      child: NotificationListener<ScrollEndNotification>(
-        onNotification: (_) {
-          _play();
-          return false;
-        },
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _moved,
         // By a finger only: a mouse drags nothing here.
         child: ScrollConfiguration(
           behavior: ScrollConfiguration.of(context)

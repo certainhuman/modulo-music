@@ -11,8 +11,10 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/availability.dart';
+import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
@@ -204,12 +206,53 @@ final _savedOnlyProvider = Provider<bool>(
           !ref.watch(onlineProvider)),
 );
 
-/// The library's lists, with a switch between them.
-class LibraryPage extends ConsumerWidget {
+/// The library's lists, with a switch between them. On a phone they are
+/// side by side, and a swipe goes from one to the next.
+class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LibraryPage> createState() => _LibraryPageState();
+}
+
+class _LibraryPageState extends ConsumerState<LibraryPage> {
+  late final _lists = PageController(
+    initialPage: ref.read(libraryViewProvider).index,
+  );
+
+  @override
+  void dispose() {
+    _lists.dispose();
+    super.dispose();
+  }
+
+  /// Brings [view] on screen, as its chip asks.
+  void _bring(LibraryView view, {required bool sliding}) {
+    if (!_lists.hasClients) return;
+    final at = _lists.page?.round();
+    if (at == view.index) return;
+    // Only to the list next door: passing over one between would load it
+    // for nothing.
+    if (sliding && at != null && (at - view.index).abs() == 1) {
+      _lists.animateToPage(
+        view.index,
+        duration: Motion.slide,
+        curve: Motion.enter,
+      );
+    } else {
+      _lists.jumpToPage(view.index);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Swiped by a finger on a phone; in a wide window, where pointing is
+    // by mouse, the chips alone choose.
+    final swiped = MediaQuery.sizeOf(context).width < desktopBreakpoint;
+    ref.listen(
+      libraryViewProvider,
+      (_, view) => _bring(view, sliding: swiped && !Motion.reduced(context)),
+    );
     final view = ref.watch(libraryViewProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -229,15 +272,49 @@ class LibraryPage extends ConsumerWidget {
         ),
         if (view.filterHint != null) _Toolbar(view: view),
         Expanded(
-          child: switch (view) {
-            LibraryView.albums => const _AlbumsView(),
-            LibraryView.artists => const _ArtistsView(),
-            LibraryView.songs => const _SongsView(),
-            LibraryView.playlists => const PlaylistsView(),
-          },
+          child: PageView(
+            controller: _lists,
+            physics: swiped ? null : const NeverScrollableScrollPhysics(),
+            onPageChanged: (page) => ref
+                .read(libraryViewProvider.notifier)
+                .show(LibraryView.values[page]),
+            children: [
+              for (final list in LibraryView.values)
+                _Kept(
+                  child: switch (list) {
+                    LibraryView.albums => const _AlbumsView(),
+                    LibraryView.artists => const _ArtistsView(),
+                    LibraryView.songs => const _SongsView(),
+                    LibraryView.playlists => const PlaylistsView(),
+                  },
+                ),
+            ],
+          ),
         ),
       ],
     );
+  }
+}
+
+/// Keeps a list of the library once it has been shown, so that swiping
+/// back to it finds it scrolled where it was.
+class _Kept extends StatefulWidget {
+  const _Kept({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_Kept> createState() => _KeptState();
+}
+
+class _KeptState extends State<_Kept> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 
@@ -563,7 +640,11 @@ class _AlbumRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return ListTile(
-      leading: ArtImage(source: ArtSource.album(album.id)),
+      leading: ArtTakeoff(
+        size: 48,
+        picture: (size) =>
+            ArtImage(source: ArtSource.album(album.id), size: size),
+      ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [album.artist, ?album.year].join(' · '),
@@ -601,7 +682,10 @@ class _AlbumRow extends ConsumerWidget {
           ),
         ],
       ),
-      onTap: onTap,
+      onTap: () {
+        ArtTakeoff.from(context);
+        onTap();
+      },
     );
   }
 }

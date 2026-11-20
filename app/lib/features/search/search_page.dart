@@ -16,6 +16,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/empty_state.dart';
@@ -72,7 +73,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     ref.listen(searchFieldRequestsProvider, (_, asked) {
-      if (asked) _takeKeyboard();
+      // Once Search is what shows: asked from another section, it is
+      // still out of the keyboard's reach until the next frame.
+      if (asked) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _takeKeyboard());
+      }
     });
 
     // Searching and adding both happen on the server.
@@ -305,9 +310,12 @@ class _AlbumTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
     return ListTile(
-      leading: ArtImage(
-        source: ArtSource.releaseGroup(album.musicbrainzId),
+      leading: ArtTakeoff(
         size: 52,
+        picture: (size) => ArtImage(
+          source: ArtSource.releaseGroup(album.musicbrainzId),
+          size: size,
+        ),
       ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: LinkedText(
@@ -324,10 +332,13 @@ class _AlbumTile extends ConsumerWidget {
       ),
       // The catalog's page for it if it is there, and otherwise as adding
       // it would bring it in.
-      onTap: () => openPlace(
-        ref,
-        AlbumPlace(catalogId: catalogId, musicbrainzId: album.musicbrainzId),
-      ),
+      onTap: () {
+        ArtTakeoff.from(context);
+        openPlace(
+          ref,
+          AlbumPlace(catalogId: catalogId, musicbrainzId: album.musicbrainzId),
+        );
+      },
     );
   }
 }
@@ -488,20 +499,26 @@ class _ArtistTile extends ConsumerWidget {
       ),
     );
     return ListTile(
-      leading: ArtImage(
-        source: likely ? ArtSource.artist(artist.musicbrainzId) : null,
+      leading: ArtTakeoff(
         size: 52,
-        icon: Icons.person,
-        circle: true,
+        picture: (size) => ArtImage(
+          source: likely ? ArtSource.artist(artist.musicbrainzId) : null,
+          size: size,
+          icon: Icons.person,
+          circle: true,
+        ),
       ),
       title: Text(artist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: about.isEmpty
           ? null
           : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
-      onTap: () => openPlace(
-        ref,
-        ArtistPlace(name: artist.name, musicbrainzId: artist.musicbrainzId),
-      ),
+      onTap: () {
+        ArtTakeoff.from(context);
+        openPlace(
+          ref,
+          ArtistPlace(name: artist.name, musicbrainzId: artist.musicbrainzId),
+        );
+      },
     );
   }
 }
@@ -791,9 +808,12 @@ class _TopAlbum extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
     return _TopCard(
-      art: ArtImage(
-        source: ArtSource.releaseGroup(album.musicbrainzId),
+      art: ArtTakeoff(
         size: 96,
+        picture: (size) => ArtImage(
+          source: ArtSource.releaseGroup(album.musicbrainzId),
+          size: size,
+        ),
       ),
       title: album.title,
       kind: [album.kind ?? 'Album', album.artist].join(' · '),
@@ -802,10 +822,13 @@ class _TopAlbum extends ConsumerWidget {
         title: album.title,
         catalogId: catalogId,
       ),
-      onTap: () => openPlace(
-        ref,
-        AlbumPlace(catalogId: catalogId, musicbrainzId: album.musicbrainzId),
-      ),
+      onTap: () {
+        ArtTakeoff.from(context);
+        openPlace(
+          ref,
+          AlbumPlace(catalogId: catalogId, musicbrainzId: album.musicbrainzId),
+        );
+      },
     );
   }
 }
@@ -818,18 +841,24 @@ class _TopArtist extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => _TopCard(
-    art: ArtImage(
-      source: ArtSource.artist(artist.musicbrainzId),
+    art: ArtTakeoff(
       size: 96,
-      circle: true,
-      icon: Icons.person,
+      picture: (size) => ArtImage(
+        source: ArtSource.artist(artist.musicbrainzId),
+        size: size,
+        circle: true,
+        icon: Icons.person,
+      ),
     ),
     title: artist.name,
     kind: 'Artist',
-    onTap: () => openPlace(
-      ref,
-      ArtistPlace(name: artist.name, musicbrainzId: artist.musicbrainzId),
-    ),
+    onTap: () {
+      ArtTakeoff.from(context);
+      openPlace(
+        ref,
+        ArtistPlace(name: artist.name, musicbrainzId: artist.musicbrainzId),
+      );
+    },
   );
 }
 

@@ -7,6 +7,7 @@ import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
@@ -230,8 +231,10 @@ class CollectionHeader extends StatelessWidget {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      _Lifted(
-                        child: CollectionArtView(art: art, size: artSize),
+                      ArtLanding(
+                        child: _Lifted(
+                          child: CollectionArtView(art: art, size: artSize),
+                        ),
                       ),
                       const SizedBox(width: Space.xl),
                       Expanded(child: textColumn),
@@ -239,8 +242,10 @@ class CollectionHeader extends StatelessWidget {
                   )
                 else ...[
                   Center(
-                    child: _Lifted(
-                      child: CollectionArtView(art: art, size: artSize),
+                    child: ArtLanding(
+                      child: _Lifted(
+                        child: CollectionArtView(art: art, size: artSize),
+                      ),
                     ),
                   ),
                   const SizedBox(height: Space.lg),

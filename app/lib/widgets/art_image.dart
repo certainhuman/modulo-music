@@ -111,10 +111,15 @@ class _ArtImageState extends ConsumerState<ArtImage> {
     final bytes = _bytes;
     final placeholder = ColoredBox(
       color: theme.colorScheme.surfaceContainerHighest,
-      child: Icon(
-        widget.icon,
-        size: size * 0.45,
-        color: theme.colorScheme.onSurfaceVariant,
+      // Sized by the room it has, which is not always [size]: on its way
+      // between the mini player and the full one it is drawn at every size
+      // between.
+      child: LayoutBuilder(
+        builder: (context, constraints) => Icon(
+          widget.icon,
+          size: constraints.biggest.shortestSide * 0.45,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ),
     );
     return ClipRRect(

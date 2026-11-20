@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:material_ui/material_ui.dart';
 
 /// Modulo's colours. Dark only: music, and its covers, are the colour.
@@ -67,7 +69,30 @@ abstract final class Motion {
   static const tint = Duration(milliseconds: 300);
   static const page = Duration(milliseconds: 220);
 
+  /// A page sliding in over another, or back off it.
+  static const slide = Duration(milliseconds: 300);
+
+  /// The player coming up from the foot of the screen, or going back down.
+  static const sheet = Duration(milliseconds: 340);
+
+  /// What arrives slows into place; what leaves gets out of the way.
+  static const enter = Curves.easeOutCubic;
+  static const leave = Curves.easeInOutCubic;
+
+  /// A flick faster than this, in logical pixels a second, means it: the
+  /// page goes back, the player closes, the next track plays.
+  static const flick = 300.0;
+
   /// Whether the system asks for as little movement as can be.
   static bool reduced(BuildContext context) =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 }
+
+/// What a finger, or a pen, drags: pages back, the player up and down. A
+/// mouse does not, so that on a desktop a drag stays what it was, such as
+/// selecting text.
+const touchOnly = {
+  PointerDeviceKind.touch,
+  PointerDeviceKind.stylus,
+  PointerDeviceKind.invertedStylus,
+};

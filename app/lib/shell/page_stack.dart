@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
@@ -10,7 +12,12 @@ import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/features/settings/settings_page.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/art_flight.dart';
+import 'package:modulo/widgets/finger_drag.dart';
 
 /// A page that can be opened on top of a section: an album, an artist or a
 /// playlist.
@@ -192,37 +199,559 @@ void goBack(WidgetRef ref) => ref
     .read(pageStacksProvider.notifier)
     .pop(ref.read(selectedDestinationProvider));
 
-/// Shows [section]'s own page, [root], or what has been opened on top of it.
-/// The root is kept while something is on top, so that coming back finds it
+/// A page open over a section, kept for as long as it is: under whatever
+/// is opened over it, it stays scrolled where it was.
+class _OpenPage {
+  _OpenPage(this.place);
+
+  final Place place;
+  final art = PageArt();
+  final box = GlobalKey();
+}
+
+/// How a page of a section is drawn just now.
+enum _Showing {
+  /// Under other pages, or the section's own page under them: kept, not
+  /// drawn.
+  hidden,
+
+  /// On top, and still.
+  still,
+
+  /// Coming in over another, going back off it, or held by a finger
+  /// between the two.
+  moving,
+
+  /// What the page on the move is over.
+  under,
+}
+
+/// A cover on its way between the tile that was tapped and the top of the
+/// page it opened.
+class _Flight {
+  _Flight(this.page, this.takeoff, this.from, this.to);
+
+  final _OpenPage page;
+  final ArtTakeoffState takeoff;
+  final Rect from;
+  final Rect to;
+}
+
+/// Shows [section]'s own page, [root], and what has been opened on top of
+/// it. Everything under the page on top is kept, so that going back finds it
 /// scrolled where it was.
-class SectionHost extends ConsumerWidget {
+///
+/// On a phone a page slides in from the side over the one before, and back
+/// off it. It can be dragged back by a finger anywhere on it, and Android's
+/// own back gesture shows what is under it before letting go. In a wide
+/// window pages fade, and only the back button, the keys and the system's
+/// back go back.
+class SectionHost extends ConsumerStatefulWidget {
   const SectionHost({super.key, required this.section, required this.root});
 
   final Destination section;
   final Widget root;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final top = ref.watch(
-      pageStacksProvider.select((stacks) => stacks[section]?.lastOrNull),
+  ConsumerState<SectionHost> createState() => _SectionHostState();
+}
+
+class _SectionHostState extends ConsumerState<SectionHost>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  /// What is open, the first opened first, as [PageStacks] has it.
+  late List<_OpenPage> _open;
+
+  /// The page gone back from, drawn over the rest until it is out of sight.
+  _OpenPage? _leaving;
+
+  /// How far in the page on the move is: 1 in its place, 0 out of sight.
+  late final _slide = AnimationController(vsync: this, value: 1);
+
+  /// How far Android's back gesture has pulled the page on top away.
+  late final _peek = AnimationController(vsync: this);
+
+  /// Whether two pages show: one moving, and the one under it.
+  bool _between = false;
+
+  /// Whether a finger has hold of the page on top.
+  bool _dragging = false;
+
+  /// Whether Android's back gesture has.
+  bool _peeking = false;
+
+  /// Whether the finger now down is where the system's own gestures start.
+  bool _atEdge = false;
+  SwipeEdge _edge = SwipeEdge.left;
+
+  /// The picture tapped a moment ago, in case the tap opens a page.
+  ArtTakeoffState? _tapped;
+  _Flight? _flight;
+
+  final _rootArt = PageArt();
+  final _rootBox = GlobalKey();
+  double _width = 0;
+  ModalRoute<Object?>? _route;
+
+  PageStacks get _stacks => ref.read(pageStacksProvider.notifier);
+
+  bool get _shown => ref.read(selectedDestinationProvider) == widget.section;
+
+  bool get _narrow => MediaQuery.sizeOf(context).width < desktopBreakpoint;
+
+  @override
+  void initState() {
+    super.initState();
+    _open = [for (final place in _stacks.of(widget.section)) _OpenPage(place)];
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _slide.dispose();
+    _peek.dispose();
+    super.dispose();
+  }
+
+  /// Leaves everything where it ends up, at once.
+  void _settle() {
+    _slide
+      ..stop()
+      ..value = 1;
+    _peek
+      ..stop()
+      ..value = 0;
+    _leaving = null;
+    _between = false;
+    _dragging = false;
+    _peeking = false;
+    _land();
+  }
+
+  void _settled() {
+    if (mounted) setState(_settle);
+  }
+
+  /// Long enough to be seen to move, however little is left to do.
+  static Duration _time(Duration wanted) =>
+      wanted < Motion.hover ? Motion.hover : wanted;
+
+  /// Shows what [PageStacks] now has open on this section.
+  void _sync(List<Place> next) {
+    final now = [for (final page in _open) page.place];
+    if (listEquals(now, next)) return;
+    var same = 0;
+    while (same < now.length && same < next.length && now[same] == next[same]) {
+      same++;
+    }
+    final moves = !Motion.reduced(context);
+    if (same == now.length && next.length == now.length + 1) {
+      // One more: it comes in over the rest.
+      final page = _OpenPage(next.last)..art.takeoff = _tapped;
+      _tapped = null;
+      setState(() {
+        _settle();
+        _open = [..._open, page];
+        _between = moves;
+      });
+      if (!moves) return;
+      _slide.value = 0;
+      _slide
+          .animateTo(1, duration: Motion.slide, curve: Motion.enter)
+          .then((_) => _settled());
+      // Once it is laid out, and its picture's place is known.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _open.lastOrNull != page || !_slide.isAnimating) return;
+        setState(() => _takeOff(page));
+      });
+    } else if (same == next.length) {
+      // Back, a page or all the way: the page on top leaves, and any
+      // between it and where back leads go with it.
+      final leaving = _open.last;
+      final held = _dragging || _peeking;
+      final from = _leaving == null ? _slide.value : 1.0;
+      setState(() {
+        if (!moves) {
+          _settle();
+        } else {
+          _slide.stop();
+          _dragging = false;
+          _peeking = false;
+          if (_flight?.page != leaving) _land();
+          _leaving = leaving;
+          _between = true;
+        }
+        _open = _open.sublist(0, same);
+      });
+      if (!moves) return;
+      _slide.value = from;
+      // A finger that had hold of it has its picture on the way already.
+      if (!held && next.length == now.length - 1) _takeOff(leaving);
+      _slide
+          .animateTo(
+            0,
+            duration: _time(Motion.slide * from),
+            curve: held ? Curves.easeOut : Motion.leave,
+          )
+          .then((_) => _settled());
+    } else {
+      // Something else, as when a playlist that was open is deleted.
+      setState(() {
+        _settle();
+        _open = [
+          ..._open.take(same),
+          for (final place in next.skip(same)) _OpenPage(place),
+        ];
+      });
+    }
+  }
+
+  // --- Pictures ----------------------------------------------------------
+
+  void _noteTapped(ArtTakeoffState takeoff) {
+    _tapped = takeoff;
+    // Only a page opened by this very tap takes it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_tapped == takeoff) _tapped = null;
+    });
+  }
+
+  /// Sends the picture that opened [page] on its way between where it was
+  /// tapped and the top of the page, if both are there to be seen.
+  void _takeOff(_OpenPage page) {
+    _land();
+    final takeoff = page.art.takeoff;
+    final landing = page.art.landing;
+    if (takeoff == null || landing == null || !_narrow) return;
+    if (!takeoff.mounted || !landing.mounted || _peek.value > 0) return;
+    final from = ArtFlightScope.rectOf(takeoff.context);
+    final to = ArtFlightScope.rectOf(landing.context);
+    final size = context.size;
+    if (from == null || to == null || size == null) return;
+    final screen = Offset.zero & size;
+    if (!screen.overlaps(from) || !screen.overlaps(to)) return;
+    _flight = _Flight(page, takeoff, from, to);
+    takeoff.away = true;
+    page.art.flying.value = true;
+  }
+
+  /// Puts a picture that was on its way back in its place.
+  void _land() {
+    final flight = _flight;
+    if (flight == null) return;
+    _flight = null;
+    flight.takeoff.away = false;
+    flight.page.art.flying.value = false;
+  }
+
+  // --- A finger dragging the page on top back -----------------------------
+
+  void _dragDown(DragDownDetails details) {
+    // Where the system has a gesture of its own, as Android's back gesture
+    // from either edge of the screen, the drag is the system's: it shows
+    // what is under the page in its own way.
+    final edges = MediaQuery.systemGestureInsetsOf(context);
+    final across = details.globalPosition.dx;
+    _atEdge =
+        across < edges.left ||
+        across > MediaQuery.sizeOf(context).width - edges.right;
+  }
+
+  void _dragStart(DragStartDetails details) {
+    if (_open.isEmpty || _leaving != null || _peeking || _atEdge) return;
+    _slide.stop();
+    setState(() {
+      _dragging = true;
+      _between = true;
+      _takeOff(_open.last);
+    });
+  }
+
+  void _dragUpdate(DragUpdateDetails details) {
+    if (!_dragging || _width <= 0) return;
+    _slide.value = (_slide.value - (details.primaryDelta ?? 0) / _width).clamp(
+      0.0,
+      1.0,
     );
+  }
+
+  void _dragEnd(DragEndDetails details) {
+    if (!_dragging) return;
+    final speed = details.primaryVelocity ?? 0;
+    final back = speed.abs() > Motion.flick ? speed > 0 : _slide.value < 0.5;
+    if (back) {
+      // It leaves from where the finger left it.
+      _stacks.pop(widget.section);
+    } else {
+      _dragCancel();
+    }
+  }
+
+  void _dragCancel() {
+    if (!_dragging) return;
+    _dragging = false;
+    if (Motion.reduced(context) || _slide.value == 1) {
+      setState(_settle);
+      return;
+    }
+    _slide
+        .animateTo(
+          1,
+          duration: _time(Motion.slide * (1 - _slide.value)),
+          curve: Motion.enter,
+        )
+        .then((_) => _settled());
+  }
+
+  // --- Android's back gesture ---------------------------------------------
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    if (!mounted || !_shown || _open.isEmpty || _leaving != null) return false;
+    // Something over the shell, such as the player, goes back first.
+    if (!(_route?.isCurrent ?? true)) return false;
+    // Without the preview, the gesture still goes back when let go.
+    if (Motion.reduced(context)) return false;
+    _edge = backEvent.swipeEdge;
+    setState(() {
+      // From a finger too, if it had begun to drag the page: the gesture
+      // is the system's from here.
+      _settle();
+      _peeking = true;
+      _between = true;
+    });
+    _peek.value = backEvent.progress;
+    return true;
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
+    if (_peeking) _peek.value = backEvent.progress;
+  }
+
+  @override
+  void handleCommitBackGesture() {
+    if (_peeking) _stacks.pop(widget.section);
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    if (!_peeking) return;
+    _peeking = false;
+    _peek
+        .animateBack(0, duration: Motion.page, curve: Motion.enter)
+        .then((_) => _settled());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(
+      pageStacksProvider.select((stacks) => stacks[widget.section]),
+      (_, next) => _sync(next ?? const []),
+    );
+    // Kept while another section shows, when back is not this one's to
+    // answer.
+    final shown = ref.watch(
+      selectedDestinationProvider.select((it) => it == widget.section),
+    );
+    final narrow = _narrow;
+    final top = _open.lastOrNull;
+    final moving = _leaving ?? (_between ? top : null);
+    // What the page on the move is over; `null` is the section's own page.
+    final under = _leaving != null
+        ? top
+        : _open.length >= 2
+        ? _open[_open.length - 2]
+        : null;
+    _Showing showing(_OpenPage? page) {
+      if (moving == null) return page == top ? _Showing.still : _Showing.hidden;
+      if (page == moving) return _Showing.moving;
+      return page == under ? _Showing.under : _Showing.hidden;
+    }
+
+    Widget layer(_OpenPage? page) => _PageLayer(
+      key: page == null ? const ValueKey('root') : ObjectKey(page),
+      showing: showing(page),
+      // Where back and forward lead is what can be pressed, and what
+      // assistive technology is told about, from the moment they lead
+      // there.
+      active: page == top,
+      slide: _slide,
+      peek: _peek,
+      edge: _edge,
+      narrow: narrow,
+      art: page?.art ?? _rootArt,
+      box: page?.box ?? _rootBox,
+      onTakeoff: _noteTapped,
+      child: page == null ? widget.root : PlaceView(place: page.place),
+    );
+
     return PopScope(
       // The system back gesture goes back a page before it leaves.
-      canPop: top == null,
+      canPop: !shown || top == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) ref.read(pageStacksProvider.notifier).pop(section);
+        if (!didPop && shown && top != null) _stacks.pop(widget.section);
       },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Offstage(
-            offstage: top != null,
-            child: TickerMode(enabled: top == null, child: root),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _width = constraints.maxWidth;
+          return FingerDrag(
+            axis: Axis.horizontal,
+            // Only with a page to go back from: a section's own page
+            // keeps its sideways drags to itself. And only on a phone,
+            // where pages slide.
+            enabled: shown && top != null && narrow,
+            onDown: _dragDown,
+            onStart: _dragStart,
+            onUpdate: _dragUpdate,
+            onEnd: _dragEnd,
+            onCancel: _dragCancel,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                layer(null),
+                for (final page in _open) layer(page),
+                if (_leaving case final leaving?) layer(leaving),
+                if (_flight case final flight?)
+                  ArtInFlight(
+                    key: ObjectKey(flight),
+                    from: flight.from,
+                    to: flight.to,
+                    progress: _slide,
+                    picture: flight.takeoff.picture,
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// One page of a section, drawn as [showing] says: where the slide and
+/// Android's back gesture have it, or not at all.
+class _PageLayer extends StatelessWidget {
+  const _PageLayer({
+    super.key,
+    required this.showing,
+    required this.active,
+    required this.slide,
+    required this.peek,
+    required this.edge,
+    required this.narrow,
+    required this.art,
+    required this.box,
+    required this.onTakeoff,
+    required this.child,
+  });
+
+  final _Showing showing;
+
+  /// Whether it is where the section now is.
+  final bool active;
+  final Animation<double> slide;
+  final Animation<double> peek;
+
+  /// The side Android's back gesture came from.
+  final SwipeEdge edge;
+  final bool narrow;
+  final PageArt art;
+  final GlobalKey box;
+  final ValueChanged<ArtTakeoffState> onTakeoff;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final hidden = showing == _Showing.hidden;
+    // The same widgets around the page whatever it is doing, so that it
+    // keeps its state from one to the next.
+    return Offstage(
+      offstage: hidden,
+      child: TickerMode(
+        enabled: !hidden,
+        child: ExcludeFocus(
+          excluding: !active,
+          child: IgnorePointer(
+            ignoring: !active,
+            child: ExcludeSemantics(
+              excluding: !active,
+              child: LayoutBuilder(
+                builder: (context, constraints) => AnimatedBuilder(
+                  animation: Listenable.merge([slide, peek]),
+                  builder: (context, child) =>
+                      _placed(constraints.maxWidth, child),
+                  child: RepaintBoundary(
+                    // Pages have no background of their own: one over
+                    // another would show through. Material rather than a
+                    // plain colour: rows' ink shows on it.
+                    child: Material(
+                      key: box,
+                      color: ModuloColors.of(context).panel,
+                      child: ArtFlightScope(
+                        art: art,
+                        box: box,
+                        onTakeoff: onTakeoff,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
-          // Keyed so that going from one album straight to another starts
-          // a fresh page.
-          if (top != null) PlaceView(key: ValueKey(top), place: top),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _placed(double width, Widget? child) {
+    final arrived = slide.value;
+    final pulled = peek.value;
+    var across = 0.0;
+    var scale = 1.0;
+    var opacity = 1.0;
+    var shade = 0.0;
+    switch (showing) {
+      case _Showing.moving:
+        if (narrow) {
+          across = (1 - arrived) * width;
+        } else {
+          opacity = arrived;
+        }
+        // Pulled by the system's gesture: a little smaller, and toward
+        // the finger, so that what is under it shows around it.
+        scale = 1 - 0.1 * pulled;
+        across += (edge == SwipeEdge.left ? 1 : -1) * pulled * (width / 20 - 8);
+      case _Showing.under when narrow:
+        // Set back and in shadow, the more so the more it is covered.
+        across = -0.25 * width * arrived * (1 - pulled);
+        shade = 0.5 * arrived * (1 - 0.6 * pulled);
+      case _Showing.under || _Showing.still || _Showing.hidden:
+        break;
+    }
+    return Transform.translate(
+      offset: Offset(across, 0),
+      child: Transform.scale(
+        scale: scale,
+        child: Opacity(
+          opacity: opacity,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(28 * pulled),
+            clipBehavior: pulled > 0 ? Clip.antiAlias : Clip.none,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(color: Color.fromRGBO(0, 0, 0, shade)),
+              child: child,
+            ),
+          ),
+        ),
       ),
     );
   }

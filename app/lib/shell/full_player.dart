@@ -12,12 +12,14 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/finger_drag.dart';
 import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/linked_text.dart';
@@ -30,12 +32,233 @@ import 'package:modulo/playback/start_radio.dart';
 /// with what is up next and the lyrics beside it. On a phone it is the
 /// track in its cover's colour, every control at the foot within reach of
 /// the thumb, and the lyrics or what is up next in the cover's place.
-Future<void> showFullPlayer(BuildContext context) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    fullscreenDialog: true,
-    builder: (context) => const FullPlayer(),
-  ),
-);
+Future<void> showFullPlayer(BuildContext context) =>
+    Navigator.of(context).push(FullPlayerRoute());
+
+/// What the cover of what is playing flies by, between the mini player and
+/// the full one.
+const nowPlayingArt = 'now-playing-art';
+
+/// The full player over everything else. On a phone it comes up from the
+/// foot of the screen, where the mini player is, and goes back down there;
+/// a finger can take it down, and it stays with the finger until let go.
+/// In a wide window it fades in.
+class FullPlayerRoute extends PageRoute<void> {
+  /// [arrived] for one that is already up, brought there by a finger, and
+  /// has no way left to come.
+  FullPlayerRoute({this.arrived = false}) : super(fullscreenDialog: true);
+
+  final bool arrived;
+
+  /// Whether a finger has hold of it, or had and it is still settling:
+  /// then it is just where the finger put it.
+  bool _held = false;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  Duration get transitionDuration => Motion.sheet;
+
+  @override
+  Duration get reverseTransitionDuration => Motion.slide;
+
+  @override
+  AnimationController createAnimationController() =>
+      super.createAnimationController()..value = arrived ? 1 : 0;
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => const FullPlayer();
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (Motion.reduced(context)) return child;
+    if (MediaQuery.sizeOf(context).width >= desktopBreakpoint) {
+      return FadeTransition(
+        opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
+        child: child,
+      );
+    }
+    return SlideTransition(
+      position: animation.drive(
+        _held
+            ? _fromTheFoot
+            : _fromTheFoot.chain(CurveTween(curve: Motion.enter)),
+      ),
+      child: child,
+    );
+  }
+
+  /// Takes hold of the open player, for a finger dragging it down. Whether
+  /// it could.
+  bool hold() {
+    final navigator = this.navigator;
+    if (navigator == null || !isCurrent || _held) return false;
+    if (controller?.isAnimating ?? true) return false;
+    _held = true;
+    // The cover sets off for the mini player with it.
+    navigator.didStartUserGesture();
+    return true;
+  }
+
+  /// Moves the held player with the finger: [up] in logical pixels, less
+  /// than nothing for down.
+  void dragBy(double up) {
+    final controller = this.controller;
+    final height = navigator?.context.size?.height ?? 0;
+    if (!_held || controller == null || height <= 0) return;
+    controller.value = (controller.value + up / height).clamp(0.0, 1.0);
+  }
+
+  /// The finger has let go, moving up at [speed] logical pixels a second:
+  /// the player goes on to where it was heading, back up or down and away.
+  void letGo({required double speed}) {
+    final navigator = this.navigator;
+    final controller = this.controller;
+    if (!_held || navigator == null || controller == null) return;
+    final stays = _headedUp(speed, controller.value) || !isCurrent;
+    if (stays) {
+      controller.animateTo(
+        1,
+        duration: _settling(1 - controller.value),
+        curve: Curves.easeOut,
+      );
+    } else {
+      navigator.pop();
+      // From where the finger left it, at the pace it was going.
+      if (controller.isAnimating) {
+        controller.animateBack(
+          0,
+          duration: _settling(controller.value),
+          curve: Curves.easeOut,
+        );
+      }
+    }
+    void settled() {
+      _held = false;
+      navigator.didStopUserGesture();
+    }
+
+    if (controller.isAnimating) {
+      late final AnimationStatusListener listener;
+      listener = (_) {
+        controller.removeStatusListener(listener);
+        settled();
+      };
+      controller.addStatusListener(listener);
+    } else {
+      settled();
+    }
+  }
+}
+
+final _fromTheFoot = Tween(begin: const Offset(0, 1), end: Offset.zero);
+
+/// Whether a player let go [share] of the way up, moving up at [speed]
+/// logical pixels a second, is on its way up rather than down: a flick
+/// decides, and otherwise which end it is nearer.
+bool _headedUp(double speed, double share) =>
+    speed.abs() > Motion.flick ? speed > 0 : share > 0.5;
+
+/// How long the player takes over [share] of its way, once let go.
+Duration _settling(double share) {
+  final time = Motion.sheet * share;
+  return time < Motion.hover ? Motion.hover : time;
+}
+
+/// The full player on its way up under a finger that is dragging the mini
+/// player up: where the finger has it, over everything, until the finger
+/// lets go. Then it goes on up and becomes the page a tap would have
+/// opened, or goes back down and away.
+///
+/// Not a page until then: when one opens, the navigator takes every
+/// finger off whatever it was on.
+class PlayerOpening {
+  PlayerOpening._(this._navigator)
+    : _rise = AnimationController(vsync: _navigator) {
+    _navigator.overlay!.insert(_entry);
+  }
+
+  /// Starts the player up from the foot of the screen; [dragBy] and
+  /// [letGo] say where the finger takes it. `null` if something is already
+  /// open over what [context] is on.
+  static PlayerOpening? start(BuildContext context) {
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return null;
+    return PlayerOpening._(Navigator.of(context));
+  }
+
+  final NavigatorState _navigator;
+  final AnimationController _rise;
+  bool _letGo = false;
+
+  // To look at, not yet to use: it is under a finger on its way somewhere.
+  late final _entry = OverlayEntry(
+    builder: (context) => IgnorePointer(
+      child: ExcludeSemantics(
+        child: ExcludeFocus(
+          child: SlideTransition(
+            position: _rise.drive(_fromTheFoot),
+            child: const HeroMode(enabled: false, child: FullPlayer()),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// Moves it with the finger: [up] in logical pixels, less than nothing
+  /// for down.
+  void dragBy(double up) {
+    final height = _navigator.context.size?.height ?? 0;
+    if (_letGo || height <= 0) return;
+    _rise.value = (_rise.value + up / height).clamp(0.0, 1.0);
+  }
+
+  /// The finger has let go, moving up at [speed] logical pixels a second.
+  void letGo({required double speed}) {
+    if (_letGo) return;
+    _letGo = true;
+    final opens = _headedUp(speed, _rise.value);
+    final settling = opens
+        ? _rise.animateTo(
+            1,
+            duration: _settling(1 - _rise.value),
+            curve: Curves.easeOut,
+          )
+        : _rise.animateBack(
+            0,
+            duration: _settling(_rise.value),
+            curve: Curves.easeOut,
+          );
+    settling.whenCompleteOrCancel(() {
+      if (!opens || !_navigator.mounted) return _remove();
+      _navigator.push(FullPlayerRoute(arrived: true));
+      // Gone once the page is drawn in its place.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _remove());
+    });
+  }
+
+  void _remove() {
+    _entry
+      ..remove()
+      ..dispose();
+    _rise.dispose();
+  }
+}
 
 class FullPlayer extends ConsumerWidget {
   const FullPlayer({super.key});
@@ -477,13 +700,60 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
   void _show(_Showing showing) =>
       setState(() => _showing = _showing == showing ? _Showing.cover : showing);
 
+  /// Which way a finger dragging the player set off: only down closes it.
+  bool? _down;
+
+  /// The route, while a finger has hold of it.
+  FullPlayerRoute? _pulling;
+
+  /// How far down the finger has gone.
+  double _pulled = 0;
+
+  void _dragStart(DragStartDetails details) {
+    _down = null;
+    _pulling = null;
+    _pulled = 0;
+  }
+
+  void _dragUpdate(DragUpdateDetails details) {
+    final by = details.primaryDelta ?? 0;
+    if (by == 0) return;
+    _pulled += by;
+    if (_down == null) {
+      _down = by > 0;
+      final route = ModalRoute.of(context);
+      // Moved with the finger, unless as little as can be is to move.
+      if (by > 0 &&
+          route is FullPlayerRoute &&
+          !Motion.reduced(context) &&
+          route.hold()) {
+        _pulling = route;
+      }
+    }
+    _pulling?.dragBy(-by);
+  }
+
+  void _dragEnd(DragEndDetails details) {
+    final speed = details.primaryVelocity ?? 0;
+    final pulling = _pulling;
+    _pulling = null;
+    if (pulling != null) {
+      pulling.letGo(speed: -speed);
+    } else if (_down == true &&
+        Motion.reduced(context) &&
+        (speed > Motion.flick || _pulled > 80)) {
+      widget.onClose();
+    }
+  }
+
+  void _dragCancel() {
+    _pulling?.letGo(speed: 0);
+    _pulling = null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = widget.current;
-    final controller = ref.read(playbackProvider.notifier);
-    final hasNext = ref.watch(
-      playbackProvider.select((state) => state.hasNext),
-    );
     final colors = ModuloColors.of(context);
     Widget pill(String label, IconData icon, _Showing showing) {
       final on = _showing == showing;
@@ -516,6 +786,25 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
       );
     }
 
+    // Dragged down by a finger, anywhere that does not scroll, the player
+    // goes back down to the mini player. The button at its top does the
+    // same, and is what assistive technology is told about.
+    return FingerDrag(
+      axis: Axis.vertical,
+      behavior: HitTestBehavior.translucent,
+      onStart: _dragStart,
+      onUpdate: _dragUpdate,
+      onEnd: _dragEnd,
+      onCancel: _dragCancel,
+      child: _content(context, current, pill),
+    );
+  }
+
+  Widget _content(
+    BuildContext context,
+    QueueItem current,
+    Widget Function(String label, IconData icon, _Showing showing) pill,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -532,40 +821,51 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
           ),
         ),
         Expanded(
-          child: switch (_showing) {
-            _Showing.lyrics => const LyricsView(),
-            _Showing.queue => const QueueView(),
-            _Showing.cover => LayoutBuilder(
-              builder: (context, constraints) {
-                final cover = math.max(
-                  120.0,
-                  math.min(
-                    constraints.maxWidth - 48,
-                    constraints.maxHeight - 24,
-                  ),
-                );
-                // Swiped sideways, the cover goes on to the next track or
-                // back to the one before.
-                return GestureDetector(
-                  onHorizontalDragEnd: (details) {
-                    final velocity = details.primaryVelocity ?? 0;
-                    if (velocity < -250 && hasNext) {
-                      controller.next();
-                    } else if (velocity > 250) {
-                      controller.previous();
-                    }
+          // The lyrics, or what is up next, fade in over the cover.
+          child: AnimatedSwitcher(
+            duration: Motion.reduced(context) ? Duration.zero : Motion.page,
+            layoutBuilder: (current, previous) =>
+                Stack(fit: StackFit.expand, children: [...previous, ?current]),
+            child: KeyedSubtree(
+              key: ValueKey(_showing),
+              child: switch (_showing) {
+                _Showing.lyrics => const LyricsView(),
+                _Showing.queue => const QueueView(),
+                _Showing.cover => LayoutBuilder(
+                  builder: (context, constraints) {
+                    final cover = math.max(
+                      120.0,
+                      math.min(
+                        constraints.maxWidth - 48,
+                        constraints.maxHeight - 24,
+                      ),
+                    );
+                    // The covers of the queue side by side: swiped
+                    // sideways, the one before or after comes with the
+                    // finger, and its track plays.
+                    return QueuePager(
+                      page: (context, item, current) {
+                        final art = ArtImage(
+                          source: item.art,
+                          size: cover,
+                          icon: Icons.music_note,
+                        );
+                        return Center(
+                          child: current
+                              ? Hero(
+                                  tag: nowPlayingArt,
+                                  transitionOnUserGestures: true,
+                                  child: art,
+                                )
+                              : art,
+                        );
+                      },
+                    );
                   },
-                  child: Center(
-                    child: ArtImage(
-                      source: current.art,
-                      size: cover,
-                      icon: Icons.music_note,
-                    ),
-                  ),
-                );
+                ),
               },
             ),
-          },
+          ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(

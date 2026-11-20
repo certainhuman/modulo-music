@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/play_button.dart';
@@ -148,7 +149,11 @@ class _CoverTileState extends State<CoverTile> {
           borderRadius: BorderRadius.circular(Radii.card),
         ),
         child: InkWell(
-          onTap: widget.onTap,
+          // Its picture goes with the tap, into the page it opens.
+          onTap: () {
+            ArtTakeoff.from(context);
+            widget.onTap();
+          },
           onLongPress: menu == null
               ? null
               : () => showMenuAt(context, centreOf(context), menu),
@@ -164,11 +169,14 @@ class _CoverTileState extends State<CoverTile> {
                 LayoutBuilder(
                   builder: (context, constraints) => Stack(
                     children: [
-                      ArtImage(
-                        source: widget.art,
+                      ArtTakeoff(
                         size: constraints.maxWidth,
-                        icon: widget.icon,
-                        circle: widget.circle,
+                        picture: (size) => ArtImage(
+                          source: widget.art,
+                          size: size,
+                          icon: widget.icon,
+                          circle: widget.circle,
+                        ),
                       ),
                       if (widget.badge case final badge?)
                         Positioned(

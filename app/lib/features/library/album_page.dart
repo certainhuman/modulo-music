@@ -59,7 +59,9 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
       art: CoverArt(ArtSource.album(albumId)),
       title: album.value?.album.title,
       slivers: [
-        SliverToBoxAdapter(child: _Header(album: album.value)),
+        SliverToBoxAdapter(
+          child: _Header(albumId: albumId, album: album.value),
+        ),
         ...album.when(
           loading: () => const [
             SliverToBoxAdapter(
@@ -109,7 +111,9 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
 }
 
 class _Header extends ConsumerWidget {
-  const _Header({required this.album});
+  const _Header({required this.albumId, required this.album});
+
+  final String albumId;
 
   /// `null` while the album is loading or failed to load.
   final AlbumDetail? album;
@@ -129,7 +133,9 @@ class _Header extends ConsumerWidget {
           );
     final streaming = ref.watch(canStreamProvider);
     return CollectionHeader(
-      art: CoverArt(album_ == null ? null : ArtSource.album(album_.id)),
+      // There from the start, for the cover that opened the page to
+      // land on.
+      art: CoverArt(ArtSource.album(albumId)),
       title: album_?.title,
       eyebrow: album_ == null ? null : album_.kind ?? 'Album',
       credits: album_ == null

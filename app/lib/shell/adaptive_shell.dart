@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/home/home_page.dart';
 import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/shell/account_button.dart';
@@ -10,6 +11,7 @@ import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/mobile_shell.dart';
 import 'package:modulo/shell/offline_banner.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/tokens.dart';
 
 /// Window width at which the desktop-first shell replaces the mobile-first
 /// one. Matches the start of Material's "expanded" window size class.
@@ -29,6 +31,10 @@ class AdaptiveShell extends ConsumerStatefulWidget {
 class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   final _pageKey = GlobalKey();
 
+  /// The sections shown so far. Each is kept from then on, so that coming
+  /// back to it finds it scrolled where it was.
+  final _visited = <Destination>{};
+
   @override
   Widget build(BuildContext context) {
     // Looks for the server while it is lost, for as long as the app is
@@ -39,11 +45,20 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
       // Choosing the section already on screen goes back to its own page.
       if (destination == selected) {
         ref.read(pageStacksProvider.notifier).popToRoot(destination);
-      } else {
-        ref.read(selectedDestinationProvider.notifier).select(destination);
+        return;
+      }
+      ref.read(selectedDestinationProvider.notifier).select(destination);
+      // Search is ready to type in on arrival, unless there are results
+      // the keyboard would cover.
+      if (destination == Destination.search &&
+          ref.read(searchProvider).text.isEmpty) {
+        ref.read(searchFieldRequestsProvider.notifier).request();
       }
     }
 
+    // The one the app opens on is simply there; the rest fade in.
+    final first = _visited.isEmpty;
+    _visited.add(selected);
     final isDesktop = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
     final page = CurrentPage(
       child: Column(
@@ -54,23 +69,26 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
           Expanded(
             child: KeyedSubtree(
               key: _pageKey,
-              child: switch (selected) {
-                Destination.home => const SectionHost(
-                  key: ValueKey(Destination.home),
-                  section: Destination.home,
-                  root: HomePage(),
-                ),
-                Destination.search => const SectionHost(
-                  key: ValueKey(Destination.search),
-                  section: Destination.search,
-                  root: SearchPage(),
-                ),
-                Destination.library => const SectionHost(
-                  key: ValueKey(Destination.library),
-                  section: Destination.library,
-                  root: LibraryPage(),
-                ),
-              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  for (final section in Destination.values)
+                    if (_visited.contains(section))
+                      _Section(
+                        key: ValueKey(section),
+                        shown: section == selected,
+                        arrives: !first,
+                        child: SectionHost(
+                          section: section,
+                          root: switch (section) {
+                            Destination.home => const HomePage(),
+                            Destination.search => const SearchPage(),
+                            Destination.library => const LibraryPage(),
+                          },
+                        ),
+                      ),
+                ],
+              ),
             ),
           ),
         ],
@@ -80,6 +98,97 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     return isDesktop
         ? DesktopShell(selected: selected, onSelected: select, child: page)
         : MobileShell(selected: selected, onSelected: select, child: page);
+  }
+}
+
+/// One of the app's sections, there once it has been shown and kept from
+/// then on. Going to another, it fades out as the other fades in.
+class _Section extends StatefulWidget {
+  const _Section({
+    super.key,
+    required this.shown,
+    required this.arrives,
+    required this.child,
+  });
+
+  final bool shown;
+
+  /// Whether it fades in when first shown, as one gone to does, rather
+  /// than being there from the start.
+  final bool arrives;
+  final Widget child;
+
+  @override
+  State<_Section> createState() => _SectionState();
+}
+
+class _SectionState extends State<_Section>
+    with SingleTickerProviderStateMixin {
+  late final _fade = AnimationController(
+    vsync: this,
+    duration: Motion.page,
+    reverseDuration: Motion.hover,
+    value: widget.shown && !widget.arrives ? 1 : 0,
+  )..addStatusListener((_) => setState(() {}));
+
+  /// What comes waits for what goes to be nearly gone, then slows into
+  /// place.
+  late final _opacity = CurvedAnimation(
+    parent: _fade,
+    curve: const Interval(0.3, 1, curve: Curves.easeOut),
+    reverseCurve: Curves.easeIn,
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _show();
+  }
+
+  @override
+  void didUpdateWidget(_Section oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.shown != widget.shown) _show();
+  }
+
+  void _show() {
+    final target = widget.shown ? 1.0 : 0.0;
+    if (_fade.value == target && !_fade.isAnimating) return;
+    if (Motion.reduced(context)) {
+      _fade.value = target;
+    } else if (widget.shown) {
+      _fade.forward();
+    } else {
+      _fade.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final gone = !widget.shown && _fade.isDismissed;
+    return Offstage(
+      offstage: gone,
+      child: TickerMode(
+        enabled: !gone,
+        child: ExcludeFocus(
+          excluding: !widget.shown,
+          child: IgnorePointer(
+            ignoring: !widget.shown,
+            child: ExcludeSemantics(
+              excluding: !widget.shown,
+              child: FadeTransition(opacity: _opacity, child: widget.child),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

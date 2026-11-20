@@ -7,11 +7,13 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/finger_drag.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
 
@@ -279,11 +281,58 @@ class _VolumeControl extends ConsumerWidget {
 }
 
 /// The phone's mini player: a card in the cover's colour over the tabs.
-class _MiniPlayer extends ConsumerWidget {
+///
+/// Tapped, it opens the full player; dragged up by a finger, it brings the
+/// full player up with the finger. Swiped sideways, it goes on to the next track
+/// or back to the one before, whose name comes with the finger.
+class _MiniPlayer extends ConsumerStatefulWidget {
   const _MiniPlayer();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_MiniPlayer> createState() => _MiniPlayerState();
+}
+
+class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
+  /// Which way a finger dragging the card set off: only up opens the
+  /// player.
+  bool? _up;
+
+  /// The full player, while the finger has hold of it.
+  PlayerOpening? _opening;
+
+  void _dragStart(DragStartDetails details) {
+    _up = null;
+    _opening = null;
+  }
+
+  void _dragUpdate(DragUpdateDetails details) {
+    final by = details.primaryDelta ?? 0;
+    if (by == 0) return;
+    if (_up == null) {
+      _up = by < 0;
+      if (by > 0) return;
+      // With as little as can be to move, it is simply there.
+      if (Motion.reduced(context)) {
+        showFullPlayer(context);
+        return;
+      }
+      _opening = PlayerOpening.start(context);
+    }
+    _opening?.dragBy(-by);
+  }
+
+  void _dragEnd(DragEndDetails details) {
+    _opening?.letGo(speed: -(details.primaryVelocity ?? 0));
+    _opening = null;
+  }
+
+  void _dragCancel() {
+    _opening?.letGo(speed: 0);
+    _opening = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final palette = ModuloColors.of(context);
     final current = ref.watch(
@@ -297,7 +346,49 @@ class _MiniPlayer extends ConsumerWidget {
         ? null
         : ref.watch(artColorsProvider(current.art!)).value;
     final error = ref.watch(playbackProvider.select((state) => state.error));
-    return ArtColorsScope(
+    // A track of the queue: its cover, its name and who made it.
+    Widget summary(QueueItem item, {required bool playing}) {
+      final art = ArtImage(source: item.art, size: 40, icon: Icons.music_note);
+      final failed = playing ? error : null;
+      return Row(
+        children: [
+          // The cover of what is playing grows into the full player's.
+          if (playing)
+            Hero(tag: nowPlayingArt, transitionOnUserGestures: true, child: art)
+          else
+            art,
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.track.title,
+                  style: theme.textTheme.titleSmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  failed == null
+                      ? item.track.artist
+                      : 'Could not play: $failed',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: failed == null
+                        ? palette.textSecondary
+                        : theme.colorScheme.error,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    final card = ArtColorsScope(
       colors: colors,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.xs),
@@ -321,36 +412,21 @@ class _MiniPlayer extends ConsumerWidget {
                     padding: const EdgeInsets.only(left: Space.sm),
                     child: Row(
                       children: [
-                        ArtImage(
-                          source: current.art,
-                          size: 40,
-                          icon: Icons.music_note,
-                        ),
-                        const SizedBox(width: Space.md),
                         Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                current.track.title,
-                                style: theme.textTheme.titleSmall,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              Text(
-                                error == null
-                                    ? current.track.artist
-                                    : 'Could not play: $error',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: error == null
-                                      ? palette.textSecondary
-                                      : theme.colorScheme.error,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
+                          // What is playing is said once, by the card
+                          // itself; the pages either side of it are for
+                          // the finger.
+                          child: Semantics(
+                            label: [
+                              current.track.title,
+                              error == null
+                                  ? current.track.artist
+                                  : 'Could not play: $error',
+                            ].join('\n'),
+                            child: QueuePager(
+                              page: (context, item, playing) =>
+                                  summary(item, playing: playing),
+                            ),
                           ),
                         ),
                         FavouriteButton(track: current.listed),
@@ -377,6 +453,14 @@ class _MiniPlayer extends ConsumerWidget {
           ),
         ),
       ),
+    );
+    return FingerDrag(
+      axis: Axis.vertical,
+      onStart: _dragStart,
+      onUpdate: _dragUpdate,
+      onEnd: _dragEnd,
+      onCancel: _dragCancel,
+      child: card,
     );
   }
 }

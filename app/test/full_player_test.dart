@@ -80,12 +80,7 @@ void main() {
   group('on a phone', () {
     testWidgets('the cover is swiped to go on, and back', (tester) async {
       final app = await _playFavourites(tester, phone);
-      final cover = find
-          .ancestor(
-            of: _inPlayer(find.byType(ArtImage)),
-            matching: find.byType(GestureDetector),
-          )
-          .first;
+      final cover = _inPlayer(find.byType(ArtImage));
 
       await tester.fling(cover, const Offset(-300, 0), 1000);
       await tester.pumpAndSettle();

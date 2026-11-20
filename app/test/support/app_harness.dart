@@ -67,14 +67,17 @@ Future<TestApp> pumpApp(
   bool sidebarFolded = true,
   WindowState? window,
   bool browser = false,
+  bool motion = false,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
   // As a person who asks for less motion would have it: what moves for as
   // long as music plays, such as the bars by the playing track, keeps
-  // still, so tests can wait for the screen to settle.
+  // still, so tests can wait for the screen to settle. With [motion],
+  // things move as they do for everyone else, and a test of that pumps
+  // frame by frame while music plays.
   tester.platformDispatcher.accessibilityFeaturesTestValue =
-      const FakeAccessibilityFeatures(disableAnimations: true);
+      FakeAccessibilityFeatures(disableAnimations: !motion);
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
 
   final app = TestApp(server ?? FakeServer());

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/play_button.dart';
 
@@ -83,12 +84,22 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
         borderRadius: BorderRadius.circular(Radii.cover),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => openPlace(ref, shortcut.place),
+          onTap: () {
+            ArtTakeoff.from(context);
+            openPlace(ref, shortcut.place);
+          },
           child: SizedBox(
             height: height,
             child: Row(
               children: [
-                CollectionArtView(art: shortcut.art, size: height),
+                if (shortcut.art is MosaicArt)
+                  CollectionArtView(art: shortcut.art, size: height)
+                else
+                  ArtTakeoff(
+                    size: height,
+                    picture: (size) =>
+                        CollectionArtView(art: shortcut.art, size: size),
+                  ),
                 const SizedBox(width: Space.md),
                 Expanded(
                   child: Text(

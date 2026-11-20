@@ -981,6 +981,13 @@ class PlaybackController extends Notifier<PlaybackState> {
     }
   }
 
+  /// Goes to the track before this one however far into this one it is:
+  /// what swiping back to its cover does. [previous], the button, first
+  /// starts this one again.
+  Future<void> stepBack() async {
+    if (state.hasPrevious) await _engine.previous();
+  }
+
   Future<void> seek(Duration position) async {
     await _engine.seek(position);
     _position = position;

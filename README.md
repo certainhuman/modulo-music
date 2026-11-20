@@ -935,7 +935,10 @@ the middle; and at its right, buttons for three panels beside the page
 (**Now playing**, with the cover large and an artist card; **Lyrics**; and
 **Up next**), the volume, and the full-screen player. On a phone, the mini
 player has the cover, the title, the heart and play, with how far along it
-is along its foot; tapping it anywhere else opens the player.
+is along its foot; tapping it anywhere else opens the player, which comes
+up from the foot of the screen. Dragged up, the mini player brings the
+player up with the finger; swiped sideways, it goes on to the next track
+or back to the one before.
 
 The full player says what it is playing from. In a window, it shows over
 the cover blurred: the cover large at the left with the title, the
@@ -943,9 +946,11 @@ artist and album (each opening its page, the player making way), the heart
 and "Add to playlist"; Up next and Lyrics as tabs at the right; and the
 seek bar and controls along the foot. Esc closes it. On a phone, it takes
 the cover's colour; the cover is swiped sideways to go on a track or back
-one; the title and heart, seek bar and controls are under it; and the
-**Lyrics** and **Up next** buttons at the foot show either in the cover's
-place, leaving the controls where they are.
+one, the next cover coming with the finger; the title and heart, seek bar
+and controls are under it; and the **Lyrics** and **Up next** buttons at
+the foot show either in the cover's place, leaving the controls where they
+are. Dragged down, anywhere that does not scroll, it goes back down to the
+mini player, as the button at its top left does.
 
 The queue:
 
@@ -989,8 +994,18 @@ Each section (Home, Search, Library) keeps its own trail of pages: an
 album, an artist, another album of theirs. The back button at the top of
 each page, the system's back gesture, and Alt+← go back one page at a time;
 choosing the section you are already in goes back to its top. Going to
-another section and back finds each trail as it was left. What the
-sidebar's list of your library opens goes on the Library's trail.
+another section and back finds each trail as it was left, each page
+scrolled where it was. What the sidebar's list of your library opens goes
+on the Library's trail.
+
+On a phone, a page slides in from the side over the one before, the cover
+that was tapped growing into the one at its top, and a finger dragging it
+to the right, from anywhere on it that does not itself scroll sideways,
+takes it back. Android's back gesture shows the page underneath before it
+is let go. The library's lists (albums, artists, songs, playlists) are
+side by side, and a swipe goes from one to the next. Everything a gesture
+does, a button does too, and with the system set to reduce motion, pages
+change without moving. In a window, pages fade, and a mouse drags nothing.
 
 An album's, artist's or playlist's page starts with its picture, what it
 is, its name as large as fits and who made it, over its colour; then a

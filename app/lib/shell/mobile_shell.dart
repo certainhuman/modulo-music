@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/theme/modulo_theme.dart';
@@ -35,6 +36,7 @@ class MobileShell extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const PlayingElsewhere(),
             const NowPlayingBar(compact: true),
             NavigationBar(
               backgroundColor: Colors.transparent,

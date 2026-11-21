@@ -46,7 +46,7 @@ class _SeekBarState extends ConsumerState<SeekBar> {
           style: timeStyle,
         ),
         Expanded(
-          child: _OwnOverlay(
+          child: SliderOverlay(
             child: Slider(
               value: value,
               max: max > 0 ? max : 1,
@@ -87,8 +87,8 @@ class _SeekBarState extends ConsumerState<SeekBar> {
 /// semantics node of its own. Both come and go together, so there is nothing
 /// to get out of step. This can go once Flutter fixes the above; the tests
 /// in test/semantics_updates_test.dart say when.
-class _OwnOverlay extends StatelessWidget {
-  const _OwnOverlay({required this.child});
+class SliderOverlay extends StatelessWidget {
+  const SliderOverlay({super.key, required this.child});
 
   final Widget child;
 

@@ -1,0 +1,599 @@
+//! Which of each account's devices are online, what each is playing, and
+//! the commands they send each other.
+//!
+//! A device is one signed-in app: one session. While it runs it keeps a
+//! WebSocket open (see `api::devices`), over which it says what it plays
+//! and hears what the account's other devices play. The server only keeps
+//! and passes on what the devices say; it decides nothing about playback.
+//!
+//! Each device's latest player state is also written to the database, so
+//! another device can carry on from it after the device has gone, or the
+//! server has restarted. Who is online is not: every connection ends with
+//! the server.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::SqlitePool;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+/// The most entries a queue may have.
+pub const MAX_QUEUE: usize = 2000;
+
+/// The most frames waiting to be sent to one connection. A device that
+/// falls this far behind is disconnected; it connects again and is given
+/// everything afresh.
+const OUTBOX: usize = 256;
+
+/// A session and what the database remembers of it: its ID, name,
+/// platform, saved state and when that came (Unix milliseconds), and when
+/// it was last used (Unix seconds).
+type SavedDevice = (
+    Uuid,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    i64,
+);
+
+/// What happens at the end of a track.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+/// What a device is playing, as it said. The queue's entries are the
+/// app's own business: the server keeps them as they came.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlayerState {
+    /// Left out by a device whose queue has not changed since it last sent
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<Vec<Value>>,
+    /// The device's own count of changes to its queue.
+    #[serde(default)]
+    pub queue_version: u64,
+    #[serde(default)]
+    pub index: u64,
+    #[serde(default)]
+    pub position_ms: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub playing: bool,
+    #[serde(default)]
+    pub repeat: Repeat,
+    #[serde(default)]
+    pub shuffled: bool,
+    /// From 0 to 1, where the device has a volume of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+    /// The radio station keeping the queue going, if any.
+    #[serde(default)]
+    pub radio: Option<Value>,
+}
+
+impl PlayerState {
+    /// Checks what a device sent.
+    pub fn check(&self) -> Result<(), String> {
+        if let Some(queue) = &self.queue {
+            if queue.len() > MAX_QUEUE {
+                return Err(format!("a queue may hold at most {MAX_QUEUE} tracks"));
+            }
+            if !queue.iter().all(Value::is_object) {
+                return Err("every entry of the queue must be an object".to_owned());
+            }
+        }
+        if let Some(volume) = self.volume
+            && !(0.0..=1.0).contains(&volume)
+        {
+            return Err("the volume must be between 0 and 1".to_owned());
+        }
+        if self.radio.as_ref().is_some_and(|radio| !radio.is_object()) {
+            return Err("the radio station must be an object".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// A device as other devices are told of it.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceView {
+    pub id: Uuid,
+    pub name: String,
+    pub platform: Option<String>,
+    pub online: bool,
+    pub state: Option<PlayerState>,
+    /// How old `state` is, in milliseconds, as the server sends this. A
+    /// playing device has played that much further since.
+    pub updated_ms_ago: Option<u64>,
+    /// How long ago the device was last connected; zero while it is.
+    pub seen_ms_ago: u64,
+}
+
+/// A frame for one connection, or word that it must end.
+#[derive(Debug, Clone)]
+pub enum Outgoing {
+    Text(String),
+    /// A newer connection of the same device took over.
+    Replaced,
+    /// The device was signed out.
+    SignedOut,
+}
+
+struct Connection {
+    id: u64,
+    sender: mpsc::Sender<Outgoing>,
+}
+
+struct Device {
+    name: String,
+    platform: Option<String>,
+    connection: Option<Connection>,
+    state: Option<PlayerState>,
+    /// Unix milliseconds when `state` came.
+    updated_at: Option<i64>,
+    /// Unix milliseconds when the device was last connected.
+    seen_at: i64,
+}
+
+impl Device {
+    fn view(&self, id: Uuid, now: i64, with_queue: bool) -> DeviceView {
+        let state = self.state.as_ref().map(|state| {
+            let mut state = state.clone();
+            if !with_queue {
+                state.queue = None;
+            }
+            state
+        });
+        let online = self.connection.is_some();
+        DeviceView {
+            id,
+            name: self.name.clone(),
+            platform: self.platform.clone(),
+            online,
+            state,
+            updated_ms_ago: self.updated_at.map(|at| ago(now, at)),
+            seen_ms_ago: if online { 0 } else { ago(now, self.seen_at) },
+        }
+    }
+}
+
+#[derive(Default)]
+struct Account {
+    devices: HashMap<Uuid, Device>,
+}
+
+impl Account {
+    /// Sends `frame` to every connected device but `except`. A connection
+    /// too far behind to take it is dropped.
+    fn broadcast(&mut self, frame: &str, except: Option<Uuid>) {
+        for (id, device) in &mut self.devices {
+            if Some(*id) == except {
+                continue;
+            }
+            if let Some(connection) = &device.connection
+                && connection
+                    .sender
+                    .try_send(Outgoing::Text(frame.to_owned()))
+                    .is_err()
+            {
+                device.connection = None;
+            }
+        }
+    }
+}
+
+/// The connection a device was given, to tell later calls apart from those
+/// of a connection that has since been replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionId(u64);
+
+/// Every account's devices, as far as the server knows.
+pub struct Devices {
+    db: SqlitePool,
+    accounts: Mutex<HashMap<Uuid, Account>>,
+    next_connection: AtomicU64,
+}
+
+/// Why a command could not be passed on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undelivered {
+    /// No device of the account has that ID.
+    UnknownDevice,
+    /// The device is not connected.
+    Offline,
+}
+
+impl Undelivered {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::UnknownDevice => "unknown_device",
+            Self::Offline => "offline",
+        }
+    }
+}
+
+impl Devices {
+    pub fn new(db: SqlitePool) -> Self {
+        Self {
+            db,
+            accounts: Mutex::new(HashMap::new()),
+            next_connection: AtomicU64::new(1),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Account>> {
+        // A panic while holding the lock leaves nothing half-done that
+        // matters more than carrying on.
+        self.accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Reads what the database remembers of `account`'s devices, the first
+    /// time the account is asked about since the server started.
+    async fn load(&self, account: Uuid) -> sqlx::Result<()> {
+        if self.lock().contains_key(&account) {
+            return Ok(());
+        }
+        let rows: Vec<SavedDevice> = sqlx::query_as(
+            "SELECT s.id, s.device_name, p.platform, p.state, p.updated_at, s.last_used_at
+                 FROM session s
+                 LEFT JOIN playback_state p ON p.session_id = s.id
+                 WHERE s.account_id = ?",
+        )
+        .bind(account)
+        .fetch_all(&self.db)
+        .await?;
+        let mut accounts = self.lock();
+        // Another request may have loaded it meanwhile; what it has is newer.
+        if accounts.contains_key(&account) {
+            return Ok(());
+        }
+        let mut loaded = Account::default();
+        for (id, name, platform, state, updated_at, last_used_at) in rows {
+            let state = state.and_then(|state| serde_json::from_str(&state).ok());
+            loaded.devices.insert(
+                id,
+                Device {
+                    name,
+                    platform,
+                    connection: None,
+                    state,
+                    updated_at,
+                    seen_at: updated_at.unwrap_or(last_used_at.saturating_mul(1000)),
+                },
+            );
+        }
+        accounts.insert(account, loaded);
+        Ok(())
+    }
+
+    /// The account's devices that are online or have something to carry on
+    /// from: online ones first, then the most recently heard from.
+    pub async fn list(&self, account: Uuid) -> sqlx::Result<Vec<DeviceView>> {
+        self.load(account).await?;
+        let now = now_ms();
+        let accounts = self.lock();
+        let Some(found) = accounts.get(&account) else {
+            return Ok(Vec::new());
+        };
+        let mut devices: Vec<(i64, DeviceView)> = found
+            .devices
+            .iter()
+            .filter(|(_, device)| {
+                device.connection.is_some()
+                    || device
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| state.queue.as_ref().is_some_and(|q| !q.is_empty()))
+            })
+            .map(|(id, device)| (device.seen_at, device.view(*id, now, true)))
+            .collect();
+        devices.sort_by(|(a_seen, a), (b_seen, b)| {
+            b.online
+                .cmp(&a.online)
+                .then(b_seen.cmp(a_seen))
+                .then(a.name.cmp(&b.name))
+        });
+        Ok(devices.into_iter().map(|(_, view)| view).collect())
+    }
+
+    /// Takes a device's new connection, which replaces any it had. Returns
+    /// the connection's ID and what to receive its frames from.
+    pub async fn connect(
+        &self,
+        account: Uuid,
+        session: Uuid,
+        name: &str,
+        platform: Option<String>,
+    ) -> sqlx::Result<(ConnectionId, mpsc::Receiver<Outgoing>)> {
+        self.load(account).await?;
+        let (sender, receiver) = mpsc::channel(OUTBOX);
+        let id = self.next_connection.fetch_add(1, Ordering::Relaxed);
+        let now = now_ms();
+        let mut accounts = self.lock();
+        let found = accounts.entry(account).or_default();
+        let device = found.devices.entry(session).or_insert_with(|| Device {
+            name: name.to_owned(),
+            platform: None,
+            connection: None,
+            state: None,
+            updated_at: None,
+            seen_at: now,
+        });
+        if let Some(old) = device.connection.take() {
+            let _ = old.sender.try_send(Outgoing::Replaced);
+        }
+        device.connection = Some(Connection { id, sender });
+        device.name = name.to_owned();
+        if platform.is_some() {
+            device.platform = platform;
+        }
+        device.seen_at = now;
+        let frame = device_frame(&device.view(session, now, true));
+        found.broadcast(&frame, Some(session));
+        Ok((ConnectionId(id), receiver))
+    }
+
+    /// The `welcome` frame for a device just connected: its own ID and
+    /// every device of the account, queues and all.
+    pub async fn welcome(&self, account: Uuid, session: Uuid) -> sqlx::Result<String> {
+        let devices = self.list(account).await?;
+        Ok(json!({ "type": "welcome", "device_id": session, "devices": devices }).to_string())
+    }
+
+    /// Notes that a connection has ended, unless it was replaced already.
+    pub fn disconnect(&self, account: Uuid, session: Uuid, connection: ConnectionId) {
+        let now = now_ms();
+        let mut accounts = self.lock();
+        let Some(found) = accounts.get_mut(&account) else {
+            return;
+        };
+        let Some(device) = found.devices.get_mut(&session) else {
+            return;
+        };
+        if device
+            .connection
+            .as_ref()
+            .is_none_or(|current| current.id != connection.0)
+        {
+            return;
+        }
+        device.connection = None;
+        device.seen_at = now;
+        let frame = device_frame(&device.view(session, now, false));
+        found.broadcast(&frame, Some(session));
+    }
+
+    /// Takes what a device says it plays now, tells the account's other
+    /// devices, and writes it down. A queue left out is the one it had.
+    pub async fn update(
+        &self,
+        account: Uuid,
+        session: Uuid,
+        connection: ConnectionId,
+        mut state: PlayerState,
+    ) -> sqlx::Result<()> {
+        let now = now_ms();
+        let (saved, platform) = {
+            let mut accounts = self.lock();
+            let Some(found) = accounts.get_mut(&account) else {
+                return Ok(());
+            };
+            let Some(device) = found.devices.get_mut(&session) else {
+                return Ok(());
+            };
+            if device
+                .connection
+                .as_ref()
+                .is_none_or(|current| current.id != connection.0)
+            {
+                return Ok(());
+            }
+            let sent_queue = state.queue.is_some();
+            if !sent_queue {
+                state.queue = device.state.as_ref().and_then(|old| old.queue.clone());
+            }
+            device.state = Some(state);
+            device.updated_at = Some(now);
+            device.seen_at = now;
+            let frame = device_frame(&device.view(session, now, sent_queue));
+            let saved = serde_json::to_string(&device.state).unwrap_or_default();
+            let platform = device.platform.clone();
+            found.broadcast(&frame, Some(session));
+            (saved, platform)
+        };
+        let written = sqlx::query(
+            "INSERT INTO playback_state (session_id, platform, state, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT (session_id) DO UPDATE
+             SET platform = excluded.platform, state = excluded.state,
+                 updated_at = excluded.updated_at",
+        )
+        .bind(session)
+        .bind(platform)
+        .bind(saved)
+        .bind(now)
+        .execute(&self.db)
+        .await;
+        match written {
+            Ok(_) => Ok(()),
+            // Signed out meanwhile: there is nothing to keep it for.
+            Err(error)
+                if error
+                    .as_database_error()
+                    .is_some_and(|database| database.is_foreign_key_violation()) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Passes a command from `from` to the device `to` of the same account.
+    /// `command` is the frame as sent, which is given the sender's ID and
+    /// name.
+    pub fn command(
+        &self,
+        account: Uuid,
+        from: Uuid,
+        to: Uuid,
+        mut command: serde_json::Map<String, Value>,
+    ) -> Result<(), Undelivered> {
+        let mut accounts = self.lock();
+        let found = accounts
+            .get_mut(&account)
+            .ok_or(Undelivered::UnknownDevice)?;
+        let from_name = found
+            .devices
+            .get(&from)
+            .map(|device| device.name.clone())
+            .unwrap_or_default();
+        let target = found
+            .devices
+            .get_mut(&to)
+            .ok_or(Undelivered::UnknownDevice)?;
+        let connection = target.connection.as_ref().ok_or(Undelivered::Offline)?;
+        command.insert("type".to_owned(), json!("command"));
+        command.insert("from".to_owned(), json!(from));
+        command.insert("from_name".to_owned(), json!(from_name));
+        command.remove("to");
+        let frame = Value::Object(command).to_string();
+        if connection.sender.try_send(Outgoing::Text(frame)).is_err() {
+            target.connection = None;
+            return Err(Undelivered::Offline);
+        }
+        Ok(())
+    }
+
+    /// Renames a device, and tells the others.
+    pub async fn rename(&self, account: Uuid, session: Uuid, name: &str) -> sqlx::Result<()> {
+        sqlx::query("UPDATE session SET device_name = ? WHERE id = ?")
+            .bind(name)
+            .bind(session)
+            .execute(&self.db)
+            .await?;
+        self.load(account).await?;
+        let now = now_ms();
+        let mut accounts = self.lock();
+        let Some(found) = accounts.get_mut(&account) else {
+            return Ok(());
+        };
+        let device = found.devices.entry(session).or_insert_with(|| Device {
+            name: name.to_owned(),
+            platform: None,
+            connection: None,
+            state: None,
+            updated_at: None,
+            seen_at: now,
+        });
+        device.name = name.to_owned();
+        let frame = device_frame(&device.view(session, now, false));
+        found.broadcast(&frame, Some(session));
+        Ok(())
+    }
+
+    /// Forgets a session that has been signed out, closing its connection
+    /// and telling the account's other devices.
+    pub fn signed_out(&self, account: Uuid, session: Uuid) {
+        let mut accounts = self.lock();
+        let Some(found) = accounts.get_mut(&account) else {
+            return;
+        };
+        let Some(device) = found.devices.remove(&session) else {
+            return;
+        };
+        if let Some(connection) = device.connection {
+            let _ = connection.sender.try_send(Outgoing::SignedOut);
+        }
+        let frame = json!({ "type": "device_removed", "id": session }).to_string();
+        found.broadcast(&frame, None);
+    }
+
+    /// Forgets every session of `account` but `keep`, as after a password
+    /// change; with `None`, the whole account, as after deleting it.
+    pub fn signed_out_everywhere(&self, account: Uuid, keep: Option<Uuid>) {
+        let sessions: Vec<Uuid> = {
+            let accounts = self.lock();
+            let Some(found) = accounts.get(&account) else {
+                return;
+            };
+            found
+                .devices
+                .keys()
+                .copied()
+                .filter(|id| Some(*id) != keep)
+                .collect()
+        };
+        for session in sessions {
+            self.signed_out(account, session);
+        }
+        if keep.is_none() {
+            self.lock().remove(&account);
+        }
+    }
+}
+
+/// The `device` frame telling of one device.
+fn device_frame(view: &DeviceView) -> String {
+    json!({ "type": "device", "device": view }).to_string()
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn ago(now: i64, then: i64) -> u64 {
+    u64::try_from(now.saturating_sub(then)).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_states_are_checked() {
+        let mut state = PlayerState::default();
+        assert!(state.check().is_ok());
+
+        state.queue = Some(vec![json!({"track": {}}); MAX_QUEUE + 1]);
+        assert!(state.check().is_err());
+        state.queue = Some(vec![json!("not an object")]);
+        assert!(state.check().is_err());
+        state.queue = Some(vec![json!({"track": {}})]);
+        assert!(state.check().is_ok());
+
+        state.volume = Some(1.5);
+        assert!(state.check().is_err());
+        state.volume = Some(0.5);
+        state.radio = Some(json!(3));
+        assert!(state.check().is_err());
+    }
+
+    #[test]
+    fn a_player_state_reads_with_defaults_and_refuses_wrong_types() {
+        let state: PlayerState = serde_json::from_str(r#"{"playing": true}"#).unwrap();
+        assert!(state.playing);
+        assert_eq!(state.repeat, Repeat::Off);
+        assert!(state.queue.is_none());
+
+        assert!(serde_json::from_str::<PlayerState>(r#"{"playing": "yes"}"#).is_err());
+        assert!(serde_json::from_str::<PlayerState>(r#"{"repeat": "twice"}"#).is_err());
+        assert!(serde_json::from_str::<PlayerState>(r#"{"index": -1}"#).is_err());
+    }
+}

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/devices/devices_sheet.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
@@ -200,6 +201,7 @@ class _Extras extends StatelessWidget {
             PanelButton(panel: RightPanel.lyrics, icon: Icons.lyrics_outlined),
             PanelButton(panel: RightPanel.queue, icon: Icons.queue_music),
           ],
+          const DevicesButton(),
           _VolumeControl(slider: room >= (panels ? 300 : 180)),
           const _FullScreen(),
         ],

@@ -8,6 +8,27 @@ sealed class RadioSeed {
 
   /// As the server's `POST /radio` takes it.
   Json toJson();
+
+  /// Read back from [toJson], as another device sends a station it plays.
+  /// `null` for one this app does not know.
+  static RadioSeed? fromJson(Json json) {
+    final id = json['id'] as String?;
+    return switch (json['kind']) {
+      'track' when id != null => TrackSeed(id),
+      'recording' when id != null => RecordingSeed(id),
+      'album' when id != null => AlbumSeed(id),
+      'playlist' when id != null => PlaylistSeed(id),
+      'artist' when id != null || json['musicbrainz_id'] != null => ArtistSeed(
+        catalogId: id,
+        musicbrainzId: json['musicbrainz_id'] as String?,
+      ),
+      'recent' => RecentSeed([
+        for (final id in json['ids'] as List<dynamic>? ?? const [])
+          if (id is String) id,
+      ]),
+      _ => null,
+    };
+  }
 }
 
 /// A track in the catalog.
@@ -93,6 +114,28 @@ class RadioStation {
 
   /// Started by itself when the queue ran out, rather than asked for.
   final bool autoplay;
+
+  /// As other devices are told of it.
+  Json toJson() => {
+    'seed': seed.toJson(),
+    'title': title,
+    'autoplay': autoplay,
+  };
+
+  /// Read back from [toJson]; `null` for a station this app cannot play.
+  static RadioStation? fromJson(Object? json) {
+    if (json is! Json) return null;
+    final seed = switch (json['seed']) {
+      final Json seed => RadioSeed.fromJson(seed),
+      _ => null,
+    };
+    if (seed == null) return null;
+    return RadioStation(
+      seed: seed,
+      title: json['title'] as String? ?? '',
+      autoplay: json['autoplay'] as bool? ?? false,
+    );
+  }
 }
 
 /// Whether music like what just played follows once the queue is done.

@@ -5,6 +5,7 @@ use modulo_server::art::{Art, Services};
 use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
 use modulo_server::config::Config;
+use modulo_server::devices::Devices;
 use modulo_server::discover::Discovery;
 use modulo_server::fetch::Fetcher;
 use modulo_server::listen::ListenCache;
@@ -164,6 +165,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    let devices = Arc::new(Devices::new(db.clone()));
     let state = AppState {
         db,
         musicbrainz,
@@ -184,6 +186,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         lyrics,
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
+        devices,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;

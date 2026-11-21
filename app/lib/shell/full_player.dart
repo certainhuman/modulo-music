@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/offline/connection.dart';
@@ -620,6 +622,7 @@ class _WidePlayer extends StatelessWidget {
               Expanded(
                 child: Center(child: _PlayingFrom(current: current)),
               ),
+              const DevicesButton(size: 24),
               const _PlayerMenu(),
             ],
           ),
@@ -748,6 +751,7 @@ class _WidePlayer extends StatelessWidget {
             ),
           ),
         ),
+        const PlayingElsewhere(),
       ],
     );
   }
@@ -1077,6 +1081,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                 Expanded(
                   child: Center(child: _PlayingFrom(current: current)),
                 ),
+                const DevicesButton(size: 24),
                 const _PlayerMenu(),
               ],
             ),
@@ -1201,6 +1206,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             ],
           ),
         ),
+        arrives(const PlayingElsewhere()),
       ],
     );
   }

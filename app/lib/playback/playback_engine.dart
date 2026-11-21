@@ -29,12 +29,15 @@ abstract interface class PlaybackEngine {
   /// Messages for failures such as an unreachable or undecodable stream.
   Stream<String> get errors;
 
-  /// Replaces the queue and starts playing at [startAt]. Every item is
-  /// fetched with [headers], which is how the server learns who is asking.
+  /// Replaces the queue and starts playing at [startAt], [at] that far
+  /// into it, or with [play] false, waits there. Every item is fetched with
+  /// [headers], which is how the server learns who is asking.
   Future<void> open(
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers,
+    Duration at,
+    bool play,
   });
 
   /// Adds [queue] to the end of what is playing, fetched with [headers].

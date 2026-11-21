@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/features/home/home_page.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/search/search.dart';
@@ -40,6 +41,15 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     // Looks for the server while it is lost, for as long as the app is
     // signed in and showing the library.
     ref.watch(connectionMonitorProvider);
+    // Tells the account's other devices what this one plays, and hears
+    // what they play.
+    ref.watch(playbackSyncProvider);
+    ref.listen(deviceNoticeProvider, (_, notice) {
+      if (notice == null) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(notice.message)));
+    });
     final selected = ref.watch(selectedDestinationProvider);
     void select(Destination destination) {
       // Choosing the section already on screen goes back to its own page.

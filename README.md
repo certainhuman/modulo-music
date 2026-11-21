@@ -201,6 +201,9 @@ under `/api/v1`:
 | `POST /auth/sign-in` | Sign in. Same body; answers with `{"token", "user"}`, or with `"cookie": true`, sets the session cookie and answers `{"user"}`. See Web app. Open to all. |
 | `GET /auth/me`, `POST /auth/sign-out` | The signed-in account; end this session. |
 | `POST /auth/password` | Change your own password. Body: `{"current_password", "new_password"}`. |
+| `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing` and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
+| `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
+| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them. A browser signed in by cookie may open it only from a page of this server. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Administrators only. |
 | `GET /admin/sources` | Every source of audio: whether it is `enabled` and `available` (and if not, `unavailable_reason`), its `lane` (`fill` or `upgrade`) and its settings. Secret settings are only said to be set (`is_set`), never given. Administrators only. |
 | `PUT /admin/sources/{key}` | Turn a source on or off and change its settings. Body: `{"enabled", "settings": {"<setting>": "value" or null}}`; settings left out stay as they are. Administrators only. |
@@ -999,6 +1002,42 @@ page), has **Play next**, which puts it right after what is playing, and
 starts it. What cannot be played now, such as a track that is not on the
 device while offline, is left out, and if that is all of it, a message says
 so.
+
+### Playing on other devices
+
+Every device signed in as you tells the server what it plays, and hears
+what your other devices play. **Devices**, by the volume in the player
+bar, at the top of the full player, and in the account menu, lists them:
+this device first, then the others that are on, then those that are off
+but have something to carry on with ("Last played 2 hours ago").
+
+- **Play on this device** picks up what another device plays, from where
+  it is, and pauses it there. Listening on your phone, open Modulo on the
+  computer and carry on: with nothing playing, the computer says what the
+  phone is playing, and that opens the list.
+- **Play on studio-pc** moves what plays here to that device, which then
+  plays it while this one pauses.
+- Tapping a device controls it. Until you tap **This device** again, the
+  player shows what that device plays, and everything in it acts there:
+  play and pause, next and previous, seeking, the volume, the queue,
+  shuffle and repeat. So does playing an album, a playlist, a song or
+  radio, or putting something next. "Playing on studio-pc" shows above the
+  player meanwhile, and the device controlled has its own buttons and
+  volume in the list, since a phone's volume buttons are for the phone.
+  What this device was playing waits, paused, and comes back when you
+  return to it.
+
+Devices play on their own: two can play at once, and nothing stops one
+because another starts. Only moving playback pauses the device it moves
+from. A device is named when it signs in, after the computer, or in a
+browser, after the browser; **Device name**, under Account in Settings,
+renames it.
+
+This needs the server. Offline, the list shows only this device, and
+nothing is tried until the server is back; losing the server while
+controlling another device comes back to this one. The server keeps what
+each device last played, even through a restart, until the device signs
+out.
 
 ### Getting around
 

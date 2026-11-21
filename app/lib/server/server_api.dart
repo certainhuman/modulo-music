@@ -171,6 +171,17 @@ class ServerApi {
     {'current_password': current, 'new_password': replacement},
   );
 
+  /// Renames this device, as the account's other devices see it. Returns
+  /// the name as the server tidied it.
+  Future<String> renameDevice(String name) async {
+    final renamed = await _send(
+      'PUT',
+      ['api', 'v1', 'devices', 'this'],
+      body: {'name': name},
+    );
+    return renamed['name'] as String? ?? name;
+  }
+
   // --- Accounts (administrators only) --------------------------------------
 
   Future<List<User>> users() async {

@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod collections;
 pub mod config;
 pub mod db;
+pub mod devices;
 pub mod discover;
 pub mod fetch;
 pub mod filing;
@@ -37,6 +38,7 @@ use sqlx::SqlitePool;
 use art::Art;
 use artists::ArtistPages;
 use auth::limit::SignInLimiter;
+use devices::Devices;
 use fetch::Fetcher;
 use listen::ListenCache;
 use local::LocalLibrary;
@@ -83,4 +85,6 @@ pub struct AppState {
     pub sign_in_limiter: Arc<SignInLimiter>,
     /// Reverse proxies believed about who a request comes from.
     pub trusted_proxies: Arc<TrustedProxies>,
+    /// Each account's devices: who is online and what each plays.
+    pub devices: Arc<Devices>,
 }

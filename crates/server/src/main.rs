@@ -82,6 +82,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     sources.apply().await?;
+    // A song streamed from a source is downloaded once, and the copy kept
+    // of it is made from that download.
+    let source_fetches = Arc::new(modulo_server::source_fetch::SourceFetches::new(
+        config.data_dir.join("streaming"),
+        config.ffmpeg.clone(),
+    ));
+    source_fetches.start();
+    fetcher
+        .take_streams_from(Arc::clone(&source_fetches) as Arc<dyn modulo_server::fetch::Streamed>);
     fetcher.start();
     let streams = Arc::new(StreamResolver::new(Some(Arc::clone(&fetcher))));
     let fetcher = Some(fetcher);
@@ -175,9 +184,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         loudness,
         sources,
         streams,
-        source_levels: Arc::new(modulo_server::source_levels::SourceLevels::new(
-            config.ffmpeg.clone(),
-        )),
+        source_fetches: Arc::clone(&source_fetches),
         listening: Arc::new(ListenCache::new()),
         art,
         artists: Arc::new(ArtistPages::new()),

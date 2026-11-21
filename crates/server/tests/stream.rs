@@ -12,10 +12,11 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use common::{ALBUM, audio_fixture, mount_album, post, send_raw};
 use modulo_core::levels::Levels;
+use modulo_server::catalog::store;
 use modulo_server::fetch::{
     BoxFuture, Candidate, Fetcher, Source, SourceError, StreamTarget, Wanted,
 };
-use modulo_server::source_levels::SourceLevels;
+use modulo_server::source_fetch::SourceFetches;
 use modulo_server::storage::AudioStore;
 use modulo_server::stream::StreamResolver;
 use modulo_server::{AppState, api};
@@ -157,6 +158,11 @@ async fn setup() -> Setup {
         Arc::clone(&state.audio),
         vec![source.clone()],
     ));
+    // As the server has it: a copy of what streamed is kept from its
+    // download.
+    fetcher.take_streams_from(
+        Arc::clone(&state.source_fetches) as Arc<dyn modulo_server::fetch::Streamed>
+    );
     state.fetcher = Some(Arc::clone(&fetcher));
     state.streams = Arc::new(StreamResolver::new(Some(Arc::clone(&fetcher))));
     let app = api::router(state.clone());
@@ -303,12 +309,13 @@ async fn a_track_nothing_matches_fails_at_once_when_asked_again() {
 
 #[tokio::test]
 async fn the_source_is_always_asked_for_a_range() {
-    // YouTube sends a file asked for without a range at a crawl.
+    // YouTube sends a file asked for without a range at a crawl, so it is
+    // downloaded a bounded part at a time.
     let setup = setup().await;
     let audio = audio();
     Mock::given(method("GET"))
         .and(path("/videoplayback"))
-        .and(has_header("range", "bytes=0-"))
+        .and(has_header("range", "bytes=0-4194303"))
         .respond_with(
             ResponseTemplate::new(206)
                 .insert_header("content-type", "audio/webm")
@@ -358,6 +365,8 @@ async fn a_streamed_track_is_kept_the_same_match_that_played() {
         .await
         .unwrap();
     assert_eq!(queued, 1);
+    // What this source streams is not audio ffmpeg can copy, so it is
+    // fetched again rather than kept from the download.
     assert!(setup.fetcher.run_next().await.unwrap());
 
     // Fetched without searching again: the very video that streamed.
@@ -398,12 +407,9 @@ fn ffmpeg_is_there() -> bool {
     there
 }
 
-/// [`setup`], working out the levels of what streams, from a source that
-/// streams a three-second 1 kHz tone.
+/// [`setup`], with a source that streams a three-second 1 kHz tone.
 async fn setup_with_levels() -> Setup {
-    let mut setup = setup().await;
-    setup.state.source_levels = Arc::new(SourceLevels::new("ffmpeg".into()));
-    setup.app = api::router(setup.state.clone());
+    let setup = setup().await;
     let tone = std::fs::read(audio_fixture("tone.opus")).unwrap();
     let length = tone.len();
     Mock::given(method("GET"))
@@ -496,4 +502,271 @@ async fn a_kept_stream_has_the_streams_levels_until_its_own() {
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["x-modulo-levels-source"], source.as_str());
+}
+
+/// How many times the source was asked for audio.
+async fn requests_for_audio(setup: &Setup) -> usize {
+    setup
+        .audio_server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/videoplayback")
+        .count()
+}
+
+#[tokio::test]
+async fn a_song_is_downloaded_once_however_many_listen() {
+    let setup = setup().await;
+    mount_audio(&setup.audio_server).await;
+
+    // A phone, a browser and a computer, one starting part way in.
+    let (phone, browser, computer) = tokio::join!(
+        setup.stream(None),
+        setup.stream(Some("bytes=1000-")),
+        setup.stream(Some("bytes=-500")),
+    );
+
+    assert_eq!(
+        (phone.0, browser.0, computer.0),
+        (
+            StatusCode::OK,
+            StatusCode::PARTIAL_CONTENT,
+            StatusCode::PARTIAL_CONTENT
+        )
+    );
+    assert_eq!(phone.2, audio());
+    assert_eq!(browser.2, audio()[1000..]);
+    assert_eq!(computer.2, audio()[4500..]);
+    assert_eq!(computer.1[header::CONTENT_RANGE], "bytes 4500-4999/5000");
+    assert_eq!(requests_for_audio(&setup).await, 1);
+}
+
+#[tokio::test]
+async fn levels_come_from_the_same_download() {
+    if !ffmpeg_is_there() {
+        return;
+    }
+    let setup = setup_with_levels().await;
+
+    setup.stream(Some("bytes=0-")).await;
+    let (status, _, _) = setup.levels_once_ready().await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(requests_for_audio(&setup).await, 1);
+}
+
+#[tokio::test]
+async fn the_copy_kept_is_the_download_with_what_was_measured_of_it() {
+    if !ffmpeg_is_there() {
+        return;
+    }
+    let setup = setup_with_levels().await;
+    setup.stream(Some("bytes=0-")).await;
+    setup.levels_once_ready().await;
+
+    assert!(setup.fetcher.run_next().await.unwrap());
+
+    // Not fetched again: the stream's own download was kept.
+    assert!(setup.source.fetched.lock().unwrap().is_empty());
+    assert_eq!(requests_for_audio(&setup).await, 1);
+    // And not decoded again: its loudness and levels are recorded.
+    let waiting = store::unmeasured_renditions(&setup.state.db, None, 10)
+        .await
+        .unwrap();
+    assert!(waiting.is_empty(), "{waiting:?}");
+    let (status, headers, _) = setup.levels().await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.contains_key("x-modulo-rendition"), "{headers:?}");
+    // Played from the server's own copy from now on, as it came: Opus.
+    let (status, headers, _) = setup.stream(None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("x-modulo-streamed"), "{headers:?}");
+    let track = uuid::Uuid::parse_str(&setup.airbag).unwrap();
+    let codec: String = sqlx::query_scalar("SELECT codec FROM rendition WHERE track_id = ?")
+        .bind(track)
+        .fetch_one(&setup.state.db)
+        .await
+        .unwrap();
+    assert_eq!(codec, "opus");
+}
+
+#[tokio::test]
+async fn a_jump_far_ahead_is_answered_straight_from_the_source() {
+    let setup = setup().await;
+    let song: Vec<u8> = (0..6_000_000u32).map(|n| (n % 253) as u8).collect();
+    // The download's first part is slow in coming...
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header("range", "bytes=0-4194303"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/webm")
+                .insert_header("content-range", "bytes 0-4194303/6000000")
+                .set_body_bytes(song[..4_194_304].to_vec())
+                .set_delay(std::time::Duration::from_secs(3)),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header("range", "bytes=4194304-8388607"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/webm")
+                .insert_header("content-range", "bytes 4194304-5999999/6000000")
+                .set_body_bytes(song[4_194_304..].to_vec()),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    // ...while a jump near the end is answered at once.
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header("range", "bytes=5000000-"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/webm")
+                .insert_header("content-range", "bytes 5000000-5999999/6000000")
+                .set_body_bytes(song[5_000_000..].to_vec()),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    // Started, as a player starting the song would.
+    let starting = {
+        let request = Request::get(format!("/api/v1/catalog/tracks/{}/stream", setup.airbag))
+            .header(header::RANGE, "bytes=0-")
+            .body(Body::empty())
+            .unwrap();
+        let app = setup.app.clone();
+        tokio::spawn(async move { send_raw(&app, request).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    let asked = std::time::Instant::now();
+    let (status, headers, body) = setup.stream(Some("bytes=5000000-")).await;
+
+    assert!(asked.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        headers[header::CONTENT_RANGE],
+        "bytes 5000000-5999999/6000000"
+    );
+    assert_eq!(body, song[5_000_000..]);
+    // The start, meanwhile, comes from the download.
+    let (status, _, body) = starting.await.unwrap();
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body, song);
+}
+
+#[tokio::test]
+async fn a_download_nobody_uses_is_let_go_of() {
+    let mut setup = setup().await;
+    let folder = tempfile::tempdir().unwrap();
+    setup.state.source_fetches = Arc::new(SourceFetches::new(
+        folder.path().to_owned(),
+        "ffmpeg".into(),
+    ));
+    setup.app = api::router(setup.state.clone());
+    mount_audio(&setup.audio_server).await;
+    let files = || std::fs::read_dir(folder.path()).unwrap().count();
+
+    setup.stream(None).await;
+    assert_eq!(files(), 1);
+
+    // Once nothing reads it: the client's answer is sent, and its decode,
+    // which fails on what this source streams, is over.
+    let mut let_go = 0;
+    for _ in 0..100 {
+        let_go = setup.state.source_fetches.sweep(std::time::Duration::ZERO);
+        if let_go > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(let_go, 1);
+    assert_eq!(files(), 0);
+
+    // Played again, it is downloaded again.
+    let (status, _, body) = setup.stream(None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, audio());
+    assert_eq!(requests_for_audio(&setup).await, 2);
+}
+
+#[test]
+fn what_an_interrupted_server_left_is_cleared_away() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("youtube_x-1.download"), b"half a song").unwrap();
+    let fetches = SourceFetches::new(folder.path().to_owned(), "ffmpeg".into());
+
+    assert_eq!(fetches.clear_leftovers(), 1);
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_far_jump_to_the_end_is_asked_of_the_source_by_where_it_starts() {
+    let setup = setup().await;
+    let song: Vec<u8> = (0..10_000_000u32).map(|n| (n % 251) as u8).collect();
+    // The download's first part comes at once, the second slowly...
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header("range", "bytes=0-4194303"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/webm")
+                .insert_header("content-range", "bytes 0-4194303/10000000")
+                .set_body_bytes(song[..4_194_304].to_vec()),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header("range", "bytes=4194304-8388607"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/webm")
+                .insert_header("content-range", "bytes 4194304-8388607/10000000")
+                .set_body_bytes(song[4_194_304..8_388_608].to_vec())
+                .set_delay(std::time::Duration::from_secs(3)),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    // ...and, like YouTube, the source takes no range given by its size.
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header("range", "bytes=-1000000"))
+        .respond_with(ResponseTemplate::new(416))
+        .mount(&setup.audio_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header("range", "bytes=9000000-9999999"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/webm")
+                .insert_header("content-range", "bytes 9000000-9999999/10000000")
+                .set_body_bytes(song[9_000_000..].to_vec()),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    // Started, and the first part in.
+    let starting = {
+        let request = Request::get(format!("/api/v1/catalog/tracks/{}/stream", setup.airbag))
+            .header(header::RANGE, "bytes=0-1023")
+            .body(Body::empty())
+            .unwrap();
+        send_raw(&setup.app, request).await
+    };
+    assert_eq!(starting.0, StatusCode::PARTIAL_CONTENT);
+
+    // The end, as a player asks for it: the last megabyte.
+    let (status, headers, body) = setup.stream(Some("bytes=-1000000")).await;
+
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        headers[header::CONTENT_RANGE],
+        "bytes 9000000-9999999/10000000"
+    );
+    assert_eq!(body, song[9_000_000..]);
 }

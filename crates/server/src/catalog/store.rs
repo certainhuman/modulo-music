@@ -861,6 +861,24 @@ pub async fn record_loudness(
     Ok(result.rows_affected() > 0)
 }
 
+/// The rendition recorded for `provider_ref` of `provider`, with what is
+/// needed to record what is measured of it.
+pub async fn unmeasured_by_reference(
+    db: &SqlitePool,
+    provider: &str,
+    provider_ref: &str,
+) -> sqlx::Result<Option<Unmeasured>> {
+    sqlx::query_as(
+        "SELECT id, provider, provider_ref, channels, sample_rate_hz, size_bytes, modified_at
+         FROM rendition
+         WHERE provider = ? AND provider_ref = ?",
+    )
+    .bind(provider)
+    .bind(provider_ref)
+    .fetch_optional(db)
+    .await
+}
+
 /// Records a rendition's levels, or why they could not be worked out.
 ///
 /// As with [`record_loudness`], nothing is recorded if the file changed while

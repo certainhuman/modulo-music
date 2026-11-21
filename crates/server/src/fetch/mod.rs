@@ -45,6 +45,25 @@ use jobs::Job;
 /// A future that can be returned from a trait method and held as `dyn`.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// What streamed from a source lately, which a fetch of the same match can
+/// take its copy from instead of downloading it again.
+pub trait Streamed: Send + Sync {
+    /// A copy of what `offer` streams, as one file in `into`, with its
+    /// loudness and levels if they were worked out; `None` if it did not
+    /// stream lately, or its download did not finish.
+    fn copy_into<'a>(
+        &'a self,
+        offer: &'a upgrade::Offer,
+        into: &'a Path,
+    ) -> BoxFuture<'a, Option<StreamedCopy>>;
+}
+
+/// A copy of a stream's audio, from [`Streamed::copy_into`].
+pub struct StreamedCopy {
+    pub file: PathBuf,
+    pub analysis: Option<modulo_core::loudness::Analysis>,
+}
+
 /// How far a candidate's length may be from the track's and still be taken
 /// for it: this much, or [`DURATION_TOLERANCE_SHARE`] of the track's length
 /// if that is more. Uploads of the same recording differ by a second or two
@@ -325,6 +344,8 @@ pub struct Fetcher {
     wake_upgrade: Notify,
     /// Signalled when audio has been fetched.
     fetched: OnceLock<Arc<Notify>>,
+    /// What streamed lately, to keep a copy of without fetching it again.
+    streamed: OnceLock<Arc<dyn Streamed>>,
 }
 
 impl Fetcher {
@@ -339,7 +360,15 @@ impl Fetcher {
             wake: Notify::new(),
             wake_upgrade: Notify::new(),
             fetched: OnceLock::new(),
+            streamed: OnceLock::new(),
         }
+    }
+
+    /// Has a request for the match a track streamed from take its copy
+    /// from that stream's download, while there is one. Only the first call
+    /// counts.
+    pub fn take_streams_from(&self, streamed: Arc<dyn Streamed>) {
+        let _ = self.streamed.set(streamed);
     }
 
     /// Gives the fetcher the music folder, and has it save what it fetches
@@ -530,11 +559,37 @@ impl Fetcher {
                 .work_folder(job.id)
                 .await
                 .map_err(|error| internal(&error))?;
+            // It streamed lately: the copy kept is that download's, and its
+            // loudness and levels are already known.
+            if let Some(streamed) = self.streamed.get()
+                && let Some(copy) = streamed.copy_into(&offer, &folder).await
+            {
+                match self
+                    .keep(job.track_id, source.key(), &offer.candidate, copy.file)
+                    .await
+                {
+                    Ok(kept) => {
+                        if let Some(analysis) = &copy.analysis {
+                            self.record_analysis(&kept, analysis).await;
+                        }
+                        tracing::info!(
+                            track = %job.track_id,
+                            measured = copy.analysis.is_some(),
+                            "kept the download a track streamed from"
+                        );
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        tracing::info!(%error, "could not keep the copy that streamed; fetching it again");
+                    }
+                }
+            }
             match source.fetch(&offer.candidate, &folder).await {
                 Ok(file) => {
                     return self
                         .keep(job.track_id, source.key(), &offer.candidate, file)
                         .await
+                        .map(|_| ())
                         .map_err(|error| internal(&error));
                 }
                 Err(error) => {
@@ -574,9 +629,33 @@ impl Fetcher {
             return self
                 .keep(job.track_id, source.key(), candidate, file)
                 .await
+                .map(|_| ())
                 .map_err(|error| internal(&error));
         }
         Err(reason)
+    }
+
+    /// Records the loudness and levels worked out from a stream for the
+    /// rendition kept of it, so that it is not decoded again. If they
+    /// cannot be recorded, the rendition is measured as any other is.
+    async fn record_analysis(&self, kept: &Kept, analysis: &modulo_core::loudness::Analysis) {
+        let rendition =
+            match store::unmeasured_by_reference(&self.db, &kept.provider, &kept.reference).await {
+                Ok(Some(rendition)) => rendition,
+                Ok(None) => return,
+                Err(error) => {
+                    tracing::warn!(%error, "could not look up the rendition kept of a stream");
+                    return;
+                }
+            };
+        let loudness = analysis.loudness.ok_or("The audio is silent.");
+        let recorded = async {
+            store::record_loudness(&self.db, &rendition, loudness).await?;
+            store::record_levels(&self.db, &rendition, Ok(&analysis.levels)).await
+        };
+        if let Err(error) = recorded.await {
+            tracing::warn!(%error, "could not record what was measured of a stream");
+        }
     }
 
     /// What to look for to find audio for `track`.
@@ -598,21 +677,20 @@ impl Fetcher {
     }
 
     /// Moves a fetched file into the audio store and records it as a
-    /// rendition of the track.
+    /// rendition of the track, and says where it went.
     async fn keep(
         &self,
         track_id: Uuid,
         provider: &str,
         candidate: &Candidate,
         file: PathBuf,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Kept, Box<dyn std::error::Error + Send + Sync>> {
         // Read before it is moved: a file that is not audio after all is
         // left in the work folder, to be thrown away with it.
         let reading = file.clone();
         let audio = tokio::task::spawn_blocking(move || read_audio_file(reading)).await??;
         self.keep_read(track_id, provider, candidate, file, &audio)
-            .await?;
-        Ok(())
+            .await
     }
 
     /// Moves a fetched file that has been read into the music folder or

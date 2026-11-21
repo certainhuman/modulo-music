@@ -19,11 +19,13 @@ use super::auth::Admin;
 use super::error::ApiError;
 use crate::AppState;
 use crate::catalog::{Track, store};
+use crate::fetch::Wanted;
 use crate::local::{LocalLibrary, ScanStatus};
 use crate::loudness::LoudnessStatus;
+use crate::source_fetch::Answer;
 use crate::source_levels::{SourceLevels, SourceLevelsState};
 use crate::storage::rendition_file;
-use crate::stream::{PASSED_ON, StreamKey};
+use crate::stream::{Found, PASSED_ON, StreamKey};
 
 fn local_library(state: &AppState) -> Result<&Arc<LocalLibrary>, ApiError> {
     state.local.as_ref().ok_or(ApiError::LocalFilesDisabled)
@@ -161,6 +163,11 @@ pub async fn stream_by_id(
 
 /// Streams a track the server has no audio for from a source that can, and
 /// has the server keep its own copy of it, as `keeping` says.
+///
+/// The song is downloaded from the source once, whoever asks for it (see
+/// [`crate::source_fetch`]): this answers from that download as it arrives,
+/// the download is decoded for the song's loudness and levels, and the copy
+/// kept is made from it.
 pub async fn stream_from_source(
     state: &AppState,
     track: &Track,
@@ -176,21 +183,63 @@ pub async fn stream_from_source(
             crate::links::exact_candidate(&source, &track.title, track.duration_ms),
         );
     }
-    // The source is always asked for a range: YouTube sends a file asked
-    // for without one at a crawl. A request for all of it gets all of it.
     let asked_for_part = request.headers().contains_key(RANGE);
-    let range = request
-        .headers()
-        .get(RANGE)
-        .cloned()
-        .unwrap_or(HeaderValue::from_static("bytes=0-"));
+    let range = request.headers().get(RANGE).cloned();
     let started = std::time::Instant::now();
 
-    let mut found = state
+    let found = state
         .streams
         .resolve(key, &wanted)
         .await
         .map_err(ApiError::StreamFailed)?;
+    let download = state.source_fetches.fetch(
+        Arc::clone(&state.streams),
+        key,
+        wanted.clone(),
+        found.clone(),
+    );
+    let answer = download
+        .answer(range.as_ref(), asked_for_part)
+        .await
+        .map_err(ApiError::StreamFailed)?;
+    tracing::debug!(
+        title = %track.title,
+        range = ?range,
+        ready_after_ms = started.elapsed().as_millis() as u64,
+        "streaming a track from its source"
+    );
+
+    let keep = match keeping {
+        Keeping::Always => true,
+        Keeping::IfWanted => store::wanted_by_anyone(&state.db, track.id).await?,
+    };
+    if keep {
+        state.streams.keep(track.id, &found).await;
+    }
+    match answer {
+        Answer::Response(response) => Ok(response),
+        Answer::Far(bytes) => {
+            let range = bytes
+                .and_then(|bytes| HeaderValue::from_str(&bytes).ok())
+                .or(range);
+            relay(state, key, &wanted, found, range, asked_for_part).await
+        }
+    }
+}
+
+/// Relays `range` of a stream straight from its source, for a client that
+/// asked far ahead of what the download has.
+async fn relay(
+    state: &AppState,
+    key: StreamKey,
+    wanted: &Wanted,
+    mut found: Found,
+    range: Option<HeaderValue>,
+    asked_for_part: bool,
+) -> Result<Response, ApiError> {
+    // The source is always asked for a range: YouTube sends a file asked
+    // for without one at a crawl. A request for all of it gets all of it.
+    let range = range.unwrap_or(HeaderValue::from_static("bytes=0-"));
     let mut upstream = state
         .streams
         .open(&found, Some(&range))
@@ -201,7 +250,7 @@ pub async fn stream_from_source(
         state.streams.refused(key, &found);
         found = state
             .streams
-            .resolve(key, &wanted)
+            .resolve(key, wanted)
             .await
             .map_err(ApiError::StreamFailed)?;
         upstream = state
@@ -211,31 +260,11 @@ pub async fn stream_from_source(
             .map_err(ApiError::StreamFailed)?;
     }
     let mut status = upstream.status().as_u16();
-    tracing::debug!(
-        title = %track.title,
-        range = ?range,
-        status,
-        ready_after_ms = started.elapsed().as_millis() as u64,
-        "streaming a track from its source"
-    );
     if !(upstream.status().is_success() || status == 416) {
         return Err(ApiError::StreamFailed(format!(
             "The source of the stream answered with HTTP {status}."
         )));
     }
-    // Its levels, for bars that move with it, worked out as it plays: from
-    // the match that answered, once it has.
-    state
-        .source_levels
-        .start(Arc::clone(&state.streams), key, found.clone());
-    let keep = match keeping {
-        Keeping::Always => true,
-        Keeping::IfWanted => store::wanted_by_anyone(&state.db, track.id).await?,
-    };
-    if keep {
-        state.streams.keep(track.id, &found).await;
-    }
-
     if !asked_for_part && status == 206 {
         // The part asked for in its place was the whole.
         status = 200;
@@ -291,7 +320,7 @@ pub async fn track_levels(
         // Not measured yet: the stream it was kept from may have them.
         if let Some(origin) = store::rendition_origin(&state.db, rendition.id).await? {
             let name = SourceLevels::key_of_rendition(&rendition.provider, &origin);
-            if let SourceLevelsState::Ready(levels) = state.source_levels.get(&name) {
+            if let SourceLevelsState::Ready(levels) = state.source_fetches.levels().get(&name) {
                 return Ok(source_answer(&headers, &levels, &name));
             }
         }
@@ -323,7 +352,7 @@ pub async fn track_levels(
         );
     };
     let name = SourceLevels::key_of(&found);
-    match state.source_levels.get(&name) {
+    match state.source_fetches.levels().get(&name) {
         SourceLevelsState::Ready(levels) => Ok(source_answer(&headers, &levels, &name)),
         SourceLevelsState::Working => Err(ApiError::LevelsPending),
         // A copy the server is keeping brings levels of its own.
@@ -331,10 +360,15 @@ pub async fn track_levels(
             Err(ApiError::LevelsPending)
         }
         SourceLevelsState::Failed => Err(ApiError::NoLevels),
+        // Nothing has asked for the stream yet: it is downloaded, and its
+        // levels worked out, as if it had.
         SourceLevelsState::Unknown => {
-            state
-                .source_levels
-                .start(Arc::clone(&state.streams), key, found);
+            if let Some(fetcher) = state.streams.fetcher() {
+                let wanted = fetcher.wanted(track.clone()).await?;
+                state
+                    .source_fetches
+                    .fetch(Arc::clone(&state.streams), key, wanted, found);
+            }
             Err(ApiError::LevelsPending)
         }
     }

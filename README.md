@@ -34,7 +34,7 @@ Configuration is by environment variable:
 | Variable | Default | Purpose |
 |---|---|---|
 | `MODULO_BIND` | `127.0.0.1:4650` | Address the server listens on. |
-| `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`), fetched audio (`audio/`) and pictures (`art/`). |
+| `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`), fetched audio (`audio/`), pictures (`art/`) and songs being streamed (`streaming/`). |
 | `MODULO_MUSIC_DIR` | none | Folder of audio files to serve. Without it, no local files are served. |
 | `MODULO_SAVE_TO_MUSIC_DIR` | `off` | `on` saves fetched audio into the music folder, filed and tagged, instead of into `audio/` under the data folder. Needs `MODULO_MUSIC_DIR`, and the server needs write access to it. See Saving into the music folder. |
 | `MODULO_WEB_DIR` | none | The web app, as `flutter build web` leaves it (`app/build/web`), to serve at `/`. Without it, only the API is served. See Web app. |
@@ -697,9 +697,25 @@ so a track it has no audio for plays all the same, as soon as it is asked
 for. It finds the match the way a fetch does, asks where that video's audio
 can be read, and passes the audio on to the app, `Range` requests and all,
 so seeking works. It has to pass it on rather than send the app there: the
-address YouTube gives only works for the machine that asked for it. It
-always asks YouTube for a range, as YouTube sends a whole file asked for
-without one at a crawl.
+address YouTube gives only works for the machine that asked for it.
+
+Each song is downloaded from YouTube once, whoever asks for it, into a file
+under `streaming/` in the data folder:
+
+- Every client playing it, a phone, a browser and a computer at once, is
+  answered from that download as it arrives, waiting for a part it asks
+  for until that part is there.
+- A client that jumps more than 2 MB past what has arrived is answered
+  straight from YouTube, so it does not wait for the rest.
+- The download is decoded once, for the song's loudness and levels (see
+  Loudness).
+- When the server keeps the song, the copy kept is that download, taken
+  out of its video wrapping without re-encoding, as a fetch would have it.
+- It asks YouTube for 4 MB at a time, as YouTube sends a whole file asked
+  for without a range at a crawl. If YouTube refuses an address part way,
+  the server looks the song up again and carries on.
+- The file goes once nobody has used it for ten minutes. Whatever a server
+  stopped part way through leaves there is deleted when it starts again.
 
 Asked directly (see above), YouTube Music finds a song and its address in
 under a second. yt-dlp, when it has to be asked instead, takes about five
@@ -719,10 +735,12 @@ waits up to 30 seconds for a track to start. So that a song starts at once:
   why, get the answer at once. A failed stream answers 503 `stream_failed`
   with the reason, as "Nothing on YouTube Music matches this track."
 
-The first time a track streams, the server also fetches it in the
-background, the same video, so it keeps a copy as a fetch would. After that
-the track plays from that copy, whose loudness is measured. Until then it
-plays at the gain assumed for audio not yet measured.
+The first time a track streams, the server also keeps a copy of it, as a
+fetch would, made from the download it streamed from, with the loudness and
+levels worked out from that download. After that the track plays from that
+copy. Until its loudness is known it plays at the gain assumed for audio not
+yet measured. A copy asked for after the download has gone, as after the
+server restarts, is fetched from YouTube again, the same video.
 
 A song played from a search is added to the catalog as a song on its own
 (`POST /listen`), not with its album, using what the search found, so
@@ -842,11 +860,11 @@ about the same volume.
   are gone through again in the background, one at a time, which takes a
   while for a large library; `GET /library/loudness` shows how far it has
   got.
-- A song streamed from a source has its levels from its first play: as it
-  starts, the server reads the same audio from the source once more and
-  works them out, which takes a few seconds, with ffmpeg. They are kept in
-  memory for the 64 songs streamed last, and a kept copy of the stream has
-  them until its own are worked out.
+- A song streamed from a source has its levels from its first play: the
+  download it streams from (see Streaming) is decoded with ffmpeg once it
+  has arrived, a few seconds in. They are kept in memory for the 64 songs
+  streamed last. The copy the server keeps of the song is given the same
+  loudness and levels, rather than decoded again.
 
 ## App
 

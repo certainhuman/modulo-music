@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -10,11 +11,19 @@ import 'package:modulo/theme/tokens.dart';
 /// The pages are pictures and names, for the eye: the buttons for next and
 /// previous are what assistive technology is told about.
 class QueuePager extends ConsumerStatefulWidget {
-  const QueuePager({super.key, required this.page});
+  const QueuePager({
+    super.key,
+    required this.page,
+    this.clipBehavior = Clip.hardEdge,
+  });
 
   /// What stands for [item]. [current] is whether it is the one playing.
   final Widget Function(BuildContext context, QueueItem item, bool current)
   page;
+
+  /// Whether a page is cut off at the edges of these pages' room: not when
+  /// what is on one is drawn on its way from somewhere else.
+  final Clip clipBehavior;
 
   @override
   ConsumerState<QueuePager> createState() => _QueuePagerState();
@@ -30,10 +39,39 @@ class _QueuePagerState extends ConsumerState<QueuePager> {
   /// is playing, or were stopped on the way.
   bool _swiped = false;
 
+  /// Says whether these pages are in sight. Under the full player they are
+  /// not: nothing there is drawn, and nothing there can move.
+  ValueListenable<TickerModeData>? _sight;
+
+  bool get _inSight => _sight?.value.enabled ?? true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final sight = TickerMode.getValuesNotifier(context);
+    if (identical(sight, _sight)) return;
+    _sight?.removeListener(_seen);
+    _sight = sight..addListener(_seen);
+  }
+
   @override
   void dispose() {
+    _sight?.removeListener(_seen);
     _pages.dispose();
     super.dispose();
+  }
+
+  /// Back in sight, they are on the playing track at once: whatever kept
+  /// them from it while they could not move, there is no catching up to
+  /// be seen doing as the full player goes back into the mini player.
+  void _seen() {
+    if (!_inSight) return;
+    // Once this frame is built and laid out: it is being built now.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _swiped || !_pages.hasClients) return;
+      final index = ref.read(playbackProvider).index;
+      if (_pages.page != index) _pages.jumpToPage(index);
+    });
   }
 
   /// Shows the track now playing, as when the one before it ended.
@@ -43,10 +81,15 @@ class _QueuePagerState extends ConsumerState<QueuePager> {
     if (at == index) return;
     // The player has moved on, whatever a finger was doing: the pages stop
     // where they were, which is no choice of track, and go to its new one.
-    // Out of sight, as under the full player or with the screen off, they
-    // cannot move, so where they stop can be any track before it.
+    // With the screen off they cannot move, so where they stop can be any
+    // track before it.
     _swiped = false;
-    if (at != null && (at - index).abs() == 1 && !Motion.reduced(context)) {
+    // They slide to the next track or the one before, where that can be
+    // seen. Out of sight they are simply put on it, ready to be seen.
+    if (_inSight &&
+        at != null &&
+        (at - index).abs() == 1 &&
+        !Motion.reduced(context)) {
       _pages.animateToPage(index, duration: Motion.slide, curve: Motion.enter);
     } else {
       _pages.jumpToPage(index);
@@ -99,6 +142,7 @@ class _QueuePagerState extends ConsumerState<QueuePager> {
               .copyWith(dragDevices: touchOnly, scrollbars: false),
           child: PageView.builder(
             controller: _pages,
+            clipBehavior: widget.clipBehavior,
             itemCount: queue.length,
             itemBuilder: (context, at) =>
                 widget.page(context, queue[at], at == index),

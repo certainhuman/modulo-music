@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -233,13 +234,13 @@ void main() {
       expect(binding.tree.descriptions, contains('Paranoid Android'));
     });
 
-    testWidgets('when the full player slides up on a phone', (tester) async {
+    testWidgets('when the full player opens on a phone', (tester) async {
       await pumpApp(tester, phone);
       await play(tester);
 
       // The title is in the track list and in the mini player below it.
       await tester.tap(find.text('Paranoid Android').last);
-      // Frame by frame: it went wrong while the sheet was still off screen.
+      // Frame by frame: it went wrong while the player was on its way.
       for (var frame = 0; frame < 30; frame++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
@@ -262,6 +263,73 @@ void main() {
         ),
         findsNothing,
       );
+
+      expect(binding.tree.violations, isEmpty);
+    });
+
+    testWidgets('when the full player grows out of the mini player, under a '
+        'finger and by itself, and goes back into it', (tester) async {
+      await pumpApp(tester, phone, motion: true);
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paranoid Android'));
+      // With music playing and things moving, nothing settles.
+      Future<void> frames(int count) async {
+        for (var frame = 0; frame < count; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      await frames(60);
+      final slider = find.descendant(
+        of: find.byType(SeekBar),
+        matching: find.byType(Slider),
+      );
+
+      // Tapped open: every frame of its way up, with all it has moving
+      // into place and fading in.
+      await tester.tap(find.byType(NowPlayingBar));
+      await frames(60);
+      expect(slider, findsOneWidget);
+
+      // Dragged part of the way down and back, let go, and closed.
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('PLAYING FROM ALBUM')),
+      );
+      for (var step = 0; step < 12; step++) {
+        await finger.moveBy(const Offset(0, 30));
+        await frames(1);
+      }
+      for (var step = 0; step < 6; step++) {
+        await finger.moveBy(const Offset(0, -30));
+        await frames(1);
+      }
+      await finger.up();
+      await frames(60);
+      expect(slider, findsOneWidget);
+      await tester.tap(find.byTooltip('Close the player'));
+      await frames(60);
+      expect(slider, findsNothing);
+
+      // Dragged up out of the mini player, let go low, caught, and let go
+      // high.
+      final again = await tester.startGesture(
+        tester.getCenter(find.byType(NowPlayingBar)),
+      );
+      for (var step = 0; step < 8; step++) {
+        await again.moveBy(const Offset(0, -30));
+        await frames(1);
+      }
+      await again.up();
+      await frames(4);
+      final caught = await tester.startGesture(const Offset(200, 600));
+      for (var step = 0; step < 16; step++) {
+        await caught.moveBy(const Offset(0, -30));
+        await frames(1);
+      }
+      await caught.up();
+      await frames(60);
+      expect(slider, findsOneWidget);
 
       expect(binding.tree.violations, isEmpty);
     });

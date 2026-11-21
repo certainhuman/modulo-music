@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
@@ -7,6 +9,7 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
@@ -280,11 +283,156 @@ class _VolumeControl extends ConsumerWidget {
   }
 }
 
+/// A track as the mini player shows it: its cover, its name and who made
+/// it.
+///
+/// [art] and [names] can each put something around their piece, or in its
+/// place, as the full player does when it draws this on its way out of the
+/// mini player.
+class MiniPlayerSummary extends StatelessWidget {
+  const MiniPlayerSummary({
+    super.key,
+    required this.item,
+    this.error,
+    this.art,
+    this.names,
+  });
+
+  /// How large the cover is.
+  static const artSize = 40.0;
+
+  final QueueItem item;
+
+  /// Why it could not be played, said in place of who made it.
+  final String? error;
+  final Widget Function(Widget art)? art;
+
+  /// Around the title and, under it, who made it.
+  final Widget Function(Widget names)? names;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = ModuloColors.of(context);
+    final error = this.error;
+    final art = ArtImage(
+      source: item.art,
+      size: artSize,
+      icon: Icons.music_note,
+    );
+    final title = Text(
+      item.track.title,
+      style: theme.textTheme.titleSmall,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final artist = Text(
+      error == null ? item.track.artist : 'Could not play: $error',
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: error == null ? palette.textSecondary : theme.colorScheme.error,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final names = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [title, artist],
+    );
+    return Row(
+      children: [
+        this.art?.call(art) ?? art,
+        const SizedBox(width: Space.md),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: this.names?.call(names) ?? names,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// What is on the mini player's card: [summary], the heart and play, with
+/// how far along the track is along the foot.
+class MiniPlayerFace extends ConsumerWidget {
+  const MiniPlayerFace({
+    super.key,
+    required this.current,
+    required this.summary,
+    this.rest,
+  });
+
+  final QueueItem current;
+
+  /// The track's cover and names: the queue's pages, in the mini player.
+  final Widget summary;
+
+  /// Something to put around each of the rest: the heart, play, and how
+  /// far along the track is.
+  final Widget Function(Widget rest)? rest;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final playing = ref.watch(
+      playbackProvider.select((state) => state.playing),
+    );
+    Widget rest(Widget child) => this.rest?.call(child) ?? child;
+    final row = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 56,
+          child: Padding(
+            padding: const EdgeInsets.only(left: Space.sm),
+            child: Row(
+              children: [
+                Expanded(child: summary),
+                rest(FavouriteButton(track: current.listed)),
+                rest(
+                  IconButton(
+                    tooltip: playing ? 'Pause' : 'Play',
+                    iconSize: 30,
+                    color: Theme.of(context).colorScheme.onSurface,
+                    icon: Icon(
+                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    ),
+                    onPressed: ref
+                        .read(playbackProvider.notifier)
+                        .togglePlaying,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        // Room for the progress along the foot.
+        const SizedBox(height: _ProgressLine.thickness),
+      ],
+    );
+    return Stack(
+      children: [
+        row,
+        // Along the card's foot and a little way up round its corners,
+        // over whatever is there; to look at, not to press.
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: _ProgressLine.height,
+          child: IgnorePointer(child: rest(const _ProgressLine())),
+        ),
+      ],
+    );
+  }
+}
+
 /// The phone's mini player: a card in the cover's colour over the tabs.
 ///
-/// Tapped, it opens the full player; dragged up by a finger, it brings the
-/// full player up with the finger. Swiped sideways, it goes on to the next track
-/// or back to the one before, whose name comes with the finger.
+/// Tapped, it grows into the full player; dragged up by a finger, it grows
+/// with the finger. Swiped sideways, it goes on to the next track or back
+/// to the one before, whose name comes with the finger.
 class _MiniPlayer extends ConsumerStatefulWidget {
   const _MiniPlayer();
 
@@ -333,61 +481,15 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final palette = ModuloColors.of(context);
     final current = ref.watch(
       playbackProvider.select((state) => state.current),
-    );
-    final playing = ref.watch(
-      playbackProvider.select((state) => state.playing),
     );
     if (current == null) return const SizedBox.shrink();
     final colors = current.art == null
         ? null
         : ref.watch(artColorsProvider(current.art!)).value;
     final error = ref.watch(playbackProvider.select((state) => state.error));
-    // A track of the queue: its cover, its name and who made it.
-    Widget summary(QueueItem item, {required bool playing}) {
-      final art = ArtImage(source: item.art, size: 40, icon: Icons.music_note);
-      final failed = playing ? error : null;
-      return Row(
-        children: [
-          // The cover of what is playing grows into the full player's.
-          if (playing)
-            Hero(tag: nowPlayingArt, transitionOnUserGestures: true, child: art)
-          else
-            art,
-          const SizedBox(width: Space.md),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.track.title,
-                  style: theme.textTheme.titleSmall,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  failed == null
-                      ? item.track.artist
-                      : 'Could not play: $failed',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: failed == null
-                        ? palette.textSecondary
-                        : theme.colorScheme.error,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
     final card = ArtColorsScope(
       colors: colors,
       child: Padding(
@@ -395,7 +497,9 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
         child: TweenAnimationBuilder<Color?>(
           tween: ColorTween(end: colors?.tint ?? palette.selected),
           duration: Motion.reduced(context) ? Duration.zero : Motion.tint,
+          // What the full player grows out of, and goes back into.
           builder: (context, color, child) => Material(
+            key: miniPlayerCard,
             color: color,
             borderRadius: BorderRadius.circular(Radii.card),
             clipBehavior: Clip.antiAlias,
@@ -403,52 +507,24 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
           ),
           child: InkWell(
             onTap: () => showFullPlayer(context),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: 56,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: Space.sm),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          // What is playing is said once, by the card
-                          // itself; the pages either side of it are for
-                          // the finger.
-                          child: Semantics(
-                            label: [
-                              current.track.title,
-                              error == null
-                                  ? current.track.artist
-                                  : 'Could not play: $error',
-                            ].join('\n'),
-                            child: QueuePager(
-                              page: (context, item, playing) =>
-                                  summary(item, playing: playing),
-                            ),
-                          ),
-                        ),
-                        FavouriteButton(track: current.listed),
-                        IconButton(
-                          tooltip: playing ? 'Pause' : 'Play',
-                          iconSize: 30,
-                          color: theme.colorScheme.onSurface,
-                          icon: Icon(
-                            playing
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                          ),
-                          onPressed: ref
-                              .read(playbackProvider.notifier)
-                              .togglePlaying,
-                        ),
-                      ],
-                    ),
+            child: MiniPlayerFace(
+              current: current,
+              // What is playing is said once, by the card itself; the
+              // pages either side of it are for the finger.
+              summary: Semantics(
+                label: [
+                  current.track.title,
+                  error == null
+                      ? current.track.artist
+                      : 'Could not play: $error',
+                ].join('\n'),
+                child: QueuePager(
+                  page: (context, item, playing) => MiniPlayerSummary(
+                    item: item,
+                    error: playing ? error : null,
                   ),
                 ),
-                const _ProgressLine(),
-              ],
+              ),
             ),
           ),
         ),
@@ -465,9 +541,17 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
   }
 }
 
-/// A hairline of progress along the foot of the mini player.
+/// A hairline of progress along the foot of the mini player, which turns
+/// up into the card's two lower corners: it starts half way round one and
+/// ends half way round the other.
 class _ProgressLine extends ConsumerWidget {
   const _ProgressLine();
+
+  static const thickness = 2.0;
+
+  /// How much of the card's foot it takes up: as high as the corners are
+  /// round.
+  static const height = Radii.card + thickness / 2;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -478,15 +562,77 @@ class _ProgressLine extends ConsumerWidget {
     final progress = duration > Duration.zero
         ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-      child: LinearProgressIndicator(
-        value: progress,
-        minHeight: 2,
-        color: Theme.of(context).colorScheme.onSurface,
-        backgroundColor: const Color(0x33FFFFFF),
-        borderRadius: BorderRadius.circular(1),
+    return Semantics(
+      value: '${(progress * 100).round()}%',
+      child: CustomPaint(
+        painter: _ProgressPainter(
+          progress: progress,
+          color: Theme.of(context).colorScheme.onSurface,
+          track: const Color(0x33FFFFFF),
+        ),
       ),
     );
   }
+}
+
+class _ProgressPainter extends CustomPainter {
+  const _ProgressPainter({
+    required this.progress,
+    required this.color,
+    required this.track,
+  });
+
+  final double progress;
+  final Color color;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Just inside the card's edge, round the corners as the card is.
+    const half = _ProgressLine.thickness / 2;
+    const turn = Radii.card - half;
+    final left = half;
+    final right = size.width - half;
+    final foot = size.height - half;
+    if (right - left < 2 * turn) return;
+    // Half of each corner's quarter turn: from half way round the left
+    // one, along the foot, to half way round the right one.
+    const bend = math.pi / 4;
+    final line = Path()
+      ..arcTo(
+        Rect.fromCircle(center: Offset(left + turn, foot - turn), radius: turn),
+        math.pi / 2 + bend,
+        -bend,
+        true,
+      )
+      ..arcTo(
+        Rect.fromCircle(
+          center: Offset(right - turn, foot - turn),
+          radius: turn,
+        ),
+        math.pi / 2,
+        -bend,
+        false,
+      );
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _ProgressLine.thickness
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(line, stroke..color = track);
+    if (progress <= 0) return;
+    for (final measure in line.computeMetrics()) {
+      canvas.drawPath(
+        measure.extractPath(0, measure.length * progress),
+        stroke..color = color,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ProgressPainter old) =>
+      old.progress != progress || old.color != color || old.track != track;
+
+  // What it says does not change with how it is drawn.
+  @override
+  bool shouldRebuildSemantics(_ProgressPainter old) => false;
 }

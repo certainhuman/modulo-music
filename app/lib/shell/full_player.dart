@@ -12,6 +12,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
@@ -30,29 +31,54 @@ import 'package:modulo/playback/start_radio.dart';
 ///
 /// In a wide window it is the playing track large, over its cover blurred,
 /// with what is up next and the lyrics beside it. On a phone it is the
-/// track in its cover's colour, every control at the foot within reach of
-/// the thumb, and the lyrics or what is up next in the cover's place.
+/// mini player grown to fill the screen: the track in its cover's colour,
+/// every control at the foot within reach of the thumb, and the lyrics or
+/// what is up next in the cover's place.
 Future<void> showFullPlayer(BuildContext context) =>
     Navigator.of(context).push(FullPlayerRoute());
 
-/// What the cover of what is playing flies by, between the mini player and
-/// the full one.
-const nowPlayingArt = 'now-playing-art';
+/// The full player over everything else. On a phone it grows out of the
+/// mini player, and goes back into it; a finger can take it either way,
+/// and it stays with the finger until let go. In a wide window it fades
+/// in.
+class FullPlayerRoute extends PageRoute<void> with PlayerCarrying {
+  FullPlayerRoute()
+    : _player = null,
+      _from = 0,
+      _speed = 0,
+      super(fullscreenDialog: true);
 
-/// The full player over everything else. On a phone it comes up from the
-/// foot of the screen, where the mini player is, and goes back down there;
-/// a finger can take it down, and it stays with the finger until let go.
-/// In a wide window it fades in.
-class FullPlayerRoute extends PageRoute<void> {
-  /// [arrived] for one that is already up, brought there by a finger, and
-  /// has no way left to come.
-  FullPlayerRoute({this.arrived = false}) : super(fullscreenDialog: true);
+  /// One that a finger has just let go of [from] of the way up, going at
+  /// [speed] shares of the way a second: [player], as it was under the
+  /// finger, goes on from there as a page.
+  FullPlayerRoute.risen({
+    required GlobalKey this._player,
+    required this._from,
+    required this._speed,
+  }) : super(fullscreenDialog: true);
 
-  final bool arrived;
+  final GlobalKey? _player;
+  final double _from;
 
-  /// Whether a finger has hold of it, or had and it is still settling:
-  /// then it is just where the finger put it.
-  bool _held = false;
+  /// How fast it was going when it became a page: where its spring starts.
+  double _speed;
+
+  static bool _narrow(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < desktopBreakpoint;
+
+  /// Whether it grows out of the mini player and back into it, as on a
+  /// phone, unless as little as can be is to move.
+  bool get morphs {
+    final context = navigator?.context;
+    return context != null && _narrow(context) && !Motion.reduced(context);
+  }
+
+  /// Whether it is a phone's, with as little as can be to move: there it
+  /// fades, briefly, in place.
+  bool get _still {
+    final context = navigator?.context;
+    return context != null && _narrow(context) && Motion.reduced(context);
+  }
 
   @override
   Color? get barrierColor => null;
@@ -64,21 +90,45 @@ class FullPlayerRoute extends PageRoute<void> {
   bool get maintainState => true;
 
   @override
-  Duration get transitionDuration => Motion.sheet;
+  Duration get transitionDuration => _still ? Motion.hover : Motion.sheet;
 
   @override
-  Duration get reverseTransitionDuration => Motion.slide;
+  Duration get reverseTransitionDuration =>
+      _still ? Motion.hover : Motion.slide;
 
   @override
-  AnimationController createAnimationController() =>
-      super.createAnimationController()..value = arrived ? 1 : 0;
+  AnimationController createAnimationController() => AnimationController(
+    duration: transitionDuration,
+    reverseDuration: reverseTransitionDuration,
+    debugLabel: debugLabel,
+    vsync: navigator!,
+    value: _from,
+    // The brief fade is the little that moves, so it is not cut shorter.
+    animationBehavior: _still
+        ? AnimationBehavior.preserve
+        : AnimationBehavior.normal,
+  );
+
+  /// On a phone a spring opens it and closes it, from wherever it is and
+  /// at whatever pace it was going.
+  @override
+  Simulation? createSimulation({required bool forward}) {
+    final controller = this.controller;
+    final to = forward ? 1.0 : 0.0;
+    if (controller == null || !morphs || controller.value == to) return null;
+    final speed = controller.isAnimating ? controller.velocity : _speed;
+    _speed = 0;
+    // Whatever was moving it has been overtaken.
+    letBe();
+    return playerSpring(from: controller.value, to: to, velocity: speed);
+  }
 
   @override
   Widget buildPage(
     BuildContext context,
     Animation<double> animation,
     Animation<double> secondaryAnimation,
-  ) => const FullPlayer();
+  ) => FullPlayer(key: _player);
 
   @override
   Widget buildTransitions(
@@ -87,116 +137,66 @@ class FullPlayerRoute extends PageRoute<void> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (Motion.reduced(context)) return child;
-    if (MediaQuery.sizeOf(context).width >= desktopBreakpoint) {
+    if (!_narrow(context)) {
+      if (Motion.reduced(context)) return child;
       return FadeTransition(
         opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
         child: child,
       );
     }
-    return SlideTransition(
-      position: animation.drive(
-        _held
-            ? _fromTheFoot
-            : _fromTheFoot.chain(CurveTween(curve: Motion.enter)),
-      ),
+    if (Motion.reduced(context)) {
+      return FadeTransition(opacity: animation, child: child);
+    }
+    // The player draws itself as far out of the mini player as it is.
+    return PlayerMorph(
+      progress: animation,
+      hold: this,
+      usable: true,
       child: child,
     );
   }
 
-  /// Takes hold of the open player, for a finger dragging it down. Whether
-  /// it could.
-  bool hold() {
-    final navigator = this.navigator;
-    if (navigator == null || !isCurrent || _held) return false;
-    if (controller?.isAnimating ?? true) return false;
-    _held = true;
-    // The cover sets off for the mini player with it.
-    navigator.didStartUserGesture();
-    return true;
-  }
+  @override
+  AnimationController? get carried => controller;
 
-  /// Moves the held player with the finger: [up] in logical pixels, less
-  /// than nothing for down.
-  void dragBy(double up) {
-    final controller = this.controller;
-    final height = navigator?.context.size?.height ?? 0;
-    if (!_held || controller == null || height <= 0) return;
-    controller.value = (controller.value + up / height).clamp(0.0, 1.0);
-  }
+  @override
+  NavigatorState? get stage => navigator;
 
-  /// The finger has let go, moving up at [speed] logical pixels a second:
-  /// the player goes on to where it was heading, back up or down and away.
-  void letGo({required double speed}) {
+  /// Not with something open over it, nor once it is leaving.
+  @override
+  bool get takeable => morphs && isCurrent;
+
+  @override
+  void arrived({required bool open}) {
+    // All the way down, it is the mini player again.
     final navigator = this.navigator;
-    final controller = this.controller;
-    if (!_held || navigator == null || controller == null) return;
-    final stays = _headedUp(speed, controller.value) || !isCurrent;
-    if (stays) {
-      controller.animateTo(
-        1,
-        duration: _settling(1 - controller.value),
-        curve: Curves.easeOut,
-      );
-    } else {
+    if (open || navigator == null || !isActive) return;
+    if (isCurrent) {
       navigator.pop();
-      // From where the finger left it, at the pace it was going.
-      if (controller.isAnimating) {
-        controller.animateBack(
-          0,
-          duration: _settling(controller.value),
-          curve: Curves.easeOut,
-        );
-      }
-    }
-    void settled() {
-      _held = false;
-      navigator.didStopUserGesture();
-    }
-
-    if (controller.isAnimating) {
-      late final AnimationStatusListener listener;
-      listener = (_) {
-        controller.removeStatusListener(listener);
-        settled();
-      };
-      controller.addStatusListener(listener);
     } else {
-      settled();
+      navigator.removeRoute(this);
     }
   }
 }
 
-final _fromTheFoot = Tween(begin: const Offset(0, 1), end: Offset.zero);
-
-/// Whether a player let go [share] of the way up, moving up at [speed]
-/// logical pixels a second, is on its way up rather than down: a flick
-/// decides, and otherwise which end it is nearer.
-bool _headedUp(double speed, double share) =>
-    speed.abs() > Motion.flick ? speed > 0 : share > 0.5;
-
-/// How long the player takes over [share] of its way, once let go.
-Duration _settling(double share) {
-  final time = Motion.sheet * share;
-  return time < Motion.hover ? Motion.hover : time;
-}
-
-/// The full player on its way up under a finger that is dragging the mini
-/// player up: where the finger has it, over everything, until the finger
-/// lets go. Then it goes on up and becomes the page a tap would have
-/// opened, or goes back down and away.
+/// The full player growing out of the mini player under a finger that is
+/// dragging the mini player up: as far out as the finger has it, over
+/// everything, until the finger lets go. Let go on its way up, it goes on
+/// as the page a tap would have opened; on its way down, it goes back into
+/// the mini player and away, unless a finger takes it again first.
 ///
-/// Not a page until then: when one opens, the navigator takes every
-/// finger off whatever it was on.
-class PlayerOpening {
+/// Not a page until the finger lets go: when one opens, the navigator
+/// takes every finger off whatever it was on.
+class PlayerOpening with PlayerCarrying {
   PlayerOpening._(this._navigator)
     : _rise = AnimationController(vsync: _navigator) {
+    take();
     _navigator.overlay!.insert(_entry);
   }
 
-  /// Starts the player up from the foot of the screen; [dragBy] and
-  /// [letGo] say where the finger takes it. `null` if something is already
-  /// open over what [context] is on.
+  /// Starts the player out of the mini player; [dragBy] and [letGo] say
+  /// where the finger takes it. `null` if something is already open over
+  /// what [context] is on.
   static PlayerOpening? start(BuildContext context) {
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return null;
     return PlayerOpening._(Navigator.of(context));
@@ -204,77 +204,139 @@ class PlayerOpening {
 
   final NavigatorState _navigator;
   final AnimationController _rise;
-  bool _letGo = false;
 
-  // To look at, not yet to use: it is under a finger on its way somewhere.
+  /// The player itself, which is kept as it is when it becomes a page.
+  final _player = GlobalKey(debugLabel: 'the player, on its way up');
+  bool _over = false;
+
+  // To look at, and for a finger to take hold of; not yet to use.
   late final _entry = OverlayEntry(
-    builder: (context) => IgnorePointer(
+    builder: (context) => RepaintBoundary(
       child: ExcludeSemantics(
         child: ExcludeFocus(
-          child: SlideTransition(
-            position: _rise.drive(_fromTheFoot),
-            child: const HeroMode(enabled: false, child: FullPlayer()),
+          child: PlayerMorph(
+            progress: _rise,
+            hold: this,
+            usable: false,
+            child: FullPlayer(key: _player),
           ),
         ),
       ),
     ),
   );
 
-  /// Moves it with the finger: [up] in logical pixels, less than nothing
-  /// for down.
-  void dragBy(double up) {
-    final height = _navigator.context.size?.height ?? 0;
-    if (_letGo || height <= 0) return;
-    _rise.value = (_rise.value + up / height).clamp(0.0, 1.0);
+  @override
+  AnimationController? get carried => _over ? null : _rise;
+
+  @override
+  NavigatorState? get stage => _navigator.mounted ? _navigator : null;
+
+  @override
+  void settle({required bool open, double speed = 0}) {
+    if (_over) return;
+    if (open) {
+      _becomePage(speed);
+    } else {
+      super.settle(open: false, speed: speed);
+    }
   }
 
-  /// The finger has let go, moving up at [speed] logical pixels a second.
-  void letGo({required double speed}) {
-    if (_letGo) return;
-    _letGo = true;
-    final opens = _headedUp(speed, _rise.value);
-    final settling = opens
-        ? _rise.animateTo(
-            1,
-            duration: _settling(1 - _rise.value),
-            curve: Curves.easeOut,
-          )
-        : _rise.animateBack(
-            0,
-            duration: _settling(_rise.value),
-            curve: Curves.easeOut,
-          );
-    settling.whenCompleteOrCancel(() {
-      if (!opens || !_navigator.mounted) return _remove();
-      _navigator.push(FullPlayerRoute(arrived: true));
-      // Gone once the page is drawn in its place.
-      WidgetsBinding.instance.addPostFrameCallback((_) => _remove());
-    });
+  @override
+  void arrived({required bool open}) => open ? _becomePage(0) : _leave();
+
+  /// Hands the player on, where it is and as fast as it is going, to the
+  /// page it is from here on. No finger is on it now for that to take off.
+  void _becomePage(double speed) {
+    if (_over) return;
+    if (!_navigator.mounted) return _leave();
+    _over = true;
+    letBe();
+    _navigator.push(
+      FullPlayerRoute.risen(
+        player: _player,
+        from: _rise.value,
+        speed: speed / morphTravel(_navigator),
+      ),
+    );
+    _entry.remove();
+    _dispose();
   }
 
-  void _remove() {
-    _entry
-      ..remove()
-      ..dispose();
+  void _leave() {
+    if (_over) return;
+    _over = true;
+    letBe();
+    _entry.remove();
+    _dispose();
+  }
+
+  /// Once the frame is drawn: what it showed is still listening until then.
+  void _dispose() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    _entry.dispose();
     _rise.dispose();
-  }
+  });
 }
 
-class FullPlayer extends ConsumerWidget {
+class FullPlayer extends ConsumerStatefulWidget {
   const FullPlayer({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FullPlayer> createState() => _FullPlayerState();
+}
+
+class _FullPlayerState extends ConsumerState<FullPlayer> {
+  final _focus = FocusNode(debugLabel: 'the full player');
+
+  /// Whether it has yet been somewhere it could be used.
+  bool _usable = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final usable = PlayerMorph.maybeOf(context)?.usable ?? true;
+    // Come up under a finger, it could not take the keyboard until it was
+    // a page.
+    if (usable && !_usable && ModalRoute.of(context) != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_focus.hasFocus) _focus.requestFocus();
+      });
+    }
+    _usable = usable;
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  /// Back into the mini player, where it came from. On a phone a finger
+  /// can still catch it on the way.
+  void _close() {
+    final route = ModalRoute.of(context);
+    if (route is FullPlayerRoute && route.takeable) {
+      route.send(open: false);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final current = ref.watch(
       playbackProvider.select((state) => state.current),
     );
     final wide = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
-    void close() => Navigator.of(context).pop();
+    final morph = wide ? null : PlayerMorph.maybeOf(context);
     if (current == null) {
-      return Scaffold(
-        appBar: AppBar(leading: _CloseButton(onPressed: close)),
+      final nothing = Scaffold(
+        appBar: AppBar(leading: _CloseButton(onPressed: _close)),
         body: const Center(child: Text('Nothing playing')),
       );
+      // With no mini player to grow out of, or go back into.
+      return morph == null
+          ? nothing
+          : FadeTransition(opacity: morph.progress, child: nothing);
     }
     final colors = current.art == null
         ? null
@@ -283,23 +345,28 @@ class FullPlayer extends ConsumerWidget {
       colors: colors,
       // Esc, on a desktop, goes back to where the player was opened from.
       child: CallbackShortcuts(
-        bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
         child: Focus(
+          focusNode: _focus,
           autofocus: true,
           child: Scaffold(
-            backgroundColor: ModuloColors.of(context).canvas,
-            body: Stack(
-              children: [
-                Positioned.fill(
-                  child: _Backdrop(current: current, blurred: wide),
-                ),
-                SafeArea(
-                  child: wide
-                      ? _WidePlayer(current: current, onClose: close)
-                      : _PhonePlayer(current: current, onClose: close),
-                ),
-              ],
-            ),
+            // On its way out of the mini player, what it is over shows
+            // around it.
+            backgroundColor: morph == null
+                ? ModuloColors.of(context).canvas
+                : Colors.transparent,
+            body: wide
+                ? Stack(
+                    children: [
+                      Positioned.fill(
+                        child: _Backdrop(current: current, blurred: true),
+                      ),
+                      SafeArea(
+                        child: _WidePlayer(current: current, onClose: _close),
+                      ),
+                    ],
+                  )
+                : _PhonePlayer(current: current, onClose: _close),
           ),
         ),
       ),
@@ -386,48 +453,55 @@ class _Backdrop extends StatelessWidget {
 /// The track's title, who made it and its album, each name opening its
 /// page; the player goes out of the way of the page a name opens.
 class _Titles extends ConsumerWidget {
-  const _Titles({required this.current, this.large = false});
+  const _Titles({required this.current, this.large = false, this.around});
 
   final QueueItem current;
   final bool large;
+
+  /// What to put around them: on a phone, what moves them into place as
+  /// the player grows out of the mini player.
+  final Widget Function(Widget names)? around;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final error = ref.watch(playbackProvider.select((state) => state.error));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          current.track.title,
-          style: large
-              ? theme.textTheme.displaySmall
-              : theme.textTheme.headlineSmall,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: Space.xs),
-        LinkedText(
-          playingParts(current),
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: ModuloColors.of(context).textSecondary,
-          ),
-          onOpen: () => Navigator.of(context).pop(),
-        ),
-        if (error != null) ...[
-          const SizedBox(height: Space.sm),
-          Text(
+    final title = Text(
+      current.track.title,
+      style: large
+          ? theme.textTheme.displaySmall
+          : theme.textTheme.headlineSmall,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+    final credits = LinkedText(
+      playingParts(current),
+      style: theme.textTheme.bodyLarge?.copyWith(
+        color: ModuloColors.of(context).textSecondary,
+      ),
+      onOpen: () => Navigator.of(context).pop(),
+    );
+    final failed = error == null
+        ? null
+        : Text(
             'Could not play: $error',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.error,
             ),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-          ),
-        ],
+          );
+    final names = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        title,
+        const SizedBox(height: Space.xs),
+        credits,
+        if (failed != null) ...[const SizedBox(height: Space.sm), failed],
       ],
     );
+    return around?.call(names) ?? names;
   }
 }
 
@@ -682,8 +756,55 @@ class _WidePlayer extends StatelessWidget {
 /// What the cover's place on a phone's player shows.
 enum _Showing { cover, lyrics, queue }
 
+/// What only the full player has comes in over the last half of its way
+/// out of the mini player, and what only the mini player has is gone at
+/// the start. Between the two there is the cover, growing, with the names
+/// beside it as the mini player has them. Once the full player's controls
+/// begin to show, the names go under the cover, and there the mini
+/// player's give way to the full player's.
+final _arriving = CurveTween(curve: const Interval(MorphFlight.under, 0.9));
+final _leaving = Tween<double>(
+  begin: 1,
+  end: 0,
+).chain(CurveTween(curve: const Interval(0, 0.1)));
+final _namesArriving = CurveTween(
+  curve: const Interval(MorphFlight.under, 0.6),
+);
+const _namesLeaving = _SmallNamesShown();
+
+/// How much the mini player's names show on the way up: wholly while they
+/// are beside the cover, faintly as they pass behind it on their way under
+/// it, wholly again there, and then not at all once the full player's have
+/// taken over.
+class _SmallNamesShown extends Animatable<double> {
+  const _SmallNamesShown();
+
+  @override
+  double transform(double t) {
+    const from = MorphFlight.stillBeside;
+    const to = MorphFlight.under;
+    final passing = ((t - from) / (to - from)).clamp(0.0, 1.0);
+    final handedOver = ((t - to) / (0.6 - to)).clamp(0.0, 1.0);
+    return (1 - 0.8 * math.sin(math.pi * passing)) * (1 - handedOver);
+  }
+}
+
+/// How far back towards the mini player Android's back gesture takes the
+/// player before it is let go, as a share of the way.
+const _backPeek = 0.25;
+
+/// How many times larger text set in [large] is than the same in [small].
+double? _grows(TextStyle? large, TextStyle? small) {
+  final from = small?.fontSize;
+  final to = large?.fontSize;
+  return from == null || to == null || from <= 0 ? null : to / from;
+}
+
 /// The player on a phone: the cover, or the lyrics or what is up next in
 /// its place, and every control below it.
+///
+/// It is the mini player grown: see [PlayerMorph]. With as little as can
+/// be to move there is none of that, and it is simply there.
 class _PhonePlayer extends ConsumerStatefulWidget {
   const _PhonePlayer({required this.current, required this.onClose});
 
@@ -694,67 +815,143 @@ class _PhonePlayer extends ConsumerStatefulWidget {
   ConsumerState<_PhonePlayer> createState() => _PhonePlayerState();
 }
 
-class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
+class _PhonePlayerState extends ConsumerState<_PhonePlayer>
+    with WidgetsBindingObserver {
   _Showing _showing = _Showing.cover;
 
   void _show(_Showing showing) =>
       setState(() => _showing = _showing == showing ? _Showing.cover : showing);
 
-  /// Which way a finger dragging the player set off: only down closes it.
-  bool? _down;
+  final _places = MorphPlaces();
 
-  /// The route, while a finger has hold of it.
-  FullPlayerRoute? _pulling;
+  /// How far out of the mini player it is, if it moves at all.
+  PlayerMorph? _morph;
+  ModalRoute<Object?>? _route;
 
-  /// How far down the finger has gone.
+  /// The player, while a finger has hold of it.
+  PlayerHold? _holding;
+
+  /// How far down the finger has gone from where it came down, and whether
+  /// it has moved at all.
   double _pulled = 0;
+  bool _dragged = false;
 
-  void _dragStart(DragStartDetails details) {
-    _down = null;
-    _pulling = null;
-    _pulled = 0;
+  /// The player, while Android's back gesture has hold of it, and how far
+  /// up it was when that began.
+  PlayerHold? _backing;
+  double _backedFrom = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _morph = PlayerMorph.maybeOf(context);
+    _route = ModalRoute.of(context);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _dragDown(DragDownDetails details) {
+    _pulled = 0;
+    _dragged = false;
+    _holding = null;
+    // Caught on its way up or down, it stops under the finger.
+    final hold = _morph?.hold;
+    if (hold != null && hold.settling && hold.take()) _holding = hold;
+  }
+
+  void _dragStart(DragStartDetails details) {}
 
   void _dragUpdate(DragUpdateDetails details) {
     final by = details.primaryDelta ?? 0;
     if (by == 0) return;
+    _dragged = true;
     _pulled += by;
-    if (_down == null) {
-      _down = by > 0;
-      final route = ModalRoute.of(context);
-      // Moved with the finger, unless as little as can be is to move.
-      if (by > 0 &&
-          route is FullPlayerRoute &&
-          !Motion.reduced(context) &&
-          route.hold()) {
-        _pulling = route;
-      }
+    final holding = _holding;
+    if (holding != null) return holding.dragBy(-by);
+    // At rest it is taken once the finger is below where it came down,
+    // and from there goes with the finger, either way. A finger's first
+    // movement is not to be trusted to say which way it is going.
+    final hold = _morph?.hold;
+    if (_pulled > 0 && hold != null && hold.take()) {
+      _holding = hold;
+      hold.dragBy(-_pulled);
     }
-    _pulling?.dragBy(-by);
   }
 
   void _dragEnd(DragEndDetails details) {
     final speed = details.primaryVelocity ?? 0;
-    final pulling = _pulling;
-    _pulling = null;
-    if (pulling != null) {
-      pulling.letGo(speed: -speed);
-    } else if (_down == true &&
-        Motion.reduced(context) &&
+    final holding = _holding;
+    _holding = null;
+    if (holding != null) {
+      // Caught and let go where it was, it goes on as it was going.
+      _dragged ? holding.letGo(speed: -speed) : holding.resume();
+    } else if (_morph == null &&
+        _pulled > 0 &&
         (speed > Motion.flick || _pulled > 80)) {
+      // With as little as can be to move, it closes when let go.
       widget.onClose();
     }
   }
 
   void _dragCancel() {
-    _pulling?.letGo(speed: 0);
-    _pulling = null;
+    _holding?.resume();
+    _holding = null;
+  }
+
+  // --- Android's back gesture ---------------------------------------------
+  //
+  // It shows the player on its way back into the mini player before it is
+  // let go. Without this the gesture still closes the player when let go.
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    final morph = _morph;
+    if (!mounted || morph == null || !morph.usable) return false;
+    // Something over the player, such as a menu, goes back first.
+    if (_holding != null || !(_route?.isCurrent ?? false)) return false;
+    if (!morph.hold.take()) return false;
+    _backing = morph.hold;
+    _backedFrom = morph.progress.value;
+    _peek(backEvent.progress);
+    return true;
+  }
+
+  void _peek(double progress) => _backing?.moveTo(
+    _backedFrom *
+        (1 - _backPeek * Curves.easeOut.transform(progress.clamp(0.0, 1.0))),
+  );
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) =>
+      _peek(backEvent.progress);
+
+  @override
+  void handleCommitBackGesture() {
+    _backing?.send(open: false);
+    _backing = null;
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    _backing?.send(open: true);
+    _backing = null;
   }
 
   @override
   Widget build(BuildContext context) {
     final current = widget.current;
     final colors = ModuloColors.of(context);
+    final morph = _morph;
     Widget pill(String label, IconData icon, _Showing showing) {
       final on = _showing == showing;
       return Padding(
@@ -786,17 +983,42 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
       );
     }
 
+    final content = SafeArea(child: _content(context, current, pill));
     // Dragged down by a finger, anywhere that does not scroll, the player
-    // goes back down to the mini player. The button at its top does the
-    // same, and is what assistive technology is told about.
-    return FingerDrag(
+    // goes back down into the mini player, with the finger. The button at
+    // its top does the same, and is what assistive technology is told
+    // about. On its way up or down it is the finger's alone, to catch:
+    // nothing on it is pressed until it is nearly up.
+    final player = FingerDrag(
       axis: Axis.vertical,
-      behavior: HitTestBehavior.translucent,
+      behavior: HitTestBehavior.opaque,
+      onDown: _dragDown,
       onStart: _dragStart,
       onUpdate: _dragUpdate,
       onEnd: _dragEnd,
       onCancel: _dragCancel,
-      child: _content(context, current, pill),
+      child: morph == null
+          ? content
+          : MorphGate(
+              progress: morph.progress,
+              usable: morph.usable,
+              child: content,
+            ),
+    );
+    if (morph == null) {
+      return Stack(
+        children: [
+          Positioned.fill(child: _Backdrop(current: current, blurred: false)),
+          player,
+        ],
+      );
+    }
+    return _Rising(
+      morph: morph,
+      places: _places,
+      current: current,
+      coverTravels: _showing == _Showing.cover,
+      child: player,
     );
   }
 
@@ -805,19 +1027,59 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
     QueueItem current,
     Widget Function(String label, IconData icon, _Showing showing) pill,
   ) {
+    final morph = _morph;
+    final text = Theme.of(context).textTheme;
+    // What the mini player has nothing of: it spreads out from the card to
+    // its place, and fades in. What is beside the names, or under them,
+    // keeps its place by them on the way.
+    Widget arrives(Widget child, {bool byNames = false}) => morph == null
+        ? child
+        : MorphSpread(
+            progress: morph.progress,
+            places: _places,
+            follows: byNames ? MorphPiece.names : null,
+            child: FadeTransition(
+              opacity: morph.progress.drive(_arriving),
+              // There for assistive technology from the start, as a page's
+              // contents are.
+              alwaysIncludeSemantics: true,
+              child: child,
+            ),
+          );
+    // What the mini player has too, smaller and beside its cover: the
+    // names come from there, growing, taking over from the mini player's
+    // own on the way.
+    final names = morph == null
+        ? null
+        : (Widget child) => FadeTransition(
+            opacity: morph.progress.drive(_namesArriving),
+            alwaysIncludeSemantics: true,
+            child: MorphFlight(
+              progress: morph.progress,
+              places: _places,
+              piece: MorphPiece.names,
+              other: MorphPiece.smallNames,
+              grows: _grows(text.headlineSmall, text.titleSmall),
+              beside: const (MorphPiece.smallCover, MorphPiece.cover),
+              child: child,
+            ),
+          );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.xs),
-          child: Row(
-            children: [
-              _CloseButton(onPressed: widget.onClose),
-              Expanded(
-                child: Center(child: _PlayingFrom(current: current)),
-              ),
-              const _PlayerMenu(),
-            ],
+        arrives(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+            child: Row(
+              children: [
+                _CloseButton(onPressed: widget.onClose),
+                Expanded(
+                  child: Center(child: _PlayingFrom(current: current)),
+                ),
+                const _PlayerMenu(),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -829,8 +1091,8 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
             child: KeyedSubtree(
               key: ValueKey(_showing),
               child: switch (_showing) {
-                _Showing.lyrics => const LyricsView(),
-                _Showing.queue => const QueueView(),
+                _Showing.lyrics => arrives(const LyricsView()),
+                _Showing.queue => arrives(const QueueView()),
                 _Showing.cover => LayoutBuilder(
                   builder: (context, constraints) {
                     final cover = math.max(
@@ -844,18 +1106,29 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
                     // sideways, the one before or after comes with the
                     // finger, and its track plays.
                     return QueuePager(
+                      // The cover is drawn outside these pages on its way
+                      // from the mini player.
+                      clipBehavior: morph == null ? Clip.hardEdge : Clip.none,
                       page: (context, item, current) {
                         final art = ArtImage(
                           source: item.art,
                           size: cover,
                           icon: Icons.music_note,
+                          // The mini player's, until this one is ready.
+                          standIn: current ? MiniPlayerSummary.artSize : null,
                         );
                         return Center(
-                          child: current
-                              ? Hero(
-                                  tag: nowPlayingArt,
-                                  transitionOnUserGestures: true,
-                                  child: art,
+                          child: current && morph != null
+                              // It is the mini player's cover, grown. Its
+                              // corners are cut as round as a cover's are
+                              // at each size.
+                              ? MorphFlight(
+                                  progress: morph.progress,
+                                  places: _places,
+                                  piece: MorphPiece.cover,
+                                  other: MorphPiece.smallCover,
+                                  corners: const (4, 8),
+                                  child: RepaintBoundary(child: art),
                                 )
                               : art,
                         );
@@ -877,44 +1150,246 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: _Titles(current: current)),
-              FavouriteButton(track: current.listed, iconSize: 28),
+              Expanded(
+                child: _Titles(current: current, around: names),
+              ),
+              arrives(
+                FavouriteButton(track: current.listed, iconSize: 28),
+                byNames: true,
+              ),
             ],
           ),
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: Space.lg),
-          child: SeekBar(),
-        ),
-        // At the foot, where the thumb is.
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: Space.md),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        arrives(
+          byNames: true,
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ShuffleButton(size: 26),
-              TransportControls(large: true),
-              RepeatButton(size: 26),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Space.md,
-            Space.sm,
-            Space.lg,
-            Space.lg,
-          ),
-          child: Row(
-            children: [
-              _AddToPlaylist(current: current),
-              const Spacer(),
-              pill('Lyrics', Icons.lyrics_outlined, _Showing.lyrics),
-              pill('Up next', Icons.queue_music, _Showing.queue),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: Space.lg),
+                child: SeekBar(),
+              ),
+              // At the foot, where the thumb is.
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: Space.md),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    ShuffleButton(size: 26),
+                    TransportControls(large: true),
+                    RepeatButton(size: 26),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.md,
+                  Space.sm,
+                  Space.lg,
+                  Space.lg,
+                ),
+                child: Row(
+                  children: [
+                    _AddToPlaylist(current: current),
+                    const Spacer(),
+                    pill('Lyrics', Icons.lyrics_outlined, _Showing.lyrics),
+                    pill('Up next', Icons.queue_music, _Showing.queue),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The phone's player as far out of the mini player as it is: the card's
+/// shape and colour growing to fill the screen behind [child], and, until
+/// it is all the way up, the mini player's likeness where the mini player
+/// is, for the player to grow out of and go back into.
+class _Rising extends StatefulWidget {
+  const _Rising({
+    required this.morph,
+    required this.places,
+    required this.current,
+    required this.coverTravels,
+    required this.child,
+  });
+
+  final PlayerMorph morph;
+  final MorphPlaces places;
+  final QueueItem current;
+
+  /// Whether the player is showing its cover, which is then the mini
+  /// player's, grown; otherwise the mini player's stays where it is.
+  final bool coverTravels;
+  final Widget child;
+
+  @override
+  State<_Rising> createState() => _RisingState();
+}
+
+class _RisingState extends State<_Rising> {
+  /// Where the mini player's card is; `null` with no mini player.
+  Rect? _card;
+
+  /// Whether the player is all the way up, where nothing of the mini
+  /// player is left to draw.
+  late bool _up = _progress.isCompleted;
+
+  Animation<double> get _progress => widget.morph.progress;
+
+  @override
+  void initState() {
+    super.initState();
+    _progress.addStatusListener(_statusChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // For the first frame; each one after tells where it found the card.
+    _card ??= miniPlayerCardIn(
+      Navigator.of(context).context.findRenderObject(),
+    );
+  }
+
+  @override
+  void didUpdateWidget(_Rising oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final was = oldWidget.morph.progress;
+    if (identical(was, _progress)) return;
+    was.removeStatusListener(_statusChanged);
+    _progress.addStatusListener(_statusChanged);
+    _up = _progress.isCompleted;
+  }
+
+  @override
+  void dispose() {
+    _progress.removeStatusListener(_statusChanged);
+    super.dispose();
+  }
+
+  void _statusChanged(AnimationStatus status) {
+    final up = status.isCompleted;
+    if (mounted && up != _up) setState(() => _up = up);
+  }
+
+  void _cardFound(Rect? card) {
+    if (mounted && card != _card) setState(() => _card = card);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ModuloColors.of(context);
+    final card = _card;
+    return TweenAnimationBuilder<Color?>(
+      tween: ColorTween(
+        end: ArtColorsScope.of(context)?.tint ?? palette.selected,
+      ),
+      duration: Motion.tint,
+      builder: (context, tint, child) => MorphFrame(
+        progress: _progress,
+        places: widget.places,
+        tint: tint ?? palette.selected,
+        ground: palette.canvas,
+        onCard: _cardFound,
+        child: child,
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (!_up && card != null)
+            Positioned.fromRect(
+              rect: card,
+              child: _Likeness(
+                progress: _progress,
+                places: widget.places,
+                current: widget.current,
+                coverTravels: widget.coverTravels,
+              ),
+            ),
+          KeyedSubtree(key: const ValueKey('player'), child: widget.child),
+        ],
+      ),
+    );
+  }
+}
+
+/// The mini player as it lies under the full player, drawn in the full
+/// player for it to grow out of. Its heart, play and progress are gone at
+/// the start of the way up. Its title and who made it stay beside the
+/// cover as it grows, then go under it, behind it on the way, where the
+/// full player's take over. Its cover is the full player's, which starts
+/// from here.
+class _Likeness extends ConsumerWidget {
+  const _Likeness({
+    required this.progress,
+    required this.places,
+    required this.current,
+    required this.coverTravels,
+  });
+
+  final Animation<double> progress;
+  final MorphPlaces places;
+  final QueueItem current;
+  final bool coverTravels;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = Theme.of(context).textTheme;
+    final error = ref.watch(playbackProvider.select((state) => state.error));
+    Widget leaves(Widget child) =>
+        FadeTransition(opacity: progress.drive(_leaving), child: child);
+    // The heart, play and progress go as the names go, up with the cover,
+    // so that the row they make is one row for as long as it shows.
+    Widget rises(Widget child) => MorphSpread(
+      progress: progress,
+      places: places,
+      follows: MorphPiece.smallNames,
+      level: true,
+      child: leaves(child),
+    );
+    // To look at only: the mini player itself is under it.
+    return IgnorePointer(
+      child: ExcludeFocus(
+        child: ExcludeSemantics(
+          child: MiniPlayerFace(
+            current: current,
+            rest: rises,
+            summary: MiniPlayerSummary(
+              item: current,
+              error: error,
+              art: (art) => MorphFlight(
+                progress: progress,
+                places: places,
+                piece: MorphPiece.smallCover,
+                child: coverTravels
+                    ? const SizedBox.square(
+                        dimension: MiniPlayerSummary.artSize,
+                      )
+                    : leaves(art),
+              ),
+              names: (names) => MorphFlight(
+                progress: progress,
+                places: places,
+                piece: MorphPiece.smallNames,
+                other: MorphPiece.names,
+                lands: false,
+                grows: _grows(text.headlineSmall, text.titleSmall),
+                beside: const (MorphPiece.smallCover, MorphPiece.cover),
+                child: FadeTransition(
+                  opacity: progress.drive(_namesLeaving),
+                  child: names,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

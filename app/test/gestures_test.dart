@@ -19,7 +19,9 @@ import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/widgets/art_flight.dart';
+import 'package:modulo/widgets/art_image.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -72,6 +74,38 @@ Future<TestApp> _playFavourites(
   await _run(tester);
   return app;
 }
+
+/// How far out of the mini player the full player is: 0 for in it, 1 for
+/// all the way up.
+double _risen(WidgetTester tester) =>
+    tester.widget<PlayerMorph>(find.byType(PlayerMorph)).progress.value;
+
+/// Where the mini player's card is, which the full player grows out of.
+Rect _card(WidgetTester tester) => tester.getRect(find.byKey(miniPlayerCard));
+
+/// Where the full player's cover is drawn, and at what size.
+Rect _cover(WidgetTester tester) => tester.getRect(
+  find.descendant(of: find.byType(FullPlayer), matching: find.byType(ArtImage)),
+);
+
+/// Where [text] is drawn in the mini player.
+Rect _inMiniPlayer(WidgetTester tester, String text) => tester.getRect(
+  find.descendant(of: find.byType(NowPlayingBar), matching: find.text(text)),
+);
+
+/// [text] in the full player: where it stands in the player once up,
+/// which is listed after the mini player's likeness of it.
+Finder _inPlayer(String text) => find
+    .descendant(of: find.byType(FullPlayer), matching: find.text(text))
+    .last;
+
+Matcher _near(Rect rect, [double within = 1]) => within == 0
+    ? equals(rect)
+    : isA<Rect>()
+          .having((it) => it.left, 'left', closeTo(rect.left, within))
+          .having((it) => it.top, 'top', closeTo(rect.top, within))
+          .having((it) => it.width, 'width', closeTo(rect.width, within))
+          .having((it) => it.height, 'height', closeTo(rect.height, within));
 
 /// What Android says of its back gesture, as the engine passes it on.
 Future<void> _backGesture(
@@ -498,34 +532,212 @@ void main() {
       expect(find.byType(FullPlayer), findsOneWidget);
     });
 
-    testWidgets('moving: comes up with the finger, and stays if let go high', (
+    testWidgets('moving: grows out of the mini player under the finger, and '
+        'stays if let go high', (tester) async {
+      await _playFavourites(tester, motion: true);
+      final card = _card(tester);
+      final smallCover = tester.getRect(
+        find.descendant(
+          of: find.byType(NowPlayingBar),
+          matching: find.byType(ArtImage),
+        ),
+      );
+      final smallTitle = _inMiniPlayer(tester, 'Paranoid Android');
+
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(NowPlayingBar)),
+      );
+      // The first of it is what tells a drag from a tap.
+      await finger.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, -260));
+      await tester.pump();
+      // Its top has come as far up as the finger has gone: the way from
+      // the mini player's top to the screen's is the whole of it.
+      final part = _risen(tester);
+      expect(part * card.top, closeTo(260, 0.5));
+      final cover = _cover(tester);
+      // Nothing has slid up: the player is where it will be, drawn as far
+      // out of the mini player as it has come, which is still under it.
+      expect(tester.getTopLeft(find.byType(FullPlayer)), Offset.zero);
+      expect(find.byType(NowPlayingBar), findsOneWidget);
+
+      // It stays where the finger stops.
+      await _run(tester, const Duration(milliseconds: 200));
+      expect(_risen(tester), part);
+
+      await finger.moveBy(const Offset(0, -260));
+      await tester.pump();
+      expect(_risen(tester) * card.top, closeTo(520, 0.5));
+      await finger.up();
+      await _run(tester);
+      expect(_risen(tester), 1);
+      expect(find.byType(NowPlayingBar), findsNothing);
+
+      // On the way, the cover was the mini player's growing into the one
+      // now up. The title is beside the cover in the mini player, and
+      // under it in the player.
+      final bigCover = _cover(tester);
+      expect(bigCover.width, greaterThan(200));
+      expect(cover, _near(Rect.lerp(smallCover, bigCover, part)!));
+      final bigTitle = tester.getRect(_inPlayer('Paranoid Android'));
+      expect(smallTitle.left, greaterThan(smallCover.right));
+      expect(bigTitle.top, greaterThan(bigCover.bottom));
+      expect(bigTitle.left, closeTo(bigCover.left, 1));
+    });
+
+    testWidgets('moving: the names stay beside the cover while it is small, '
+        'going at its pace, and are under it once the controls show', (
       tester,
     ) async {
       await _playFavourites(tester, motion: true);
+      final travel = _card(tester).top;
+      final smallCover = tester.getRect(
+        find.descendant(
+          of: find.byType(NowPlayingBar),
+          matching: find.byType(ArtImage),
+        ),
+      );
+      final smallTitle = _inMiniPlayer(tester, 'Paranoid Android');
+      // How the mini player has the title: this far right of the cover,
+      // and this far above its middle.
+      final gap = smallTitle.left - smallCover.right;
+      final above = smallCover.center.dy - smallTitle.center.dy;
+      expect(gap, greaterThan(0));
+      expect(above, greaterThan(0));
 
       final finger = await tester.startGesture(
         tester.getCenter(find.byType(NowPlayingBar)),
       );
       await finger.moveBy(const Offset(0, -40));
       await tester.pump();
-      await finger.moveBy(const Offset(0, -260));
-      await _run(tester, const Duration(milliseconds: 100));
-      // Part of the way up, where the finger has it.
-      final top = tester.getTopLeft(find.byType(FullPlayer)).dy;
-      expect(top, greaterThan(phone.height * 0.4));
-      expect(top, lessThan(phone.height * 0.9));
-      // Its cover is on the way up from the mini player's.
-      expect(find.byType(NowPlayingBar), findsOneWidget);
-
-      await finger.moveBy(const Offset(0, -260));
-      await tester.pump();
+      Rect? before;
+      var beside = 0;
+      var under = 0;
+      // A little at a time, from the mini player to the top of the screen.
+      for (var gone = 0.0; gone < travel; gone += 12) {
+        await finger.moveBy(const Offset(0, -12));
+        await tester.pump();
+        final part = _risen(tester);
+        final cover = _cover(tester);
+        final titles = find.descendant(
+          of: find.byType(FullPlayer),
+          matching: find.text('Paranoid Android'),
+        );
+        // The mini player's own, which is listed first, and the player's.
+        final small = tester.getRect(titles.first);
+        final large = tester.getRect(titles.last);
+        final where = '$part of the way up, the cover at $cover';
+        if (part <= MorphFlight.stillBeside) {
+          beside++;
+          // Beside the cover as in the mini player: to its right, and
+          // about level with it. A little larger as the cover grows, or
+          // a little smaller where a long title would not fit otherwise,
+          // as in the letters these tests are set in.
+          expect(
+            small.left - cover.right,
+            inInclusiveRange(gap * 0.8 - 0.5, gap * 1.5),
+            reason: where,
+          );
+          expect(
+            cover.center.dy - small.center.dy,
+            inInclusiveRange(above * 0.8 - 0.5, above * 1.5),
+            reason: where,
+          );
+          // Within the player's edge.
+          expect(small.right, lessThanOrEqualTo(phone.width), reason: where);
+          // And going only one way, as the cover does: never further out
+          // than it is about to be, to come back.
+          if (before != null) {
+            expect(
+              small.left,
+              greaterThanOrEqualTo(before.left),
+              reason: where,
+            );
+            expect(small.top, lessThanOrEqualTo(before.top), reason: where);
+          }
+          before = small;
+        }
+        if (part >= MorphFlight.under) {
+          under++;
+          // Under the cover, at its near corner, as in the player.
+          expect(large.top, greaterThan(cover.bottom), reason: where);
+          expect(large.left, closeTo(cover.left, 1.5), reason: where);
+        }
+      }
+      expect(beside, greaterThan(10));
+      expect(under, greaterThan(10));
+      expect(_risen(tester), 1);
       await finger.up();
       await _run(tester);
-      expect(tester.getTopLeft(find.byType(FullPlayer)).dy, 0);
-      expect(find.byType(NowPlayingBar), findsNothing);
     });
 
-    testWidgets('moving: goes back down if let go low', (tester) async {
+    test('fades in under the mini player, rather than growing down', () {
+      // What is under the mini player's card comes and goes by fading,
+      // over the first part of the way, with no edge moving through it.
+      expect(MorphFrame.belowAt(0), 0);
+      expect(MorphFrame.belowAt(MorphFrame.filled / 2), closeTo(0.5, 0.01));
+      expect(MorphFrame.belowAt(MorphFrame.filled), 1);
+      expect(MorphFrame.belowAt(1), 1);
+    });
+
+    test('keeps its fade into the dark until it is nearly the mini player', () {
+      // All of it for most of the way, and the card's one colour only at
+      // the foot of the way.
+      expect(MorphFrame.shadeAt(1), 1);
+      expect(MorphFrame.shadeAt(0.5), 1);
+      expect(MorphFrame.shadeAt(MorphFrame.shaded), 1);
+      expect(MorphFrame.shadeAt(MorphFrame.shaded / 2), closeTo(0.5, 0.01));
+      expect(MorphFrame.shadeAt(0), 0);
+      expect(MorphFrame.shaded, lessThanOrEqualTo(0.25));
+    });
+
+    testWidgets('moving: at the foot of its way it is the mini player, to the '
+        'pixel', (tester) async {
+      await _playFavourites(tester, motion: true);
+      final smallCover = tester.getRect(
+        find.descendant(
+          of: find.byType(NowPlayingBar),
+          matching: find.byType(ArtImage),
+        ),
+      );
+      final smallTitle = _inMiniPlayer(tester, 'Paranoid Android');
+      final smallArtist = _inMiniPlayer(tester, 'Radiohead');
+
+      // Up, and all the way back down, with the finger still on it.
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(NowPlayingBar)),
+      );
+      await finger.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, -300));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, 400));
+      await tester.pump();
+
+      // The player is drawn over the mini player as the mini player: its
+      // cover and names just where the mini player has its own, so that
+      // nothing jumps as one takes over from the other.
+      expect(_risen(tester), 0);
+      expect(_cover(tester), _near(smallCover, 0.01));
+      // Listed before the player's own, which are drawn in the same
+      // place, as small, and not yet shown.
+      Rect likeness(String text) => tester.getRect(
+        find
+            .descendant(of: find.byType(FullPlayer), matching: find.text(text))
+            .first,
+      );
+      expect(likeness('Paranoid Android'), _near(smallTitle, 0.01));
+      expect(likeness('Radiohead'), _near(smallArtist, 0.01));
+
+      await finger.up();
+      await _run(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+    });
+
+    testWidgets('moving: goes back into the mini player if let go low', (
+      tester,
+    ) async {
       await _playFavourites(tester, motion: true);
 
       final finger = await tester.startGesture(
@@ -536,31 +748,80 @@ void main() {
       await finger.moveBy(const Offset(0, -120));
       await _run(tester, const Duration(milliseconds: 100));
       expect(find.byType(FullPlayer), findsOneWidget);
+      final part = _risen(tester);
+      expect(part, greaterThan(0.1));
 
       await finger.up();
+      await _run(tester, const Duration(milliseconds: 80));
+      // On its way back, not gone at once.
+      expect(_risen(tester), inExclusiveRange(0, part));
       await _run(tester);
       expect(find.byType(FullPlayer), findsNothing);
       expect(find.byType(NowPlayingBar), findsOneWidget);
     });
 
-    testWidgets('moving: a flick up opens it', (tester) async {
+    testWidgets('moving: a flick up opens it, and a flick down closes it', (
+      tester,
+    ) async {
       await _playFavourites(tester, motion: true);
 
+      // A short way, fast: nowhere near half way when let go.
       await tester.fling(find.byType(NowPlayingBar), const Offset(0, -80), 900);
+      await tester.pump();
+      expect(_risen(tester), lessThan(0.3));
       await _run(tester);
+      expect(_risen(tester), 1);
+      expect(find.byType(NowPlayingBar), findsNothing);
 
-      expect(tester.getTopLeft(find.byType(FullPlayer)).dy, 0);
+      await tester.fling(
+        find.text('PLAYING FROM ALBUM'),
+        const Offset(0, 80),
+        900,
+      );
+      await tester.pump();
+      expect(_risen(tester), greaterThan(0.7));
+      await _run(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(find.byType(NowPlayingBar), findsOneWidget);
+    });
+
+    testWidgets('moving: a flick carries on at the pace of the finger', (
+      tester,
+    ) async {
+      await _playFavourites(tester, motion: true);
+      final card = _card(tester);
+
+      await tester.fling(
+        find.byType(NowPlayingBar),
+        const Offset(0, -120),
+        1500,
+      );
+      await tester.pump();
+      final letGo = _risen(tester);
+      await tester.pump(const Duration(milliseconds: 4));
+      // In the moment after the finger left, about as far as the finger
+      // would have gone in it: neither starting again from rest, which
+      // would be a third of that, nor leaping.
+      final went = (_risen(tester) - letGo) * card.top;
+      expect(went, inInclusiveRange(1500 * 0.004 * 0.8, 1500 * 0.004 * 1.6));
+      await _run(tester);
+      expect(_risen(tester), 1);
     });
 
     testWidgets('moving: goes down with the finger, or springs back', (
       tester,
     ) async {
       await _playFavourites(tester, motion: true);
+      // How far the player has to go: under it, once it is up, the mini
+      // player is out of sight.
+      final travel = _card(tester).top;
       await tester.tap(find.byType(NowPlayingBar));
       await _run(tester);
-      expect(tester.getTopLeft(find.byType(FullPlayer)).dy, 0);
+      expect(_risen(tester), 1);
+      final bigCover = _cover(tester);
 
-      // A little way and let go: back up.
+      // A little way and let go: back up. With nothing else there for a
+      // finger to mean, it has the player from its first movement.
       final finger = await tester.startGesture(
         tester.getCenter(find.text('PLAYING FROM ALBUM')),
       );
@@ -568,10 +829,18 @@ void main() {
       await tester.pump();
       await finger.moveBy(const Offset(0, 150));
       await _run(tester, const Duration(milliseconds: 100));
-      expect(tester.getTopLeft(find.byType(FullPlayer)).dy, closeTo(150, 45));
+      expect((1 - _risen(tester)) * travel, closeTo(190, 0.5));
+      // The cover is on its way back to the mini player's, smaller and
+      // lower, and the mini player is under it again.
+      final cover = _cover(tester);
+      expect(cover.width, lessThan(bigCover.width));
+      expect(cover.top, greaterThan(bigCover.top));
+      expect(find.byType(NowPlayingBar), findsOneWidget);
+      expect(tester.getTopLeft(find.byType(FullPlayer)), Offset.zero);
       await finger.up();
       await _run(tester);
-      expect(tester.getTopLeft(find.byType(FullPlayer)).dy, 0);
+      expect(_risen(tester), 1);
+      expect(_cover(tester), bigCover);
 
       // Most of the way: gone.
       final again = await tester.startGesture(
@@ -587,24 +856,328 @@ void main() {
       expect(find.byType(NowPlayingBar), findsOneWidget);
     });
 
-    testWidgets('moving: slides up from the foot when tapped open', (
+    testWidgets('moving: follows a finger that turns back, either way', (
       tester,
     ) async {
+      await _playFavourites(tester, motion: true);
+      final travel = _card(tester).top;
+
+      // Up, back down, and up again, from the mini player.
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(NowPlayingBar)),
+      );
+      await finger.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, -400));
+      await tester.pump();
+      expect(_risen(tester) * travel, closeTo(400, 0.5));
+      await finger.moveBy(const Offset(0, 300));
+      await tester.pump();
+      expect(_risen(tester) * travel, closeTo(100, 0.5));
+      // All the way back down is the mini player again, still held.
+      await finger.moveBy(const Offset(0, 200));
+      await tester.pump();
+      expect(_risen(tester), 0);
+      await finger.moveBy(const Offset(0, -450));
+      await tester.pump();
+      expect(_risen(tester) * travel, closeTo(450, 0.5));
+      await finger.up();
+      await _run(tester);
+      expect(_risen(tester), 1);
+
+      // Down, and back up, from the player.
+      final again = await tester.startGesture(
+        tester.getCenter(find.text('PLAYING FROM ALBUM')),
+      );
+      await again.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await again.moveBy(const Offset(0, 450));
+      await tester.pump();
+      expect((1 - _risen(tester)) * travel, closeTo(490, 0.5));
+      await again.moveBy(const Offset(0, -400));
+      await tester.pump();
+      expect((1 - _risen(tester)) * travel, closeTo(90, 0.5));
+      // A finger that starts upwards has it as soon as it is below where
+      // it came down.
+      await again.up();
+      await _run(tester);
+      final third = await tester.startGesture(
+        tester.getCenter(find.text('PLAYING FROM ALBUM')),
+      );
+      await third.moveBy(const Offset(0, -30));
+      await tester.pump();
+      expect(_risen(tester), 1);
+      await third.moveBy(const Offset(0, 130));
+      await tester.pump();
+      expect((1 - _risen(tester)) * travel, closeTo(100, 0.5));
+      await third.up();
+      await _run(tester);
+      expect(_risen(tester), 1);
+      expect(find.byType(FullPlayer), findsOneWidget);
+    });
+
+    testWidgets('moving: is caught by a finger on its way up, and on its way '
+        'down', (tester) async {
+      await _playFavourites(tester, motion: true);
+
+      // Flicked open, and caught before it is up.
+      await tester.fling(find.byType(NowPlayingBar), const Offset(0, -80), 900);
+      await _run(tester, const Duration(milliseconds: 60));
+      final finger = await tester.startGesture(const Offset(200, 300));
+      await tester.pump();
+      final caught = _risen(tester);
+      expect(caught, inExclusiveRange(0, 1));
+      await _run(tester, const Duration(milliseconds: 200));
+      expect(_risen(tester), caught);
+      // Let go without having moved it, it goes on up.
+      await finger.up();
+      await _run(tester);
+      expect(_risen(tester), 1);
+
+      // Flicked shut, caught, and taken back up.
+      await tester.fling(
+        find.text('PLAYING FROM ALBUM'),
+        const Offset(0, 80),
+        900,
+      );
+      await _run(tester, const Duration(milliseconds: 60));
+      final again = await tester.startGesture(const Offset(200, 500));
+      await tester.pump();
+      final held = _risen(tester);
+      expect(held, inExclusiveRange(0, 1));
+      await _run(tester, const Duration(milliseconds: 200));
+      expect(_risen(tester), held);
+      await again.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await again.moveBy(const Offset(0, -500));
+      await tester.pump();
+      expect(_risen(tester), greaterThan(held));
+      await again.up();
+      await _run(tester);
+      expect(_risen(tester), 1);
+      expect(find.byType(FullPlayer), findsOneWidget);
+
+      // And one let go low, on its way back into the mini player.
+      await tester.tap(find.byTooltip('Close the player'));
+      await _run(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+      final third = await tester.startGesture(
+        tester.getCenter(find.byType(NowPlayingBar)),
+      );
+      await third.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await third.moveBy(const Offset(0, -250));
+      await tester.pump();
+      await third.up();
+      await _run(tester, const Duration(milliseconds: 60));
+      final low = _risen(tester);
+      expect(low, inExclusiveRange(0, 0.5));
+      final fourth = await tester.startGesture(const Offset(200, 600));
+      await _run(tester, const Duration(milliseconds: 200));
+      expect(_risen(tester), low);
+      await fourth.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await fourth.moveBy(const Offset(0, -500));
+      await tester.pump();
+      await fourth.up();
+      await _run(tester);
+      expect(_risen(tester), 1);
+      expect(find.byType(FullPlayer), findsOneWidget);
+    });
+
+    testWidgets('moving: is not to be pressed until it is nearly up', (
+      tester,
+    ) async {
+      final app = await _playFavourites(tester, motion: true);
+      final calls = app.engine.calls.length;
+
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(NowPlayingBar)),
+      );
+      await finger.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, -300));
+      await tester.pump();
+      // Half way up, under a finger: what shows of it is to look at, and
+      // so is what is under it.
+      await tester.tapAt(
+        tester.getCenter(find.byTooltip('Next').last),
+        pointer: 7,
+      );
+      await tester.tapAt(tester.getCenter(find.byTooltip('Back')), pointer: 8);
+      await tester.pump();
+      expect(app.engine.calls.length, calls);
+      expect(find.byTooltip('Back'), findsOneWidget);
+
+      await finger.moveBy(const Offset(0, -300));
+      await tester.pump();
+      await finger.up();
+      await _run(tester);
+      await tester.tap(find.byTooltip('Next').last);
+      await _run(tester);
+      expect(app.engine.calls, contains('next'));
+    });
+
+    testWidgets('moving: grows out of the mini player when tapped open, and '
+        'goes back into it', (tester) async {
       await _playFavourites(tester, motion: true);
 
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pump();
       await _run(tester, const Duration(milliseconds: 100));
-      expect(tester.getTopLeft(find.byType(FullPlayer)).dy, greaterThan(50));
+      final part = _risen(tester);
+      expect(part, inExclusiveRange(0, 1));
+      expect(tester.getTopLeft(find.byType(FullPlayer)), Offset.zero);
+      final small = _cover(tester);
       await _run(tester);
-      expect(tester.getTopLeft(find.byType(FullPlayer)).dy, 0);
+      expect(_risen(tester), 1);
+      expect(_cover(tester).width, greaterThan(small.width));
+      expect(_cover(tester).top, lessThan(small.top));
 
       await tester.tap(find.byTooltip('Close the player'));
       await tester.pump();
       await _run(tester, const Duration(milliseconds: 200));
-      expect(tester.getTopLeft(find.byType(FullPlayer)).dy, greaterThan(50));
+      expect(_risen(tester), inExclusiveRange(0, 1));
+      expect(find.byType(NowPlayingBar), findsOneWidget);
       await _run(tester);
       expect(find.byType(FullPlayer), findsNothing);
+    });
+
+    testWidgets('with nothing to move, fades in briefly where it is, and out', (
+      tester,
+    ) async {
+      await _playFavourites(tester);
+
+      await tester.tap(find.byType(NowPlayingBar));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byType(PlayerMorph), findsNothing);
+      double shown() => tester
+          .widget<FadeTransition>(
+            find
+                .ancestor(
+                  of: find.byType(FullPlayer),
+                  matching: find.byType(FadeTransition),
+                )
+                .first,
+          )
+          .opacity
+          .value;
+      expect(shown(), inExclusiveRange(0, 1));
+      expect(tester.getTopLeft(find.byType(FullPlayer)), Offset.zero);
+      expect(_cover(tester).width, greaterThan(200));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(shown(), 1);
+
+      await tester.tap(find.byTooltip('Close the player'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(shown(), inExclusiveRange(0, 1));
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsNothing);
+    });
+
+    testWidgets('moving: is told to assistive technology once it is up, '
+        'where it is', (tester) async {
+      await _playFavourites(tester, motion: true);
+      final close = find.semantics.byPredicate(
+        (node) =>
+            node.tooltip == 'Close the player' &&
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+      );
+      final miniPlayer = find.semantics.byPredicate(
+        (node) =>
+            node.label.contains('Paranoid Android') &&
+            node.label.contains('Radiohead') &&
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+      );
+
+      // On its way up under a finger it is to look at: what is told is
+      // still the mini player, whose button opens it.
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(NowPlayingBar)),
+      );
+      await finger.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, -300));
+      await tester.pump();
+      expect(close, findsNothing);
+      expect(miniPlayer, findsOneWidget);
+
+      await finger.moveBy(const Offset(0, -200));
+      await tester.pump();
+      await finger.up();
+      await _run(tester);
+      // Up, it is the page: its button for going back is told, at the top
+      // where it is drawn, and so are its title and its controls.
+      expect(close, findsOneWidget);
+      final rect = tester.getRect(find.byTooltip('Close the player'));
+      expect(rect.top, lessThan(60));
+      expect(rect.left, lessThan(60));
+      expect(miniPlayer, findsNothing);
+      expect(
+        find.semantics.byPredicate((node) => node.tooltip == 'Pause'),
+        findsOneWidget,
+      );
+      expect(
+        find.semantics.byPredicate(
+          (node) => node.label.contains('Paranoid Android'),
+        ),
+        findsWidgets,
+      );
+
+      // The button takes it back, as a drag does.
+      tester.semantics.tap(close);
+      await _run(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(miniPlayer, findsOneWidget);
+    });
+
+    testWidgets('moving: Android\'s back gesture shows it going back into the '
+        'mini player', (tester) async {
+      await _playFavourites(tester, motion: true);
+      await tester.tap(find.byType(NowPlayingBar));
+      await _run(tester);
+
+      // Begun, and thought better of: part of the way back, then up again.
+      await _backGesture(tester, 'startBackGesture', progress: 0);
+      await _backGesture(tester, 'updateBackGestureProgress', progress: 1);
+      await tester.pump();
+      expect(_risen(tester), inExclusiveRange(0.5, 1));
+      expect(find.byType(NowPlayingBar), findsOneWidget);
+      await _backGesture(tester, 'cancelBackGesture');
+      await _run(tester);
+      expect(_risen(tester), 1);
+
+      // Let go: from there, all the way.
+      await _backGesture(tester, 'startBackGesture', progress: 0);
+      await _backGesture(tester, 'updateBackGestureProgress', progress: 0.5);
+      await tester.pump();
+      final part = _risen(tester);
+      await _backGesture(tester, 'commitBackGesture');
+      await _run(tester, const Duration(milliseconds: 60));
+      expect(_risen(tester), inExclusiveRange(0, part));
+      await _run(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+    });
+
+    testWidgets('moving: the system\'s back takes it back into the mini '
+        'player, as its own button does', (tester) async {
+      await _playFavourites(tester, motion: true);
+      await tester.tap(find.byType(NowPlayingBar));
+      await _run(tester);
+      final cover = _cover(tester).width;
+
+      // As a back button does where there is no gesture to show first.
+      await tester.binding.handlePopRoute();
+      await _run(tester, const Duration(milliseconds: 100));
+      expect(_risen(tester), inExclusiveRange(0, 1));
+      expect(_cover(tester).width, lessThan(cover));
+      expect(find.byType(NowPlayingBar), findsOneWidget);
+      await _run(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+      // Favourite songs is still open under where it was.
+      expect(find.byTooltip('Back'), findsOneWidget);
     });
 
     testWidgets('Android\'s back gesture closes it before going back a page', (
@@ -704,6 +1277,38 @@ void main() {
         findsOneWidget,
       );
       expect(app.engine.current, 2);
+    });
+
+    testWidgets('moving: is on the playing track as soon as the player over '
+        'it starts back down', (tester) async {
+      // Under the full player it cannot slide to a new track. It used to do
+      // that sliding as the player went back into it, the track before
+      // still on it at first.
+      final app = await _playFavourites(tester, motion: true, three: true);
+      final place = _inMiniPlayer(tester, 'Paranoid Android');
+      await tester.tap(find.byType(NowPlayingBar));
+      await _run(tester);
+      app.engine.finishTrack();
+      await _run(tester);
+
+      await tester.tap(find.byTooltip('Close the player'));
+      // A few frames in, the player still nearly all the way up.
+      await _run(tester, const Duration(milliseconds: 50));
+      expect(_risen(tester), greaterThan(0.5));
+      expect(
+        find.descendant(
+          of: find.byType(NowPlayingBar),
+          matching: find.text('Paranoid Android'),
+          skipOffstage: false,
+        ),
+        findsNothing,
+      );
+      expect(_inMiniPlayer(tester, 'Night Drive').topLeft, place.topLeft);
+      await _run(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(_inMiniPlayer(tester, 'Night Drive').topLeft, place.topLeft);
+      expect(app.engine.calls, everyElement(isNot(startsWith('jump'))));
+      expect(app.engine.current, 1);
     });
 
     testWidgets('still says what is playing, as a button that opens it', (

@@ -938,10 +938,14 @@ the middle; and at its right, buttons for three panels beside the page
 (**Now playing**, with the cover large and an artist card; **Lyrics**; and
 **Up next**), the volume, and the full-screen player. On a phone, the mini
 player has the cover, the title, the heart and play, with how far along it
-is along its foot; tapping it anywhere else opens the player, which comes
-up from the foot of the screen. Dragged up, the mini player brings the
-player up with the finger; swiped sideways, it goes on to the next track
-or back to the one before.
+is along its foot; tapping it anywhere else opens the player, which the
+mini player grows into: its card to fill the screen, its cover into the
+large one with the title and artist staying beside it as it grows, and
+then, as the rest fades in around them, the title and artist going under
+the cover where the player has them. Dragged up, the mini player grows
+with the finger, as far as the finger takes it, up or back down; let go,
+it goes on to where it was heading, or the way it was flicked. Swiped
+sideways, it goes on to the next track or back to the one before.
 
 The full player says what it is playing from. In a window, it shows over
 the cover blurred: the cover large at the left with the title, the
@@ -952,8 +956,13 @@ the cover's colour; the cover is swiped sideways to go on a track or back
 one, the next cover coming with the finger; the title and heart, seek bar
 and controls are under it; and the **Lyrics** and **Up next** buttons at
 the foot show either in the cover's place, leaving the controls where they
-are. Dragged down, anywhere that does not scroll, it goes back down to the
-mini player, as the button at its top left does.
+are. Dragged down, anywhere that does not scroll, it goes back into the
+mini player the way it came, with the finger, as the button at its top
+left and the system's back do; Android's back gesture shows it on its way
+before it is let go. A finger can catch it while it is still on its way up
+or down, and take it the other way. With the system set to reduce motion
+it fades in and out where it is instead, and the gestures still open and
+close it.
 
 The queue:
 

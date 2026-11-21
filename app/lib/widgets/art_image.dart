@@ -15,6 +15,7 @@ class ArtImage extends ConsumerStatefulWidget {
     this.icon = Icons.album,
     this.circle = false,
     this.radius,
+    this.standIn,
   });
 
   /// `null` for something with no picture to look for.
@@ -28,6 +29,11 @@ class ArtImage extends ConsumerStatefulWidget {
   /// How round its corners are, if not as usual for its size: 0 for a
   /// piece of a mosaic.
   final double? radius;
+
+  /// A size the same picture is on screen at already, as the mini player's
+  /// is when the full player's comes out of it: that one, which is ready,
+  /// stands in for this until it is, rather than the placeholder.
+  final double? standIn;
 
   @override
   ConsumerState<ArtImage> createState() => _ArtImageState();
@@ -88,6 +94,33 @@ class _ArtImageState extends ConsumerState<ArtImage> {
     });
   }
 
+  /// What shows until the picture is ready: the same picture as it is on
+  /// screen elsewhere, if it is, and [placeholder] if not.
+  Widget _waiting(Widget placeholder) {
+    final source = widget.source;
+    final small = widget.standIn;
+    if (source == null || small == null) return placeholder;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final bytes = ref
+        .read(artCacheProvider)
+        .peek(source, artSizeFor(small * ratio))
+        ?.bytes;
+    if (bytes == null) return placeholder;
+    return Image.memory(
+      bytes,
+      width: widget.size,
+      height: widget.size,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      excludeFromSemantics: true,
+      // As the other asks for it, which is what makes it ready.
+      cacheWidth: (small * ratio).round(),
+      frameBuilder: (context, child, frame, synchronous) =>
+          frame == null && !synchronous ? placeholder : child,
+      errorBuilder: (context, error, stackTrace) => placeholder,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Forgotten, as after its album was refreshed: loaded again, the old
@@ -122,12 +155,13 @@ class _ArtImageState extends ConsumerState<ArtImage> {
         ),
       ),
     );
+    final waiting = _waiting(placeholder);
     return ClipRRect(
       borderRadius: radius,
       child: SizedBox.square(
         dimension: size,
         child: bytes == null
-            ? placeholder
+            ? waiting
             : Image.memory(
                 bytes,
                 width: size,
@@ -140,7 +174,7 @@ class _ArtImageState extends ConsumerState<ArtImage> {
                 // Decoding takes a moment, in which there would otherwise be
                 // nothing where the picture goes.
                 frameBuilder: (context, child, frame, synchronous) =>
-                    frame == null && !synchronous ? placeholder : child,
+                    frame == null && !synchronous ? waiting : child,
                 errorBuilder: (context, error, stackTrace) => placeholder,
               ),
       ),

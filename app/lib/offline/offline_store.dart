@@ -17,6 +17,9 @@ abstract interface class OfflineStore {
   /// The saved document, or `null` if there is none or it cannot be read.
   Future<Json?> readDocument(String name);
 
+  /// Forgets a saved document. Nothing happens if there is none.
+  Future<void> removeDocument(String name);
+
   /// Saves a track's audio in one go and returns where it can be played
   /// from. [extension] says what kind of file it is, e.g. `flac`. If
   /// [bytes] ends in an error nothing is kept, and the error is passed on.
@@ -112,6 +115,9 @@ class MemoryOfflineStore implements OfflineStore {
 
   @override
   Future<Json?> readDocument(String name) async => documents[name];
+
+  @override
+  Future<void> removeDocument(String name) async => documents.remove(name);
 
   @override
   Future<Uri> saveAudio(

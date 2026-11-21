@@ -8,6 +8,7 @@ import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/levels_backdrop.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/shell/player_morph.dart';
@@ -364,6 +365,7 @@ class MiniPlayerFace extends ConsumerWidget {
     required this.current,
     required this.summary,
     this.rest,
+    this.backdrop,
   });
 
   final QueueItem current;
@@ -374,6 +376,10 @@ class MiniPlayerFace extends ConsumerWidget {
   /// Something to put around each of the rest: the heart, play, and how
   /// far along the track is.
   final Widget Function(Widget rest)? rest;
+
+  /// Something to put around the bars that move with the music behind the
+  /// rest.
+  final Widget Function(Widget backdrop)? backdrop;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -415,6 +421,10 @@ class MiniPlayerFace extends ConsumerWidget {
     );
     return Stack(
       children: [
+        Positioned.fill(
+          child:
+              backdrop?.call(const LevelsBackdrop()) ?? const LevelsBackdrop(),
+        ),
         row,
         // Along the card's foot and a little way up round its corners,
         // over whatever is there; to look at, not to press.

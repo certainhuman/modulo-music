@@ -1366,6 +1366,9 @@ class _Likeness extends ConsumerWidget {
           child: MiniPlayerFace(
             current: current,
             rest: rises,
+            // The bars go with the heart and play, at the start of the way
+            // up, and come back at the end of the way down.
+            backdrop: leaves,
             summary: MiniPlayerSummary(
               item: current,
               error: error,

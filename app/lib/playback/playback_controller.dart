@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/devices/device_models.dart';
@@ -222,6 +223,86 @@ Stream<Duration> _positionOf(
     const Duration(milliseconds: 250),
     (_) => remote.positionAt(clock()),
   );
+}
+
+/// Time that only moves forward, whatever the wall clock does, as a
+/// duration from some fixed moment. Replaced in tests.
+final steadyClockProvider = Provider<Duration Function()>((ref) {
+  final stopwatch = Stopwatch()..start();
+  return () => stopwatch.elapsed;
+});
+
+/// Where playback is, between the moments the engine says: the position it
+/// last said, and when that was on the [steadyClockProvider].
+@immutable
+class PlaybackClock {
+  const PlaybackClock({
+    required this.position,
+    required this.at,
+    required this.playing,
+  });
+
+  /// The position last said.
+  final Duration position;
+
+  /// When it was said.
+  final Duration at;
+  final bool playing;
+
+  /// How far past what was last said the position is worked out to be. If
+  /// the engine says nothing for longer, it has most likely stopped to
+  /// wait for audio.
+  static const furthestAhead = Duration(seconds: 1);
+
+  /// Where playback is worked out to be at [now].
+  Duration positionAt(Duration now) {
+    if (!playing) return position;
+    final since = now - at;
+    return position +
+        (since < Duration.zero
+            ? Duration.zero
+            : since > furthestAhead
+            ? furthestAhead
+            : since);
+  }
+}
+
+/// Where playback is, smoothly, for what moves with the music: the same
+/// for whatever asks at the same moment. Like [playbackPositionProvider],
+/// it follows another device while the app controls one.
+final playbackClockProvider = NotifierProvider<PlaybackClocks, PlaybackClock>(
+  PlaybackClocks.new,
+);
+
+class PlaybackClocks extends Notifier<PlaybackClock> {
+  @override
+  PlaybackClock build() {
+    final now = ref.watch(steadyClockProvider);
+    ref
+      ..listen(playbackPositionProvider, (_, position) {
+        if (position.value case final position?) {
+          state = PlaybackClock(
+            position: position,
+            at: now(),
+            playing: state.playing,
+          );
+        }
+      })
+      ..listen(playbackProvider.select((state) => state.playing), (_, playing) {
+        final at = now();
+        // From where it had got to, so that pausing leaves it there.
+        state = PlaybackClock(
+          position: state.positionAt(at),
+          at: at,
+          playing: playing,
+        );
+      });
+    return PlaybackClock(
+      position: ref.read(playbackPositionProvider).value ?? Duration.zero,
+      at: now(),
+      playing: ref.read(playbackProvider).playing,
+    );
+  }
 }
 
 /// The recording being started, from a search or an album looked at, while
@@ -1371,10 +1452,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// The rendition that plays for [track]: the one saved on this device if
   /// there is one, and otherwise the best the server has.
   Rendition? _renditionOf(Track track) {
-    final downloads = ref.read(downloadsProvider);
-    final saved = downloads.isSaved(track.id)
-        ? downloads.renditions[track.id]
-        : null;
+    final saved = ref.read(downloadsProvider).renditionFor(track.id);
     return track.renditions.where((r) => r.id == saved).firstOrNull ??
         track.renditions.firstOrNull;
   }

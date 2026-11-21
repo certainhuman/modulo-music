@@ -6,6 +6,8 @@
 
 pub mod file;
 #[cfg(feature = "loudness")]
+pub mod levels;
+#[cfg(feature = "loudness")]
 pub mod loudness;
 pub mod lyrics;
 pub mod picture;

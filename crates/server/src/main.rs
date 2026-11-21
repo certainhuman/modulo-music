@@ -175,6 +175,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         loudness,
         sources,
         streams,
+        source_levels: Arc::new(modulo_server::source_levels::SourceLevels::new(
+            config.ffmpeg.clone(),
+        )),
         listening: Arc::new(ListenCache::new()),
         art,
         artists: Arc::new(ArtistPages::new()),

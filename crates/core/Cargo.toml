@@ -6,8 +6,8 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-# Measuring loudness decodes audio, which the server needs and the app does
-# not, so the decoders are only built when asked for.
+# Measuring loudness and levels decodes audio, which the server needs and the
+# app does not, so the decoders are only built when asked for.
 loudness = ["dep:symphonia", "dep:ebur128"]
 
 [dependencies]

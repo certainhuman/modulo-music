@@ -11,9 +11,11 @@ use axum::body::Body;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use common::{ALBUM, audio_fixture, mount_album, post, send_raw};
+use modulo_core::levels::Levels;
 use modulo_server::fetch::{
     BoxFuture, Candidate, Fetcher, Source, SourceError, StreamTarget, Wanted,
 };
+use modulo_server::source_levels::SourceLevels;
 use modulo_server::storage::AudioStore;
 use modulo_server::stream::StreamResolver;
 use modulo_server::{AppState, api};
@@ -177,6 +179,23 @@ async fn setup() -> Setup {
 }
 
 impl Setup {
+    async fn levels(&self) -> (StatusCode, HeaderMap, Bytes) {
+        let request = Request::get(format!("/api/v1/catalog/tracks/{}/levels", self.airbag));
+        send_raw(&self.app, request.body(Body::empty()).unwrap()).await
+    }
+
+    /// Asks for the levels until they come, for up to ten seconds.
+    async fn levels_once_ready(&self) -> (StatusCode, HeaderMap, Bytes) {
+        for _ in 0..100 {
+            let answer = self.levels().await;
+            if answer.0 != StatusCode::NOT_FOUND {
+                return answer;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        self.levels().await
+    }
+
     async fn stream(&self, range: Option<&str>) -> (StatusCode, HeaderMap, Bytes) {
         let mut request = Request::get(format!("/api/v1/catalog/tracks/{}/stream", self.airbag));
         if let Some(range) = range {
@@ -366,4 +385,115 @@ async fn without_a_source_that_streams_there_is_no_audio() {
     let (status, _, _) = send_raw(&app, request).await;
 
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+fn ffmpeg_is_there() -> bool {
+    let there = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_ok();
+    if !there {
+        eprintln!("ffmpeg is not on PATH, so this test checks nothing");
+    }
+    there
+}
+
+/// [`setup`], working out the levels of what streams, from a source that
+/// streams a three-second 1 kHz tone.
+async fn setup_with_levels() -> Setup {
+    let mut setup = setup().await;
+    setup.state.source_levels = Arc::new(SourceLevels::new("ffmpeg".into()));
+    setup.app = api::router(setup.state.clone());
+    let tone = std::fs::read(audio_fixture("tone.opus")).unwrap();
+    let length = tone.len();
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/ogg")
+                .insert_header("content-range", format!("bytes 0-{}/{length}", length - 1))
+                .insert_header("accept-ranges", "bytes")
+                .set_body_bytes(tone),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    setup
+}
+
+#[tokio::test]
+async fn a_streamed_track_has_levels_once_worked_out() {
+    if !ffmpeg_is_there() {
+        return;
+    }
+    let setup = setup_with_levels().await;
+
+    let (status, _, _) = setup.stream(Some("bytes=0-")).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+
+    let (status, headers, body) = setup.levels_once_ready().await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let source = headers["x-modulo-levels-source"].to_str().unwrap();
+    assert!(source.starts_with("youtube:video-"), "{source}");
+    let levels = Levels::from_bytes(&body).unwrap();
+    assert!((59..=61).contains(&levels.frames()), "{}", levels.frames());
+    assert!(levels.frame(30)[8] >= 250, "{:?}", levels.frame(30));
+}
+
+#[tokio::test]
+async fn levels_of_a_track_not_streaming_yet_wait_without_a_lookup() {
+    let setup = setup_with_levels().await;
+
+    let (status, _, body) = setup.levels().await;
+
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "levels_pending");
+    assert!(setup.source.searched.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_kept_stream_has_the_streams_levels_until_its_own() {
+    if !ffmpeg_is_there() {
+        return;
+    }
+    let setup = setup_with_levels().await;
+    setup.stream(Some("bytes=0-")).await;
+    let (_, headers, _) = setup.levels_once_ready().await;
+    let source = headers["x-modulo-levels-source"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    // The server keeps the stream, in its own folder: a rendition from the
+    // stream's source, with the source's name for it as its origin, not
+    // measured yet.
+    let (provider, video) = source.split_once(':').unwrap();
+    let track = uuid::Uuid::parse_str(&setup.airbag).unwrap();
+    let mut connection = setup.state.db.acquire().await.unwrap();
+    modulo_server::catalog::store::upsert_rendition(
+        &mut connection,
+        &modulo_server::catalog::store::RenditionInput {
+            track_id: track,
+            provider,
+            provider_ref: "kept.opus",
+            origin: Some(video),
+            codec: "opus",
+            lossless: false,
+            bitrate_kbps: Some(128),
+            sample_rate_hz: Some(48_000),
+            bit_depth: None,
+            channels: Some(2),
+            duration_ms: Some(3_000),
+            size_bytes: Some(1),
+            modified_at: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+    drop(connection);
+
+    let (status, headers, _) = setup.levels().await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-modulo-levels-source"], source.as_str());
 }

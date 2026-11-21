@@ -44,6 +44,11 @@ pub enum ApiError {
     ArtUnavailable(String),
     #[error("no lyrics were found for this track")]
     NoLyrics,
+    /// Its levels are being worked out: ask again in a few seconds.
+    #[error("the levels of this audio are being worked out")]
+    LevelsPending,
+    #[error("no levels can be worked out for this audio")]
+    NoLevels,
     /// Lyrics could not be looked up just now; says why.
     #[error("{0}")]
     LyricsUnavailable(String),
@@ -111,6 +116,8 @@ impl ApiError {
             Self::NoArt => (StatusCode::NOT_FOUND, "no_art"),
             Self::ArtUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "art_unavailable"),
             Self::NoLyrics => (StatusCode::NOT_FOUND, "no_lyrics"),
+            Self::LevelsPending => (StatusCode::NOT_FOUND, "levels_pending"),
+            Self::NoLevels => (StatusCode::NOT_FOUND, "no_levels"),
             Self::LyricsUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "lyrics_unavailable"),
             Self::LocalFilesDisabled => (StatusCode::CONFLICT, "local_files_disabled"),
             Self::FetchDisabled => (StatusCode::CONFLICT, "fetch_disabled"),

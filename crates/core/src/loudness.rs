@@ -17,6 +17,8 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
+use crate::levels::{Levels, LevelsMeter};
+
 /// How loud a file is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Loudness {
@@ -120,13 +122,104 @@ impl Meter {
     }
 }
 
+/// What one decode of a file says about it: how loud it is, and its levels
+/// from moment to moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Analysis {
+    /// `None` when the audio is silent.
+    pub loudness: Option<Loudness>,
+    pub levels: Levels,
+}
+
+/// Measures loudness and works out levels from the same samples, so that a
+/// file is decoded once for both.
+pub struct Meters {
+    loudness: Meter,
+    levels: LevelsMeter,
+}
+
+impl Meters {
+    pub fn new(channels: u32, sample_rate_hz: u32) -> Result<Self, LoudnessError> {
+        Ok(Self {
+            loudness: Meter::new(channels, sample_rate_hz)?,
+            levels: LevelsMeter::new(channels, sample_rate_hz)?,
+        })
+    }
+
+    pub fn channels(&self) -> u32 {
+        self.loudness.channels()
+    }
+
+    /// Adds samples, interleaved by channel. A trailing partial frame is
+    /// ignored.
+    pub fn add(&mut self, interleaved: &[f32]) -> Result<(), LoudnessError> {
+        self.loudness.add(interleaved)?;
+        self.levels.add(interleaved);
+        Ok(())
+    }
+
+    /// Silent audio still has levels, all at the floor; it has no loudness.
+    pub fn finish(self) -> Result<Analysis, LoudnessError> {
+        let loudness = match self.loudness.finish() {
+            Ok(loudness) => Some(loudness),
+            Err(LoudnessError::Silent) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Analysis {
+            loudness,
+            levels: self.levels.finish(),
+        })
+    }
+}
+
+/// What a file's decoded samples are fed to.
+trait Feed: Sized {
+    fn open(channels: u32, sample_rate_hz: u32) -> Result<Self, LoudnessError>;
+    fn add(&mut self, interleaved: &[f32]) -> Result<(), LoudnessError>;
+}
+
+impl Feed for Meter {
+    fn open(channels: u32, sample_rate_hz: u32) -> Result<Self, LoudnessError> {
+        Meter::new(channels, sample_rate_hz)
+    }
+
+    fn add(&mut self, interleaved: &[f32]) -> Result<(), LoudnessError> {
+        Meter::add(self, interleaved)
+    }
+}
+
+impl Feed for Meters {
+    fn open(channels: u32, sample_rate_hz: u32) -> Result<Self, LoudnessError> {
+        Meters::new(channels, sample_rate_hz)
+    }
+
+    fn add(&mut self, interleaved: &[f32]) -> Result<(), LoudnessError> {
+        Meters::add(self, interleaved)
+    }
+}
+
 /// Decodes the file at `path` and measures it.
 ///
 /// This reads and decodes the whole file, which takes a noticeable fraction
 /// of a second per track even in an optimised build, so run it on a thread
 /// that may block.
 pub fn measure_file(path: impl AsRef<Path>) -> Result<Loudness, LoudnessError> {
-    let path = path.as_ref();
+    decode_into::<Meter>(path.as_ref())?
+        .ok_or(LoudnessError::Silent)?
+        .finish()
+}
+
+/// Decodes the file at `path` once, and measures its loudness and works out
+/// its levels. As slow as [`measure_file`], and to be run the same way.
+pub fn analyse_file(path: impl AsRef<Path>) -> Result<Analysis, LoudnessError> {
+    decode_into::<Meters>(path.as_ref())?
+        .ok_or(LoudnessError::Silent)?
+        .finish()
+}
+
+/// Decodes the file at `path` into a new `F`, or `None` if it held no audio
+/// at all.
+fn decode_into<F: Feed>(path: &Path) -> Result<Option<F>, LoudnessError> {
     let file = File::open(path)?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -155,7 +248,7 @@ pub fn measure_file(path: impl AsRef<Path>) -> Result<Loudness, LoudnessError> {
         .make_audio_decoder(parameters, &AudioDecoderOptions::default())
         .map_err(opening_error)?;
 
-    let mut meter: Option<Meter> = None;
+    let mut meter: Option<(F, u32, u32)> = None;
     let mut samples: Vec<f32> = Vec::new();
     loop {
         let packet = match format.next_packet() {
@@ -180,21 +273,28 @@ pub fn measure_file(path: impl AsRef<Path>) -> Result<Loudness, LoudnessError> {
         };
         let spec = audio.spec();
         let channels = spec.channels().count() as u32;
+        let rate = spec.rate();
         let meter = match &mut meter {
-            Some(meter) if meter.channels() == channels => meter,
+            Some((meter, kept_channels, kept_rate))
+                if *kept_channels == channels && *kept_rate == rate =>
+            {
+                meter
+            }
+            // Something that resamples to one rate and layout, such as
+            // ffmpeg, can still measure it.
             Some(_) => {
                 return Err(LoudnessError::Layout(
-                    "the number of channels changes partway through".into(),
+                    "the number of channels or the sample rate changes partway through".into(),
                 ));
             }
-            None => meter.insert(Meter::new(channels, spec.rate())?),
+            None => &mut meter.insert((F::open(channels, rate)?, channels, rate)).0,
         };
         samples.resize(audio.samples_interleaved(), 0.0);
         audio.copy_to_slice_interleaved(&mut samples);
         meter.add(&samples)?;
     }
 
-    meter.ok_or(LoudnessError::Silent)?.finish()
+    Ok(meter.map(|(meter, _, _)| meter))
 }
 
 fn opening_error(error: DecodeError) -> LoudnessError {
@@ -327,6 +427,38 @@ mod tests {
             (loudness.integrated_lufs - REFERENCE_LUFS).abs() < 0.5,
             "{loudness:?}"
         );
+    }
+
+    #[test]
+    fn a_wav_file_is_analysed_in_one_decode() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tone.wav");
+        let samples = sine(2, 48_000, 1000.0, REFERENCE_AMPLITUDE, 5.0);
+        std::fs::write(&path, wav(2, 48_000, &samples)).unwrap();
+
+        let analysis = analyse_file(&path).unwrap();
+
+        let loudness = analysis.loudness.unwrap();
+        assert!(
+            (loudness.integrated_lufs - REFERENCE_LUFS).abs() < 0.5,
+            "{loudness:?}"
+        );
+        assert_eq!(analysis.levels.frames(), 100);
+        // 1 kHz is in the ninth band.
+        assert!(analysis.levels.frame(50)[8] >= 250);
+    }
+
+    #[test]
+    fn a_silent_wav_has_levels_but_no_loudness() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("silence.wav");
+        std::fs::write(&path, wav(2, 48_000, &vec![0.0; 48_000 * 2 * 2])).unwrap();
+
+        let analysis = analyse_file(&path).unwrap();
+
+        assert_eq!(analysis.loudness, None);
+        assert_eq!(analysis.levels.frames(), 40);
+        assert!(analysis.levels.values.iter().all(|&value| value == 0));
     }
 
     #[test]

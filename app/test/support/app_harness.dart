@@ -96,6 +96,9 @@ Future<TestApp> pumpApp(
   });
   app.preferences = await SharedPreferences.getInstance();
   await prepare?.call(app);
+  // Time as the test lets it pass, frame by frame, so what moves with the
+  // music moves the same way every run.
+  final started = tester.binding.clock.now();
 
   await tester.pumpWidget(
     ProviderScope(
@@ -107,6 +110,9 @@ Future<TestApp> pumpApp(
         sharedPreferencesProvider.overrideWithValue(app.preferences),
         httpClientProvider.overrideWithValue(app.server.client),
         playbackEngineProvider.overrideWithValue(app.engine),
+        steadyClockProvider.overrideWithValue(
+          () => tester.binding.clock.now().difference(started),
+        ),
         syncConnectorProvider.overrideWithValue(app.server.devices.connect),
         tokenStoreProvider.overrideWithValue(app.tokens),
         offlineStoreProvider.overrideWithValue(app.offline),

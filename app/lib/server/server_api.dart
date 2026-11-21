@@ -34,6 +34,12 @@ class ServerUnreachableException extends ServerException {
   const ServerUnreachableException(super.message);
 }
 
+/// The server is still working out how loud a track's audio is from moment
+/// to moment: asked again in a few seconds, it may know.
+class LevelsPendingException extends ServerException {
+  const LevelsPendingException(super.message) : super(code: 'levels_pending');
+}
+
 /// A picture, and whom its licence asks to be credited, if anyone.
 typedef Picture = ({Uint8List bytes, String? credit});
 
@@ -411,6 +417,69 @@ class ServerApi {
 
   /// The server may look lyrics up online before it answers.
   static const _lyricsTimeout = Duration(seconds: 45);
+
+  /// How loud each band of a track's audio is from moment to moment, as the
+  /// server sends it (see `Levels.fromBytes`): of [rendition], or of the
+  /// audio the track streams from when none is named. `null` when there can
+  /// be none. Throws [LevelsPendingException] while the server works them
+  /// out, which for a song streamed from a source takes a few seconds.
+  Future<Uint8List?> levels(String trackId, {String? rendition}) async {
+    final url = _url([
+      'api',
+      'v1',
+      'catalog',
+      'tracks',
+      trackId,
+      'levels',
+    ], query: rendition == null ? null : {'rendition': rendition});
+    final http.Response response;
+    try {
+      response = await _client
+          .get(
+            url,
+            headers: {...authHeaders, clientHeader: kIsWeb ? 'web' : 'app'},
+          )
+          .timeout(_timeout);
+    } on TimeoutException {
+      _onUnreachable?.call();
+      throw ServerUnreachableException(
+        'The server at $baseUrl did not answer in time.',
+      );
+    } on http.ClientException {
+      _onUnreachable?.call();
+      throw ServerUnreachableException(
+        'Could not reach the server at $baseUrl.',
+      );
+    }
+    if (response.statusCode == 200) return response.bodyBytes;
+
+    String? code;
+    String? message;
+    try {
+      final error =
+          (jsonDecode(utf8.decode(response.bodyBytes)) as Json)['error'];
+      if (error is Json) {
+        code = error['code'] as String?;
+        message = error['message'] as String?;
+      }
+    } on FormatException {
+      // Not the server's words: a proxy's page, say.
+    } on TypeError {
+      // JSON, but not shaped like the server's errors.
+    }
+    if (response.statusCode == 401 && code == 'unauthorized') {
+      _onSignedOut?.call();
+      throw const SignedOutException();
+    }
+    final said = message == null
+        ? 'The server could not send the levels (HTTP ${response.statusCode}).'
+        : _sentence(message);
+    return switch (code) {
+      'no_levels' => null,
+      'levels_pending' => throw LevelsPendingException(said),
+      _ => throw ServerException(said, code: code),
+    };
+  }
 
   /// One track, with its renditions.
   Future<Track> track(String id) async =>

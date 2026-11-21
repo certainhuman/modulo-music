@@ -1,9 +1,13 @@
 //! Measuring how loud every rendition is, in the background, so that players
-//! can even out the volume between tracks.
+//! can even out the volume between tracks, and working out its levels from
+//! moment to moment, so that they can draw bars that move with the music.
+//! One decode of a file does both.
 //!
 //! A rendition is recorded first and measured afterwards: scanning a large
 //! music folder should not wait for every file to be decoded. Measuring wakes
 //! after each scan and each fetch, and also looks round every few minutes.
+//! Renditions measured before levels existed are gone through again, one at
+//! a time, until they have them.
 //!
 //! Files are decoded by `modulo-core` where it can. What it cannot decode,
 //! Opus from YouTube among them, is decoded by ffmpeg, and measured by the
@@ -16,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use modulo_core::loudness::{Loudness, LoudnessError, Meter, measure_file};
+use modulo_core::loudness::{Analysis, LoudnessError, Meters, analyse_file};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
@@ -37,7 +41,8 @@ const MAX_ERROR_LENGTH: usize = 300;
 /// What became of one attempt to measure a file.
 #[derive(Debug)]
 pub enum Outcome {
-    Measured(Loudness),
+    /// Its levels, and its loudness unless it is silent.
+    Measured(Analysis),
     /// The file cannot be measured as it is: it is silent, or nothing here
     /// can decode it. Not tried again until it changes.
     Failed(String),
@@ -66,16 +71,17 @@ impl Analyser {
         channels: Option<u32>,
         sample_rate_hz: Option<u32>,
     ) -> Outcome {
-        let own = match measure_file(path) {
-            Ok(loudness) => return Outcome::Measured(loudness),
+        let own = match analyse_file(path) {
+            Ok(analysis) => return Outcome::Measured(analysis),
+            // Not a single sample in it.
             Err(LoudnessError::Silent) => return Outcome::Failed("The audio is silent.".into()),
             Err(LoudnessError::Io(error)) => {
                 return Outcome::Skipped(format!("could not read the file: {error}"));
             }
             Err(error) => error,
         };
-        match measure_with_ffmpeg(&self.ffmpeg, path, channels, sample_rate_hz) {
-            Ok(loudness) => Outcome::Measured(loudness),
+        match analyse_with_ffmpeg(&self.ffmpeg, path, channels, sample_rate_hz) {
+            Ok(analysis) => Outcome::Measured(analysis),
             Err(FfmpegError::Missing) => Outcome::Skipped(format!(
                 "{own}, and ffmpeg ({}) is not there to try",
                 self.ffmpeg.display()
@@ -91,12 +97,45 @@ enum FfmpegError {
     Failed(String),
 }
 
-fn measure_with_ffmpeg(
+/// Turns 32-bit little-endian float samples, as ffmpeg writes them, into
+/// whole frames: a read can end part way through a frame, and the rest of
+/// it comes with the next.
+pub(crate) struct F32Frames {
+    frame_bytes: usize,
+    carried: Vec<u8>,
+    samples: Vec<f32>,
+}
+
+impl F32Frames {
+    pub(crate) fn new(channels: u32) -> Self {
+        Self {
+            frame_bytes: 4 * channels.max(1) as usize,
+            carried: Vec::new(),
+            samples: Vec::new(),
+        }
+    }
+
+    /// The whole frames `bytes` completes, interleaved.
+    pub(crate) fn take(&mut self, bytes: &[u8]) -> &[f32] {
+        self.carried.extend_from_slice(bytes);
+        let whole = self.carried.len() - self.carried.len() % self.frame_bytes;
+        self.samples.clear();
+        self.samples.extend(
+            self.carried[..whole]
+                .chunks_exact(4)
+                .map(|sample| f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]])),
+        );
+        self.carried.drain(..whole);
+        &self.samples
+    }
+}
+
+fn analyse_with_ffmpeg(
     program: &Path,
     path: &Path,
     channels: Option<u32>,
     sample_rate_hz: Option<u32>,
-) -> Result<Loudness, FfmpegError> {
+) -> Result<Analysis, FfmpegError> {
     let channels = channels.filter(|&channels| channels > 0).unwrap_or(2);
     let rate = sample_rate_hz.filter(|&rate| rate > 0).unwrap_or(48_000);
     let mut child = Command::new(program)
@@ -132,35 +171,26 @@ fn measure_with_ffmpeg(
         text
     });
 
-    let result =
-        (|| {
-            let mut meter = Meter::new(channels, rate).map_err(|error| error.to_string())?;
-            let mut stdout = child.stdout.take().expect("stdout is piped");
-            let mut bytes = vec![0u8; 64 * 1024];
-            let mut carried = 0;
-            let mut samples = Vec::with_capacity(bytes.len() / 4);
-            loop {
-                let read = stdout
-                    .read(&mut bytes[carried..])
-                    .map_err(|error| error.to_string())?;
-                if read == 0 {
-                    break;
-                }
-                let available = carried + read;
-                let whole = available - available % 4;
-                samples.clear();
-                samples.extend(bytes[..whole].chunks_exact(4).map(|sample| {
-                    f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]])
-                }));
-                meter.add(&samples).map_err(|error| error.to_string())?;
-                bytes.copy_within(whole..available, 0);
-                carried = available - whole;
+    let result = (|| {
+        let mut meters = Meters::new(channels, rate).map_err(|error| error.to_string())?;
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let mut bytes = vec![0u8; 64 * 1024];
+        let mut frames = F32Frames::new(channels);
+        loop {
+            let read = stdout.read(&mut bytes).map_err(|error| error.to_string())?;
+            if read == 0 {
+                break;
             }
-            meter.finish().map_err(|error| match error {
-                LoudnessError::Silent => "The audio is silent.".to_owned(),
-                other => other.to_string(),
-            })
-        })();
+            meters
+                .add(frames.take(&bytes[..read]))
+                .map_err(|error| error.to_string())?;
+        }
+        let analysis = meters.finish().map_err(|error| error.to_string())?;
+        if analysis.levels.frames() == 0 {
+            return Err("The audio is silent.".to_owned());
+        }
+        Ok(analysis)
+    })();
 
     let status = child.wait();
     let complaints = complaints.join().unwrap_or_default();
@@ -188,6 +218,15 @@ pub struct LoudnessStatus {
     /// Renditions not measured yet, including ones skipped for now.
     pub waiting: u32,
     /// Renditions that cannot be measured until their file changes.
+    pub failed: u32,
+    /// How far working out levels has got, counted the same way.
+    pub levels: LevelsCounts,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LevelsCounts {
+    pub measured: u32,
+    pub waiting: u32,
     pub failed: u32,
 }
 
@@ -242,7 +281,7 @@ impl LoudnessWorker {
                             measured = report.measured,
                             failed = report.failed,
                             skipped = report.skipped,
-                            "measured the loudness of new audio"
+                            "measured new audio"
                         );
                     }
                     Ok(_) => {}
@@ -278,17 +317,26 @@ impl LoudnessWorker {
             after = Some(last.id);
             for rendition in batch {
                 match self.measure(&rendition).await {
-                    Outcome::Measured(loudness) => {
-                        store::record_loudness(&self.db, &rendition, Ok(loudness)).await?;
-                        report.measured += 1;
+                    Outcome::Measured(analysis) => {
+                        // Recorded only if not yet: a rendition measured
+                        // before levels existed keeps its loudness.
+                        let loudness = analysis.loudness.ok_or("The audio is silent.");
+                        store::record_loudness(&self.db, &rendition, loudness).await?;
+                        store::record_levels(&self.db, &rendition, Ok(&analysis.levels)).await?;
+                        if loudness.is_ok() {
+                            report.measured += 1;
+                        } else {
+                            report.failed += 1;
+                        }
                     }
                     Outcome::Failed(reason) => {
                         tracing::warn!(
                             file = %rendition.provider_ref,
                             %reason,
-                            "could not measure the loudness of a file"
+                            "could not measure a file"
                         );
                         store::record_loudness(&self.db, &rendition, Err(&reason)).await?;
+                        store::record_levels(&self.db, &rendition, Err(&reason)).await?;
                         report.failed += 1;
                     }
                     Outcome::Skipped(reason) => {
@@ -322,11 +370,18 @@ impl LoudnessWorker {
 
     pub async fn status(&self) -> sqlx::Result<LoudnessStatus> {
         let (measured, waiting, failed) = store::loudness_counts(&self.db).await?;
+        let (levels_measured, levels_waiting, levels_failed) =
+            store::levels_counts(&self.db).await?;
         Ok(LoudnessStatus {
             running: self.running.load(Ordering::SeqCst),
             measured,
             waiting,
             failed,
+            levels: LevelsCounts {
+                measured: levels_measured,
+                waiting: levels_waiting,
+                failed: levels_failed,
+            },
         })
     }
 }

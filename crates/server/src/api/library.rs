@@ -6,8 +6,8 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::header::{CONTENT_RANGE, RANGE};
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::header::{CACHE_CONTROL, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RANGE};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use mime::Mime;
 use serde::Deserialize;
@@ -21,6 +21,7 @@ use crate::AppState;
 use crate::catalog::{Track, store};
 use crate::local::{LocalLibrary, ScanStatus};
 use crate::loudness::LoudnessStatus;
+use crate::source_levels::{SourceLevels, SourceLevelsState};
 use crate::storage::rendition_file;
 use crate::stream::{PASSED_ON, StreamKey};
 
@@ -222,6 +223,11 @@ pub async fn stream_from_source(
             "The source of the stream answered with HTTP {status}."
         )));
     }
+    // Its levels, for bars that move with it, worked out as it plays: from
+    // the match that answered, once it has.
+    state
+        .source_levels
+        .start(Arc::clone(&state.streams), key, found.clone());
     let keep = match keeping {
         Keeping::Always => true,
         Keeping::IfWanted => store::wanted_by_anyone(&state.db, track.id).await?,
@@ -247,6 +253,138 @@ pub async fn stream_from_source(
         .header(STREAMED_HEADER, "true")
         .body(Body::from_stream(upstream.bytes_stream()))
         .map_err(|error| ApiError::Internal(error.to_string()))
+}
+
+/// Names the stream levels came from, when they are not a rendition's own.
+const LEVELS_SOURCE_HEADER: HeaderName = HeaderName::from_static("x-modulo-levels-source");
+
+#[derive(Debug, Deserialize)]
+pub struct LevelsQuery {
+    /// A particular rendition, rather than the best.
+    rendition: Option<Uuid>,
+}
+
+/// How loud the track is from moment to moment, band by band, for drawing
+/// bars that move with it: the levels of the rendition asked for, or of the
+/// best one, or of the source it streams from. 404 `levels_pending` while
+/// they are being worked out, and `no_levels` when they cannot be.
+pub async fn track_levels(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<LevelsQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let chosen = match query.rendition {
+        Some(rendition) => store::rendition_of_track(&state.db, id, rendition).await?,
+        None => store::best_rendition(&state.db, id).await?,
+    };
+    if let Some((rendition, _)) = chosen {
+        if let Some(stored) = store::rendition_levels(&state.db, rendition.id).await? {
+            let tag = format!("\"{}-{}\"", rendition.id.simple(), stored.measured_at);
+            return Ok(levels_answer(
+                &headers,
+                &stored.levels,
+                &tag,
+                (RENDITION_HEADER, &rendition.id.to_string()),
+            ));
+        }
+        // Not measured yet: the stream it was kept from may have them.
+        if let Some(origin) = store::rendition_origin(&state.db, rendition.id).await? {
+            let name = SourceLevels::key_of_rendition(&rendition.provider, &origin);
+            if let SourceLevelsState::Ready(levels) = state.source_levels.get(&name) {
+                return Ok(source_answer(&headers, &levels, &name));
+            }
+        }
+        return Err(
+            if store::rendition_levels_failed(&state.db, rendition.id).await? {
+                ApiError::NoLevels
+            } else {
+                ApiError::LevelsPending
+            },
+        );
+    }
+    let Some(track) = store::get_track(&state.db, id).await? else {
+        return Err(ApiError::NotFound("track"));
+    };
+    if query.rendition.is_some() {
+        return Err(ApiError::NotFound("rendition"));
+    }
+
+    // No audio of its own: the levels of what it streams from.
+    let key = StreamKey::of_track(&track);
+    let Some(found) = state.streams.found_now(key) else {
+        // Not streaming yet, as when asked for at the moment it starts.
+        return Err(
+            if state.streams.can_stream() && !state.streams.lookup_failed(key) {
+                ApiError::LevelsPending
+            } else {
+                ApiError::NoLevels
+            },
+        );
+    };
+    let name = SourceLevels::key_of(&found);
+    match state.source_levels.get(&name) {
+        SourceLevelsState::Ready(levels) => Ok(source_answer(&headers, &levels, &name)),
+        SourceLevelsState::Working => Err(ApiError::LevelsPending),
+        // A copy the server is keeping brings levels of its own.
+        SourceLevelsState::Failed if state.streams.is_kept(track.id) => {
+            Err(ApiError::LevelsPending)
+        }
+        SourceLevelsState::Failed => Err(ApiError::NoLevels),
+        SourceLevelsState::Unknown => {
+            state
+                .source_levels
+                .start(Arc::clone(&state.streams), key, found);
+            Err(ApiError::LevelsPending)
+        }
+    }
+}
+
+fn source_answer(
+    headers: &HeaderMap,
+    levels: &modulo_core::levels::Levels,
+    name: &str,
+) -> Response {
+    // Levels worked out from a stream do not change while they are kept.
+    let tag = format!("\"{}\"", name.replace('"', ""));
+    levels_answer(headers, levels, &tag, (LEVELS_SOURCE_HEADER, name))
+}
+
+/// The levels as bytes, or 304 if the client has them already.
+fn levels_answer(
+    headers: &HeaderMap,
+    levels: &modulo_core::levels::Levels,
+    tag: &str,
+    (header, value): (HeaderName, &str),
+) -> Response {
+    let has_them = headers
+        .get(IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|tags| {
+            tags.split(',')
+                .any(|asked| asked.trim().trim_start_matches("W/") == tag)
+        });
+    let mut response = if has_them {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        (
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            )],
+            levels.to_bytes(),
+        )
+            .into_response()
+    };
+    let response_headers = response.headers_mut();
+    response_headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    if let Ok(tag) = HeaderValue::from_str(tag) {
+        response_headers.insert(ETAG, tag);
+    }
+    if let Ok(value) = HeaderValue::from_str(value) {
+        response_headers.insert(header, value);
+    }
+    response
 }
 
 /// Says that a response is streamed from a source, not the server's own.

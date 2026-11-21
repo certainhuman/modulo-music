@@ -26,6 +26,7 @@ pub mod names;
 pub mod plays;
 pub mod proxy;
 pub mod radio;
+pub mod source_levels;
 pub mod sources;
 pub mod storage;
 pub mod stream;
@@ -47,6 +48,7 @@ use lyrics::Lyrics;
 use musicbrainz::MusicBrainz;
 use proxy::TrustedProxies;
 use radio::Radio;
+use source_levels::SourceLevels;
 use sources::SourceManager;
 use storage::AudioStore;
 use stream::StreamResolver;
@@ -67,6 +69,8 @@ pub struct AppState {
     pub sources: Arc<SourceManager>,
     /// Streams tracks the server has no audio for.
     pub streams: Arc<StreamResolver>,
+    /// The levels of what streamed from a source lately.
+    pub source_levels: Arc<SourceLevels>,
     /// Songs searches found, to play without asking MusicBrainz again.
     pub listening: Arc<ListenCache>,
     /// Pictures of albums and artists.

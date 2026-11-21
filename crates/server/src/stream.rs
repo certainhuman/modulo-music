@@ -179,6 +179,25 @@ impl StreamResolver {
         result
     }
 
+    /// What `key` streams from, if that is known now. Nothing is looked up.
+    pub fn found_now(&self, key: StreamKey) -> Option<Found> {
+        self.remembered(key)
+    }
+
+    /// Whether a copy of the track has been asked for since the server
+    /// started: it will have audio of its own, and levels with it.
+    pub fn is_kept(&self, track_id: Uuid) -> bool {
+        self.kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(&track_id)
+    }
+
+    /// Whether looking `key` up failed lately.
+    pub fn lookup_failed(&self, key: StreamKey) -> bool {
+        self.failed_lately(key).is_some()
+    }
+
     fn failed_lately(&self, key: StreamKey) -> Option<String> {
         let failed = self
             .failed

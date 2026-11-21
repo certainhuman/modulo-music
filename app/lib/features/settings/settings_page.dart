@@ -10,6 +10,7 @@ import 'package:modulo/features/settings/sources_section.dart';
 import 'package:modulo/features/settings/users_section.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -64,7 +65,11 @@ class SettingsPage extends ConsumerWidget {
                       ),
                       const SettingsGroup(
                         title: 'Playback',
-                        children: [_LevelingTile(), _AutoplayTile()],
+                        children: [
+                          _LevelingTile(),
+                          _AutoplayTile(),
+                          _VisualizerTile(),
+                        ],
                       ),
                       if (ref.watch(downloadsAvailableProvider))
                         const SettingsGroup(
@@ -254,6 +259,24 @@ class _AutoplayTile extends ConsumerWidget {
     ),
     value: ref.watch(autoplayProvider),
     onChanged: ref.read(autoplayProvider.notifier).set,
+  );
+}
+
+/// Whether bars rise and fall with the music behind the mini player.
+class _VisualizerTile extends ConsumerWidget {
+  const _VisualizerTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
+    secondary: const Icon(Icons.graphic_eq),
+    title: const Text('Bars behind the player'),
+    subtitle: const Text(
+      'Soft bars move with the music behind the small player, in a deeper '
+      "shade of the cover's colour. They stay away while the system asks for "
+      'less motion.',
+    ),
+    value: ref.watch(visualizerProvider),
+    onChanged: ref.read(visualizerProvider.notifier).set,
   );
 }
 

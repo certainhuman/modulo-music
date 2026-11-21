@@ -1,6 +1,7 @@
 // The library's fallback to saved data, and downloading audio, without the
 // screens: providers wired to the fake server and an in-memory store.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/playback/levels.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -335,6 +337,98 @@ void main() {
       expect(downloads().saved[_nightDrive].toString(), endsWith('.m4a'));
       // Asked for twice in all: once for each rendition.
       expect(server.audioRequests, [_nightDrive, _nightDrive]);
+    });
+
+    group('keep the levels of the audio for the bars behind the player', () {
+      Levels? savedLevels(String rendition) {
+        final document = store.documents[LevelsLibrary.documentFor(rendition)];
+        return document == null
+            ? null
+            : Levels.fromBytes(base64Decode(document['data'] as String));
+      }
+
+      test('as they save it', () async {
+        server.levelsOf[_nightDrive] = levelsBytes(frames: 20);
+        await downloader().keepAlbum(fixtures);
+        await settle();
+
+        expect(savedLevels(_nightDriveAlac)?.frames, 20);
+        expect(server.levelsRequests, [
+          (track: _nightDrive, rendition: _nightDriveAlac),
+        ]);
+      });
+
+      test('later, when the server was still working them out', () async {
+        server.levelsPending.add(_nightDrive);
+        await downloader().keepAlbum(fixtures);
+        await settle();
+        expect(savedLevels(_nightDriveAlac), isNull);
+        expect(downloads().isSaved(_nightDrive), isTrue);
+
+        // The next time it plays, online.
+        server
+          ..levelsPending.clear()
+          ..levelsOf[_nightDrive] = levelsBytes(frames: 20);
+        const key = (track: _nightDrive, rendition: _nightDriveAlac);
+        final watching = container.listen(levelsProvider(key), (_, _) {});
+        await settle();
+
+        expect(watching.read().value?.frames, 20);
+        expect(savedLevels(_nightDriveAlac)?.frames, 20);
+        watching.close();
+      });
+
+      test('of better audio in place of the old', () async {
+        server.levelsOf[_nightDrive] = levelsBytes(frames: 20);
+        final mp3Only = AlbumDetail(
+          album: fixtures.album,
+          tracks: [
+            for (final entry in fixtures.tracks)
+              AlbumTrack(
+                disc: entry.disc,
+                position: entry.position,
+                track: Track(
+                  id: entry.track.id,
+                  title: entry.track.title,
+                  artists: entry.track.artists,
+                  renditions: entry.track.renditions.sublist(1),
+                ),
+              ),
+          ],
+        );
+        await downloader().keepAlbum(mp3Only);
+        await settle();
+        expect(savedLevels(_nightDriveMp3), isNotNull);
+
+        await downloader().checkForNewer(fixtures);
+        await settle();
+
+        expect(downloads().renditions[_nightDrive], _nightDriveAlac);
+        expect(savedLevels(_nightDriveAlac), isNotNull);
+        expect(savedLevels(_nightDriveMp3), isNull);
+      });
+
+      test('and forget them with the audio', () async {
+        server.levelsOf[_nightDrive] = levelsBytes(frames: 20);
+        await downloader().keepAlbum(fixtures);
+        await settle();
+        expect(savedLevels(_nightDriveAlac), isNotNull);
+
+        await downloader().removeAlbum(fixturesAlbumId);
+
+        expect(savedLevels(_nightDriveAlac), isNull);
+      });
+
+      test('but not of songs that only stream', () async {
+        server.levelsOf[_paranoidAndroid] = levelsBytes(frames: 20);
+        const key = (track: _paranoidAndroid, rendition: null);
+        final watching = container.listen(levelsProvider(key), (_, _) {});
+        await settle();
+
+        expect(watching.read().value?.frames, 20);
+        expect(store.documents.keys, isNot(contains(startsWith('levels-'))));
+        watching.close();
+      });
     });
 
     test('can be removed, freeing the audio', () async {

@@ -445,7 +445,9 @@ pub async fn get_album(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<AlbumDe
     let renditions: Vec<RenditionRow> = sqlx::query_as(
         "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
                 sample_rate_hz, bit_depth, channels, duration_ms, size_bytes,
-                loudness_lufs, true_peak_dbtp
+                loudness_lufs, true_peak_dbtp,
+                EXISTS (SELECT 1 FROM rendition_levels
+                        WHERE rendition_id = rendition.id AND data IS NOT NULL) AS levels
          FROM rendition
          WHERE track_id IN (SELECT track_id FROM album_track WHERE album_id = ?)",
     )
@@ -591,7 +593,9 @@ pub async fn tracks_by_id(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<HashMap
         let mut query = sqlx::QueryBuilder::new(
             "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
                     sample_rate_hz, bit_depth, channels, duration_ms, size_bytes,
-                loudness_lufs, true_peak_dbtp
+                loudness_lufs, true_peak_dbtp,
+                EXISTS (SELECT 1 FROM rendition_levels
+                        WHERE rendition_id = rendition.id AND data IS NOT NULL) AS levels
              FROM rendition
              WHERE track_id IN (",
         );
@@ -666,6 +670,23 @@ pub async fn upsert_rendition(
     conn: &mut SqliteConnection,
     rendition: &RenditionInput<'_>,
 ) -> sqlx::Result<bool> {
+    let new = record_rendition(&mut *conn, rendition).await?;
+    if let Some(stored) = new.err() {
+        // The file may sound different now: work its levels out again.
+        sqlx::query("DELETE FROM rendition_levels WHERE rendition_id = ?")
+            .bind(stored)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(new.is_ok())
+}
+
+/// Records the rendition as [`upsert_rendition`] says. `Ok` with the new
+/// rendition's ID, or `Err` with the ID of the one it replaced.
+async fn record_rendition(
+    conn: &mut SqliteConnection,
+    rendition: &RenditionInput<'_>,
+) -> sqlx::Result<Result<Uuid, Uuid>> {
     let id = Uuid::now_v7();
     let stored: Uuid = sqlx::query_scalar(
         "INSERT INTO rendition
@@ -706,7 +727,7 @@ pub async fn upsert_rendition(
     .bind(rendition.modified_at)
     .fetch_one(conn)
     .await?;
-    Ok(stored == id)
+    Ok(if stored == id { Ok(id) } else { Err(stored) })
 }
 
 /// Removes the rendition and returns the track it belonged to, if it existed.
@@ -767,8 +788,8 @@ pub async fn stored_files(
         .collect())
 }
 
-/// A rendition whose loudness has not been measured, with what is needed to
-/// find and decode its file.
+/// A rendition whose loudness or levels have not been measured, with what is
+/// needed to find and decode its file.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Unmeasured {
     pub id: Uuid,
@@ -780,21 +801,28 @@ pub struct Unmeasured {
     modified_at: Option<i64>,
 }
 
-/// Up to `limit` renditions not measured yet, in ID order, after `after`.
+/// Up to `limit` renditions not measured yet, in ID order, after `after`:
+/// their loudness, or their levels by the current analysis. Renditions
+/// measured before levels existed are among them until they have levels.
 pub async fn unmeasured_renditions(
     db: &SqlitePool,
     after: Option<Uuid>,
     limit: u32,
 ) -> sqlx::Result<Vec<Unmeasured>> {
     sqlx::query_as(
-        "SELECT id, provider, provider_ref, channels, sample_rate_hz, size_bytes, modified_at
-         FROM rendition
-         WHERE loudness_lufs IS NULL AND loudness_error IS NULL AND (?1 IS NULL OR id > ?1)
-         ORDER BY id
+        "SELECT r.id, r.provider, r.provider_ref, r.channels, r.sample_rate_hz,
+                r.size_bytes, r.modified_at
+         FROM rendition r
+         WHERE (?1 IS NULL OR r.id > ?1)
+           AND ((r.loudness_lufs IS NULL AND r.loudness_error IS NULL)
+                OR NOT EXISTS (SELECT 1 FROM rendition_levels l
+                               WHERE l.rendition_id = r.id AND l.version >= ?3))
+         ORDER BY r.id
          LIMIT ?2",
     )
     .bind(after)
     .bind(limit)
+    .bind(modulo_core::levels::ANALYSIS_VERSION)
     .fetch_all(db)
     .await
 }
@@ -831,6 +859,127 @@ pub async fn record_loudness(
     .execute(db)
     .await?;
     Ok(result.rows_affected() > 0)
+}
+
+/// Records a rendition's levels, or why they could not be worked out.
+///
+/// As with [`record_loudness`], nothing is recorded if the file changed while
+/// it was being measured, and levels by an older analysis are replaced but
+/// never the other way round. Returns whether anything was recorded.
+pub async fn record_levels(
+    db: &SqlitePool,
+    rendition: &Unmeasured,
+    outcome: Result<&modulo_core::levels::Levels, &str>,
+) -> sqlx::Result<bool> {
+    let (frame_ms, bands, error, data) = match outcome {
+        Ok(levels) => (
+            Some(i64::from(levels.frame_ms)),
+            Some(i64::from(levels.bands)),
+            None,
+            Some(levels.values.as_slice()),
+        ),
+        Err(reason) => (None, None, Some(reason), None),
+    };
+    let result = sqlx::query(
+        "INSERT INTO rendition_levels
+             (rendition_id, version, frame_ms, bands, error, measured_at, data)
+         SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM rendition
+         WHERE id = ?1 AND size_bytes IS ?8 AND modified_at IS ?9
+         ON CONFLICT (rendition_id) DO UPDATE SET
+             version = excluded.version,
+             frame_ms = excluded.frame_ms,
+             bands = excluded.bands,
+             error = excluded.error,
+             measured_at = excluded.measured_at,
+             data = excluded.data
+         WHERE rendition_levels.version < excluded.version",
+    )
+    .bind(rendition.id)
+    .bind(modulo_core::levels::ANALYSIS_VERSION)
+    .bind(frame_ms)
+    .bind(bands)
+    .bind(error)
+    .bind(now_ms())
+    .bind(data)
+    .bind(rendition.size_bytes)
+    .bind(rendition.modified_at)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// A rendition's levels, as worked out, and when.
+#[derive(Debug, Clone)]
+pub struct StoredLevels {
+    pub levels: modulo_core::levels::Levels,
+    /// Unix milliseconds.
+    pub measured_at: i64,
+}
+
+/// The rendition's levels, if they have been worked out.
+pub async fn rendition_levels(
+    db: &SqlitePool,
+    rendition_id: Uuid,
+) -> sqlx::Result<Option<StoredLevels>> {
+    let row: Option<(i64, i64, i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT frame_ms, bands, measured_at, data FROM rendition_levels
+         WHERE rendition_id = ? AND data IS NOT NULL",
+    )
+    .bind(rendition_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.and_then(|(frame_ms, bands, measured_at, values)| {
+        Some(StoredLevels {
+            levels: modulo_core::levels::Levels {
+                frame_ms: u16::try_from(frame_ms).ok()?,
+                bands: u8::try_from(bands).ok()?,
+                values,
+            },
+            measured_at,
+        })
+    }))
+}
+
+/// Whether working out the rendition's levels failed.
+pub async fn rendition_levels_failed(db: &SqlitePool, rendition_id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM rendition_levels
+                        WHERE rendition_id = ? AND error IS NOT NULL)",
+    )
+    .bind(rendition_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Where a rendition's audio came from, in its source's terms, such as
+/// `youtube:<video ID>` for a stream the server kept.
+pub async fn rendition_origin(db: &SqlitePool, rendition_id: Uuid) -> sqlx::Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar::<_, Option<String>>("SELECT origin FROM rendition WHERE id = ?")
+            .bind(rendition_id)
+            .fetch_optional(db)
+            .await?
+            .flatten(),
+    )
+}
+
+/// How many renditions have levels, are waiting for them, and cannot have
+/// them until their file changes.
+pub async fn levels_counts(db: &SqlitePool) -> sqlx::Result<(u32, u32, u32)> {
+    sqlx::query_as(
+        "SELECT COUNT(l.data),
+                COUNT(*) - COUNT(l.rendition_id),
+                COUNT(l.error)
+         FROM rendition r LEFT JOIN rendition_levels l ON l.rendition_id = r.id",
+    )
+    .fetch_one(db)
+    .await
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
 }
 
 /// How many renditions are measured, waiting to be, and unmeasurable.
@@ -1184,6 +1333,7 @@ struct RenditionRow {
     size_bytes: Option<i64>,
     loudness_lufs: Option<f64>,
     true_peak_dbtp: Option<f64>,
+    levels: bool,
 }
 
 /// Groups renditions by track, each group best first. Renditions of equal
@@ -1209,6 +1359,7 @@ fn group_renditions(mut rows: Vec<RenditionRow>) -> HashMap<Uuid, Vec<(Rendition
             size_bytes: row.size_bytes,
             loudness_lufs: row.loudness_lufs,
             true_peak_dbtp: row.true_peak_dbtp,
+            levels: row.levels,
         };
         by_track
             .entry(row.track_id)
@@ -1228,7 +1379,9 @@ async fn renditions_of_track(
     let rows: Vec<RenditionRow> = sqlx::query_as(
         "SELECT id, track_id, provider, provider_ref, codec, lossless, bitrate_kbps,
                 sample_rate_hz, bit_depth, channels, duration_ms, size_bytes,
-                loudness_lufs, true_peak_dbtp
+                loudness_lufs, true_peak_dbtp,
+                EXISTS (SELECT 1 FROM rendition_levels
+                        WHERE rendition_id = rendition.id AND data IS NOT NULL) AS levels
          FROM rendition
          WHERE track_id = ?",
     )

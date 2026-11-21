@@ -60,6 +60,15 @@ class FileOfflineStore implements OfflineStore {
   }
 
   @override
+  Future<void> removeDocument(String name) async {
+    try {
+      await _documentFile(name).delete();
+    } on FileSystemException {
+      // Already gone.
+    }
+  }
+
+  @override
   Future<Uri> saveAudio(
     String trackId,
     Stream<List<int>> bytes, {

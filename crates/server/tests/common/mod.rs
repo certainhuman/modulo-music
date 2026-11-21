@@ -117,6 +117,8 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
     let mut state = AppState {
         sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
         streams: Arc::new(StreamResolver::new(None)),
+        // Off unless a test turns it on: it asks sources for more.
+        source_levels: Arc::new(modulo_server::source_levels::SourceLevels::disabled()),
         listening: Arc::new(ListenCache::new()),
         loudness: Arc::new(LoudnessWorker::new(
             db.clone(),

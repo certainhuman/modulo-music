@@ -227,7 +227,9 @@ void main() {
       upstream.asked.every((asked) => RegExp(r'=\d*-\d+$').hasMatch(asked)),
       isTrue,
     );
-    expect(upstream.connections.length, lessThanOrEqualTo(2));
+    // Two, for the start and end at once; a third when the next part is
+    // asked for while both are still busy, as on a loaded machine.
+    expect(upstream.connections.length, lessThanOrEqualTo(3));
     expect(upstream.allSignedIn, isTrue);
   });
 

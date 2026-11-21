@@ -72,6 +72,7 @@ class Rendition {
     this.bitDepth,
     this.loudnessLufs,
     this.truePeakDbtp,
+    this.levels = false,
   });
 
   factory Rendition.fromJson(Json json) => Rendition(
@@ -83,6 +84,7 @@ class Rendition {
     bitDepth: json['bit_depth'] as int?,
     loudnessLufs: (json['loudness_lufs'] as num?)?.toDouble(),
     truePeakDbtp: (json['true_peak_dbtp'] as num?)?.toDouble(),
+    levels: json['levels'] as bool? ?? false,
   );
 
   final String id;
@@ -108,6 +110,11 @@ class Rendition {
   /// Its highest true peak, once measured. 0 is full scale.
   final double? truePeakDbtp;
 
+  /// Whether the server has worked out how loud each band of its audio is
+  /// from moment to moment, which the bars behind the player are drawn
+  /// from.
+  final bool levels;
+
   Json toJson() => {
     'id': id,
     'codec': codec,
@@ -117,6 +124,7 @@ class Rendition {
     'bit_depth': bitDepth,
     'loudness_lufs': loudnessLufs,
     'true_peak_dbtp': truePeakDbtp,
+    'levels': levels,
   };
 }
 

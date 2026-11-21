@@ -8,6 +8,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/playback/levels.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -82,6 +83,11 @@ class DownloadsState {
   final bool paused;
 
   bool isSaved(String trackId) => saved.containsKey(trackId);
+
+  /// The rendition that [trackId] plays from on this device: `null` if it
+  /// is not saved here, or was saved before renditions were noted.
+  String? renditionFor(String trackId) =>
+      isSaved(trackId) ? renditions[trackId] : null;
 
   /// Whether [trackId] is being downloaded or waits to be.
   bool isQueued(String trackId) =>
@@ -274,6 +280,22 @@ class Downloads extends Notifier<DownloadsState> {
     );
     await _save();
     unawaited(_work());
+    unawaited(_keepLevels(jobs));
+  }
+
+  /// Keeps the levels of each track's audio on the device, for the bars
+  /// behind the player: of the audio saved, or about to be. Those the
+  /// server is still working out are fetched when the track next plays.
+  Future<void> _keepLevels(List<DownloadJob> jobs) async {
+    if (!ref.mounted) return;
+    final levels = ref.read(levelsLibraryProvider);
+    for (final job in jobs) {
+      if (!ref.mounted) return;
+      final rendition = state.isSaved(job.trackId)
+          ? state.renditionFor(job.trackId)
+          : job.renditionId;
+      if (rendition != null) await levels.keep(job.trackId, rendition);
+    }
   }
 
   /// Has each track's lyrics looked up, which keeps them on the device.
@@ -322,6 +344,7 @@ class Downloads extends Notifier<DownloadsState> {
   /// Removes an album's audio from this device. A track that another kept
   /// album also has stays.
   Future<void> removeAlbum(String albumId) async {
+    final levels = ref.read(levelsLibraryProvider);
     await _ready;
     final tracks = state.wanted[albumId] ?? const <String>[];
     final wanted = {...state.wanted}..remove(albumId);
@@ -329,6 +352,11 @@ class Downloads extends Notifier<DownloadsState> {
     final unwanted = tracks.where((id) => !stillWanted.contains(id)).toSet();
 
     _cancelled.addAll(unwanted);
+    final unwantedLevels = {
+      for (final id in unwanted) ?state.renditions[id],
+      for (final job in [?state.active, ...state.waiting])
+        if (unwanted.contains(job.trackId)) job.renditionId,
+    };
     state = state.copyWith(
       wanted: wanted,
       waiting: [
@@ -352,6 +380,9 @@ class Downloads extends Notifier<DownloadsState> {
     for (final id in unwanted) {
       await _transport.cancel(id);
       await _store.removeTrack(id);
+    }
+    for (final rendition in unwantedLevels) {
+      await levels.forget(rendition);
     }
   }
 
@@ -403,6 +434,19 @@ class Downloads extends Notifier<DownloadsState> {
           // Whatever arrived for it is not wanted either.
           if (location != null) await _store.removeTrack(job.trackId);
           location = null;
+        }
+        // Better audio in place of what was saved: its levels in place of
+        // the old audio's too.
+        final replaced = state.renditions[job.trackId];
+        if (location != null &&
+            replaced != null &&
+            replaced != job.renditionId) {
+          final levels = ref.read(levelsLibraryProvider);
+          unawaited(
+            levels
+                .forget(replaced)
+                .then((_) => levels.keep(job.trackId, job.renditionId)),
+          );
         }
 
         state = state

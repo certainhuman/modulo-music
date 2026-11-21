@@ -673,6 +673,18 @@ class FakeServer {
   /// The tracks whose lyrics were asked for, in order.
   final lyricsRequests = <String>[];
 
+  /// The levels the server has worked out, by track ID, as it sends them
+  /// (see [levelsBytes]), whichever rendition is asked for. Other tracks
+  /// have none.
+  final levelsOf = <String, Uint8List>{};
+
+  /// Tracks whose levels the server is still working out.
+  final levelsPending = <String>{};
+
+  /// The levels asked for, in order: which track's, and which rendition's
+  /// if one was named.
+  final levelsRequests = <({String track, String? rendition})>[];
+
   /// The artists' pages asked for, in order, by MusicBrainz ID.
   final artistPages = <String>[];
 
@@ -1662,6 +1674,35 @@ class FakeServer {
           upgrades[id] = {'state': 'queued', 'error': null, 'offers': []};
         }
         return _json(_albumUpgrade(albumId));
+      case ('GET', ['api', 'v1', 'catalog', 'tracks', final trackId, 'levels']):
+        final rendition = request.url.queryParameters['rendition'];
+        levelsRequests.add((track: trackId, rendition: rendition));
+        if (levelsPending.contains(trackId)) {
+          return _error(
+            404,
+            'levels_pending',
+            'the levels of this audio are being worked out',
+          );
+        }
+        if (levelsOf[trackId] case final levels?) {
+          return http.Response.bytes(
+            levels,
+            200,
+            headers: {
+              'content-type': 'application/octet-stream',
+              'cache-control': 'private, no-cache',
+              'x-modulo-rendition': ?rendition,
+            },
+          );
+        }
+        if (_trackById(trackId) == null) {
+          return _error(404, 'not_found', 'no such track');
+        }
+        return _error(
+          404,
+          'no_levels',
+          'no levels can be worked out for this audio',
+        );
       case ('GET', ['api', 'v1', 'catalog', 'tracks', final trackId, 'lyrics']):
         lyricsRequests.add(trackId);
         if (_trackById(trackId) == null) {
@@ -2187,4 +2228,27 @@ class FakeSyncChannel implements SyncChannel {
 
   @override
   Future<void> close() async => drop();
+}
+
+/// Levels as the server sends them: [frames] frames of [bands] bands, each
+/// [frameMs] long, every value [value] of its frame and band (0 to 255).
+Uint8List levelsBytes({
+  required int frames,
+  int bands = 16,
+  int frameMs = 50,
+  int Function(int frame, int band)? value,
+}) {
+  final bytes = Uint8List(12 + frames * bands);
+  bytes.setAll(0, ascii.encode('MLVL'));
+  bytes[4] = 1;
+  bytes[5] = bands;
+  ByteData.sublistView(bytes)
+    ..setUint16(6, frameMs, Endian.little)
+    ..setUint32(8, frames, Endian.little);
+  for (var frame = 0; frame < frames; frame++) {
+    for (var band = 0; band < bands; band++) {
+      bytes[12 + frame * bands + band] = value?.call(frame, band) ?? 200;
+    }
+  }
+  return bytes;
 }

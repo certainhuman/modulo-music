@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/shell/levels_backdrop.dart';
 import 'package:modulo/theme/tokens.dart';
 
 /// How far apart two colours are in lightness, from 1 (the same) to 21
@@ -67,6 +68,33 @@ void main() {
       // The play button's icon on the accent.
       expect(Palette.onAccent, readableOn(colors.accent), reason: cover);
     }
+  });
+
+  test('and on the bars behind the mini player, which can be seen', () {
+    void check(Color card, String cover) {
+      final bars = LevelsBackdrop.colorOn(card);
+      expect(Palette.text, readableOn(bars), reason: cover);
+      expect(Palette.textSecondary, readableOn(bars), reason: cover);
+      // Not so close to the card as to be lost on it.
+      expect(contrast(bars, card), greaterThan(1.25), reason: cover);
+    }
+
+    for (var hue = 0; hue < 360; hue += 15) {
+      for (final chroma in [0, 16, 40, 90]) {
+        for (final tone in [20, 50, 85]) {
+          final colors = ArtColors.from(
+            Hct.from(
+              hue.toDouble(),
+              chroma.toDouble(),
+              tone.toDouble(),
+            ).toInt(),
+          );
+          check(colors.tint, 'hue $hue, chroma $chroma, tone $tone');
+        }
+      }
+    }
+    // A card with no cover.
+    check(Palette.selected, 'no cover');
   });
 
   test('and on the colours of pages without a cover', () {

@@ -77,6 +77,9 @@ pub struct Rendition {
     pub loudness_lufs: Option<f64>,
     /// The highest true peak, in dBTP, once measured.
     pub true_peak_dbtp: Option<f64>,
+    /// Whether its levels, for drawing bars that move with the music, have
+    /// been worked out: `GET /catalog/tracks/{id}/levels` has them.
+    pub levels: bool,
 }
 
 impl Rendition {

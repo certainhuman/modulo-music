@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_riverpod/misc.dart';
+import 'package:modulo/auth/device_name_io.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/offline/background_transport.dart';
 import 'package:modulo/offline/download_transport.dart';
@@ -16,8 +18,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Sets up what the app needs from a computer or phone, and returns the
 /// overrides that hand it to the app: the Rust bridge, the system's media
-/// controls and credential store, and a folder to keep downloads in.
+/// controls and credential store, a folder to keep downloads in, and what
+/// the device is called.
 Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
+  // A phone is asked what it is called while the rest is set up.
+  final name = loadDeviceName();
   await RustLib.init();
   final systemMedia = await startSystemMediaSession();
   // The app's own data folder, which the system does not clear on a whim the
@@ -28,6 +33,7 @@ Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
   final window = await WindowChrome.takeOver();
 
   return [
+    deviceNameProvider.overrideWithValue(await name),
     windowChromeProvider.overrideWithValue(window),
     systemMediaSessionProvider.overrideWithValue(systemMedia),
     tokenStoreProvider.overrideWithValue(createTokenStore(preferences)),

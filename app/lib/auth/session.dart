@@ -32,7 +32,8 @@ class Session {
 final cookieSessionProvider = Provider<bool>((ref) => false);
 
 /// What the server shows for this device in a list of where an account is
-/// signed in.
+/// signed in. A phone has to be asked, so the app does that when it starts
+/// and sets this then.
 final deviceNameProvider = Provider<String>((ref) => deviceName());
 
 /// Whether the server still has no accounts and wants its first one made.

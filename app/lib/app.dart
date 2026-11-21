@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
@@ -7,6 +8,24 @@ import 'package:modulo/shell/app_shortcuts.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/widgets/wordmark.dart';
+
+/// The system's navigation bar, where a phone has one with buttons, is
+/// whatever the app has at the foot of its screen, with the system's
+/// buttons light on it, rather than a strip of the system's own colour.
+/// The app is drawn behind it (see [drawBehindSystemBars]), and every
+/// screen keeps what can be pressed clear of it.
+const _systemBars = SystemUiOverlayStyle(
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.light,
+  // Android otherwise puts a veil of its own behind the buttons.
+  systemNavigationBarContrastEnforced: false,
+);
+
+/// Has the app drawn from edge to edge of the screen, behind the system's
+/// bars, as newer Androids do in any case: called once as the app starts.
+Future<void> drawBehindSystemBars() =>
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
 class ModuloApp extends StatefulWidget {
   const ModuloApp({super.key});
@@ -31,8 +50,11 @@ class _ModuloAppState extends State<ModuloApp> {
       darkTheme: _theme,
       themeMode: ThemeMode.dark,
       navigatorKey: _navigator,
-      builder: (context, child) => WindowFrame(
-        child: AppShortcuts(navigatorKey: _navigator, child: child!),
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: _systemBars,
+        child: WindowFrame(
+          child: AppShortcuts(navigatorKey: _navigator, child: child!),
+        ),
       ),
       home: const _Gate(),
     );

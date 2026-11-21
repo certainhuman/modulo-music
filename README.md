@@ -855,6 +855,9 @@ and what is playing marked. It can be folded down to covers alone, and
 folds itself below 1000; the app remembers which. The page is beside it,
 and the player bar along the foot. Narrower, on a phone, there are three
 tabs at the foot (Home, Search, Library) with the mini player above them.
+Where a phone has the system's buttons for back, home and recent apps
+along its foot, they sit on the app's own background rather than on a
+strip of their own.
 
 The round button with your initial, at the top right of the page in a
 window and at the top of Home, Search and the Library on a phone, opens

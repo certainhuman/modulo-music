@@ -4,6 +4,7 @@ mod art;
 mod auth;
 mod catalog;
 mod collections;
+mod devices;
 mod error;
 mod fetch;
 mod library;
@@ -63,6 +64,9 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/password", post(auth::change_password))
         .route("/users", get(auth::list_users).post(auth::create_user))
         .route("/users/{id}", delete(auth::delete_user))
+        .route("/devices", get(devices::list))
+        .route("/devices/this", put(devices::rename))
+        .route("/devices/connect", get(devices::connect))
         .route("/admin/sources", get(sources::list))
         .route("/admin/sources/order", put(sources::reorder))
         .route("/admin/sources/{key}", put(sources::update))

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -82,7 +83,10 @@ class DesktopShell extends ConsumerWidget {
       ),
       // In this slot rather than in the body so that passing messages
       // appear above the player, not over its controls.
-      bottomNavigationBar: const NowPlayingBar(),
+      bottomNavigationBar: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [PlayingElsewhere(), NowPlayingBar()],
+      ),
     );
   }
 }

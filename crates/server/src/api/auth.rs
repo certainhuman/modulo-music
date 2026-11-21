@@ -336,6 +336,7 @@ pub async fn sign_out(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     store::delete_session(&state.db, session.id).await?;
+    state.devices.signed_out(session.user.id, session.id);
     let mut response = StatusCode::NO_CONTENT.into_response();
     if cookie.is_some() {
         let forget = session_cookie(None, &headers)?;
@@ -369,6 +370,9 @@ pub async fn change_password(
     limiter.succeeded(address, username);
     let new_hash = password::hash(request.new_password).await?;
     store::set_password(&state.db, session.user.id, &new_hash, session.id).await?;
+    state
+        .devices
+        .signed_out_everywhere(session.user.id, Some(session.id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -414,6 +418,7 @@ pub async fn delete_user(
         });
     }
     if store::delete_user(&state.db, id).await? {
+        state.devices.signed_out_everywhere(id, None);
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound("user"))

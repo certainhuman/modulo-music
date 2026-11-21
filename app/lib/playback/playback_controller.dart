@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -113,6 +115,7 @@ class PlaybackState {
     this.repeat = Repeat.off,
     this.shuffled = false,
     this.radio,
+    this.remote,
   });
 
   final List<QueueItem> queue;
@@ -133,6 +136,10 @@ class PlaybackState {
 
   /// The radio station that keeps the queue going, if one is on.
   final RadioStation? radio;
+
+  /// Another device this app controls, while it does. All of this state is
+  /// then that device's, and the app's controls act on it.
+  final RemoteDevice? remote;
 
   QueueItem? get current =>
       index >= 0 && index < queue.length ? queue[index] : null;
@@ -168,6 +175,7 @@ class PlaybackState {
     repeat: repeat ?? this.repeat,
     shuffled: shuffled ?? this.shuffled,
     radio: clearRadio ? null : radio ?? this.radio,
+    remote: remote,
   );
 }
 
@@ -182,9 +190,39 @@ final playbackEngineProvider = Provider<PlaybackEngine>((ref) {
 
 /// Position within the current track. Kept apart from [PlaybackState]
 /// because it changes several times a second.
-final playbackPositionProvider = StreamProvider<Duration>(
-  (ref) => ref.watch(playbackEngineProvider).position,
-);
+///
+/// While the app controls another device, it is that device's, worked out
+/// from what it last said.
+final playbackPositionProvider = StreamProvider<Duration>((ref) {
+  final remote = ref.watch(playbackProvider.select((state) => state.remote));
+  if (remote != null) {
+    return _positionOf(remote, ref.watch(clockProvider));
+  }
+  final engine = ref.watch(playbackEngineProvider);
+  // Where it was, until the engine next says: coming back from controlling
+  // another device, the engine stays quiet until it plays.
+  return _startingWith(
+    ref.read(playbackProvider.notifier).localPosition,
+    engine.position,
+  );
+});
+
+Stream<Duration> _startingWith(Duration first, Stream<Duration> rest) async* {
+  yield first;
+  yield* rest;
+}
+
+Stream<Duration> _positionOf(
+  RemoteDevice remote,
+  DateTime Function() clock,
+) async* {
+  yield remote.positionAt(clock());
+  if (!remote.playing) return;
+  yield* Stream.periodic(
+    const Duration(milliseconds: 250),
+    (_) => remote.positionAt(clock()),
+  );
+}
 
 /// The recording being started, from a search or an album looked at, while
 /// the server makes sure it can be played.
@@ -283,12 +321,19 @@ class PlaybackController extends Notifier<PlaybackState> {
     final subscriptions = <StreamSubscription<void>>[
       _engine.playing.listen((playing) {
         if (playing) _stopped = false;
-        state = state.copyWith(playing: playing);
+        _local = _local.copyWith(playing: playing);
       }),
       _engine.duration.listen((duration) {
-        state = state.copyWith(duration: duration);
+        _local = _local.copyWith(duration: duration);
       }),
       _engine.index.listen((index) {
+        // Set aside, it only keeps track.
+        if (_parked case final parked?) {
+          if (index >= 0 && index < parked.queue.length) {
+            _parked = parked.copyWith(index: index);
+          }
+          return;
+        }
         if (index != state.index && index >= 0 && index < state.queue.length) {
           _position = Duration.zero;
           state = state.copyWith(index: index, duration: Duration.zero);
@@ -300,6 +345,13 @@ class PlaybackController extends Notifier<PlaybackState> {
       }),
       _engine.position.listen(_heard),
       _engine.errors.listen((error) {
+        if (_parked != null) {
+          developer.log(
+            'Could not play while set aside: $error',
+            name: 'modulo.playback',
+          );
+          return;
+        }
         // The engine opens the next track a little early. If that fails it
         // says so then, about a track that is not playing, and tries again
         // when the track is reached, saying so again if it still fails.
@@ -392,12 +444,26 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// never queued. If the one at [startAt] cannot be played, nothing is.
   ///
   /// A radio station playing stops, unless [radio] is the one to play on.
+  ///
+  /// It starts [at] that far into the first track, and paused unless
+  /// [play]. While the app controls another device, that device plays it.
   Future<void> playList(
     List<QueueItem> items, {
     required int startAt,
     RadioStation? radio,
+    Duration at = Duration.zero,
+    bool play = true,
   }) async {
     if (startAt < 0 || startAt >= items.length) return;
+    final asked = PlayerSnapshot(
+      queue: items,
+      index: startAt,
+      position: at,
+      playing: play,
+      repeat: state.repeat,
+      radio: radio,
+    );
+    if (_toRemote('play', asked.toJson())) return;
     final canPlay = _canPlay();
     if (!canPlay(items[startAt])) return;
 
@@ -424,6 +490,8 @@ class PlaybackController extends Notifier<PlaybackState> {
       startAt: startAt,
       // Only the streamed items use these; local files need no sign-in.
       headers: server.authHeaders,
+      at: at,
+      play: play,
     );
     // Opening a new queue may set the engine's own back.
     if (state.repeat != Repeat.off) await _engine.setRepeat(state.repeat);
@@ -457,6 +525,13 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Those that cannot be played now are left out. Returns how many went
   /// in.
   Future<int> enqueue(List<QueueItem> items, {required bool next}) async {
+    if (items.isEmpty) return 0;
+    if (_toRemote('enqueue', {
+      'items': [for (final item in items) queueItemToJson(item)],
+      'next': next,
+    })) {
+      return items.length;
+    }
     final playable = items.where(_canPlay()).toList();
     if (playable.isEmpty) return 0;
     if (state.queue.isEmpty) {
@@ -495,12 +570,15 @@ class PlaybackController extends Notifier<PlaybackState> {
       return;
     }
     final current = state.current;
+    final version = _version;
     final queue = [...state.queue];
     queue.insert(to, queue.removeAt(from));
     state = state.copyWith(
       queue: queue,
       index: queue.indexWhere((item) => identical(item, current)),
     );
+    // The other device's own word follows, and replaces this.
+    if (_toRemote('move', {'from': from, 'to': to, ...version})) return;
     await _engine.move(from, to);
   }
 
@@ -510,16 +588,19 @@ class PlaybackController extends Notifier<PlaybackState> {
       return;
     }
     final removed = state.queue[index];
+    final version = _version;
     state = state.copyWith(
       queue: [...state.queue]..removeAt(index),
       index: index < state.index ? state.index - 1 : state.index,
     );
+    if (_toRemote('remove', {'index': index, ...version})) return;
     _unshuffled?.removeWhere((item) => identical(item, removed));
     await _engine.remove(index);
   }
 
   /// Takes everything after what is playing out of the queue.
   Future<void> clearUpNext() async {
+    if (_toRemote('clear_up_next')) return;
     final last = state.queue.length - 1;
     if (last <= state.index) return;
     final keep = state.index + 1;
@@ -533,6 +614,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Plays the track at [index] in the queue from its start.
   Future<void> jumpTo(int index) async {
     if (index < 0 || index >= state.queue.length) return;
+    if (_toRemote('jump', {'index': index, ..._version})) return;
     if (index == state.index) {
       await seek(Duration.zero);
       await _engine.play();
@@ -543,6 +625,7 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Puts what is up next in a random order, or back in the order it was.
   Future<void> toggleShuffle() async {
+    if (_toRemote('shuffle', {'on': !state.shuffled})) return;
     final upNext = state.upNext;
     final List<QueueItem> order;
     if (state.shuffled) {
@@ -583,6 +666,12 @@ class PlaybackController extends Notifier<PlaybackState> {
       Repeat.all => Repeat.one,
       Repeat.one => Repeat.off,
     };
+    await setRepeat(repeat);
+  }
+
+  /// What happens at the end of a track, from now on.
+  Future<void> setRepeat(Repeat repeat) async {
+    if (_toRemote('repeat', {'mode': repeat.name})) return;
     state = state.copyWith(repeat: repeat);
     await _engine.setRepeat(repeat);
   }
@@ -721,6 +810,12 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Adds [items] to the end of the queue.
   Future<void> append(List<QueueItem> items) async {
     if (items.isEmpty || state.queue.isEmpty) return;
+    if (_toRemote('enqueue', {
+      'items': [for (final item in items) queueItemToJson(item)],
+      'next': false,
+    })) {
+      return;
+    }
     state = state.copyWith(queue: [...state.queue, ...items]);
     await _engine.append([
       for (final item in items) _urlOf(item),
@@ -731,6 +826,8 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// The real track is swapped in, so it can be made a favourite, put in
   /// a playlist and counted as played.
   Future<void> _settleUpcoming(int index) async {
+    // Another device's queue is its own to settle.
+    if (state.remote != null) return;
     final item = state.queue.elementAtOrNull(index);
     final recording = item?.recording;
     if (item == null || recording == null) return;
@@ -797,8 +894,14 @@ class PlaybackController extends Notifier<PlaybackState> {
     required String title,
     QueueItem? first,
   }) async {
-    final server = ref.read(serverApiProvider);
     final station = RadioStation(seed: seed, title: title);
+    if (_toRemote('start_radio', {
+      'station': station.toJson(),
+      if (first != null) 'first': queueItemToJson(first),
+    })) {
+      return;
+    }
+    final server = ref.read(serverApiProvider);
     final recording = first?.recording;
     final starting = ref.read(startingProvider.notifier);
     if (recording != null) starting.start(recording);
@@ -838,6 +941,7 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Stops adding songs from the station. What it queued stays.
   void stopRadio() {
+    if (_toRemote('stop_radio')) return;
     if (state.radio != null) state = state.copyWith(clearRadio: true);
   }
 
@@ -960,20 +1064,39 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Stops playing and empties the queue, as when signing out.
   Future<void> stop() async {
+    controlThisDevice();
     await _engine.stop();
     _position = Duration.zero;
     _unshuffled = null;
     state = PlaybackState(repeat: state.repeat);
   }
 
-  Future<void> togglePlaying() =>
-      state.playing ? _engine.pause() : _engine.play();
+  Future<void> togglePlaying() => state.playing ? pause() : resume();
+
+  Future<void> pause() async {
+    if (_toRemote('pause')) {
+      _guess(playing: false);
+      return;
+    }
+    await _engine.pause();
+  }
+
+  /// Plays on, if there is anything to play.
+  Future<void> resume() async {
+    if (_toRemote('resume')) {
+      _guess(playing: true);
+      return;
+    }
+    if (state.current != null) await _engine.play();
+  }
 
   Future<void> next() async {
+    if (_toRemote('next')) return;
     if (state.hasNext) await _engine.next();
   }
 
   Future<void> previous() async {
+    if (_toRemote('previous')) return;
     if (_position > restartThreshold || !state.hasPrevious) {
       await seek(Duration.zero);
     } else {
@@ -985,13 +1108,141 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// what swiping back to its cover does. [previous], the button, first
   /// starts this one again.
   Future<void> stepBack() async {
-    if (state.hasPrevious) await _engine.previous();
+    if (!state.hasPrevious) return;
+    if (_toRemote('jump', {'index': state.index - 1, ..._version})) return;
+    await _engine.previous();
   }
 
   Future<void> seek(Duration position) async {
+    if (_toRemote('seek', {'position_ms': position.inMilliseconds})) {
+      _guess(position: position);
+      return;
+    }
     await _engine.seek(position);
     _position = position;
     _publish(positionJumped: true);
+  }
+
+  // --- Another device ---------------------------------------------------------
+
+  /// This device's own playback, set aside while the app controls another
+  /// device. Its queue stays loaded in the engine, paused.
+  PlaybackState? _parked;
+
+  /// This device's own playback, as the engine changes it: set aside or
+  /// not.
+  PlaybackState get _local => _parked ?? state;
+
+  set _local(PlaybackState local) {
+    if (_parked != null) {
+      _parked = local;
+    } else {
+      state = local;
+    }
+  }
+
+  /// This device's own playback, as other devices are told of it, whether
+  /// or not the app controls another device just now.
+  PlaybackState get localState => _local;
+
+  /// How far into its track this device's own playback is.
+  Duration get localPosition => _position;
+
+  /// Has the app control [device]: it shows what that device plays, and
+  /// its controls act there. This device's own playback pauses and waits,
+  /// for [controlThisDevice].
+  Future<void> control(RemoteDevice device) async {
+    if (state.remote == null) {
+      final wasPlaying = state.playing;
+      _parked = state;
+      state = _mirrorOf(device);
+      if (wasPlaying) await _engine.pause();
+      return;
+    }
+    state = _mirrorOf(device);
+  }
+
+  /// Takes in what the device the app controls now says it plays.
+  void mirror(RemoteDevice device) {
+    if (state.remote?.id == device.id) state = _mirrorOf(device);
+  }
+
+  /// Has the app control this device again, bringing back what it played,
+  /// paused where it was.
+  void controlThisDevice() {
+    if (state.remote == null) return;
+    state = _parked ?? PlaybackState(repeat: state.repeat);
+    _parked = null;
+  }
+
+  /// Plays [snapshot]'s queue from where it was: what another device hands
+  /// over. Plays or waits as [snapshot] did, unless told [play].
+  Future<void> playSnapshot(PlayerSnapshot snapshot, {bool? play}) async {
+    controlThisDevice();
+    if (snapshot.current == null) return;
+    state = state.copyWith(repeat: snapshot.repeat);
+    await playList(
+      snapshot.queue,
+      startAt: snapshot.index,
+      radio: snapshot.radio,
+      at: snapshot.position,
+      play: play ?? snapshot.playing,
+    );
+    if (snapshot.shuffled && !state.shuffled) {
+      // Already in its random order; putting it back in order keeps it.
+      _unshuffled = [...state.upNext];
+      state = state.copyWith(shuffled: true);
+    }
+    if (state.current?.isUpcoming ?? false) {
+      unawaited(_settleUpcoming(state.index));
+    }
+  }
+
+  static PlaybackState _mirrorOf(RemoteDevice device) {
+    final played = device.state ?? const PlayerSnapshot();
+    return PlaybackState(
+      queue: played.queue,
+      index: played.index,
+      playing: device.playing,
+      duration: played.duration,
+      repeat: played.repeat,
+      shuffled: played.shuffled,
+      radio: played.radio,
+      remote: device,
+    );
+  }
+
+  /// Sends [action] to the device the app controls, if it controls one.
+  /// Returns whether it did.
+  bool _toRemote(String action, [Json arguments = const {}]) {
+    final remote = state.remote;
+    if (remote == null) return false;
+    ref.read(remoteLinkProvider).command(remote, action, arguments);
+    return true;
+  }
+
+  /// The other device's count of changes to its queue, for commands that
+  /// name a place in it.
+  Json get _version => {
+    'queue_version': state.remote?.state?.queueVersion ?? 0,
+  };
+
+  /// Shows a change asked of the other device at once, as it most likely
+  /// turns out, until the device's own word replaces it.
+  void _guess({bool? playing, Duration? position}) {
+    final remote = state.remote;
+    final played = remote?.state;
+    if (remote == null || played == null) return;
+    final now = ref.read(clockProvider)();
+    state = _mirrorOf(
+      remote.withState(
+        played.copyWith(
+          position: position ?? remote.positionAt(now),
+          playing: playing,
+        ),
+        heardAt: now,
+      ),
+    );
   }
 
   /// Has the engine play the current track at the loudness chosen in
@@ -1036,6 +1287,10 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Notes a new position. Time that passed while playing counts as heard;
   /// a jump, from seeking, does not.
   void _heard(Duration position) {
+    if (_parked != null) {
+      _position = position;
+      return;
+    }
     // A failure is over once another track plays.
     if (state.error != null &&
         state.index != _errorIndex &&
@@ -1106,6 +1361,9 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   Future<void> _obey(MediaCommand command) async {
+    // The system shows nothing while another device is controlled; its
+    // buttons are for this device's own playback.
+    if (state.remote != null) return;
     switch (command) {
       case Play():
         if (state.current != null) await _engine.play();
@@ -1132,7 +1390,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   void _publish({bool positionJumped = false}) {
     final current = state.current;
     if (current != null) _findArtwork(current);
-    final info = current == null || _stopped
+    final info = current == null || _stopped || state.remote != null
         ? null
         : NowPlayingInfo(
             id: current.track.id,

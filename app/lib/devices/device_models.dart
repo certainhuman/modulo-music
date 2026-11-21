@@ -1,0 +1,218 @@
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/server/models.dart';
+
+/// A queue entry as devices tell each other of it.
+Json queueItemToJson(QueueItem item) => {
+  'track': item.track.toJson(),
+  'album_title': item.albumTitle,
+  'album_id': ?item.albumId,
+  'recording': ?item.recording,
+  'album_musicbrainz_id': ?item.albumMusicbrainzId,
+  if (item.fromRadio) 'from_radio': true,
+};
+
+/// Read back from [queueItemToJson]; `null` for an entry that makes no
+/// sense.
+QueueItem? queueItemFromJson(Object? json) {
+  if (json is! Json || json['track'] is! Json) return null;
+  try {
+    return QueueItem(
+      track: Track.fromJson(json['track'] as Json),
+      albumTitle: json['album_title'] as String? ?? '',
+      albumId: json['album_id'] as String?,
+      recording: json['recording'] as String?,
+      albumMusicbrainzId: json['album_musicbrainz_id'] as String?,
+      fromRadio: json['from_radio'] as bool? ?? false,
+    );
+  } on Object {
+    return null;
+  }
+}
+
+List<QueueItem> queueFromJson(Object? json) => [
+  if (json is List<dynamic>)
+    for (final entry in json) ?queueItemFromJson(entry),
+];
+
+Repeat _repeatOf(Object? name) =>
+    Repeat.values.where((repeat) => repeat.name == name).firstOrNull ??
+    Repeat.off;
+
+Duration _ms(Object? value) =>
+    Duration(milliseconds: value is num ? value.round() : 0);
+
+/// What a device plays: its queue, where in it, and how.
+class PlayerSnapshot {
+  const PlayerSnapshot({
+    this.queue = const [],
+    this.queueVersion = 0,
+    this.index = 0,
+    this.position = Duration.zero,
+    this.duration = Duration.zero,
+    this.playing = false,
+    this.repeat = Repeat.off,
+    this.shuffled = false,
+    this.volume,
+    this.radio,
+  });
+
+  /// [queue] is the one to keep when the JSON has none, as the server
+  /// leaves it out when it has not changed.
+  factory PlayerSnapshot.fromJson(Json json, {List<QueueItem>? queue}) =>
+      PlayerSnapshot(
+        queue: json.containsKey('queue')
+            ? queueFromJson(json['queue'])
+            : queue ?? const [],
+        queueVersion: (json['queue_version'] as num?)?.toInt() ?? 0,
+        index: (json['index'] as num?)?.toInt() ?? 0,
+        position: _ms(json['position_ms']),
+        duration: _ms(json['duration_ms']),
+        playing: json['playing'] as bool? ?? false,
+        repeat: _repeatOf(json['repeat']),
+        shuffled: json['shuffled'] as bool? ?? false,
+        volume: (json['volume'] as num?)?.toDouble(),
+        radio: RadioStation.fromJson(json['radio']),
+      );
+
+  final List<QueueItem> queue;
+
+  /// The playing device's count of changes to its queue. Commands that name
+  /// a place in the queue carry it, so a device whose queue has changed
+  /// since can tell.
+  final int queueVersion;
+  final int index;
+
+  /// How far into the current track, when this was said.
+  final Duration position;
+  final Duration duration;
+  final bool playing;
+  final Repeat repeat;
+  final bool shuffled;
+
+  /// From 0 to 1, where the device has a volume of its own.
+  final double? volume;
+  final RadioStation? radio;
+
+  QueueItem? get current =>
+      index >= 0 && index < queue.length ? queue[index] : null;
+
+  bool get isEmpty => queue.isEmpty;
+
+  /// As sent to the server. [withQueue] false leaves the queue out.
+  Json toJson({bool withQueue = true}) => {
+    if (withQueue) 'queue': [for (final item in queue) queueItemToJson(item)],
+    'queue_version': queueVersion,
+    'index': index,
+    'position_ms': position.inMilliseconds,
+    'duration_ms': duration.inMilliseconds,
+    'playing': playing,
+    'repeat': repeat.name,
+    'shuffled': shuffled,
+    'volume': ?volume,
+    'radio': radio?.toJson(),
+  };
+
+  PlayerSnapshot copyWith({Duration? position, bool? playing}) =>
+      PlayerSnapshot(
+        queue: queue,
+        queueVersion: queueVersion,
+        index: index,
+        position: position ?? this.position,
+        duration: duration,
+        playing: playing ?? this.playing,
+        repeat: repeat,
+        shuffled: shuffled,
+        volume: volume,
+        radio: radio,
+      );
+}
+
+/// Another of the account's devices, or this one, as the server says.
+class RemoteDevice {
+  const RemoteDevice({
+    required this.id,
+    required this.name,
+    this.platform,
+    this.online = false,
+    this.state,
+    required this.heardAt,
+    this.seenAgo = Duration.zero,
+  });
+
+  /// [previous] is what was known of it before, whose queue is kept if
+  /// this does not bring one. [now] is when this came.
+  factory RemoteDevice.fromJson(
+    Json json, {
+    RemoteDevice? previous,
+    required DateTime now,
+  }) {
+    final state = json['state'];
+    final updatedAgo = _ms(json['updated_ms_ago']);
+    return RemoteDevice(
+      id: json['id'] as String,
+      name: json['name'] as String? ?? 'A device',
+      platform: json['platform'] as String?,
+      online: json['online'] as bool? ?? false,
+      state: state is Json
+          ? PlayerSnapshot.fromJson(state, queue: previous?.state?.queue)
+          : null,
+      // When the state was true, by this device's clock.
+      heardAt: now.subtract(updatedAgo),
+      seenAgo: _ms(json['seen_ms_ago']),
+    );
+  }
+
+  final String id;
+  final String name;
+
+  /// `windows`, `android`, `web`, ..., as the device said.
+  final String? platform;
+  final bool online;
+  final PlayerSnapshot? state;
+
+  /// When [state] was true, by this device's clock.
+  final DateTime heardAt;
+
+  /// How long ago it was last connected, as the server said.
+  final Duration seenAgo;
+
+  /// Whether it has a queue to carry on from.
+  bool get hasQueue => state?.current != null;
+
+  bool get playing => online && (state?.playing ?? false);
+
+  /// How far into its track it is at [now]: further than it said by the
+  /// time since, while it plays.
+  Duration positionAt(DateTime now) {
+    final state = this.state;
+    if (state == null) return Duration.zero;
+    if (!playing) return state.position;
+    final position = state.position + now.difference(heardAt);
+    return state.duration > Duration.zero && position > state.duration
+        ? state.duration
+        : position;
+  }
+
+  /// The same device, playing [state] as of [heardAt].
+  RemoteDevice withState(PlayerSnapshot state, {required DateTime heardAt}) =>
+      RemoteDevice(
+        id: id,
+        name: name,
+        platform: platform,
+        online: online,
+        state: state,
+        heardAt: heardAt,
+        seenAgo: seenAgo,
+      );
+
+  RemoteDevice copyWith({String? name, bool? online}) => RemoteDevice(
+    id: id,
+    name: name ?? this.name,
+    platform: platform,
+    online: online ?? this.online,
+    state: state,
+    heardAt: heardAt,
+    seenAgo: seenAgo,
+  );
+}

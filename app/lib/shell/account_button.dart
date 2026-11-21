@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/devices/devices_sheet.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
@@ -22,6 +23,7 @@ class AccountButton extends ConsumerWidget {
     final colors = ModuloColors.of(context);
     final user = ref.watch(sessionProvider).value?.user;
     final name = user?.username ?? '';
+    final shell = context;
     return PopupMenuButton<VoidCallback>(
       tooltip: 'Account',
       position: PopupMenuPosition.under,
@@ -35,6 +37,12 @@ class AccountButton extends ConsumerWidget {
               style: theme.textTheme.bodySmall,
             ),
           ),
+        // Here as well as by the player, which a phone shows only while
+        // something plays here.
+        PopupMenuItem(
+          value: () => showDevices(shell),
+          child: const Text('Devices'),
+        ),
         PopupMenuItem(
           value: () => openPlace(ref, const SettingsPlace()),
           child: const Text('Settings'),

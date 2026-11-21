@@ -5,6 +5,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
+import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -105,6 +106,7 @@ Future<TestApp> pumpApp(
         sharedPreferencesProvider.overrideWithValue(app.preferences),
         httpClientProvider.overrideWithValue(app.server.client),
         playbackEngineProvider.overrideWithValue(app.engine),
+        syncConnectorProvider.overrideWithValue(app.server.devices.connect),
         tokenStoreProvider.overrideWithValue(app.tokens),
         offlineStoreProvider.overrideWithValue(app.offline),
         deviceNameProvider.overrideWithValue('test device'),

@@ -77,14 +77,32 @@ class MediaKitEngine implements PlaybackEngine {
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers = const {},
+    Duration at = Duration.zero,
+    bool play = true,
   }) async {
-    // Opening a queue starts it playing.
     await _webGain?.resume();
+    final later = at > Duration.zero;
     await _player.open(
       Playlist([
         for (final url in queue) Media(url.toString(), httpHeaders: headers),
       ], index: startAt),
+      // Started part way in, it waits until it is there, so the start of
+      // the track is not heard first.
+      play: play && !later,
     );
+    if (!later) return;
+    // A track can only be sought once it is open, which its length shows.
+    if (_player.state.duration <= Duration.zero) {
+      try {
+        await _player.stream.duration
+            .firstWhere((duration) => duration > Duration.zero)
+            .timeout(networkTimeout);
+      } on TimeoutException {
+        // Played from its start, then, rather than not at all.
+      }
+    }
+    await _player.seek(at);
+    if (play) await _player.play();
   }
 
   @override

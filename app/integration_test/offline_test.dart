@@ -53,9 +53,17 @@ class _WatchedEngine implements PlaybackEngine {
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers = const {},
+    Duration at = Duration.zero,
+    bool play = true,
   }) {
     opened = queue;
-    return _real.open(queue, startAt: startAt, headers: headers);
+    return _real.open(
+      queue,
+      startAt: startAt,
+      headers: headers,
+      at: at,
+      play: play,
+    );
   }
 
   @override

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/core/core_info.dart';
+import 'package:modulo/devices/device_name_tile.dart';
 import 'package:modulo/features/settings/password_dialog.dart';
 import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/features/settings/sources_section.dart';
@@ -106,7 +107,11 @@ class _AccountGroup extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(sessionProvider).value?.user;
     if (user == null) return const SizedBox.shrink();
-    return const SettingsGroup(title: 'Account', children: [_AccountTile()]);
+    return const SettingsGroup(
+      title: 'Account',
+      // What the account's other devices call this one.
+      children: [_AccountTile(), DeviceNameTile()],
+    );
   }
 }
 

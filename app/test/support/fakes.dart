@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/system/system_media_session.dart';
 
@@ -213,6 +214,9 @@ class FakeServer {
 
   /// When set, every request fails as if the server were unreachable.
   bool unreachable = false;
+
+  /// The devices channel, and the account's other devices.
+  late final devices = FakeDeviceHub(this);
 
   /// Every URL requested, in order.
   final requests = <Uri>[];
@@ -1372,6 +1376,17 @@ class FakeServer {
         // The browser is told to forget its cookie.
         if (byCookie) browserCookie = null;
         return http.Response('', 204);
+      case ('PUT', ['api', 'v1', 'devices', 'this']):
+        final name = (body['name'] as String? ?? '').trim();
+        if (name.isEmpty) {
+          return _error(
+            400,
+            'bad_request',
+            "the device's name must not be empty",
+          );
+        }
+        devices.thisName = name;
+        return _json({'id': FakeDeviceHub.thisDevice, 'name': name});
       case ('POST', ['api', 'v1', 'plays']):
         final sent = (body['plays'] as List<dynamic>)
             .cast<Map<String, dynamic>>();
@@ -1790,13 +1805,20 @@ class FakeEngine implements PlaybackEngine {
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers = const {},
+    Duration at = Duration.zero,
+    bool play = true,
   }) async {
     this.queue = queue;
     this.headers = headers;
     _current = startAt;
+    openedAt = at;
     _index.add(startAt);
-    _playing.add(true);
+    if (at > Duration.zero) _position.add(at);
+    _playing.add(play);
   }
+
+  /// How far into its first track the queue was last opened.
+  Duration openedAt = Duration.zero;
 
   @override
   Future<void> append(
@@ -1945,4 +1967,215 @@ class FakeSystemMediaSession implements SystemMediaSession {
     if (broken) throw StateError('the system media controls are gone');
     published.add(nowPlaying);
   }
+}
+
+/// Stands in for the server's devices channel, with the account's other
+/// devices as a test sets them up.
+class FakeDeviceHub {
+  FakeDeviceHub(this._server);
+
+  final FakeServer _server;
+
+  /// What the server calls the device the app runs on.
+  static const thisDevice = 'this-device';
+
+  /// That device's name, as the server has it.
+  String thisName = 'test device';
+
+  /// The account's other devices, as the server describes them, by ID.
+  final others = <String, Map<String, dynamic>>{};
+
+  /// Every frame the app sent, decoded, in order.
+  final sent = <Map<String, dynamic>>[];
+
+  /// The channel the app has open, if any.
+  FakeSyncChannel? channel;
+
+  /// How many times the app has connected or tried to.
+  int connects = 0;
+
+  /// When set, connecting is refused with this HTTP status.
+  int? refuse;
+
+  /// What the app said it plays, latest last.
+  List<Map<String, dynamic>> get states => [
+    for (final frame in sent)
+      if (frame['type'] == 'state') frame['state'] as Map<String, dynamic>,
+  ];
+
+  /// The commands the app sent other devices.
+  List<Map<String, dynamic>> get commands => [
+    for (final frame in sent)
+      if (frame['type'] == 'command') frame,
+  ];
+
+  Future<SyncChannel> connect(Uri url, Map<String, String> headers) async {
+    connects++;
+    if (_server.unreachable) {
+      throw const SyncRefused('Could not reach the server.');
+    }
+    if (refuse case final status?) {
+      throw SyncRefused('Refused', status: status);
+    }
+    return channel = FakeSyncChannel(this);
+  }
+
+  /// Another device of the account, online or gone, playing [state] (as
+  /// [fakePlayerState] makes one) as of [updatedAgo]. Tells the app, if it
+  /// is connected.
+  void setDevice(
+    String id, {
+    String name = 'studio-pc',
+    String platform = 'windows',
+    bool online = true,
+    Map<String, dynamic>? state,
+    Duration updatedAgo = Duration.zero,
+    Duration seenAgo = Duration.zero,
+  }) {
+    final device = {
+      'id': id,
+      'name': name,
+      'platform': platform,
+      'online': online,
+      'state': state,
+      'updated_ms_ago': state == null ? null : updatedAgo.inMilliseconds,
+      'seen_ms_ago': online ? 0 : seenAgo.inMilliseconds,
+    };
+    others[id] = device;
+    channel?.receive({'type': 'device', 'device': device});
+  }
+
+  /// The device was signed out.
+  void remove(String id) {
+    others.remove(id);
+    channel?.receive({'type': 'device_removed', 'id': id});
+  }
+
+  /// A command from another device, as the server passes it on.
+  void command(String from, String action, [Map<String, dynamic>? args]) {
+    channel?.receive({
+      ...?args,
+      'type': 'command',
+      'action': action,
+      'from': from,
+      'from_name': others[from]?['name'] ?? 'A device',
+      'id': 'from-$from',
+    });
+  }
+}
+
+/// A track as devices tell each other of it, for [fakePlayerState].
+Map<String, dynamic> fakeQueueEntry(
+  String id,
+  String title, {
+  String artist = 'Radiohead',
+  String album = 'OK Computer',
+  int durationMs = 240000,
+}) => {
+  'track': {
+    'id': id,
+    'title': title,
+    'duration_ms': durationMs,
+    'artists': [
+      {'name': artist},
+    ],
+    'renditions': [
+      {'id': 'rendition-$id', 'codec': 'flac', 'lossless': true},
+    ],
+  },
+  'album_title': album,
+};
+
+/// What a device plays, as the server sends it.
+Map<String, dynamic> fakePlayerState({
+  List<Map<String, dynamic>>? queue,
+  int index = 0,
+  int positionMs = 0,
+  bool playing = true,
+  int queueVersion = 1,
+  double? volume,
+}) => {
+  'queue':
+      queue ??
+      [
+        fakeQueueEntry('remote-1', 'Lucky'),
+        fakeQueueEntry('remote-2', 'The Tourist'),
+      ],
+  'queue_version': queueVersion,
+  'index': index,
+  'position_ms': positionMs,
+  'duration_ms': 240000,
+  'playing': playing,
+  'repeat': 'off',
+  'shuffled': false,
+  'volume': ?volume,
+  'radio': null,
+};
+
+/// The app's end of the devices channel, as [FakeDeviceHub] answers it.
+class FakeSyncChannel implements SyncChannel {
+  FakeSyncChannel(this._hub);
+
+  final FakeDeviceHub _hub;
+  final _frames = StreamController<String>();
+  int? _closeCode;
+  bool _closed = false;
+
+  /// A frame from the server.
+  void receive(Map<String, dynamic> frame) {
+    if (!_closed) _frames.add(jsonEncode(frame));
+  }
+
+  @override
+  Stream<String> get messages => _frames.stream;
+
+  @override
+  void send(String frame) {
+    if (_closed) return;
+    final decoded = jsonDecode(frame) as Map<String, dynamic>;
+    _hub.sent.add(decoded);
+    switch (decoded['type']) {
+      case 'hello':
+        receive({
+          'type': 'welcome',
+          'device_id': FakeDeviceHub.thisDevice,
+          'devices': [
+            {
+              'id': FakeDeviceHub.thisDevice,
+              'name': _hub.thisName,
+              'platform': decoded['platform'],
+              'online': true,
+              'state': null,
+              'updated_ms_ago': null,
+              'seen_ms_ago': 0,
+            },
+            ..._hub.others.values,
+          ],
+        });
+      case 'command':
+        final target = _hub.others[decoded['to']];
+        if (target == null || target['online'] != true) {
+          receive({
+            'type': 'command_failed',
+            'id': decoded['id'],
+            'reason': target == null ? 'unknown_device' : 'offline',
+          });
+        }
+    }
+  }
+
+  @override
+  int? get closeCode => _closeCode;
+
+  /// The server ends the connection, with [code] if given.
+  void drop({int? code}) {
+    if (_closed) return;
+    _closeCode = code;
+    _closed = true;
+    unawaited(_frames.close());
+    if (identical(_hub.channel, this)) _hub.channel = null;
+  }
+
+  @override
+  Future<void> close() async => drop();
 }

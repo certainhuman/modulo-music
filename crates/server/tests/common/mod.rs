@@ -10,6 +10,7 @@ use std::time::Duration;
 use modulo_server::art::{Art, Services};
 use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
+use modulo_server::devices::Devices;
 use modulo_server::listen::ListenCache;
 use modulo_server::listenbrainz::ListenBrainzApi;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
@@ -112,6 +113,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         None,
         art_services(server),
     ));
+    let devices_db = db.clone();
     let mut state = AppState {
         sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
         streams: Arc::new(StreamResolver::new(None)),
@@ -146,6 +148,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         fetcher: None,
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(TrustedProxies::default()),
+        devices: Arc::new(Devices::new(devices_db)),
     };
     remeasure_with(&mut state, "ffmpeg");
     state

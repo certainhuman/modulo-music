@@ -425,6 +425,36 @@ void main() {
     expect(server.devices.channel, isNotNull);
   });
 
+  testWidgets('a phone signed in as "localhost (android)" takes its own '
+      'name once connected', (tester) async {
+    // As a phone signed in before the app could ask it what it is called.
+    final server = FakeServer()..devices.thisName = 'localhost (android)';
+    await pumpApp(
+      tester,
+      desktop,
+      server: server,
+      deviceName: 'Galaxy S24 Ultra',
+    );
+    expect(server.devices.channel, isNotNull);
+    expect(server.devices.thisName, 'Galaxy S24 Ultra');
+
+    await openSettings(tester);
+    expect(find.text('Galaxy S24 Ultra'), findsOneWidget);
+    expect(find.text('localhost (android)'), findsNothing);
+  });
+
+  testWidgets('a name its owner gave a device stays', (tester) async {
+    final server = FakeServer()..devices.thisName = 'Kitchen';
+    await pumpApp(
+      tester,
+      desktop,
+      server: server,
+      deviceName: 'Galaxy S24 Ultra',
+    );
+    expect(server.devices.channel, isNotNull);
+    expect(server.devices.thisName, 'Kitchen');
+  });
+
   testWidgets('this device can be renamed in Settings', (tester) async {
     final app = await pumpApp(tester, desktop);
     await openSettings(tester);

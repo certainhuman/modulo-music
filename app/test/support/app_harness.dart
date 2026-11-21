@@ -69,6 +69,7 @@ Future<TestApp> pumpApp(
   WindowState? window,
   bool browser = false,
   bool motion = false,
+  String deviceName = 'test device',
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -109,7 +110,7 @@ Future<TestApp> pumpApp(
         syncConnectorProvider.overrideWithValue(app.server.devices.connect),
         tokenStoreProvider.overrideWithValue(app.tokens),
         offlineStoreProvider.overrideWithValue(app.offline),
-        deviceNameProvider.overrideWithValue('test device'),
+        deviceNameProvider.overrideWithValue(deviceName),
         // Most tests are about the library, so they start there; the app
         // itself starts at Home.
         startingDestinationProvider.overrideWithValue(start),

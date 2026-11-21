@@ -354,6 +354,7 @@ class PlaybackSync {
         );
         _queueToSend = true;
         _reportNow();
+        unawaited(_replaceStandInName());
       case 'device':
         final json = frame['device'];
         if (json is! Json || json['id'] is! String) return;
@@ -620,6 +621,31 @@ class PlaybackSync {
 
   /// Has the app control this device again.
   void controlThisDevice() => _controller.controlThisDevice();
+
+  /// What the app called a phone before it could ask the phone its name:
+  /// every Android phone's host name is `localhost`. A phone signed in
+  /// then keeps it on the server, as names are given at sign-in.
+  static const standInNames = {'localhost (android)'};
+
+  /// Gives this device its own name in place of a stand-in it was signed in
+  /// with, once the server has said what it calls it. A name its owner gave
+  /// it stays.
+  Future<void> _replaceStandInName() async {
+    final known = _devices.self?.name;
+    final name = _ref.read(deviceNameProvider);
+    if (known == null || !standInNames.contains(known) || name == known) {
+      return;
+    }
+    try {
+      await rename(name);
+    } on Object catch (error) {
+      // It is tried again the next time the channel opens.
+      developer.log(
+        'Could not rename this device: $error',
+        name: 'modulo.devices',
+      );
+    }
+  }
 
   /// Renames this device on the server; throws if it cannot be reached.
   Future<void> rename(String name) async {

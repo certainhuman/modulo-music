@@ -78,6 +78,12 @@ void main() {
       // The rest stream by recording, as they come.
       expect(_queued(app), hasLength(7));
       expect(_queued(app)[1], '/api/v1/listen/$_fitterHappier/stream');
+      // Songs that come from a source as they are played are never fetched
+      // ahead of being played.
+      expect(
+        app.engine.stored.where((url) => url.path.contains('/listen/')),
+        isEmpty,
+      );
       expect(tester.widget<ListTile>(_row(_radiohead)).selected, isTrue);
       // Nothing else was added, and the search stays where it was.
       expect(app.server.imports, isEmpty);

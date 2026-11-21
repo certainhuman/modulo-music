@@ -1323,6 +1323,24 @@ Playback goes through media_kit (libmpv). Windows, macOS and Android builds
 bundle it. On Linux, install it first, for example
 `sudo apt install libmpv-dev mpv`.
 
+Outside a web browser, libmpv fetches the server's audio through a small
+proxy inside the app, on the device's loopback
+(`app/lib/playback/stream_proxy.dart`). libmpv opens a new connection for
+every jump within a file, and opening one takes several jumps: an Ogg file is
+read at its start, at its end for its length, and twice more near the start;
+an MP3's tags are at its end too. Through HTTPS and a proxy such as
+Cloudflare each new connection costs several round trips, which on a phone
+added up to seconds before a song began. The app's proxy keeps its
+connections to the server open and asks for bounded parts of a file, so each
+connection can be used again. It fetches the start and end of a song the
+server keeps a file of as soon as it is chosen, and keeps the starts and ends
+of recent songs. Songs streamed from a source are only fetched where libmpv
+asks. In tests with a 200 ms round trip, a song started in 0.8 s instead of
+2.7 s, and skipping to another in 0.3 s. The proxy only answers at a random
+path on the loopback, and only for the songs it was given, so other apps on
+the device cannot fetch through the person's sign-in. A web browser keeps its
+connections open by itself and is left to fetch directly.
+
 Settings has **Even out volume**, on by default. It plays each track at a
 gain that brings it to one loudness: Standard is −18 LUFS, the ReplayGain 2.0
 reference, with Quieter (−23) and Louder (−14) to choose from. A quiet track

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:media_kit/media_kit.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/player_backend.dart';
+import 'package:modulo/playback/stream_addresses.dart';
 
 /// Plays audio through media_kit, which wraps libmpv on every platform but
 /// the web, where it plays through the browser's own media element.
@@ -32,6 +33,26 @@ class MediaKitEngine implements PlaybackEngine {
   static const networkTimeout = Duration(seconds: 30);
 
   final Player _player = Player();
+
+  /// Where libmpv fetches the server's audio from: through a proxy on this
+  /// device that keeps its connections to the server open, because libmpv
+  /// opens a new one for every jump within a file, and opening a file
+  /// takes several.
+  final _addresses = StreamAddresses();
+
+  /// What libmpv is to open for [url].
+  Future<Media> _media(
+    Uri url,
+    Map<String, String> headers, {
+    required bool stored,
+  }) async {
+    final (address, own) = await _addresses.of(
+      url,
+      headers: headers,
+      stored: stored,
+    );
+    return Media(address, httpHeaders: own);
+  }
 
   /// Whether libmpv has the `volume-gain` property (mpv 0.38 and later),
   /// once known. Without it, gain goes through the `volume` property.
@@ -70,22 +91,30 @@ class MediaKitEngine implements PlaybackEngine {
       _player.stream.playlist.map((playlist) => playlist.index).distinct();
 
   @override
-  Stream<String> get errors => _player.stream.error;
+  Stream<String> get errors => _player.stream.error.map(_addresses.restore);
 
   @override
   Future<void> open(
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers = const {},
+    Set<Uri> stored = const {},
     Duration at = Duration.zero,
     bool play = true,
   }) async {
     await _webGain?.resume();
     final later = at > Duration.zero;
+    final medias = [
+      for (final url in queue)
+        await _media(url, headers, stored: stored.contains(url)),
+    ];
+    // What libmpv reads first of the first track is on its way before it
+    // asks.
+    if (medias.elementAtOrNull(startAt) case final first?) {
+      _addresses.prefetch(first.uri);
+    }
     await _player.open(
-      Playlist([
-        for (final url in queue) Media(url.toString(), httpHeaders: headers),
-      ], index: startAt),
+      Playlist(medias, index: startAt),
       // Started part way in, it waits until it is there, so the start of
       // the track is not heard first.
       play: play && !later,
@@ -109,9 +138,12 @@ class MediaKitEngine implements PlaybackEngine {
   Future<void> append(
     List<Uri> queue, {
     Map<String, String> headers = const {},
+    Set<Uri> stored = const {},
   }) async {
     for (final url in queue) {
-      await _player.add(Media(url.toString(), httpHeaders: headers));
+      await _player.add(
+        await _media(url, headers, stored: stored.contains(url)),
+      );
     }
   }
 
@@ -120,9 +152,10 @@ class MediaKitEngine implements PlaybackEngine {
     int index,
     Uri url, {
     Map<String, String> headers = const {},
+    bool stored = false,
   }) async {
     final end = _player.state.playlist.medias.length;
-    await _player.add(Media(url.toString(), httpHeaders: headers));
+    await _player.add(await _media(url, headers, stored: stored));
     if (index < end) await _player.move(end, index);
   }
 
@@ -136,7 +169,12 @@ class MediaKitEngine implements PlaybackEngine {
   Future<void> remove(int index) => _player.remove(index);
 
   @override
-  Future<void> jump(int index) => _player.jump(index);
+  Future<void> jump(int index) {
+    if (_player.state.playlist.medias.elementAtOrNull(index) case final to?) {
+      _addresses.prefetch(to.uri);
+    }
+    return _player.jump(index);
+  }
 
   @override
   Future<void> setRepeat(Repeat mode) => _player.setPlaylistMode(switch (mode) {
@@ -233,7 +271,7 @@ class MediaKitEngine implements PlaybackEngine {
     final playlist = _player.state.playlist;
     final index = playlist.index;
     return index >= 0 && index < playlist.medias.length
-        ? playlist.medias[index].uri
+        ? _addresses.restore(playlist.medias[index].uri)
         : null;
   }
 
@@ -245,5 +283,8 @@ class MediaKitEngine implements PlaybackEngine {
   Future<void> stop() => _player.stop();
 
   @override
-  Future<void> dispose() => _player.dispose();
+  Future<void> dispose() async {
+    await _player.dispose();
+    await _addresses.close();
+  }
 }

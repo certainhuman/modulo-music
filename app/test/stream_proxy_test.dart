@@ -1,0 +1,417 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:modulo/playback/stream_proxy.dart';
+
+/// A file's bytes, each telling where it is.
+Uint8List _file(int length) => Uint8List.fromList([
+  for (var i = 0; i < length; i++) (i * 7 + i ~/ 251) & 0xff,
+]);
+
+/// A server that sends parts of files and notes what it was asked.
+class _Upstream {
+  _Upstream._(this._server);
+
+  static Future<_Upstream> start() async {
+    final upstream = _Upstream._(
+      await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    );
+    upstream._server.listen(upstream._answer);
+    return upstream;
+  }
+
+  final HttpServer _server;
+  final files = <String, Uint8List>{};
+
+  /// Every range asked for, as `path range`.
+  final asked = <String>[];
+
+  /// The connections requests came over, by the port they came from.
+  final connections = <int>{};
+
+  /// Whether every request carried the sign-in.
+  var allSignedIn = true;
+
+  /// Whether parts are sent, or the whole file whatever is asked.
+  var sendsParts = true;
+
+  /// How many answers are to break off half way, as a dropped connection.
+  var breakOff = 0;
+
+  /// What to refuse with, instead of sending anything.
+  (int, String)? refusal;
+
+  Uri url(String path) => Uri.parse('http://127.0.0.1:${_server.port}/$path');
+
+  Future<void> close() => _server.close(force: true);
+
+  Future<void> _answer(HttpRequest request) async {
+    final range = request.headers.value(HttpHeaders.rangeHeader);
+    asked.add('${request.uri.path.substring(1)} ${range ?? 'all'}');
+    connections.add(request.connectionInfo!.remotePort);
+    if (request.headers.value('authorization') != 'Bearer secret') {
+      allSignedIn = false;
+    }
+    final response = request.response;
+    if (refusal case (final status, final body)) {
+      response
+        ..statusCode = status
+        ..headers.contentType = ContentType.json
+        ..write(body);
+      await response.close();
+      return;
+    }
+    final file = files[request.uri.path.substring(1)]!;
+    var start = 0;
+    var end = file.length - 1;
+    final match = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(range ?? '');
+    final partial = sendsParts && match != null;
+    if (partial) {
+      if (match[1]!.isEmpty) {
+        start = (file.length - int.parse(match[2]!)).clamp(0, file.length);
+      } else {
+        start = int.parse(match[1]!);
+        if (match[2]!.isNotEmpty) {
+          end = int.parse(match[2]!).clamp(0, file.length - 1);
+        }
+      }
+    }
+    final head = [
+      if (partial) 'HTTP/1.1 206 Partial Content' else 'HTTP/1.1 200 OK',
+      'Content-Type: audio/ogg',
+      'Content-Length: ${end - start + 1}',
+      if (partial) 'Content-Range: bytes $start-$end/${file.length}',
+      'Accept-Ranges: bytes',
+    ].join('\r\n');
+    if (breakOff > 0) {
+      breakOff--;
+      final socket = await response.detachSocket(writeHeaders: false);
+      socket
+        ..write('$head\r\n\r\n')
+        ..add(
+          Uint8List.sublistView(file, start, start + (end - start + 1) ~/ 2),
+        );
+      await socket.flush();
+      socket.destroy();
+      return;
+    }
+    response.statusCode = partial ? 206 : 200;
+    response.headers
+      ..contentType = ContentType('audio', 'ogg')
+      ..contentLength = end - start + 1
+      ..set('accept-ranges', 'bytes');
+    if (partial) {
+      response.headers.set('content-range', 'bytes $start-$end/${file.length}');
+    }
+    response.add(Uint8List.sublistView(file, start, end + 1));
+    await response.close();
+  }
+}
+
+/// What libmpv got from one request: the answer's status and headers, and
+/// as many bytes as it read before going on.
+class _Read {
+  _Read(this.status, this.headers, this.bytes);
+
+  final int status;
+  final HttpHeaders headers;
+  final Uint8List bytes;
+}
+
+/// Asks [url] for [range] as libmpv would, over a connection of its own,
+/// and reads [most] bytes of the answer before leaving, or all of it.
+Future<_Read> _read(Uri url, {String? range, int? most}) async {
+  final client = HttpClient();
+  try {
+    final request = await client.getUrl(url);
+    if (range != null) request.headers.set(HttpHeaders.rangeHeader, range);
+    final response = await request.close();
+    final bytes = BytesBuilder(copy: false);
+    final done = Completer<void>();
+    late final StreamSubscription<List<int>> subscription;
+    subscription = response.listen(
+      (chunk) {
+        bytes.add(chunk);
+        if (most != null && bytes.length >= most) {
+          unawaited(subscription.cancel());
+          if (!done.isCompleted) done.complete();
+        }
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+      onError: (Object error) {
+        if (!done.isCompleted) done.completeError(error);
+      },
+    );
+    await done.future;
+    final read = bytes.takeBytes();
+    return _Read(
+      response.statusCode,
+      response.headers,
+      most == null || read.length <= most
+          ? read
+          : Uint8List.sublistView(read, 0, most),
+    );
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// Lets requests through to the network, as they go outside tests.
+class _RealNetwork extends HttpOverrides {}
+
+void main() {
+  late _Upstream upstream;
+  late StreamProxy proxy;
+  const signedIn = {'Authorization': 'Bearer secret'};
+
+  setUp(() async {
+    // Flutter's test setup answers every request itself with "400". These
+    // have to go out for real, if only over the loopback.
+    final before = HttpOverrides.current;
+    HttpOverrides.global = _RealNetwork();
+    addTearDown(() => HttpOverrides.global = before);
+    upstream = await _Upstream.start();
+    proxy = StreamProxy();
+    addTearDown(() async {
+      await proxy.close();
+      await upstream.close();
+    });
+  });
+
+  /// libmpv opening an Ogg file, as it did against a test server: from the
+  /// start, then the end for its length, then back twice before playing.
+  Future<List<_Read>> openLikeLibmpv(Uri local, int length) async => [
+    await _read(local, range: 'bytes=0-', most: 32768),
+    await _read(local, range: 'bytes=${length - 65307}-'),
+    await _read(local, range: 'bytes=25791-', most: 16384),
+    await _read(local, range: 'bytes=8294-'),
+  ];
+
+  test('opening a stored file asks the server for bounded parts over few '
+      'connections, and sends libmpv the right bytes', () async {
+    final file = _file(1500000);
+    upstream.files['song.opus'] = file;
+    final local = await proxy.address(
+      upstream.url('song.opus'),
+      headers: signedIn,
+      stored: true,
+    );
+
+    proxy.prefetch(local);
+    final reads = await openLikeLibmpv(local, file.length);
+
+    expect(reads.map((read) => read.status), [206, 206, 206, 206]);
+    expect(reads[0].bytes, file.sublist(0, 32768));
+    expect(
+      reads[1].headers.value('content-range'),
+      'bytes ${file.length - 65307}-${file.length - 1}/${file.length}',
+    );
+    expect(reads[1].bytes, file.sublist(file.length - 65307));
+    expect(reads[2].bytes, file.sublist(25791, 25791 + 16384));
+    expect(reads[3].bytes, file.sublist(8294));
+    expect(reads[3].headers.value('content-type'), 'audio/ogg');
+
+    // Its start and end were asked for at once, and every request named
+    // where it stops, so each answer was read to its end and its
+    // connection used again.
+    expect(
+      upstream.asked.take(2),
+      unorderedEquals(['song.opus bytes=0-262143', 'song.opus bytes=-131072']),
+    );
+    expect(
+      upstream.asked.every((asked) => RegExp(r'=\d*-\d+$').hasMatch(asked)),
+      isTrue,
+    );
+    expect(upstream.connections.length, lessThanOrEqualTo(2));
+    expect(upstream.allSignedIn, isTrue);
+  });
+
+  test(
+    'a file streamed from a source is only fetched where libmpv asks',
+    () async {
+      final file = _file(600000);
+      upstream.files['source'] = file;
+      final local = await proxy.address(
+        upstream.url('source'),
+        headers: signedIn,
+      );
+
+      proxy.prefetch(local);
+      final start = await _read(local, range: 'bytes=0-', most: 32768);
+      final end = await _read(local, range: 'bytes=${file.length - 65307}-');
+
+      expect(start.bytes, file.sublist(0, 32768));
+      expect(end.bytes, file.sublist(file.length - 65307));
+      // Nothing at its end before libmpv asked for it there.
+      expect(upstream.asked.first, 'source bytes=0-262143');
+      expect(upstream.asked, isNot(contains('source bytes=-131072')));
+    },
+  );
+
+  test('a file shorter than the first part is sent whole', () async {
+    final file = _file(70000);
+    upstream.files['short'] = file;
+    final local = await proxy.address(
+      upstream.url('short'),
+      headers: signedIn,
+      stored: true,
+    );
+
+    proxy.prefetch(local);
+    final reads = await openLikeLibmpv(local, file.length);
+    final past = await _read(local, range: 'bytes=${file.length}-');
+
+    expect(reads[0].bytes, file.sublist(0, 32768));
+    expect(reads[1].bytes, file.sublist(file.length - 65307));
+    expect(reads[3].bytes, file.sublist(8294));
+    expect(past.status, 416);
+    expect(past.headers.value('content-range'), 'bytes */${file.length}');
+  });
+
+  test('without a range, the whole file is sent', () async {
+    final file = _file(400000);
+    upstream.files['whole'] = file;
+    final local = await proxy.address(upstream.url('whole'), headers: signedIn);
+
+    final read = await _read(local);
+
+    expect(read.status, 200);
+    expect(read.headers.value('content-range'), isNull);
+    expect(read.bytes, file);
+  });
+
+  test("the server's refusal reaches libmpv as it was sent", () async {
+    upstream.refusal = (503, '{"error":"stream_failed","message":"No."}');
+    final local = await proxy.address(upstream.url('gone'), headers: signedIn);
+
+    final read = await _read(local, range: 'bytes=0-');
+
+    expect(read.status, 503);
+    expect(read.headers.contentType?.mimeType, 'application/json');
+    expect(
+      utf8.decode(read.bytes),
+      '{"error":"stream_failed","message":"No."}',
+    );
+  });
+
+  test(
+    'from a server that does not send parts, libmpv gets what it sends',
+    () async {
+      final file = _file(300000);
+      upstream
+        ..files['all'] = file
+        ..sendsParts = false;
+      final local = await proxy.address(upstream.url('all'), headers: signedIn);
+
+      final read = await _read(local, range: 'bytes=0-');
+
+      expect(read.status, 200);
+      expect(read.bytes, file);
+    },
+  );
+
+  test('a part broken off is fetched again from where it got to', () async {
+    final file = _file(500000);
+    upstream
+      ..files['flaky'] = file
+      ..breakOff = 1;
+    final local = await proxy.address(upstream.url('flaky'), headers: signedIn);
+
+    final read = await _read(local, range: 'bytes=0-');
+
+    expect(read.bytes, file);
+    // The next part may have been asked for meanwhile.
+    expect(upstream.asked.first, 'flaky bytes=0-262143');
+    expect(upstream.asked, contains('flaky bytes=131072-262143'));
+  });
+
+  test('a song opened again soon after plays from what was kept', () async {
+    final file = _file(900000);
+    upstream.files['song.opus'] = file;
+    final local = await proxy.address(
+      upstream.url('song.opus'),
+      headers: signedIn,
+      stored: true,
+    );
+    proxy.prefetch(local);
+    await openLikeLibmpv(local, file.length);
+    final asked = upstream.asked.length;
+
+    proxy.prefetch(local);
+    final again = await openLikeLibmpv(local, file.length);
+
+    expect(again[0].bytes, file.sublist(0, 32768));
+    expect(again[1].bytes, file.sublist(file.length - 65307));
+    expect(upstream.asked.length, asked);
+  });
+
+  test(
+    'a file that has changed since is fetched afresh when opened again',
+    () async {
+      // A song streamed from a source, then kept by the server as its own
+      // file, which is another file at the same address.
+      final before = _file(700000);
+      final after = Uint8List.fromList([
+        for (final byte in _file(900000)) byte ^ 0x5a,
+      ]);
+      upstream.files['song'] = before;
+      await proxy.close();
+      proxy = StreamProxy(freshFor: Duration.zero);
+      final local = await proxy.address(
+        upstream.url('song'),
+        headers: signedIn,
+        stored: true,
+      );
+      proxy.prefetch(local);
+      await openLikeLibmpv(local, before.length);
+
+      upstream.files['song'] = after;
+      proxy.prefetch(local);
+      final again = await openLikeLibmpv(local, after.length);
+
+      expect(
+        again[0].headers.value('content-range'),
+        'bytes 0-${after.length - 1}/${after.length}',
+      );
+      expect(again[0].bytes, after.sublist(0, 32768));
+      expect(again[1].bytes, after.sublist(after.length - 65307));
+      expect(again[2].bytes, after.sublist(25791, 25791 + 16384));
+      expect(again[3].bytes, after.sublist(8294));
+    },
+  );
+
+  test('only what the proxy gave out can be fetched through it', () async {
+    upstream.files['song.opus'] = _file(1000);
+    final local = await proxy.address(
+      upstream.url('song.opus'),
+      headers: signedIn,
+    );
+
+    final guessed = await _read(
+      local.replace(pathSegments: ['guess', ...local.pathSegments.skip(1)]),
+      range: 'bytes=0-',
+    );
+    final unknown = await _read(
+      local.replace(pathSegments: [local.pathSegments.first, '99']),
+      range: 'bytes=0-',
+    );
+
+    expect(local.host, '127.0.0.1');
+    expect((guessed.status, unknown.status), (404, 404));
+    expect(upstream.asked, isEmpty);
+  });
+
+  test("libmpv's messages name the server's own addresses", () async {
+    final song = upstream.url('song.opus');
+    final local = await proxy.address(song, headers: signedIn);
+
+    expect(proxy.restore('Failed to open $local.'), 'Failed to open $song.');
+    expect(proxy.upstreamOf(local), song);
+    expect(proxy.restore('Nothing to see'), 'Nothing to see');
+  });
+}

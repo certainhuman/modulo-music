@@ -490,6 +490,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       startAt: startAt,
       // Only the streamed items use these; local files need no sign-in.
       headers: server.authHeaders,
+      stored: _storedOf(queue),
       at: at,
       play: play,
     );
@@ -545,7 +546,12 @@ class PlaybackController extends Notifier<PlaybackState> {
     _unshuffled?.addAll(playable);
     final headers = ref.read(serverApiProvider).authHeaders;
     for (final (offset, item) in playable.indexed) {
-      await _engine.insert(at + offset, _urlOf(item), headers: headers);
+      await _engine.insert(
+        at + offset,
+        _urlOf(item),
+        headers: headers,
+        stored: _storedOnServer(item),
+      );
     }
     return playable.length;
   }
@@ -679,6 +685,17 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Whether [item] plays from the server, rather than from this device.
   bool _fromServer(QueueItem item) =>
       ref.read(downloadsProvider).saved[item.track.id] == null;
+
+  /// Whether [item] plays from a file the server keeps, rather than one it
+  /// streams from a source as it goes, or this device's own copy.
+  bool _storedOnServer(QueueItem item) =>
+      item.recording == null && item.track.isPlayable && _fromServer(item);
+
+  /// Where the items in [items] that the server keeps files of play from.
+  Set<Uri> _storedOf(Iterable<QueueItem> items) => {
+    for (final item in items)
+      if (_storedOnServer(item)) _urlOf(item),
+  };
 
   /// Asks the server why it would not send the track at [index], and says
   /// so, if that track's failure is still what is shown.
@@ -817,9 +834,11 @@ class PlaybackController extends Notifier<PlaybackState> {
       return;
     }
     state = state.copyWith(queue: [...state.queue, ...items]);
-    await _engine.append([
-      for (final item in items) _urlOf(item),
-    ], headers: ref.read(serverApiProvider).authHeaders);
+    await _engine.append(
+      [for (final item in items) _urlOf(item)],
+      headers: ref.read(serverApiProvider).authHeaders,
+      stored: _storedOf(items),
+    );
   }
 
   /// When a song not yet added starts, the server adds it as it streams.

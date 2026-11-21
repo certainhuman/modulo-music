@@ -1777,6 +1777,9 @@ class FakeEngine implements PlaybackEngine {
 
   /// The headers the queue is to be fetched with.
   Map<String, String> headers = const {};
+
+  /// The items of the queue said to be files the server keeps.
+  Set<Uri> stored = const {};
   int _current = 0;
 
   void reportPosition(Duration position) => _position.add(position);
@@ -1805,11 +1808,13 @@ class FakeEngine implements PlaybackEngine {
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers = const {},
+    Set<Uri> stored = const {},
     Duration at = Duration.zero,
     bool play = true,
   }) async {
     this.queue = queue;
     this.headers = headers;
+    this.stored = stored;
     _current = startAt;
     openedAt = at;
     _index.add(startAt);
@@ -1824,9 +1829,11 @@ class FakeEngine implements PlaybackEngine {
   Future<void> append(
     List<Uri> queue, {
     Map<String, String> headers = const {},
+    Set<Uri> stored = const {},
   }) async {
     calls.add('append ${queue.length}');
     this.queue = [...this.queue, ...queue];
+    this.stored = {...this.stored, ...stored};
   }
 
   @override
@@ -1834,8 +1841,10 @@ class FakeEngine implements PlaybackEngine {
     int index,
     Uri url, {
     Map<String, String> headers = const {},
+    bool stored = false,
   }) async {
     calls.add('insert $index');
+    if (stored) this.stored = {...this.stored, url};
     queue = [...queue]..insert(index, url);
     if (index <= _current) _index.add(++_current);
   }

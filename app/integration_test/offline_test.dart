@@ -53,6 +53,7 @@ class _WatchedEngine implements PlaybackEngine {
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers = const {},
+    Set<Uri> stored = const {},
     Duration at = Duration.zero,
     bool play = true,
   }) {
@@ -61,6 +62,7 @@ class _WatchedEngine implements PlaybackEngine {
       queue,
       startAt: startAt,
       headers: headers,
+      stored: stored,
       at: at,
       play: play,
     );
@@ -80,13 +82,15 @@ class _WatchedEngine implements PlaybackEngine {
   Future<void> append(
     List<Uri> queue, {
     Map<String, String> headers = const {},
-  }) => _real.append(queue, headers: headers);
+    Set<Uri> stored = const {},
+  }) => _real.append(queue, headers: headers, stored: stored);
   @override
   Future<void> insert(
     int index,
     Uri url, {
     Map<String, String> headers = const {},
-  }) => _real.insert(index, url, headers: headers);
+    bool stored = false,
+  }) => _real.insert(index, url, headers: headers, stored: stored);
   @override
   Future<void> move(int from, int to) => _real.move(from, to);
   @override

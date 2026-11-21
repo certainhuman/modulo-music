@@ -32,20 +32,35 @@ abstract interface class PlaybackEngine {
   /// Replaces the queue and starts playing at [startAt], [at] that far
   /// into it, or with [play] false, waits there. Every item is fetched with
   /// [headers], which is how the server learns who is asking.
+  ///
+  /// The items in [stored] are files the server keeps, rather than streams
+  /// it relays from a source as they come: any part of them can be fetched
+  /// ahead of being played without costing the server a source's time.
   Future<void> open(
     List<Uri> queue, {
     required int startAt,
     Map<String, String> headers,
+    Set<Uri> stored,
     Duration at,
     bool play,
   });
 
   /// Adds [queue] to the end of what is playing, fetched with [headers].
-  Future<void> append(List<Uri> queue, {Map<String, String> headers});
+  /// Those in [stored] are as for [open].
+  Future<void> append(
+    List<Uri> queue, {
+    Map<String, String> headers,
+    Set<Uri> stored,
+  });
 
-  /// Puts [url] into the queue at [index], fetched with [headers]. What is
-  /// playing carries on.
-  Future<void> insert(int index, Uri url, {Map<String, String> headers});
+  /// Puts [url] into the queue at [index], fetched with [headers], and
+  /// [stored] as for [open]. What is playing carries on.
+  Future<void> insert(
+    int index,
+    Uri url, {
+    Map<String, String> headers,
+    bool stored,
+  });
 
   /// Moves the item at [from] so that it is at [to] afterwards, as
   /// `list.insert(to, list.removeAt(from))` would. What is playing carries

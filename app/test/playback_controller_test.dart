@@ -121,6 +121,10 @@ void main() {
         'http://server.test:4650/api/v1/catalog/tracks/b/stream',
         'file:///saved/d.flac',
       ]);
+      // Only the file on the server may be fetched ahead of playing it.
+      expect(engine.stored.map((url) => url.toString()), [
+        'http://server.test:4650/api/v1/catalog/tracks/b/stream',
+      ]);
     });
 
     test('offline, only saved tracks are queued', () async {

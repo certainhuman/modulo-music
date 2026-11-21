@@ -1,6 +1,7 @@
 //! Opening the server's SQLite database and bringing its schema up to date.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use sqlx::SqlitePool;
 use sqlx::migrate::Migrator;
@@ -16,12 +17,16 @@ pub enum DbError {
     Migrate(#[from] sqlx::migrate::MigrateError),
 }
 
-/// How many times opening the database is tried, each for the pool's 30
-/// seconds, before giving up. A disk busy writing other things, as a NAS's
-/// is just after a build or a large copy, can hold up the first write that
-/// long. Only opening is given longer: once open, a request that cannot
+/// How long opening the database is tried for before giving up, a try at a
+/// time. A disk busy writing other things, as a NAS's is just after a build
+/// or a large copy, can hold up the first write for longer than a try's 30
+/// seconds. Only opening is given longer: once open, a request that cannot
 /// have a connection in 30 seconds still fails.
-const OPENING_TRIES: u32 = 4;
+const OPENING_TIME: Duration = Duration::from_secs(120);
+
+/// How long to wait between tries: finding the database locked is said at
+/// once.
+const OPENING_PAUSE: Duration = Duration::from_millis(500);
 
 /// Opens the database at `path`, creating it if needed, and applies any
 /// pending migrations.
@@ -31,23 +36,43 @@ pub async fn open(path: &Path) -> Result<SqlitePool, DbError> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true);
+    let started = Instant::now();
     let mut tries = 1;
     let pool = loop {
         match SqlitePoolOptions::new().connect_with(options.clone()).await {
             Ok(pool) => break pool,
-            Err(sqlx::Error::PoolTimedOut) if tries < OPENING_TRIES => {
+            Err(error) if slow_to_open(&error) && started.elapsed() < OPENING_TIME => {
                 tracing::warn!(
                     path = %path.display(),
                     tries,
+                    %error,
                     "the database is slow to open, as on a busy disk; trying again"
                 );
                 tries += 1;
+                tokio::time::sleep(OPENING_PAUSE).await;
             }
             Err(error) => return Err(error.into()),
         }
     };
     MIGRATOR.run(&pool).await?;
     Ok(pool)
+}
+
+/// Whether a try at opening the database failed only for being slow: it
+/// timed out, or found the database locked. A try that timed out goes on
+/// in the background, holding a lock while it waits on the disk, and
+/// turning a new database's journal to WAL cannot wait for a lock, so the
+/// next try finds it locked at once until that one is done.
+fn slow_to_open(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::PoolTimedOut => true,
+        // SQLITE_BUSY, and its extended codes, whose low byte it is.
+        sqlx::Error::Database(error) => error
+            .code()
+            .and_then(|code| code.parse::<i32>().ok())
+            .is_some_and(|code| code & 0xff == 5),
+        _ => false,
+    }
 }
 
 /// Opens a private in-memory database with the full schema, for tests.
@@ -92,6 +117,59 @@ mod tests {
             .unwrap();
         assert_eq!(title, "Song");
         pool.close().await;
+    }
+
+    /// An error from SQLite with the given extended result code.
+    #[derive(Debug)]
+    struct Sqlite(i32);
+
+    impl std::fmt::Display for Sqlite {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "SQLite error {}", self.0)
+        }
+    }
+
+    impl std::error::Error for Sqlite {}
+
+    impl sqlx::error::DatabaseError for Sqlite {
+        fn message(&self) -> &str {
+            "database is locked"
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(self.0.to_string().into())
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    #[test]
+    fn a_slow_or_locked_database_is_tried_again_and_nothing_else() {
+        let sqlite = |code| sqlx::Error::Database(Box::new(Sqlite(code)));
+        // Timed out, as on a busy disk.
+        assert!(slow_to_open(&sqlx::Error::PoolTimedOut));
+        // Locked, as by a try that timed out and goes on: SQLITE_BUSY, and
+        // SQLITE_BUSY_SNAPSHOT, one of its extended codes.
+        assert!(slow_to_open(&sqlite(5)));
+        assert!(slow_to_open(&sqlite(517)));
+        // Anything else is not for waiting out: SQLITE_CANTOPEN, SQLITE_CORRUPT.
+        assert!(!slow_to_open(&sqlite(14)));
+        assert!(!slow_to_open(&sqlite(11)));
+        assert!(!slow_to_open(&sqlx::Error::RowNotFound));
     }
 
     #[tokio::test]

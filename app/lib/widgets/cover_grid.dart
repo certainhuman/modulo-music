@@ -257,7 +257,8 @@ class _CoverTileState extends State<CoverTile> {
                         ],
                       ),
                     ),
-                    if (menu != null)
+                    // On a phone the cover opens the same menu when held.
+                    if (menu != null && !isPhone(context))
                       SizedBox.square(
                         dimension: 28,
                         child: PopupMenuButton<VoidCallback>(

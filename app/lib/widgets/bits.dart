@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/shell/adaptive_shell.dart' show desktopBreakpoint;
 import 'package:modulo/theme/tokens.dart';
 
 /// A small spinner, for something under way beside a label or in a row.
@@ -163,6 +165,17 @@ class _BarsPainter extends CustomPainter {
   bool shouldRepaint(_BarsPainter old) =>
       old.phase != phase || old.moving != moving || old.color != color;
 }
+
+/// Whether the app is laid out for a phone: narrow, on a touch platform.
+/// Rows and covers carry less there. Holding a finger on one opens its menu,
+/// as it does everywhere on a phone, so it has no button for that; a
+/// narrow window on a desktop keeps them, for a mouse and a keyboard.
+bool isPhone(BuildContext context) =>
+    MediaQuery.sizeOf(context).width < desktopBreakpoint &&
+    switch (defaultTargetPlatform) {
+      TargetPlatform.android || TargetPlatform.iOS => true,
+      _ => false,
+    };
 
 /// Shows a menu where the pointer is, or at the middle of what was long
 /// pressed: the same entries a row's or a cover's menu button offers.

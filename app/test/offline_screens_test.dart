@@ -30,7 +30,7 @@ final _downloadedTracks = mark(Availability.downloaded);
 /// The marks on album covers downloaded to this device.
 final _downloadedCovers = find.descendant(
   of: find.byType(CoverTile),
-  matching: find.byIcon(Icons.download_for_offline),
+  matching: find.byIcon(Icons.download_done),
 );
 
 ListTile _tile(WidgetTester tester, String title) => tester.widget(

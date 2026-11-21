@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 import 'package:modulo/shell/sidebar.dart';
 
@@ -62,6 +63,30 @@ void main() {
     expect(find.text('OK Computer'), findsOneWidget);
     expect(find.text('Radiohead'), findsOneWidget);
     expect(find.text('Nothing playing'), findsOneWidget);
+  });
+
+  testWidgets('on a phone, a track leaves its format to its mark, and opens '
+      'its menu when held, with no button for it', (tester) async {
+    await pumpApp(tester, phone);
+    await _openOkComputer(tester);
+
+    expect(find.text('FLAC'), findsNothing);
+    expect(find.byTooltip('On your server · FLAC'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(TrackRow),
+        matching: find.byTooltip('More'),
+      ),
+      findsNothing,
+    );
+    expect(
+      tester.getSemantics(find.text('Paranoid Android')),
+      isSemantics(hasLongPressAction: true),
+    );
+
+    await tester.longPress(find.text('Paranoid Android'));
+    await tester.pumpAndSettle();
+    expect(find.text('Go to artist'), findsOneWidget);
   });
 
   testWidgets('an album shows its tracks and which have audio', (tester) async {

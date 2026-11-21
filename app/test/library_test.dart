@@ -93,6 +93,44 @@ void main() {
       expect(find.byTooltip('Show as covers'), findsOneWidget);
     });
 
+    testWidgets('on a phone, open their menus when held, with no button for '
+        'it', (tester) async {
+      await pumpApp(tester, phone);
+      expect(find.byTooltip('Album options'), findsNothing);
+      expect(
+        tester.getSemantics(find.text('OK Computer')),
+        isSemantics(hasLongPressAction: true),
+      );
+
+      await tester.longPress(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Go to artist'), findsOneWidget);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Show as a list'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Album options'), findsNothing);
+      expect(
+        tester.getSemantics(find.text('OK Computer')),
+        isSemantics(hasLongPressAction: true),
+      );
+      await tester.longPress(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Go to artist'));
+      await tester.pumpAndSettle();
+      expect(find.text('Group · GB · Since 1991'), findsOneWidget);
+    });
+
+    testWidgets(
+      'in a narrow window on a desktop, keep their buttons',
+      (tester) async {
+        await pumpApp(tester, phone);
+        expect(find.byTooltip('Album options'), findsWidgets);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+
     testWidgets('are filtered by title or artist', (tester) async {
       await pumpApp(tester, desktop);
 
@@ -168,7 +206,7 @@ void main() {
             of: find.text('OK Computer'),
             matching: find.byType(CoverTile),
           ),
-          matching: find.byIcon(Icons.download_for_offline),
+          matching: find.byIcon(Icons.download_done),
         ),
         findsOneWidget,
       );

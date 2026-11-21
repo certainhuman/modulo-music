@@ -56,7 +56,8 @@ enum Availability {
 
   /// Its audio is on this device, and plays without the server.
   downloaded(
-    icon: Icons.download_for_offline,
+    // A tick over a line, unlike the arrow that downloads.
+    icon: Icons.download_done,
     label: 'Downloaded',
     explanation: 'Downloaded to this device',
   ),

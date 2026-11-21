@@ -1004,8 +1004,11 @@ to the right, from anywhere on it that does not itself scroll sideways,
 takes it back. Android's back gesture shows the page underneath before it
 is let go. The library's lists (albums, artists, songs, playlists) are
 side by side, and a swipe goes from one to the next. Everything a gesture
-does, a button does too, and with the system set to reduce motion, pages
-change without moving. In a window, pages fade, and a mouse drags nothing.
+does, a button does too, but for one thing: rows and covers have no button
+for their menu on a phone, where holding a finger on one opens it, and a
+screen reader offers that as the row's own long press. With the system set
+to reduce motion, pages change without moving. In a window, pages fade,
+and a mouse drags nothing.
 
 An album's, artist's or playlist's page starts with its picture, what it
 is, its name as large as fits and who made it, over its colour; then a
@@ -1044,8 +1047,9 @@ The Library has four lists:
 
 - **Albums**, as covers or as a list (remembered), most recently added
   first, or by title,
-  artist or year. A cover's menu, from its button, a long press or a right
-  click, plays the album, shuffles it, downloads it, goes to its artist,
+  artist or year. A cover's menu, from its button (not on a phone), a long
+  press or a right click, plays the album, shuffles it, downloads it,
+  goes to its artist,
   refreshes it (see the server's Refreshing an album), or removes it from
   the library; removing it also takes its download off the
   device, and can be undone from the message that says so. A row's menu
@@ -1151,8 +1155,8 @@ the same in every list. The words are the same everywhere too:
 | Mark | Says | Means |
 |---|---|---|
 | Waves | Streams | Neither the server nor this device has a copy. It plays by streaming, where the server can. |
-| Cloud with a tick | On your server | The server has its audio, fetched or from the music folder; its format follows, as "FLAC". |
-| Circled arrow, in colour | Downloaded | This device has its audio too, and plays it without the server. |
+| Cloud with a tick | On your server | The server has its audio, fetched or from the music folder; its format follows, as "FLAC" (on a phone, only in what the mark says when held). |
+| Tick over a line, in colour | Downloaded | This device has its audio too, and plays it without the server. |
 
 While audio is on its way, a track is marked as the server getting it, or
 upgrading it, or as downloading. Offline, a track that is not downloaded is

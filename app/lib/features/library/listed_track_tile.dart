@@ -11,6 +11,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/availability.dart';
+import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -139,6 +140,9 @@ class TrackMenu extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // On a phone the row opens the same menu when held, and the button
+    // would only crowd it.
+    if (isPhone(context)) return const SizedBox.shrink();
     // Rebuilt when the server comes and goes, for what needs it.
     ref.watch(onlineProvider);
     return PopupMenuButton<VoidCallback>(

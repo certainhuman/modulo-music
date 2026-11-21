@@ -172,7 +172,7 @@ class _DownloadsTile extends ConsumerWidget {
       downloadsProvider.select((downloads) => downloads.saved.length),
     );
     return ListTile(
-      leading: const Icon(Icons.download_for_offline),
+      leading: const Icon(Icons.download_done),
       title: const Text('Downloaded to this device'),
       subtitle: Text(switch (count) {
         0 => 'Nothing yet. Download an album to play it without the server.',

@@ -492,7 +492,7 @@ class _TrackTile extends ConsumerWidget {
       _ when downloading => Availability.downloading,
       _ => Availability.onServer,
     };
-    // The format of the audio there is, or what is under way.
+    // What is under way, or why it cannot be played.
     final description = switch (best) {
       null => switch (fetch?.state) {
         FetchState.queued => 'Waiting',
@@ -500,7 +500,7 @@ class _TrackTile extends ConsumerWidget {
         FetchState.failed || null => streaming ? null : 'No audio',
       },
       _ when upgrading => 'Upgrading',
-      final rendition => rendition.codec.toUpperCase(),
+      _ => null,
     };
     final failure = fetch?.state == FetchState.failed ? fetch?.error : null;
     // The track as favourites and playlists hold one: with its album.
@@ -530,6 +530,7 @@ class _TrackTile extends ConsumerWidget {
         _ => null,
       },
       status: description,
+      format: best?.codec.toUpperCase(),
       availability: availability,
       duration: duration == null ? null : formatDuration(duration),
       favourite: FavouriteButton(track: listed),

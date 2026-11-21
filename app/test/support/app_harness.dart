@@ -173,12 +173,13 @@ Finder chip(String label) =>
     find.descendant(of: find.byType(ChoiceChip), matching: find.text(label));
 
 /// The track rows that say [shown] at their end: what their audio is, or
-/// why there is none, then how long they are, as in "FLAC  6:24".
+/// why there is none, then how long they are, as in "FLAC  6:24". On a
+/// phone the format is left to the row's availability mark.
 Finder trackStatus(String shown) => find.byWidgetPredicate(
   (widget) =>
       widget is TrackRow &&
       [
-            widget.status,
+            widget.status ?? widget.format,
             widget.duration,
           ].whereType<String>().where((part) => part.isNotEmpty).join('  ') ==
           shown,
@@ -199,7 +200,7 @@ Finder trackShowing(Availability availability, String shown) =>
       (widget) =>
           widget is TrackRow &&
           widget.availability == availability &&
-          [widget.status, widget.duration]
+          [widget.status ?? widget.format, widget.duration]
                   .whereType<String>()
                   .where((part) => part.isNotEmpty)
                   .join('  ') ==

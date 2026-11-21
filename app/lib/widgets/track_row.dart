@@ -78,6 +78,7 @@ class TrackRow extends StatefulWidget {
     this.playing = false,
     this.enabled = true,
     this.status,
+    this.format,
     this.duration,
     this.availability,
     this.favourite,
@@ -104,9 +105,14 @@ class TrackRow extends StatefulWidget {
   final bool playing;
   final bool enabled;
 
-  /// A word on its audio: its format, such as "FLAC", or what is under
-  /// way, such as "Getting audio".
+  /// A word on its audio: what is under way, such as "Getting audio", or
+  /// why it cannot be played.
   final String? status;
+
+  /// Its audio's format, such as "FLAC", where [status] has nothing to say.
+  /// Not on a phone, where rows are short of room: there it is only in what
+  /// its availability mark says.
+  final String? format;
 
   /// How long it is, as shown.
   final String? duration;
@@ -224,6 +230,9 @@ class _TrackRowState extends State<TrackRow> {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final contextMenu = widget.contextMenu;
+    final openMenu = contextMenu == null
+        ? null
+        : () => showMenuAt(context, centreOf(context), contextMenu);
     final meta = theme.textTheme.bodySmall?.copyWith(
       color: widget.enabled ? colors.textSecondary : colors.textMuted,
       fontFeatures: tabularFigures,
@@ -240,9 +249,10 @@ class _TrackRowState extends State<TrackRow> {
               ? null
               : (details) =>
                     showMenuAt(context, details.globalPosition, contextMenu),
-          onLongPress: contextMenu == null
-              ? null
-              : () => showMenuAt(context, centreOf(context), contextMenu),
+          // Held, a row that can be played is the tile's to answer, so that
+          // assistive technology hears of it with the rest of the row: on a
+          // phone it has no button for its menu.
+          onLongPress: widget.enabled ? null : openMenu,
           child: LayoutBuilder(
             builder: (context, constraints) {
               // In columns, under the heads of a track list's columns, each
@@ -250,7 +260,8 @@ class _TrackRowState extends State<TrackRow> {
               final columns =
                   widget.album != null &&
                   constraints.maxWidth >= TrackRow.columnsFrom;
-              final status = widget.status;
+              final status =
+                  widget.status ?? (isPhone(context) ? null : widget.format);
               final statusText = status == null || status.isEmpty
                   ? null
                   : Text(
@@ -304,7 +315,7 @@ class _TrackRowState extends State<TrackRow> {
                         padding: const EdgeInsets.only(right: 8),
                         child: AvailabilityMark(
                           availability,
-                          detail: widget.status,
+                          detail: widget.status ?? widget.format,
                         ),
                       ),
                     ?widget.favourite,
@@ -324,6 +335,7 @@ class _TrackRowState extends State<TrackRow> {
                   ],
                 ),
                 onTap: widget.onTap,
+                onLongPress: openMenu,
               );
             },
           ),

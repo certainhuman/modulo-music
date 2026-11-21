@@ -16,6 +16,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/shelf.dart';
@@ -675,17 +676,24 @@ class _AlbumRow extends ConsumerWidget {
             ),
             null => null,
           },
-          PopupMenuButton<VoidCallback>(
-            tooltip: 'Album options',
-            onSelected: (run) => run(),
-            itemBuilder: (context) => albumMenu(context, ref, album),
-          ),
+          // On a phone the row opens the same menu when held.
+          if (!isPhone(context))
+            PopupMenuButton<VoidCallback>(
+              tooltip: 'Album options',
+              onSelected: (run) => run(),
+              itemBuilder: (context) => albumMenu(context, ref, album),
+            ),
         ],
       ),
       onTap: () {
         ArtTakeoff.from(context);
         onTap();
       },
+      onLongPress: () => showMenuAt(
+        context,
+        centreOf(context),
+        (context) => albumMenu(context, ref, album),
+      ),
     );
   }
 }
@@ -881,7 +889,7 @@ class _SavedChip extends ConsumerWidget {
     return FilterChip(
       tooltip: 'Only what is downloaded to this device',
       avatar: Icon(
-        Icons.download_for_offline,
+        Availability.downloaded.icon,
         size: 18,
         color: selected ? Palette.panel : Palette.textSecondary,
       ),

@@ -162,9 +162,8 @@ void main() {
       // The last track is below the fold until the list is scrolled.
       expect(find.text('The Tourist'), findsNothing);
       await scrollTo(tester, _row('Lucky'));
-      await tester.tap(
-        find.descendant(of: _row('Lucky'), matching: find.byTooltip('More')),
-      );
+      // On a phone a row's menu opens when it is held.
+      await tester.longPress(_row('Lucky'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Go to artist'));
       await tester.pumpAndSettle();

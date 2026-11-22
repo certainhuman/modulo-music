@@ -217,7 +217,8 @@ pub async fn set_password(
 // administrators deleting each other at once, both would pass it and the
 // server would be left with none, and one just removed could finish making
 // themselves another account. So there is always an administrator: whoever
-// made the last change.
+// made the last change. Changes to the sources of audio have the same
+// check (`SourceManager`), as a source's address is where its key is sent.
 
 /// What became of an administrator's change to another account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +232,7 @@ pub enum Outcome {
 }
 
 /// Why a change of `caller`'s changed nothing.
-async fn why_not(conn: &mut SqliteConnection, caller: Uuid) -> sqlx::Result<Outcome> {
+pub(crate) async fn why_not(conn: &mut SqliteConnection, caller: Uuid) -> sqlx::Result<Outcome> {
     let found: Option<(bool, bool)> =
         sqlx::query_as("SELECT is_admin, disabled FROM account WHERE id = ?")
             .bind(caller)

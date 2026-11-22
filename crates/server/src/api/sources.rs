@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::Items;
-use super::auth::Admin;
+use super::auth::{Admin, refusal};
 use super::error::ApiError;
 use crate::AppState;
 use crate::sources::{CheckResult, SettingsError, SourceView};
@@ -16,6 +16,7 @@ impl From<SettingsError> for ApiError {
         match error {
             SettingsError::UnknownSource => Self::NotFound("source"),
             SettingsError::Invalid(why) => Self::BadRequest(why),
+            SettingsError::Refused(outcome) => refusal(outcome),
             SettingsError::Database(error) => error.into(),
         }
     }
@@ -39,13 +40,18 @@ pub struct Change {
 
 pub async fn update(
     State(state): State<AppState>,
-    _: Admin,
+    Admin(session): Admin,
     Path(key): Path<String>,
     Json(change): Json<Change>,
 ) -> Result<Json<SourceView>, ApiError> {
     let view = state
         .sources
-        .update(&key, change.enabled, change.settings.as_ref())
+        .update(
+            session.user.id,
+            &key,
+            change.enabled,
+            change.settings.as_ref(),
+        )
         .await?;
     Ok(Json(view))
 }
@@ -57,10 +63,10 @@ pub struct Order {
 
 pub async fn reorder(
     State(state): State<AppState>,
-    _: Admin,
+    Admin(session): Admin,
     Json(order): Json<Order>,
 ) -> Result<Json<Items<SourceView>>, ApiError> {
-    state.sources.reorder(&order.keys).await?;
+    state.sources.reorder(session.user.id, &order.keys).await?;
     Ok(Json(Items {
         items: state.sources.list().await?,
     }))

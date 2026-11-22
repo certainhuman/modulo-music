@@ -15,7 +15,9 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::SqlitePool;
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
+use crate::auth::store::{Outcome, why_not};
 use crate::fetch::prowlarr::{self, Prowlarr};
 use crate::fetch::slskd::{self, Slskd};
 use crate::fetch::youtube_music::Direct;
@@ -241,6 +243,9 @@ pub enum SettingsError {
     UnknownSource,
     #[error("{0}")]
     Invalid(String),
+    /// The one asking may no longer change the sources.
+    #[error("the change was refused")]
+    Refused(Outcome),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -434,11 +439,16 @@ impl SourceManager {
         }
     }
 
-    /// Changes whether a source is enabled, and its settings. In `changes`,
-    /// a string sets a setting and `null` clears it; settings not mentioned
-    /// stay as they are.
+    /// Changes whether a source is enabled, and its settings, as `caller`
+    /// asks. In `changes`, a string sets a setting and `null` clears it;
+    /// settings not mentioned stay as they are.
+    ///
+    /// The statement that writes checks that `caller` is still an
+    /// administrator who can sign in: they were let in before the request's
+    /// body arrived, and where a source is, is where its key is sent.
     pub async fn update(
         &self,
+        caller: Uuid,
         key: &str,
         enabled: Option<bool>,
         changes: Option<&Map<String, Value>>,
@@ -479,8 +489,11 @@ impl SourceManager {
             .or(stored.enabled)
             .unwrap_or(spec.enabled_by_default);
         let position = stored.position.unwrap_or(index);
-        sqlx::query(
-            "INSERT INTO source_setting (key, enabled, position, settings) VALUES (?, ?, ?, ?)
+        let mut tx = self.db.begin().await?;
+        let changed = sqlx::query(
+            "INSERT INTO source_setting (key, enabled, position, settings)
+             SELECT ?1, ?2, ?3, ?4
+             WHERE EXISTS (SELECT 1 FROM account WHERE id = ?5 AND is_admin AND NOT disabled)
              ON CONFLICT (key) DO UPDATE SET
                  enabled = excluded.enabled, settings = excluded.settings",
         )
@@ -488,16 +501,23 @@ impl SourceManager {
         .bind(enabled)
         .bind(position)
         .bind(Value::Object(stored.values.clone()).to_string())
-        .execute(&self.db)
-        .await?;
+        .bind(caller)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            return Err(SettingsError::Refused(why_not(&mut tx, caller).await?));
+        }
+        tx.commit().await?;
         stored.enabled = Some(enabled);
         stored.position = Some(position);
         self.apply().await?;
         Ok(self.view(spec, index, &stored))
     }
 
-    /// Puts the sources in the order given. Every source must be named once.
-    pub async fn reorder(&self, keys: &[String]) -> Result<(), SettingsError> {
+    /// Puts the sources in the order given, as `caller` asks, with the same
+    /// check as [`Self::update`]. Every source must be named once.
+    pub async fn reorder(&self, caller: Uuid, keys: &[String]) -> Result<(), SettingsError> {
         let mut named: Vec<&str> = keys.iter().map(String::as_str).collect();
         named.sort_unstable();
         let mut known: Vec<&str> = SOURCES.iter().map(|spec| spec.key).collect();
@@ -512,15 +532,22 @@ impl SourceManager {
         let mut tx = self.db.begin().await?;
         for (position, key) in keys.iter().enumerate() {
             let spec = Self::spec(key)?;
-            sqlx::query(
-                "INSERT INTO source_setting (key, enabled, position) VALUES (?, ?, ?)
+            let changed = sqlx::query(
+                "INSERT INTO source_setting (key, enabled, position)
+                 SELECT ?1, ?2, ?3
+                 WHERE EXISTS (SELECT 1 FROM account WHERE id = ?4 AND is_admin AND NOT disabled)
                  ON CONFLICT (key) DO UPDATE SET position = excluded.position",
             )
             .bind(key)
             .bind(spec.enabled_by_default)
             .bind(position as i64)
+            .bind(caller)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+            if changed == 0 {
+                return Err(SettingsError::Refused(why_not(&mut tx, caller).await?));
+            }
         }
         tx.commit().await?;
         self.apply().await?;

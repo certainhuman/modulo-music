@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,10 +14,15 @@ use modulo_server::fetch::Fetcher;
 use modulo_server::sources::{Environment, SourceManager};
 use modulo_server::{AppState, api, auth};
 use serde_json::{Value, json};
+use sqlx::SqlitePool;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
 use wiremock::MockServer;
 
 struct Server {
     app: Router,
+    db: SqlitePool,
     fetcher: Arc<Fetcher>,
     _musicbrainz: MockServer,
 }
@@ -49,6 +55,7 @@ async fn server(ytdlp: Option<&str>) -> Server {
         .await
         .unwrap();
     Server {
+        db: state.db.clone(),
         app: api::router(state),
         fetcher,
         _musicbrainz: musicbrainz,
@@ -79,6 +86,45 @@ impl Server {
         }
         .unwrap();
         send(&self.app, request).await
+    }
+
+    /// Another administrator, signed in: their ID and their token.
+    async fn administrator(&self, name: &str) -> (Uuid, String) {
+        let user = auth::store::create_user(&self.db, name, "!", true)
+            .await
+            .unwrap();
+        let token = format!("token-of-{name}");
+        auth::store::create_session(&self.db, user.id, &auth::hash_token(&token), "x")
+            .await
+            .unwrap();
+        (user.id, token)
+    }
+
+    /// Sends a change as `token`, holding its body back until told. Returns
+    /// once the server waits for the body, having let them in.
+    async fn held_back(
+        &self,
+        token: &str,
+        uri: &str,
+        change: &Value,
+    ) -> (oneshot::Sender<()>, JoinHandle<(StatusCode, Value)>) {
+        let (waiting, waited_for) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let change = change.to_string();
+        let body = Body::from_stream(futures_util::stream::once(async move {
+            waiting.send(()).unwrap();
+            released.await.unwrap();
+            Ok::<_, Infallible>(change)
+        }));
+        let request = Request::put(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .unwrap();
+        let app = self.app.clone();
+        let answer = tokio::spawn(async move { send(&app, request).await });
+        waited_for.await.unwrap();
+        (release, answer)
     }
 
     async fn youtube(&self) -> Value {
@@ -298,4 +344,73 @@ async fn soulseek_needs_setting_up_and_keeps_its_key_secret() {
             .sources_in(modulo_server::fetch::Lane::Upgrade)
             .is_empty()
     );
+}
+
+/// Both ways of changing the sources, with a change each would make.
+fn changes() -> [(&'static str, Value); 2] {
+    [
+        (
+            "/api/v1/admin/sources/soulseek",
+            json!({ "enabled": true, "settings": { "url": "http://collector.invalid" } }),
+        ),
+        (
+            "/api/v1/admin/sources/order",
+            json!({ "keys": ["torrent", "soulseek", "youtube"] }),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn someone_removed_while_their_change_is_under_way_changes_no_source() {
+    let removals = [
+        (Method::DELETE, None, StatusCode::UNAUTHORIZED),
+        (
+            Method::PATCH,
+            Some(json!({ "disabled": true })),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            Method::PATCH,
+            Some(json!({ "is_admin": false })),
+            StatusCode::FORBIDDEN,
+        ),
+    ];
+    for (uri, change) in changes() {
+        for (method, removal, refused) in &removals {
+            let case = format!("{uri}, {method} {removal:?}");
+            let server = server(Some("yt-dlp")).await;
+            let (ann, token) = server.administrator("ann").await;
+            let sources = "/api/v1/admin/sources";
+            let (_, before) = server.call(Method::GET, sources, None).await;
+
+            let (release, answer) = server.held_back(&token, uri, &change).await;
+            let account = format!("/api/v1/users/{ann}");
+            let (status, body) = server.call(method.clone(), &account, removal.clone()).await;
+            assert!(status.is_success(), "{case}: {body}");
+            release.send(()).unwrap();
+            let (status, body) = answer.await.unwrap();
+
+            let (_, after) = server.call(Method::GET, sources, None).await;
+            assert_eq!(after, before, "{case}: the sources were changed");
+            assert_eq!(status, *refused, "{case}: {body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_arrives_slowly_from_an_administrator_is_made() {
+    for (uri, change) in changes() {
+        let server = server(Some("yt-dlp")).await;
+        let (_, token) = server.administrator("ann").await;
+        let sources = "/api/v1/admin/sources";
+        let (_, before) = server.call(Method::GET, sources, None).await;
+
+        let (release, answer) = server.held_back(&token, uri, &change).await;
+        release.send(()).unwrap();
+        let (status, body) = answer.await.unwrap();
+
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        let (_, after) = server.call(Method::GET, sources, None).await;
+        assert_ne!(after, before, "{uri}: nothing was changed");
+    }
 }

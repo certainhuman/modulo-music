@@ -984,6 +984,10 @@ async fn failures_name_their_songs_whatever_asked_for_them_and_never_who() {
 async fn failures_never_carry_a_sources_secrets() {
     let server = MockServer::start().await;
     let state = common::state(&server).await;
+    let admin: Uuid = sqlx::query_scalar("SELECT id FROM account WHERE is_admin")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
     for (key, settings) in [
         (
             "soulseek",
@@ -999,7 +1003,7 @@ async fn failures_never_carry_a_sources_secrets() {
     ] {
         state
             .sources
-            .update(key, None, settings.as_object())
+            .update(admin, key, None, settings.as_object())
             .await
             .unwrap();
     }

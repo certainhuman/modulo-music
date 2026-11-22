@@ -541,8 +541,8 @@ fn done(outcome: Outcome) -> Result<(), ApiError> {
     }
 }
 
-/// What to answer someone whose change to the accounts changed nothing.
-fn refusal(outcome: Outcome) -> ApiError {
+/// What to answer someone whose change as an administrator changed nothing.
+pub(super) fn refusal(outcome: Outcome) -> ApiError {
     match outcome {
         Outcome::CallerGone => ApiError::Unauthorized,
         Outcome::CallerNotAdmin => ApiError::Forbidden,

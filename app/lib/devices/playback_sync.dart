@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
@@ -11,6 +10,7 @@ import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/devices/sync_channel.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
@@ -442,10 +442,7 @@ class PlaybackSync {
       channel = await connector(syncUrl(api.baseUrl), api.authHeaders);
     } on SyncRefused catch (error) {
       _connecting = false;
-      developer.log(
-        'Could not open the devices channel: $error',
-        name: 'modulo.devices',
-      );
+      log('Could not open the devices channel: $error', name: 'modulo.devices');
       if (error.status == 404) {
         _unsupported = true;
       } else {
@@ -454,7 +451,7 @@ class PlaybackSync {
       return;
     } on Object catch (error) {
       _connecting = false;
-      developer.log(
+      log(
         'Could not open the devices channel',
         name: 'modulo.devices',
         error: error,
@@ -660,7 +657,7 @@ class PlaybackSync {
       case 'replaced':
         _replaced = true;
       case 'error':
-        developer.log(
+        log(
           'The server refused a frame: ${frame['message']}',
           name: 'modulo.devices',
         );
@@ -721,7 +718,7 @@ class PlaybackSync {
     } on ServerException catch (error) {
       problem = error.message;
     } on Object catch (error, stackTrace) {
-      developer.log(
+      log(
         'Could not do what another device asked',
         name: 'modulo.devices',
         error: error,
@@ -1560,10 +1557,7 @@ class PlaybackSync {
       await rename(name);
     } on Object catch (error) {
       // It is tried again the next time the channel opens.
-      developer.log(
-        'Could not rename this device: $error',
-        name: 'modulo.devices',
-      );
+      log('Could not rename this device: $error', name: 'modulo.devices');
     }
   }
 

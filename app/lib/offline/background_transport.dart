@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
@@ -56,7 +56,7 @@ class BackgroundTransport implements DownloadTransport {
         permission,
       ) {
         if (permission != PermissionStatus.granted) {
-          developer.log(
+          log(
             'Downloads will run without a notification: $permission',
             name: 'modulo.downloads',
           );
@@ -204,7 +204,7 @@ class BackgroundTransport implements DownloadTransport {
           FinishedDownload(job: job, location: await _adopt(job, record.task)),
         );
       } on Object catch (error) {
-        developer.log(
+        log(
           'Could not take in a finished download',
           name: 'modulo.downloads',
           error: error,

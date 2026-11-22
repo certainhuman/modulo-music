@@ -3,12 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/logging/start_logging.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/startup/startup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // A log of this run, only when the app is started with --log.
+  await startLogging(arguments);
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     await drawBehindSystemBars();
   }

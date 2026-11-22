@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/features/library/collections.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
@@ -203,7 +203,7 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   }
 
   static void _log(String message, Object error) =>
-      developer.log(message, name: 'modulo.outbox', error: error);
+      log(message, name: 'modulo.outbox', error: error);
 }
 
 final outboxProvider = AsyncNotifierProvider<Outbox, List<Pending>>(Outbox.new);

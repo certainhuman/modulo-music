@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/offline_store.dart';
 
 /// The colours a cover gives whatever shows it: the header above an album,
@@ -103,7 +103,7 @@ class ArtColorCache {
     try {
       colors = ArtColors.from(await mainColorOf(bytes));
     } on Object catch (error) {
-      developer.log(
+      log(
         'Could not tell the colour of a picture',
         name: 'modulo.art',
         error: error,

@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -207,13 +207,13 @@ final levelsProvider = FutureProvider.autoDispose.family<Levels?, LevelsKey>((
   } on ServerUnreachableException {
     askAgainIn(_levelsRetryUnreachable);
   } on ServerException catch (error) {
-    developer.log(
+    log(
       'Could not get the levels of a track',
       name: 'modulo.levels',
       error: error,
     );
   } on FormatException catch (error) {
-    developer.log(
+    log(
       'The server sent levels that cannot be read',
       name: 'modulo.levels',
       error: error,
@@ -282,13 +282,13 @@ class LevelsLibrary {
     } on LevelsPendingException {
       // Fetched when it plays.
     } on ServerException catch (error) {
-      developer.log(
+      log(
         'Could not keep the levels of a track',
         name: 'modulo.levels',
         error: error,
       );
     } on FormatException catch (error) {
-      developer.log(
+      log(
         'The server sent levels that cannot be read',
         name: 'modulo.levels',
         error: error,

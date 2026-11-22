@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -307,7 +307,7 @@ class Downloads extends Notifier<DownloadsState> {
       try {
         await library.lyrics(entry.track.id);
       } on ServerException catch (error) {
-        developer.log(
+        log(
           'Could not keep the lyrics of a track',
           name: 'modulo.downloads',
           error: error,
@@ -485,7 +485,7 @@ class Downloads extends Notifier<DownloadsState> {
         null => (null, noAudio),
       };
     } on ServerException catch (error) {
-      developer.log(
+      log(
         'Could not look up a track whose audio went',
         name: 'modulo.downloads',
         error: error,

@@ -1,6 +1,6 @@
-import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/src/rust/api/media_controls.dart' as rust;
 import 'package:modulo/system/audio_service_session.dart';
 import 'package:modulo/system/system_media_session.dart';
@@ -18,7 +18,7 @@ Future<SystemMediaSession> startSystemMediaSession() async {
       return await AudioServiceSession.start();
     }
   } on Object catch (error, stackTrace) {
-    developer.log(
+    log(
       'System media controls are unavailable',
       name: 'modulo.system',
       error: error,

@@ -1,8 +1,7 @@
-import 'dart:developer' as developer;
-
 import 'package:flutter_riverpod/misc.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/core/core_info.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/browser_offline_store.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
@@ -41,7 +40,7 @@ Future<SystemMediaSession> _startMediaSession() async {
   try {
     return await AudioServiceSession.start();
   } on Object catch (error, stackTrace) {
-    developer.log(
+    log(
       'The browser has no media controls to offer',
       name: 'modulo.system',
       error: error,

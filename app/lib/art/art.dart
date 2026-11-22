@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/server_api.dart';
@@ -180,11 +180,7 @@ class ArtCache {
     try {
       picture = await server.picture(source.url(server, size));
     } on ServerException catch (error) {
-      developer.log(
-        'Could not get a picture',
-        name: 'modulo.art',
-        error: error,
-      );
+      log('Could not get a picture', name: 'modulo.art', error: error);
       return null;
     }
     final bytes = picture?.bytes;

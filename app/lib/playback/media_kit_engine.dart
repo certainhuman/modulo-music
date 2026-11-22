@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:media_kit/media_kit.dart';
+import 'package:modulo/logging/launch_log.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/player_backend.dart';
 import 'package:modulo/playback/stream_addresses.dart';
@@ -23,7 +24,23 @@ class MediaKitEngine implements PlaybackEngine {
         mpv.setProperty('network-timeout', '${networkTimeout.inSeconds}'),
       );
     }
+    // What libmpv says goes into the log, when the app keeps one.
+    if (LaunchLog.current case final log?) {
+      _logged = _player.stream.log
+          // libmpv also sends blank lines, to space out what it prints.
+          .where((entry) => entry.text.trim().isNotEmpty)
+          .listen(
+            (entry) => log.write(
+              entry.text,
+              name: 'mpv.${entry.prefix}',
+              level: levelOfMpv(entry.level),
+            ),
+          );
+    }
   }
+
+  /// What libmpv says, while it goes into the log.
+  StreamSubscription<PlayerLog>? _logged;
 
   /// libmpv, on a computer or phone; `null` in a web browser.
   late final Mpv? _mpv = mpvOf(_player);
@@ -50,7 +67,12 @@ class MediaKitEngine implements PlaybackEngine {
   /// How long a track may take to start sending, or stall, before it fails.
   static const networkTimeout = Duration(seconds: 30);
 
-  final Player _player = Player();
+  final Player _player = Player(
+    // libmpv says more about what it does when the app keeps a log.
+    configuration: LaunchLog.current == null
+        ? const PlayerConfiguration()
+        : const PlayerConfiguration(logLevel: MPVLogLevel.info),
+  );
 
   /// Where libmpv fetches the server's audio from: through a proxy on this
   /// device that keeps its connections to the server open, because libmpv
@@ -331,6 +353,7 @@ class MediaKitEngine implements PlaybackEngine {
 
   @override
   Future<void> dispose() async {
+    await _logged?.cancel();
     await _player.dispose();
     await _addresses.close();
   }

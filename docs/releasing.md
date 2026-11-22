@@ -8,7 +8,7 @@ one tag:
 | `modulo-server-<version>.tar.gz` | The server's Docker image, with the web app, as `docker save` writes it. Load it with `docker load`; see docs/docker.md. |
 | `Modulo-<version>-android-arm64.apk` | The Android app, for phones of the last ten years. |
 | `Modulo-<version>-android-arm32.apk` | The Android app, for older 32-bit phones. |
-| `Modulo-<version>-linux-x64.tar.gz` | The Linux app: run `modulo-<version>/modulo`. It needs GTK 3, libmpv and libsecret installed. |
+| `Modulo-<version>-linux-x64.tar.gz` | The Linux app: run `modulo-<version>/modulo`. It needs GTK 3, libmpv and libsecret installed. Add `--log` to keep a log (see the README's "Logging"). |
 | `Modulo-<version>-windows-x64.zip` | The Windows app: unpack it anywhere and run `modulo.exe`. |
 | `SHA256SUMS` | The SHA-256 of each. |
 

@@ -1,7 +1,6 @@
-import 'dart:developer' as developer;
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/src/rust/api/credentials.dart' as rust;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,7 +61,7 @@ class CredentialTokenStore implements TokenStore {
   }
 
   static void _log(String action, Object error, StackTrace stackTrace) {
-    developer.log(
+    log(
       'Could not $action the sign-in token',
       name: 'modulo.auth',
       error: error,

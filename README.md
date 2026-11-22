@@ -1593,6 +1593,36 @@ track starts if the app has not shown it already.
 
 If the system's controls cannot be set up, the app still plays, without them.
 
+### Logging
+
+The app keeps no log unless it is started with `--log`, on Windows or
+Linux. With it, the app writes its errors, what it reports while it runs
+and what libmpv says to a file, and prints where that is:
+
+```bash
+./modulo-<version>/modulo --log                    # Linux
+./modulo-<version>/modulo --log="$HOME/modulo.log" # or into a file of your choice
+```
+
+```powershell
+.\modulo.exe --log
+```
+
+Without a file named, the log goes in the app's data folder:
+`~/.local/share/com.modulomusic.modulo/modulo.log` on Linux and
+`%APPDATA%\com.modulomusic\modulo\modulo.log` on Windows. Each run is added
+to the end, and a log past 10 MB starts over. Each line is written to the
+file as it happens, so the lines before a crash are there even when the
+crash takes the app down. Sign-in tokens, passwords and keys it recognises
+are hidden, so the file can be shared.
+
+A crash inside a native library, such as libmpv or the keyring, ends the log
+without saying why. The terminal the app was started from says more, and on
+Linux `coredumpctl info modulo` (or `/var/crash` on Ubuntu) has the crash
+itself. The macOS app does not pass its command line on to the app's code,
+and the Android and web apps have none, so none of them can be asked for a
+log.
+
 After changing anything under `app/rust/src/api`, regenerate the Dart bindings:
 
 ```bash

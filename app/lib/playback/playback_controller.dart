@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show immutable;
@@ -8,6 +7,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -394,7 +394,7 @@ class PlaybackController extends Notifier<PlaybackState> {
           _publish();
         })
         .catchError((Object error) {
-          developer.log(
+          log(
             'Could not find the cover to show',
             name: 'modulo.system',
             error: error,
@@ -462,7 +462,7 @@ class PlaybackController extends Notifier<PlaybackState> {
         // says so then, about a track that is not playing, and tries again
         // when the track is reached, saying so again if it still fails.
         if (_aboutAnotherTrack(error)) {
-          developer.log(
+          log(
             'Could not open a track ahead of time: $error',
             name: 'modulo.playback',
           );
@@ -972,7 +972,7 @@ class PlaybackController extends Notifier<PlaybackState> {
           ),
       ]);
     } on ServerException catch (error, stackTrace) {
-      developer.log(
+      log(
         'Could not find what comes after a song',
         name: 'modulo.playback',
         error: error,
@@ -1058,7 +1058,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       }
       _local = _local.copyWith(queue: queue);
     } on ServerException catch (error) {
-      developer.log(
+      log(
         'Could not add a song as it played',
         name: 'modulo.playback',
         error: error,
@@ -1214,7 +1214,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       await _trimPlayed();
       await append(queued, here: true);
     } on ServerException catch (error) {
-      developer.log(
+      log(
         'Could not get more songs for the radio',
         name: 'modulo.playback',
         error: error,
@@ -1230,7 +1230,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     try {
       await ref.read(capabilitiesProvider.future);
     } on Object catch (error) {
-      developer.log(
+      log(
         'Could not ask what the server can do',
         name: 'modulo.playback',
         error: error,
@@ -1589,7 +1589,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     try {
       await _engine.setGain(gain);
     } on Object catch (error, stackTrace) {
-      developer.log(
+      log(
         'Could not set the playback gain',
         name: 'modulo.playback',
         error: error,
@@ -1747,7 +1747,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     _published = info;
     unawaited(
       _system.publish(info).catchError((Object error, StackTrace stackTrace) {
-        developer.log(
+        log(
           'Could not update the system media controls',
           name: 'modulo.system',
           error: error,

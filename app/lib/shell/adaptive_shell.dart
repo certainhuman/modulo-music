@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/playback_sync.dart';
@@ -6,6 +9,7 @@ import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/desktop_shell.dart';
 import 'package:modulo/shell/destination.dart';
@@ -36,6 +40,17 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   /// back to it finds it scrolled where it was.
   final _visited = <Destination>{};
 
+  void _announce(String message) {
+    if (!mounted || !MediaQuery.supportsAnnounceOf(context)) return;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        message,
+        Directionality.of(context),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Looks for the server while it is lost, for as long as the app is
@@ -50,6 +65,28 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(notice.message)));
     });
+    // Changes of device are spoken, where the platform speaks such things;
+    // where not, the line by the player says them.
+    ref
+      ..listen(
+        playbackProvider.select(
+          (state) => (state.remote?.name, state.remote?.online ?? true),
+        ),
+        (_, controlled) {
+          final (name, online) = controlled;
+          _announce(switch (name) {
+            null => 'Back to this device',
+            _ when !online => 'Reconnecting to $name',
+            _ => 'Controlling $name',
+          });
+        },
+      )
+      ..listen(devicesProvider.select((devices) => devices.moving), (_, to) {
+        if (to == null) return;
+        _announce(
+          to.to == null ? 'Moving to this device' : 'Moving to ${to.name}',
+        );
+      });
     final selected = ref.watch(selectedDestinationProvider);
     void select(Destination destination) {
       // Choosing the section already on screen goes back to its own page.

@@ -11,11 +11,26 @@ class RemoteLink {
   /// Asks a device to do something; `null` while there is no channel.
   void Function(RemoteDevice device, String action, Json arguments)? send;
 
-  void command(
+  /// Says that a device being controlled is out of touch, and so was not
+  /// asked.
+  void Function(RemoteDevice device)? outOfTouch;
+
+  /// Asks [device] to do [action]. Returns whether it was asked: one out of
+  /// touch is not, and the person is told. Nothing is ever done here in its
+  /// place.
+  bool command(
     RemoteDevice device,
     String action, [
     Json arguments = const {},
-  ]) => send?.call(device, action, arguments);
+  ]) {
+    final send = this.send;
+    if (!device.online || send == null) {
+      outOfTouch?.call(device);
+      return false;
+    }
+    send(device, action, arguments);
+    return true;
+  }
 }
 
 final remoteLinkProvider = Provider<RemoteLink>((ref) => RemoteLink());

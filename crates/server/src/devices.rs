@@ -25,6 +25,9 @@ use uuid::Uuid;
 /// The most entries a queue may have.
 pub const MAX_QUEUE: usize = 2000;
 
+/// The most characters of why a device could not play.
+pub const MAX_ERROR: usize = 1000;
+
 /// The most frames waiting to be sent to one connection. A device that
 /// falls this far behind is disconnected; it connects again and is given
 /// everything afresh.
@@ -81,6 +84,9 @@ pub struct PlayerState {
     /// The radio station keeping the queue going, if any.
     #[serde(default)]
     pub radio: Option<Value>,
+    /// Why the device could not play, while that is what it shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl PlayerState {
@@ -101,6 +107,13 @@ impl PlayerState {
         }
         if self.radio.as_ref().is_some_and(|radio| !radio.is_object()) {
             return Err("the radio station must be an object".to_owned());
+        }
+        if self
+            .error
+            .as_ref()
+            .is_some_and(|error| error.chars().count() > MAX_ERROR)
+        {
+            return Err(format!("an error may be at most {MAX_ERROR} characters"));
         }
         Ok(())
     }
@@ -347,11 +360,18 @@ impl Devices {
         Ok((ConnectionId(id), receiver))
     }
 
-    /// The `welcome` frame for a device just connected: its own ID and
-    /// every device of the account, queues and all.
+    /// The `welcome` frame for a device just connected: its own ID, every
+    /// device of the account, queues and all, and the server's time (Unix
+    /// milliseconds), which commands are dated by.
     pub async fn welcome(&self, account: Uuid, session: Uuid) -> sqlx::Result<String> {
         let devices = self.list(account).await?;
-        Ok(json!({ "type": "welcome", "device_id": session, "devices": devices }).to_string())
+        Ok(json!({
+            "type": "welcome",
+            "device_id": session,
+            "devices": devices,
+            "now": now_ms(),
+        })
+        .to_string())
     }
 
     /// Notes that a connection has ended, unless it was replaced already.
@@ -444,7 +464,9 @@ impl Devices {
 
     /// Passes a command from `from` to the device `to` of the same account.
     /// `command` is the frame as sent, which is given the sender's ID and
-    /// name.
+    /// name, and when the server passed it on: a device that was asleep gets
+    /// what was sent meanwhile all at once as it wakes, and can tell by that
+    /// what is too old to do.
     pub fn command(
         &self,
         account: Uuid,
@@ -469,6 +491,7 @@ impl Devices {
         command.insert("type".to_owned(), json!("command"));
         command.insert("from".to_owned(), json!(from));
         command.insert("from_name".to_owned(), json!(from_name));
+        command.insert("sent_at".to_owned(), json!(now_ms()));
         command.remove("to");
         let frame = Value::Object(command).to_string();
         if connection.sender.try_send(Outgoing::Text(frame)).is_err() {
@@ -582,6 +605,11 @@ mod tests {
         assert!(state.check().is_err());
         state.volume = Some(0.5);
         state.radio = Some(json!(3));
+        assert!(state.check().is_err());
+        state.radio = None;
+        state.error = Some("é".repeat(MAX_ERROR));
+        assert!(state.check().is_ok());
+        state.error = Some("é".repeat(MAX_ERROR + 1));
         assert!(state.check().is_err());
     }
 

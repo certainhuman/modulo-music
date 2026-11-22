@@ -10,6 +10,19 @@ enum Repeat {
   one,
 }
 
+/// Thrown on being asked to play where no sound is let out yet: a web
+/// browser holds it back until the person has done something on the page.
+/// What was to play is there, paused.
+class PlaybackBlocked implements Exception {
+  const PlaybackBlocked();
+
+  static const message =
+      "Press Play on Modulo's page: this browser won't start sound by itself.";
+
+  @override
+  String toString() => message;
+}
+
 /// What the app needs from an audio backend.
 ///
 /// The rest of the app only talks to this interface, so the backend
@@ -36,6 +49,9 @@ abstract interface class PlaybackEngine {
   /// The items in [stored] are files the server keeps, rather than streams
   /// it relays from a source as they come: any part of them can be fetched
   /// ahead of being played without costing the server a source's time.
+  ///
+  /// A [pause], or another [open], asked for while this is under way wins.
+  /// Throws [PlaybackBlocked] where it may not play yet, as [play] does.
   Future<void> open(
     List<Uri> queue, {
     required int startAt,

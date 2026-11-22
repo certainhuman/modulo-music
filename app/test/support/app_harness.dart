@@ -113,6 +113,9 @@ Future<TestApp> pumpApp(
         steadyClockProvider.overrideWithValue(
           () => tester.binding.clock.now().difference(started),
         ),
+        // And the time of day, so that what is dated ages as the test lets
+        // time pass.
+        clockProvider.overrideWithValue(() => tester.binding.clock.now()),
         syncConnectorProvider.overrideWithValue(app.server.devices.connect),
         tokenStoreProvider.overrideWithValue(app.tokens),
         offlineStoreProvider.overrideWithValue(app.offline),

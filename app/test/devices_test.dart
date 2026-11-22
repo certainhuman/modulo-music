@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -116,9 +117,11 @@ void main() {
     expect(find.text('Playing: Lucky · Radiohead'), findsOneWidget);
     expect(find.text('Kitchen tablet'), findsOneWidget);
     expect(find.text('Last played 2 hours ago: The Tourist'), findsOneWidget);
-    expect(find.text('Play on this device'), findsNWidgets(2));
+    expect(find.text('Play "Lucky" here'), findsOneWidget);
+    expect(find.text('Play "The Tourist" here'), findsOneWidget);
     // Nothing plays here, so there is nothing to move to them.
-    expect(find.textContaining('Play on Galaxy'), findsNothing);
+    expect(find.text('Move to it'), findsNothing);
+    expect(find.text('Control'), findsOneWidget);
   });
 
   testWidgets('a device signed in again is not listed twice', (tester) async {
@@ -149,8 +152,8 @@ void main() {
     expect(find.textContaining('Last played'), findsNothing);
   });
 
-  testWidgets('"Play on this device" carries on from where the other device '
-      'is, and pauses it there', (tester) async {
+  testWidgets('playing it here carries on from where the other device is, '
+      'and pauses it there once it plays here', (tester) async {
     final server = FakeServer();
     server.devices.setDevice(
       'phone',
@@ -160,7 +163,12 @@ void main() {
     );
     final app = await pumpApp(tester, desktop, server: server);
     await _openDevices(tester);
-    await tester.tap(find.text('Play on this device'));
+    await tester.tap(find.text('Play "The Tourist" here'));
+    await tester.pumpAndSettle();
+    // It plays on there until this device has it open.
+    expect(server.devices.commands, isEmpty);
+    expect(find.text('Moving to this device…'), findsOneWidget);
+    app.engine.reportDuration(const Duration(minutes: 4));
     await tester.pumpAndSettle();
 
     expect(_playback(tester).current!.track.title, 'The Tourist');
@@ -248,13 +256,13 @@ void main() {
 
     // And back to this device.
     await _openDevices(tester);
-    await tester.tap(find.text('This device'));
+    await tester.tap(find.text('Stop controlling'));
     await tester.pumpAndSettle();
     expect(find.text('Playing on studio-pc'), findsNothing);
     expect(_playback(tester).remote, isNull);
   });
 
-  testWidgets('"Play on" another device moves what plays here there, which '
+  testWidgets('tapping another device moves what plays here there, which '
       'the app then controls', (tester) async {
     final server = FakeServer();
     final hub = server.devices..setDevice('pc', name: 'studio-pc');
@@ -263,8 +271,9 @@ void main() {
 
     await _openDevices(tester);
     // It plays nothing to carry on with here.
-    expect(find.text('Play on this device'), findsNothing);
-    await tester.tap(find.text('Play on studio-pc'));
+    expect(find.textContaining(' here'), findsNothing);
+    expect(find.text('Move to it'), findsOneWidget);
+    await tester.tap(find.text('studio-pc'));
     await tester.pumpAndSettle();
 
     final play = hub.commands.last;
@@ -272,6 +281,21 @@ void main() {
     expect(play['action'], 'play');
     expect(play['playing'], isTrue);
     expect(play['queue'][0]['track']['title'], 'Paranoid Android');
+    // It plays on here until it plays there.
+    expect(app.engine.calls, isNot(contains('pause')));
+    expect(find.text('Moving to studio-pc…'), findsOneWidget);
+
+    hub.setDevice(
+      'pc',
+      name: 'studio-pc',
+      state: fakePlayerState(
+        queue: [fakeQueueEntry(paranoidAndroidTrackId, 'Paranoid Android')],
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Once it has held there.
+    await tester.pump(PlaybackSync.holdsFor);
+    await tester.pumpAndSettle();
     expect(app.engine.calls, contains('pause'));
     expect(find.text('Playing on studio-pc'), findsOneWidget);
     expect(_inBar('Paranoid Android'), findsOneWidget);
@@ -316,8 +340,8 @@ void main() {
     expect(app.engine.calls.last, 'jump 0');
   });
 
-  testWidgets('losing the channel while controlling another device comes '
-      'back to this one, and it connects again', (tester) async {
+  testWidgets('losing the channel while controlling another device waits '
+      'for it, and control carries on when it is back', (tester) async {
     final server = FakeServer();
     final hub = server.devices
       ..setDevice('pc', name: 'studio-pc', state: fakePlayerState());
@@ -326,27 +350,27 @@ void main() {
     await _openDevices(tester);
     await tester.tap(find.text('studio-pc'));
     await tester.pumpAndSettle();
-    // This device's own playback waits, paused.
-    expect(app.engine.calls.last, 'pause');
+    // Playing something of its own, it is only controlled: nothing stops.
+    expect(app.engine.calls, isNot(contains('pause')));
+    expect(hub.commands, isEmpty);
     expect(_inBar('Lucky'), findsOneWidget);
 
     hub.channel!.drop();
     await tester.pumpAndSettle();
-    expect(
-      find.text('Lost touch with studio-pc. Back to this device.'),
-      findsOneWidget,
-    );
-    expect(find.text('Playing on studio-pc'), findsNothing);
-    expect(_inBar('Paranoid Android'), findsOneWidget);
+    expect(find.text('Reconnecting to studio-pc…'), findsOneWidget);
+    expect(_playback(tester).remote, isNotNull);
     expect(_playback(tester).playing, isFalse);
 
     expect(hub.connects, 1);
     await tester.pump(const Duration(seconds: 3));
     expect(hub.connects, 2);
+    await tester.pumpAndSettle();
+    expect(find.text('Playing on studio-pc'), findsOneWidget);
+    expect(_inBar('Lucky'), findsOneWidget);
   });
 
-  testWidgets('a device going offline while controlled hands back to this '
-      'one', (tester) async {
+  testWidgets('a device going offline while controlled is waited for, and '
+      'can be left for this one', (tester) async {
     final server = FakeServer();
     final hub = server.devices
       ..setDevice('pc', name: 'studio-pc', state: fakePlayerState());
@@ -355,24 +379,20 @@ void main() {
     await tester.tap(find.text('studio-pc'));
     await tester.pumpAndSettle();
 
-    hub.setDevice('pc', name: 'studio-pc', online: false);
-    await tester.pumpAndSettle();
-    expect(
-      find.text('studio-pc went offline. Back to this device.'),
-      findsOneWidget,
-    );
-    expect(_playback(tester).remote, isNull);
-
-    // A command to a device that has gone says so.
-    hub.setDevice('pc', name: 'studio-pc', state: fakePlayerState());
-    await tester.pump();
-    await _openDevices(tester);
-    await tester.tap(find.text('studio-pc'));
-    await tester.pumpAndSettle();
+    // A command to a device the server cannot reach says so.
     hub.others['pc']!['online'] = false;
     await tester.tap(_inBarTooltip('Pause'));
     await tester.pumpAndSettle();
     expect(find.text("studio-pc isn't reachable just now."), findsOneWidget);
+
+    hub.setDevice('pc', name: 'studio-pc', online: false);
+    await tester.pumpAndSettle();
+    expect(find.text('Reconnecting to studio-pc…'), findsOneWidget);
+    expect(_playback(tester).remote, isNotNull);
+
+    await tester.tap(find.text('Use this device'));
+    await tester.pumpAndSettle();
+    expect(_playback(tester).remote, isNull);
   });
 
   testWidgets('offline, other devices are not looked for, until the server '

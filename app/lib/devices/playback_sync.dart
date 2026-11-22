@@ -6,15 +6,31 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+
+/// Music on its way from one device to another: it plays on where it was
+/// until the other is heard from.
+class Moving {
+  const Moving({required this.name, this.to});
+
+  /// The ID of the device it goes to; `null` for this one.
+  final String? to;
+
+  /// That device's name.
+  final String name;
+}
 
 /// What the app knows of the account's devices.
 class DevicesState {
@@ -22,6 +38,10 @@ class DevicesState {
     this.connected = false,
     this.thisDevice,
     this.devices = const {},
+    this.moving,
+    this.waitingFor,
+    this.cantReach = false,
+    this.handedTo,
   });
 
   /// Whether the devices channel is open. Other devices are only known,
@@ -34,32 +54,57 @@ class DevicesState {
   /// Every device the server told of, this one included.
   final Map<String, RemoteDevice> devices;
 
+  /// What is on its way to another device, or to this one.
+  final Moving? moving;
+
+  /// The name of a device that is taking its time to answer.
+  final String? waitingFor;
+
+  /// Whether the device controlled has been out of touch too long to be
+  /// expected back any moment.
+  final bool cantReach;
+
+  /// The device controlled, where what it plays went to it from this one.
+  final String? handedTo;
+
   /// This device as the server knows it: its name, mostly.
   RemoteDevice? get self => devices[thisDevice];
 
-  /// The others: those online first, then those with something to carry on
-  /// from, the most recently heard from first.
+  /// The others: those online, by name, so each stays where it was, then
+  /// those with something to carry on from, the most recently heard from
+  /// first.
   ///
   /// One that is offline and named like this device or one online is left
   /// out: most likely the same device, signed in again since.
-  List<RemoteDevice> get others {
+  List<RemoteDevice> get others => listed(null);
+
+  /// [others], and [controlled] wherever it stands: a device out of touch
+  /// is still the one the player controls.
+  List<RemoteDevice> listed(RemoteDevice? controlled) {
     final names = {
       ?self?.name,
       for (final device in devices.values)
         if (device.online && device.id != thisDevice) device.name,
     };
-    final others = [
+    final listed = [
       for (final device in devices.values)
         if (device.id != thisDevice &&
             (device.online ||
+                device.id == controlled?.id ||
                 (device.hasQueue && !names.contains(device.name))))
           device,
+      if (controlled != null && !devices.containsKey(controlled.id)) controlled,
     ];
-    others.sort((a, b) {
+    listed.sort((a, b) {
       if (a.online != b.online) return a.online ? -1 : 1;
-      return a.seenAgo.compareTo(b.seenAgo);
+      if (!a.online) {
+        final heard = b.seenAt.compareTo(a.seenAt);
+        if (heard != 0) return heard;
+      }
+      final named = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      return named != 0 ? named : a.id.compareTo(b.id);
     });
-    return others;
+    return listed;
   }
 
   /// Others that are online.
@@ -67,7 +112,43 @@ class DevicesState {
     for (final device in others)
       if (device.online) device,
   ];
+
+  DevicesState copyWith({
+    bool? connected,
+    String? thisDevice,
+    Map<String, RemoteDevice>? devices,
+    Moving? Function()? moving,
+    String? Function()? waitingFor,
+    bool? cantReach,
+    String? Function()? handedTo,
+  }) => DevicesState(
+    connected: connected ?? this.connected,
+    thisDevice: thisDevice ?? this.thisDevice,
+    devices: devices ?? this.devices,
+    moving: moving == null ? this.moving : moving(),
+    waitingFor: waitingFor == null ? this.waitingFor : waitingFor(),
+    cantReach: cantReach ?? this.cantReach,
+    handedTo: handedTo == null ? this.handedTo : handedTo(),
+  );
 }
+
+/// Whose music is in the player, to move: the device's the app controls,
+/// or this one's (`null`), also while that one has none and this one has.
+RemoteDevice? musicSource(PlaybackState playback) {
+  final remote = playback.remote;
+  if (remote == null) return null;
+  return remote.hasQueue || playback.here?.current == null ? remote : null;
+}
+
+/// What [device] has, to choose by.
+Holding holdingOf(RemoteDevice device) =>
+    (playing: device.playing && device.hasQueue, hasQueue: device.hasQueue);
+
+/// What this device has, as [local] is its own playback.
+Holding holdingHere(PlaybackState local) => (
+  playing: local.playing && local.current != null,
+  hasQueue: local.current != null,
+);
 
 class DevicesNotifier extends Notifier<DevicesState> {
   @override
@@ -109,15 +190,26 @@ String get thisPlatform =>
 /// date, passes commands to other devices and obeys theirs.
 ///
 /// When the server cannot be reached it tries again after a while, saying
-/// nothing; the rest of the app goes on as it would without it.
+/// nothing; the rest of the app goes on as it would without it. A device
+/// controlled is then waited for: what is meant for it is never done here
+/// in its place.
+///
+/// Devices answer the commands that ask them to ([_answerAction], itself a
+/// command): that one came, or what went wrong. A device from before
+/// answers is known to have heard by what it says it plays.
 class PlaybackSync {
   PlaybackSync(this._ref) {
     _ref
       ..listen(onlineProvider, (_, _) => _reconsider())
-      ..listen(
-        sessionProvider.select((session) => session.value?.identity),
-        (_, _) => _restart(),
-      )
+      ..listen(sessionProvider.select((session) => session.value?.identity), (
+        _,
+        _,
+      ) {
+        // The devices of whoever was signed in are not theirs to control.
+        _endMove();
+        _controller.controlThisDevice();
+        _restart();
+      })
       ..listen(serverUrlProvider, (_, _) => _restart())
       ..listen(playbackProvider, (_, _) => _playbackChanged())
       ..listen(volumeProvider, (_, _) => _playbackChanged());
@@ -125,7 +217,9 @@ class PlaybackSync {
         .read(playbackEngineProvider)
         .position
         .listen(_positionChanged);
-    _link = _ref.read(remoteLinkProvider)..send = command;
+    _link = _ref.read(remoteLinkProvider)
+      ..send = command
+      ..outOfTouch = _sayOutOfTouch;
     _lifecycle = AppLifecycleListener(
       onResume: () {
         // In use again: if another copy of the app took over meanwhile, this
@@ -155,6 +249,80 @@ class PlaybackSync {
   /// Changes coming together are told together, after this long.
   static const settle = Duration(milliseconds: 250);
 
+  /// The same for what another device just asked for, which it is waiting
+  /// to see.
+  static const settleAsked = Duration(milliseconds: 50);
+
+  /// A connection that lasts this long was worth making: the waits between
+  /// tries start again from the first. One ended as soon as it opened does
+  /// not start them again.
+  static const steadyAfter = Duration(seconds: 10);
+
+  /// A command older than this when it arrives is not done: the device was
+  /// asleep, and whoever sent it has given up.
+  static const tooOld = Duration(seconds: 15);
+
+  /// How long a device has to answer.
+  static const answerWait = Duration(seconds: 8);
+
+  /// The slowest connection waited for, in bytes a second: a long queue
+  /// takes this long on the way, beyond [answerWait] or [tooOld].
+  static const slowestConnection = 50 * 1024;
+
+  /// How long [bytes] may take on the way.
+  static Duration onTheWay(int bytes) =>
+      Duration(milliseconds: bytes * 1000 ~/ slowestConnection);
+
+  /// The same for starting radio, which first finds songs.
+  static const radioWait = Duration(seconds: 25);
+
+  /// How long music being moved has to start where it goes: streamed from
+  /// a source, it can take this long.
+  static const startWait = Duration(seconds: 35);
+
+  /// How near to where it was sent music called off says it is, starting
+  /// late: an older app says so within the half second.
+  static const lateStartWithin = Duration(seconds: 3);
+
+  /// Music moved counts as playing where it went once it has played on
+  /// this long: a system that will not let an app play pauses it again
+  /// straight away, after it has said that it plays.
+  static const holdsFor = Duration(seconds: 1);
+
+  /// An answer quicker than this is not shown to be waited for.
+  static const waitingShownAfter = Duration(milliseconds: 600);
+
+  /// A device out of touch this long is no longer said to be reconnecting.
+  static const cantReachAfter = Duration(seconds: 30);
+
+  /// A volume being dragged is sent no more often than this.
+  static const volumeEvery = Duration(milliseconds: 100);
+
+  /// How long one command keeps the next waiting. They are done in the
+  /// order they came, but a track slow to open must not hold up a pause.
+  static const _turn = Duration(seconds: 2);
+
+  /// The furthest into a track a seek goes. Not written as a shift: past 31
+  /// bits, a web browser shifts to zero.
+  static final int _furthestMs = const Duration(days: 1).inMilliseconds;
+
+  /// The most of an error another device is told.
+  static const _longestError = 300;
+
+  /// The action a device answers a command with.
+  static const _answerAction = 'answer';
+
+  /// What can be counted on to be answered, by a device from before
+  /// answers too, as each changes what it says it plays.
+  static const _seenWhenDone = {
+    'play',
+    'pause',
+    'resume',
+    'next',
+    'jump',
+    'start_radio',
+  };
+
   final Ref _ref;
   late final RemoteLink _link;
   late final AppLifecycleListener _lifecycle;
@@ -180,13 +348,60 @@ class PlaybackSync {
   bool _queueToSend = true;
   String? _told;
   Timer? _settling;
+  bool _settlingAsked = false;
   Timer? _beat;
   Duration? _lastPosition;
 
+  /// The part of the queue last told, which is what places in commands are
+  /// places in.
+  QueueWindow _window = QueueWindow.none;
+  List<QueueItem> _windowed = const [];
+  bool _windowDue = true;
+
+  /// Running for a moment after another device asked something of this
+  /// one.
+  Timer? _justAsked;
+
+  /// Whether another device asked this one to play and it has yet to say
+  /// that sound has begun.
+  bool _awaitingSound = false;
+
+  /// What another device last asked this one to play, to be answered if
+  /// it fails as it starts.
+  ({Json command, QueueItem wanted, DateTime at})? _startedFor;
+
+  /// Commands from other devices, one after another.
+  Future<void> _turns = Future<void>.value();
+
+  /// When each device that controls this one was last said to.
+  final _saidWho = <String, DateTime>{};
+
+  /// How far the server's clock is ahead of this device's, where it says.
+  Duration? _serverAhead;
+
+  Timer? _steady;
+  Timer? _outOfTouch;
+  Timer? _outOfTouchSaid;
+  Timer? _waiting;
+  Timer? _volumeGap;
+  (RemoteDevice, double)? _volumeNext;
+
   int _commands = 0;
 
-  /// The device each command waiting on an answer was for, by ID.
+  /// The name of the device each command was for, by the command's ID.
   final _commandedDevices = <String, String>{};
+
+  /// The commands waiting on an answer, by ID.
+  final _asked = <String, _Asked>{};
+
+  /// The devices that have answered, by ID.
+  final _answering = <String>{};
+
+  _Move? _move;
+
+  /// What was called off before it had opened where it was sent, by that
+  /// device's ID: see [_checkCalledOff].
+  final _calledOff = <String, PlayerSnapshot>{};
 
   DevicesState get _devices => _ref.read(devicesProvider);
 
@@ -256,7 +471,10 @@ class PlaybackSync {
     }
     _channel = channel;
     _messages = channel.messages.listen(
-      _received,
+      (text) {
+        // What was still to come when it was given up is not heard.
+        if (identical(_channel, channel)) _received(text);
+      },
       onDone: () => _ended(channel),
       cancelOnError: true,
     );
@@ -278,7 +496,8 @@ class PlaybackSync {
     final channel = _channel;
     if (channel == null) return;
     _channel = null;
-    await _messages?.cancel();
+    // It stops at once, whenever the cancelling is said to be over.
+    unawaited(_messages?.cancel());
     _messages = null;
     _lostTouch();
     await channel.close();
@@ -302,24 +521,55 @@ class PlaybackSync {
   }
 
   /// Without the channel, other devices can no longer be known or
-  /// controlled.
+  /// controlled. One being controlled is waited for.
   void _lostTouch() {
     _beat?.cancel();
     _settling?.cancel();
-    if (!_disposed) {
-      _devices = DevicesState(
-        thisDevice: _devices.thisDevice,
-        devices: {
-          for (final device in _devices.devices.values)
-            device.id: device.copyWith(online: false),
-        },
+    _steady?.cancel();
+    if (_disposed) return;
+    final now = _ref.read(clockProvider)();
+    _forgetAsked();
+    _devices = _devices.copyWith(
+      connected: false,
+      devices: {
+        for (final device in _devices.devices.values)
+          device.id: device.copyWith(
+            online: false,
+            seenAt: device.online ? now : null,
+          ),
+      },
+    );
+    final remote = _ref.read(playbackProvider).remote;
+    if (remote != null) {
+      _controller.mirror(
+        _devices.devices[remote.id] ?? remote.copyWith(online: false),
       );
     }
-    final remote = _disposed ? null : _ref.read(playbackProvider).remote;
-    if (remote != null) {
-      _controller.controlThisDevice();
-      _say("Lost touch with ${remote.name}. Back to this device.");
+  }
+
+  /// Says, after a while, that a device controlled that is out of touch
+  /// can't be reached, rather than that it is reconnecting.
+  void _watchTouch() {
+    final remote = _ref.read(playbackProvider).remote;
+    if (remote == null || remote.online) {
+      _outOfTouch?.cancel();
+      _outOfTouch = null;
+      if (_devices.cantReach) _devices = _devices.copyWith(cantReach: false);
+      return;
     }
+    _outOfTouch ??= Timer(cantReachAfter, () {
+      _devices = _devices.copyWith(cantReach: true);
+    });
+  }
+
+  void _sayOutOfTouch(RemoteDevice device) {
+    // Once, however far a slider is dragged.
+    if (_outOfTouchSaid?.isActive ?? false) return;
+    _outOfTouchSaid = Timer(const Duration(seconds: 3), () {});
+    _say(
+      '${device.name} is out of touch. To play here instead, choose '
+      'Use this device.',
+    );
   }
 
   void _say(String message) =>
@@ -337,9 +587,16 @@ class PlaybackSync {
     final now = _ref.read(clockProvider)();
     switch (frame['type']) {
       case 'welcome':
-        _attempts = 0;
+        _steady?.cancel();
+        _steady = Timer(steadyAfter, () => _attempts = 0);
+        _serverAhead = switch (frame['now']) {
+          final num serverNow => DateTime.fromMillisecondsSinceEpoch(
+            serverNow.round(),
+          ).difference(now),
+          _ => null,
+        };
         final previous = _devices.devices;
-        _devices = DevicesState(
+        _devices = _devices.copyWith(
           connected: true,
           thisDevice: frame['device_id'] as String?,
           devices: {
@@ -352,49 +609,54 @@ class PlaybackSync {
                 ),
           },
         );
+        final remote = _ref.read(playbackProvider).remote;
+        if (remote != null) {
+          // Back in touch, if it is there.
+          _controller.mirror(
+            _devices.devices[remote.id] ?? remote.copyWith(online: false),
+          );
+        }
         _queueToSend = true;
+        // Whatever it was told before may not have reached it.
+        _told = null;
         _reportNow();
         unawaited(_replaceStandInName());
       case 'device':
         final json = frame['device'];
         if (json is! Json || json['id'] is! String) return;
         final id = json['id'] as String;
-        final device = RemoteDevice.fromJson(
-          json,
-          previous: _devices.devices[id],
-          now: now,
-        );
-        _devices = DevicesState(
-          connected: _devices.connected,
-          thisDevice: _devices.thisDevice,
+        final was = _devices.devices[id];
+        final device = RemoteDevice.fromJson(json, previous: was, now: now);
+        _devices = _devices.copyWith(
           devices: {..._devices.devices, id: device},
         );
-        final remote = _ref.read(playbackProvider).remote;
-        if (remote?.id == id) {
-          if (device.online) {
-            _controller.mirror(device);
-          } else {
-            _controller.controlThisDevice();
-            _say('${device.name} went offline. Back to this device.');
-          }
+        _forgetAsked(of: id);
+        if (_ref.read(playbackProvider).remote?.id == id) {
+          _controller.mirror(device);
         }
+        _checkThere(device);
+        _checkCalledOff(device, was: was);
       case 'device_removed':
         final id = frame['id'];
         final gone = _devices.devices[id];
-        _devices = DevicesState(
-          connected: _devices.connected,
-          thisDevice: _devices.thisDevice,
+        _devices = _devices.copyWith(
           devices: {..._devices.devices}..remove(id),
         );
+        if (_move case final move? when move.to?.id == id) {
+          _failed(move, 'It was signed out.');
+        }
         if (gone != null && _ref.read(playbackProvider).remote?.id == id) {
           _controller.controlThisDevice();
           _say('${gone.name} was signed out. Back to this device.');
         }
       case 'command':
-        unawaited(_obey(frame));
+        if (frame['action'] == _answerAction) {
+          _answered(frame);
+        } else {
+          _commanded(frame, onTheWay(utf8.encode(text).length));
+        }
       case 'command_failed':
-        final name = _commandedDevices.remove('${frame['id']}');
-        _say("${name ?? 'That device'} isn't reachable just now.");
+        _undelivered('${frame['id']}');
       case 'replaced':
         _replaced = true;
       case 'error':
@@ -405,70 +667,59 @@ class PlaybackSync {
     }
   }
 
-  /// Does what another device asked of this one's own playback. Anything
-  /// asked of it brings it back if the app was controlling another device.
+  // --- Doing what other devices ask -----------------------------------------
+
+  void _commanded(Json command, Duration onItsWay) {
+    if (_isTooOld(command, onItsWay)) {
+      _answer(command, 'It was asleep and got this too late to do it.');
+      // What else came meanwhile is as old: connected again, none of it is
+      // heard, and the clocks are compared afresh.
+      _restart();
+      return;
+    }
+    _answer(command);
+    if (command['action'] != 'volume') {
+      _justAsked?.cancel();
+      _justAsked = Timer(const Duration(seconds: 1), () {});
+    }
+    _turns = _turns.then(
+      (_) => _obey(command).timeout(_turn, onTimeout: () {}),
+    );
+  }
+
+  bool _isTooOld(Json command, Duration onItsWay) {
+    final sentAt = command['sent_at'];
+    final ahead = _serverAhead;
+    if (sentAt is! num || ahead == null) return false;
+    final serverNow = _ref.read(clockProvider)().add(ahead);
+    final sent = DateTime.fromMillisecondsSinceEpoch(sentAt.round());
+    return serverNow.difference(sent) > tooOld + onItsWay;
+  }
+
+  /// Answers [command], where it asks for that: that it came, or [problem].
+  void _answer(Json command, [String? problem]) {
+    if (command['answers'] != true || command['from'] is! String) return;
+    _channel?.send(
+      jsonEncode({
+        'type': 'command',
+        'to': command['from'],
+        'id': 'a${++_commands}',
+        'action': _answerAction,
+        're': command['id'],
+        'problem': ?problem,
+      }),
+    );
+  }
+
+  /// Does what another device asked of this one's own playback, whichever
+  /// device the app controls, and answers with what went wrong.
   Future<void> _obey(Json command) async {
-    final controller = _controller;
-    controller.controlThisDevice();
-    final version = (command['queue_version'] as num?)?.toInt();
-    // Asked about a place in a queue that has changed since: not done,
-    // rather than done to the wrong track.
-    final stale = version != null && version != _queueVersion;
-    int number(String key) => (command[key] as num?)?.toInt() ?? -1;
+    if (_disposed) return;
+    String? problem;
     try {
-      switch (command['action']) {
-        case 'play':
-          await controller.playSnapshot(PlayerSnapshot.fromJson(command));
-        case 'pause':
-          await controller.pause();
-        case 'resume':
-          await controller.resume();
-        case 'next':
-          await controller.next();
-        case 'previous':
-          await controller.previous();
-        case 'seek':
-          await controller.seek(
-            Duration(milliseconds: number('position_ms').clamp(0, 1 << 40)),
-          );
-        case 'jump' when !stale:
-          await controller.jumpTo(number('index'));
-        case 'volume':
-          if (command['level'] case final num level) {
-            _ref.read(volumeProvider.notifier).set(level.toDouble());
-          }
-        case 'shuffle':
-          final on = command['on'] == true;
-          if (on != _ref.read(playbackProvider).shuffled) {
-            await controller.toggleShuffle();
-          }
-        case 'repeat':
-          final mode = Repeat.values
-              .where((repeat) => repeat.name == command['mode'])
-              .firstOrNull;
-          if (mode != null) await controller.setRepeat(mode);
-        case 'enqueue':
-          await controller.enqueue(
-            queueFromJson(command['items']),
-            next: command['next'] == true,
-          );
-        case 'move' when !stale:
-          await controller.moveInQueue(number('from'), number('to'));
-        case 'remove' when !stale:
-          await controller.removeFromQueue(number('index'));
-        case 'clear_up_next':
-          await controller.clearUpNext();
-        case 'stop_radio':
-          controller.stopRadio();
-        case 'start_radio':
-          final station = RadioStation.fromJson(command['station']);
-          if (station == null) return;
-          await controller.startRadio(
-            station.seed,
-            title: station.title,
-            first: queueItemFromJson(command['first']),
-          );
-      }
+      problem = await _do(command);
+    } on ServerException catch (error) {
+      problem = error.message;
     } on Object catch (error, stackTrace) {
       developer.log(
         'Could not do what another device asked',
@@ -476,7 +727,211 @@ class PlaybackSync {
         error: error,
         stackTrace: stackTrace,
       );
+      problem = 'Something went wrong there.';
     }
+    if (problem != null && !_disposed) _answer(command, problem);
+  }
+
+  /// Does [command], returning what stopped it, if anything did.
+  ///
+  /// Only starting music here brings the player back from another device,
+  /// and that is said.
+  Future<String?> _do(Json command) async {
+    final controller = _controller;
+    final from = '${command['from']}';
+    final by = switch (command['from_name']) {
+      final String name when name.isNotEmpty => name,
+      _ => 'Another device',
+    };
+    const changed = 'Its queue has changed. Try again.';
+    int number(String key) => (command[key] as num?)?.toInt() ?? -1;
+    final wasControlling = _ref.read(playbackProvider).remote != null;
+
+    void started() {
+      _saidWho[from] = _ref.read(clockProvider)();
+      final back = wasControlling ? ' Back to this device.' : '';
+      _say(
+        controller.localState.error == PlaybackBlocked.message
+            ? '$by wants to play here. ${PlaybackBlocked.message}'
+            : '$by started playing here.$back',
+      );
+    }
+
+    switch (command['action']) {
+      case 'play':
+        final snapshot = PlayerSnapshot.fromJson(command);
+        final wanted = snapshot.current;
+        if (wanted == null) return 'There was nothing in it to play.';
+        cancelMove();
+        _awaitingSound = snapshot.playing;
+        _startedFor = (
+          command: command,
+          wanted: wanted,
+          at: _ref.read(clockProvider)(),
+        );
+        if (!await controller.playSnapshot(snapshot, startedBy: by)) {
+          return 'It can\'t play "${wanted.track.title}" just now.';
+        }
+        if (snapshot.playing) {
+          started();
+        } else if (wasControlling) {
+          _saidWho[from] = _ref.read(clockProvider)();
+          _say('$by moved music here, paused. Back to this device.');
+        } else {
+          _sayWhoControls(from, by);
+        }
+      case 'resume':
+        if (controller.localState.current == null) {
+          return 'It has nothing to play.';
+        }
+        controller.controlThisDevice();
+        final resumed = controller.resume(here: true, startedBy: by);
+        final local = controller.localState;
+        // A failure that was there already is no answer to this.
+        if (local.error == null) {
+          _startedFor = (
+            command: command,
+            wanted: local.current!,
+            at: _ref.read(clockProvider)(),
+          );
+        }
+        await resumed;
+        started();
+        return _heldBack;
+      case 'start_radio':
+        final station = RadioStation.fromJson(command['station']);
+        if (station == null) return "It doesn't know that kind of radio.";
+        cancelMove();
+        _awaitingSound = true;
+        await controller.startRadio(
+          station.seed,
+          title: station.title,
+          first: queueItemFromJson(command['first']),
+          here: true,
+          startedBy: by,
+        );
+        // Only once it has found something to play.
+        controller.controlThisDevice();
+        started();
+        return _heldBack;
+      case 'pause':
+        if (controller.localState.playing) {
+          _saidWho[from] = _ref.read(clockProvider)();
+          _say('$by paused playback here.');
+        }
+        await controller.pause(here: true);
+      case 'next':
+        _sayWhoControls(from, by);
+        await controller.next(here: true);
+        return _heldBack;
+      case 'previous':
+        _sayWhoControls(from, by);
+        await controller.previous(here: true);
+        return _heldBack;
+      case 'seek':
+        _sayWhoControls(from, by);
+        await controller.seek(
+          Duration(milliseconds: number('position_ms').clamp(0, _furthestMs)),
+          here: true,
+        );
+      case 'jump':
+        final at = _placeOf(command, number('index'));
+        if (at == null) return changed;
+        if (wasControlling && !controller.localState.playing) {
+          // It starts music here.
+          controller.controlThisDevice();
+          await controller.jumpTo(at, here: true);
+          started();
+        } else {
+          _sayWhoControls(from, by);
+          await controller.jumpTo(at, here: true);
+        }
+        return _heldBack;
+      case 'volume':
+        if (command['level'] case final num level) {
+          _sayWhoControls(from, by);
+          _ref.read(volumeProvider.notifier).setHere(level.toDouble());
+          // The player may be showing another device's: only this says so.
+          _playbackChanged();
+        }
+      case 'shuffle':
+        _sayWhoControls(from, by);
+        if ((command['on'] == true) != controller.localState.shuffled) {
+          await controller.toggleShuffle(here: true);
+        }
+      case 'repeat':
+        final mode = Repeat.values
+            .where((repeat) => repeat.name == command['mode'])
+            .firstOrNull;
+        if (mode == null) return null;
+        _sayWhoControls(from, by);
+        await controller.setRepeat(mode, here: true);
+      case 'enqueue':
+        final items = queueFromJson(command['items']);
+        // Into an empty queue, it starts playing.
+        final starts = controller.localState.queue.isEmpty;
+        final added = await controller.enqueue(
+          items,
+          next: command['next'] == true,
+          here: true,
+        );
+        if (added == 0) return "It can't play any of that just now.";
+        if (starts) {
+          controller.controlThisDevice();
+          started();
+        } else {
+          _sayWhoControls(from, by);
+        }
+      case 'move':
+        final at = _placeOf(command, number('from'));
+        if (at == null) return changed;
+        _sayWhoControls(from, by);
+        await controller.moveInQueue(
+          at,
+          _window.start + number('to'),
+          here: true,
+        );
+      case 'remove':
+        final at = _placeOf(command, number('index'));
+        if (at == null) return changed;
+        _sayWhoControls(from, by);
+        await controller.removeFromQueue(at, here: true);
+      case 'clear_up_next':
+        _sayWhoControls(from, by);
+        await controller.clearUpNext(here: true);
+      case 'stop_radio':
+        _sayWhoControls(from, by);
+        controller.stopRadio(here: true);
+    }
+    return null;
+  }
+
+  String? get _heldBack =>
+      _controller.localState.error == PlaybackBlocked.message
+      ? PlaybackBlocked.message
+      : null;
+
+  /// Where in the queue a place another device named is. A place in a queue
+  /// that has changed since is `null`, rather than the wrong track's,
+  /// unless the track named is still there.
+  int? _placeOf(Json command, int told) {
+    if (told < 0) return null;
+    final at = _window.start + told;
+    final version = (command['queue_version'] as num?)?.toInt();
+    if (version == null || version == _queueVersion) return at;
+    final track = _controller.localState.queue.elementAtOrNull(at)?.track.id;
+    return track != null && track == command['track'] ? at : null;
+  }
+
+  /// Says who controls this device, now and then.
+  void _sayWhoControls(String from, String name) {
+    final now = _ref.read(clockProvider)();
+    final said = _saidWho[from];
+    _saidWho[from] = now;
+    if (said != null && now.difference(said) < const Duration(minutes: 5)) {
+      return;
+    }
+    _say('$name is controlling this device.');
   }
 
   // --- Telling the server what this device plays -----------------------------
@@ -484,27 +939,57 @@ class PlaybackSync {
   void _playbackChanged() {
     // Counted at once, so a command about a place in the queue is checked
     // against the queue as it is.
-    final queue = _controller.localState.queue;
-    if (!identical(queue, _queue)) {
-      _queue = queue;
+    final local = _controller.localState;
+    if (!identical(local.queue, _queue)) {
+      _queue = local.queue;
       _queueVersion++;
       _queueToSend = true;
+      _windowDue = true;
     }
+    if (_startedFor case (:final command, :final wanted, :final at)?
+        when identical(local.current, wanted)) {
+      if (local.error case final error?) {
+        _startedFor = null;
+        // Long after, it is no answer: the player shows it.
+        if (_ref.read(clockProvider)().difference(at) < startWait) {
+          _answer(command, _short(error));
+        }
+      }
+    }
+    if (_devices.handedTo != null &&
+        _ref.read(playbackProvider).remote == null) {
+      _devices = _devices.copyWith(handedTo: () => null);
+    }
+    _watchTouch();
+    _checkHere();
+    _scheduleReport();
+  }
+
+  void _scheduleReport() {
     if (_channel == null) return;
-    if (_settling?.isActive ?? false) return;
-    _settling = Timer(settle, _report);
+    final asked = _justAsked?.isActive ?? false;
+    if ((_settling?.isActive ?? false) && (!asked || _settlingAsked)) return;
+    _settling?.cancel();
+    _settlingAsked = asked;
+    _settling = Timer(asked ? settleAsked : settle, _report);
   }
 
   void _positionChanged(Duration position) {
     final last = _lastPosition;
     _lastPosition = position;
-    // A jump, from seeking: worth saying at once. Playing moves it a little
-    // at a time.
-    if (last == null || (position - last).abs() < const Duration(seconds: 2)) {
-      return;
+    if (last == null) return;
+    final step = position - last;
+    const jump = Duration(seconds: 2);
+    if (step.abs() < jump) {
+      // Playing moves it a little at a time, and the first little is sound
+      // begun, which whoever asked for it is waiting to hear of.
+      if (step <= Duration.zero) return;
+      _checkHere();
+      if (!_awaitingSound || !_controller.localState.playing) return;
+      _awaitingSound = false;
     }
-    if (_channel == null || (_settling?.isActive ?? false)) return;
-    _settling = Timer(settle, _report);
+    // Otherwise a jump, from seeking: worth saying at once.
+    _scheduleReport();
   }
 
   void _reportNow() {
@@ -512,8 +997,8 @@ class PlaybackSync {
     _report();
   }
 
-  /// What this device itself plays now.
-  PlayerSnapshot _snapshot() {
+  /// What this device itself plays now, with all of its queue.
+  PlayerSnapshot _ownSnapshot() {
     final controller = _controller;
     final local = controller.localState;
     return PlayerSnapshot(
@@ -527,8 +1012,47 @@ class PlaybackSync {
       shuffled: local.shuffled,
       volume: _ref.read(volumeProvider.notifier).local,
       radio: local.radio,
+      error: switch (local.error) {
+        final error? => _short(error),
+        null => null,
+      },
     );
   }
+
+  /// The same, as other devices are told of it: with as much of the queue
+  /// as can be.
+  PlayerSnapshot _snapshot() {
+    final own = _ownSnapshot();
+    if (_windowDue || !_window.holds(own.index)) {
+      final window = QueueWindow.around(own.queue, own.index);
+      final moved = !_windowDue && !window.sameAs(_window);
+      if (_windowDue || moved) {
+        // Another part of it: places in the one before are places in this
+        // one no longer.
+        if (moved) _queueVersion++;
+        _queueToSend = true;
+        _window = window;
+        _windowed = window.of(own.queue);
+        _windowDue = false;
+      }
+    }
+    return PlayerSnapshot(
+      queue: _windowed,
+      queueVersion: _queueVersion,
+      index: own.current == null ? 0 : own.index - _window.start,
+      position: own.position,
+      duration: own.duration,
+      playing: own.playing,
+      repeat: own.repeat,
+      shuffled: own.shuffled,
+      volume: own.volume,
+      radio: own.radio,
+      error: own.error,
+    );
+  }
+
+  static String _short(String error) =>
+      error.length > _longestError ? error.substring(0, _longestError) : error;
 
   void _report() {
     final channel = _channel;
@@ -548,76 +1072,472 @@ class PlaybackSync {
 
   // --- Asking other devices ----------------------------------------------------
 
-  /// Asks [device] to do [action]. Says so if it cannot be asked.
+  /// Asks [device] to do [action], and watches for its answer. Says so if
+  /// it cannot be asked.
   void command(
     RemoteDevice device,
     String action, [
     Json arguments = const {},
   ]) {
-    final channel = _channel;
-    if (channel == null) {
-      _say("${device.name} isn't reachable just now.");
-      return;
+    switch (action) {
+      case 'volume':
+        if (arguments['level'] case final num level) {
+          _sendVolume(device, level.toDouble());
+        }
+      case 'enqueue':
+        final next = arguments['next'] == true;
+        final lots = QueueWindow.lots(queueFromJson(arguments['items']));
+        // Each lot to play next goes in ahead of the one before it, unless
+        // there is nothing there: then the first starts playing, and the
+        // rest follow it.
+        final ahead = next && device.hasQueue;
+        for (final (at, lot) in (ahead ? lots.reversed : lots).indexed) {
+          _ask(device, action, {
+            'items': [for (final item in lot) queueItemToJson(item)],
+            'next': ahead || (next && at == 0),
+          });
+        }
+      default:
+        _ask(device, action, arguments);
     }
+  }
+
+  /// Sends [action] to [device], returning the command's ID and how long it
+  /// may be on the way, or `null` if there is nothing to send it by.
+  ({String id, Duration onItsWay})? _send(
+    RemoteDevice device,
+    String action,
+    Json arguments, {
+    bool answers = true,
+  }) {
+    final channel = _channel;
+    if (channel == null) return null;
     final id = '${++_commands}';
     _commandedDevices[id] = device.name;
     if (_commandedDevices.length > 50) {
       _commandedDevices.remove(_commandedDevices.keys.first);
     }
-    channel.send(
-      jsonEncode({
-        ...arguments,
-        'type': 'command',
-        'to': device.id,
-        'id': id,
-        'action': action,
-      }),
-    );
+    final frame = jsonEncode({
+      ...arguments,
+      'type': 'command',
+      'to': device.id,
+      'id': id,
+      'action': action,
+      if (answers) 'answers': true,
+    });
+    channel.send(frame);
+    return (id: id, onItsWay: onTheWay(utf8.encode(frame).length));
   }
 
-  /// "Play on this device": plays here what [device] plays, from where it
-  /// is now, and pauses it there.
-  Future<void> playHere(RemoteDevice device) async {
-    final state = device.state;
-    if (state == null || state.current == null) return;
-    final now = _ref.read(clockProvider)();
-    final snapshot = state.copyWith(
-      position: device.positionAt(now),
-      playing: true,
-    );
-    final controller = _controller..controlThisDevice();
-    await controller.playSnapshot(snapshot, play: true);
-    if (device.playing) command(device, 'pause');
-  }
-
-  /// "Play on (device)": moves what is playing, here or on the device the
-  /// app controls, to [device], which the app then controls.
-  Future<void> playOn(RemoteDevice device) async {
-    final controller = _controller;
-    final source = _ref.read(playbackProvider).remote;
-    final now = _ref.read(clockProvider)();
-    final PlayerSnapshot snapshot;
-    if (source == null) {
-      final local = _snapshot();
-      if (local.current == null) return;
-      snapshot = local.copyWith(playing: true);
-    } else {
-      final played = source.state;
-      if (played == null || played.current == null) return;
-      snapshot = played.copyWith(
-        position: source.positionAt(now),
-        playing: true,
-      );
-      if (source.id == device.id) return;
+  void _ask(RemoteDevice device, String action, Json arguments) {
+    // Asked to play after all.
+    if (const {'play', 'resume', 'jump'}.contains(action)) {
+      _calledOff.remove(device.id);
     }
-    command(device, 'play', snapshot.toJson());
-    if (source != null && source.playing) command(source, 'pause');
-    // What it plays is shown at once, as it will be in a moment.
-    await controller.control(device.withState(snapshot, heardAt: now));
+    final sent = _send(device, action, arguments);
+    if (sent == null) return _sayOutOfTouch(device);
+    final id = sent.id;
+    final wait =
+        (action == 'start_radio' ? radioWait : answerWait) + sent.onItsWay;
+    _asked[id] = _Asked(
+      device: device.id,
+      action: action,
+      timer: Timer(wait, () => _unanswered(id)),
+    );
+    _waiting ??= Timer(waitingShownAfter, () {
+      if (_asked.isNotEmpty) {
+        _devices = _devices.copyWith(waitingFor: () => device.name);
+      }
+    });
   }
 
-  /// Has the app control [device].
-  Future<void> control(RemoteDevice device) => _controller.control(device);
+  void _sendVolume(RemoteDevice device, double level) {
+    if (_volumeGap?.isActive ?? false) {
+      _volumeNext = (device, level);
+      return;
+    }
+    // Not waited on: a drag would be all waiting.
+    if (_send(device, 'volume', {'level': level}, answers: false) == null) {
+      return _sayOutOfTouch(device);
+    }
+    _volumeGap = Timer(volumeEvery, () {
+      final next = _volumeNext;
+      _volumeNext = null;
+      if (next != null) _sendVolume(next.$1, next.$2);
+    });
+  }
+
+  /// Stops waiting on [id].
+  _Asked? _heardBack(String id) {
+    final asked = _asked.remove(id);
+    asked?.timer.cancel();
+    if (_asked.isEmpty) {
+      _waiting?.cancel();
+      _waiting = null;
+      if (_devices.waitingFor != null) {
+        _devices = _devices.copyWith(waitingFor: () => null);
+      }
+    }
+    return asked;
+  }
+
+  /// Stops waiting on what was asked [of] a device, or of any.
+  void _forgetAsked({String? of}) {
+    for (final id in [
+      for (final MapEntry(:key, :value) in _asked.entries)
+        if (of == null || value.device == of) key,
+    ]) {
+      _heardBack(id);
+    }
+  }
+
+  void _unanswered(String id) {
+    final name = _commandedDevices[id];
+    final asked = _heardBack(id);
+    if (asked == null) return;
+    // One from before answers says nothing of what changed nothing.
+    if (!_seenWhenDone.contains(asked.action) &&
+        !_answering.contains(asked.device)) {
+      return;
+    }
+    if (_ref.read(playbackProvider).remote?.id == asked.device) {
+      _controller.undoGuess();
+    }
+    _say("$name didn't answer. It may be asleep: open Modulo there.");
+  }
+
+  void _answered(Json answer) {
+    final id = '${answer['re']}';
+    final problem = answer['problem'] as String?;
+    if (answer['from'] case final String from) _answering.add(from);
+    if (_move case final move? when move.command == id) {
+      if (problem == null) {
+        move.heard = true;
+      } else {
+        _failed(move, problem);
+      }
+      return;
+    }
+    _heardBack(id);
+    if (problem == null) return;
+    final name = _commandedDevices.remove(id);
+    if (name == null) return;
+    _controller.undoGuess();
+    _say("$name couldn't do that. $problem");
+  }
+
+  void _undelivered(String id) {
+    if (_move case final move? when move.command == id) {
+      _failed(move, "It isn't reachable just now.");
+      return;
+    }
+    _heardBack(id);
+    final name = _commandedDevices.remove(id);
+    // An answer, which nobody is waiting to hear failed.
+    if (name == null) return;
+    _controller.undoGuess();
+    _say("$name isn't reachable just now.");
+  }
+
+  // --- Moving music between devices -------------------------------------------
+  //
+  // Where it was, it plays on until it is heard playing where it goes, and
+  // only then pauses. If it never is, nothing has been lost.
+
+  /// Moves the music in the player, this device's or the one's the app
+  /// controls, to [device], which the app then controls. Paused music
+  /// moves paused.
+  Future<void> moveTo(RemoteDevice device) async {
+    final playback = _ref.read(playbackProvider);
+    final from = musicSource(playback);
+    if (from?.id == device.id) return;
+    final now = _ref.read(clockProvider)();
+    final PlayerSnapshot music;
+    if (from == null) {
+      music = _ownSnapshot();
+    } else {
+      final played = from.state;
+      if (played == null) return;
+      music = played.copyWith(
+        position: from.positionAt(now),
+        playing: from.playing,
+      );
+    }
+    if (music.current == null) return;
+    final fitted = QueueWindow.fit(music.copyWith(clearError: true));
+    cancelMove(except: device.id);
+    _calledOff.remove(device.id);
+    final sent = _send(device, 'play', fitted.toJson());
+    if (sent == null) return _sayOutOfTouch(device);
+    final move = _Move(
+      music: fitted,
+      from: from,
+      to: device,
+      command: sent.id,
+      handed: _devices.handedTo,
+    );
+    _move = move;
+    move.timers.addAll([
+      Timer(answerWait + sent.onItsWay, () {
+        if (!move.heard) {
+          _failed(move, "It didn't answer, and may be asleep.");
+        }
+      }),
+      Timer(startWait + sent.onItsWay, () {
+        final there = _devices.devices[device.id];
+        if (there != null &&
+            there.playing &&
+            _sameSong(there.state?.current, fitted.current)) {
+          unawaited(_arrivedThere(move));
+        } else {
+          _failed(move, "It didn't start there.");
+        }
+      }),
+    ]);
+    _devices = _devices.copyWith(
+      moving: () => Moving(name: device.name, to: device.id),
+    );
+  }
+
+  /// Brings what [device] plays, or last played, to this device, from where
+  /// it is. It pauses there once it plays here. Paused music comes paused,
+  /// unless told to [play].
+  Future<void> moveHere(RemoteDevice device, {bool? play}) async {
+    final playback = _ref.read(playbackProvider);
+    final controlled = playback.remote;
+    final from = controlled?.id == device.id ? controlled! : device;
+    final played = from.state;
+    if (played == null || played.current == null) return;
+    final music = played.copyWith(
+      position: from.positionAt(_ref.read(clockProvider)()),
+      playing: play ?? from.playing,
+      clearError: true,
+    );
+    cancelMove(except: device.id);
+    final move = _Move(
+      music: music,
+      from: from,
+      wasControlled: controlled?.id == device.id,
+      handed: _devices.handedTo,
+    );
+    _move = move;
+    move.timers.add(Timer(startWait, () => _hereTimedOut(move)));
+    _devices = _devices.copyWith(
+      moving: () =>
+          Moving(name: _devices.self?.name ?? _ref.read(deviceNameProvider)),
+    );
+    final loaded = await _controller.playSnapshot(music);
+    if (!identical(_move, move)) return;
+    if (!loaded) {
+      _failed(move, '"${music.current!.track.title}" can\'t be played here.');
+      return;
+    }
+    move.heard = true;
+    _checkHere();
+  }
+
+  static bool _sameSong(QueueItem? a, QueueItem? b) =>
+      a != null &&
+      b != null &&
+      // A song not yet added has another ID once it has been.
+      (a.track.id == b.track.id ||
+          a.track.title == b.track.title && a.track.artist == b.track.artist);
+
+  /// Whether music being moved has got to [device].
+  void _checkThere(RemoteDevice device) {
+    final move = _move;
+    if (move == null || move.to?.id != device.id || !device.online) return;
+    move.heard = true;
+    final said = device.state;
+    final music = move.music;
+    if (said == null || !_sameSong(said.current, music.current)) return;
+    if (said.duration > Duration.zero) move.opened = true;
+    if (said.error case final error?) return _failed(move, error);
+    if (music.playing) {
+      if (!said.playing) {
+        if (move.holding != null) {
+          _failed(
+            move,
+            'It paused again straight away. It may have to be open on screen '
+            'first.',
+          );
+        }
+        return;
+      }
+      if (move.holding != null) return;
+      final along = said.position - music.position;
+      // Open, as its length says, or under way.
+      final began =
+          said.duration > Duration.zero ||
+          along > Duration.zero && along < const Duration(seconds: 10);
+      if (!began) return;
+      move.holding = Timer(holdsFor, () {
+        move.holding = null;
+        final there = _devices.devices[device.id];
+        // Out of touch meanwhile, it is waited for again.
+        if (there != null && there.online && there.playing) {
+          unawaited(_arrivedThere(move));
+        }
+      });
+      return;
+    }
+    unawaited(_arrivedThere(move));
+  }
+
+  /// Whether music being moved here plays here.
+  void _checkHere() {
+    final move = _move;
+    if (move == null || move.to != null) return;
+    final local = _controller.localState;
+    final music = move.music;
+    // The very one asked for, until it is added and takes its place.
+    final there =
+        identical(local.current, music.current) ||
+        move.heard && _sameSong(local.current, music.current);
+    if (!there) return;
+    if (local.error case final error?) return _failed(move, error);
+    if (!music.playing) {
+      if (move.heard) _arrivedHere(move);
+      return;
+    }
+    if (!local.playing) return;
+    final along = _controller.localPosition - music.position;
+    if (local.duration > Duration.zero ||
+        along > Duration.zero && along < const Duration(seconds: 10)) {
+      _arrivedHere(move);
+    }
+  }
+
+  void _hereTimedOut(_Move move) {
+    final local = _controller.localState;
+    if (!_sameSong(local.current, move.music.current)) {
+      // Something else was chosen meanwhile.
+      _endMove();
+    } else if (local.playing || local.duration > Duration.zero) {
+      _arrivedHere(move);
+    } else {
+      _failed(move, "It didn't start.");
+    }
+  }
+
+  Future<void> _arrivedThere(_Move move) async {
+    _endMove();
+    final to = move.to!;
+    var device = _devices.devices[to.id] ?? to;
+    final from = move.from;
+    final fromNow = from == null ? null : _devices.devices[from.id] ?? from;
+    final playsOn = fromNow?.playing ?? _controller.localState.playing;
+    if (move.music.playing && !playsOn && (fromNow?.online ?? true)) {
+      // Paused as it went: paused is what was wanted.
+      _send(device, 'pause', const {});
+      if (device.state case final said?) {
+        device = device.withState(
+          said.copyWith(playing: false),
+          heardAt: _ref.read(clockProvider)(),
+        );
+      }
+    } else if (fromNow != null && fromNow.playing) {
+      _send(fromNow, 'pause', const {});
+    }
+    final fromHere = from == null || move.handed == from.id;
+    final controlled = _controller.control(device, pauseHere: from == null);
+    _devices = _devices.copyWith(handedTo: () => fromHere ? device.id : null);
+    await controlled;
+  }
+
+  void _arrivedHere(_Move move) {
+    _endMove();
+    final from = _devices.devices[move.from!.id] ?? move.from!;
+    if (move.music.playing && from.playing) _send(from, 'pause', const {});
+  }
+
+  /// Music being moved did not get there: it plays on where it was.
+  void _failed(_Move move, String problem) {
+    if (!identical(_move, move)) return;
+    _endMove();
+    final from = move.from;
+    final fromNow = from == null ? null : _devices.devices[from.id] ?? from;
+    if (move.to case final to?) {
+      _callOff(move);
+      final playsOn = fromNow?.playing ?? _controller.localState.playing;
+      final where = fromNow == null ? 'here' : 'on ${fromNow.name}';
+      _say(
+        "Couldn't move to ${to.name}. $problem"
+        "${playsOn ? ' Still playing $where.' : ''}",
+      );
+    } else if (fromNow != null) {
+      // Where the player never came here, nothing here has changed.
+      if (move.wasControlled && _ref.read(playbackProvider).remote == null) {
+        // Also where it has yet to say that it plays: it may be about to.
+        unawaited(_controller.pause(here: true));
+        unawaited(_controller.control(fromNow, pauseHere: true));
+        _devices = _devices.copyWith(handedTo: () => move.handed);
+      }
+      _say(
+        "Couldn't play it on this device. $problem"
+        "${fromNow.playing ? ' Still playing on ${fromNow.name}.' : ''}",
+      );
+    }
+  }
+
+  /// Gives up moving music, which stays where it was: where it was sent
+  /// is told to, unless that is [except].
+  void cancelMove({String? except}) {
+    final move = _move;
+    if (move == null) return;
+    if (move.to != null && move.to!.id != except) _callOff(move);
+    _endMove();
+  }
+
+  /// The device music was sent to may yet act on it, so it is paused there.
+  /// Not if that plays on with something of its own.
+  void _callOff(_Move move) {
+    final to = move.to;
+    if (to == null || !move.music.playing) return;
+    final there = _devices.devices[to.id] ?? to;
+    if (!there.playing || _sameSong(there.state?.current, move.music.current)) {
+      _send(there, 'pause', const {});
+      if (!move.opened) _calledOff[to.id] = move.music;
+    }
+  }
+
+  /// An app from before commands went in turns takes in a pause while it
+  /// opens the music, and then plays: as a phone asleep does once it wakes.
+  /// So what was called off before it opened is paused again, once, if it
+  /// starts where it was sent. Playing on past there is not starting.
+  void _checkCalledOff(RemoteDevice device, {RemoteDevice? was}) {
+    final music = _calledOff[device.id];
+    final said = device.state;
+    if (music == null || said == null || !device.online || !device.playing) {
+      return;
+    }
+    if (!_sameSong(said.current, music.current)) return;
+    final before = was?.state;
+    if (before != null &&
+        was!.playing &&
+        before.duration > Duration.zero &&
+        _sameSong(before.current, said.current)) {
+      return;
+    }
+    if ((said.position - music.position).abs() > lateStartWithin) return;
+    _calledOff.remove(device.id);
+    _send(device, 'pause', const {});
+  }
+
+  void _endMove() {
+    final move = _move;
+    if (move == null) return;
+    _move = null;
+    move.holding?.cancel();
+    for (final timer in move.timers) {
+      timer.cancel();
+    }
+    if (!_disposed) _devices = _devices.copyWith(moving: () => null);
+  }
+
+  /// Has the app control [device]. Nothing stops.
+  Future<void> control(RemoteDevice device) =>
+      _controller.control(_devices.devices[device.id] ?? device);
 
   /// Has the app control this device again.
   void controlThisDevice() => _controller.controlThisDevice();
@@ -652,9 +1572,7 @@ class PlaybackSync {
     final renamed = await _ref.read(serverApiProvider).renameDevice(name);
     final self = _devices.self;
     if (self != null) {
-      _devices = DevicesState(
-        connected: _devices.connected,
-        thisDevice: _devices.thisDevice,
+      _devices = _devices.copyWith(
         devices: {
           ..._devices.devices,
           self.id: self.copyWith(name: renamed),
@@ -665,10 +1583,27 @@ class PlaybackSync {
 
   void dispose() {
     _disposed = true;
-    if (_link.send == command) _link.send = null;
-    _retry?.cancel();
-    _settling?.cancel();
-    _beat?.cancel();
+    if (_link.send == command) {
+      _link
+        ..send = null
+        ..outOfTouch = null;
+    }
+    for (final timer in [
+      _retry,
+      _settling,
+      _beat,
+      _justAsked,
+      _steady,
+      _outOfTouch,
+      _outOfTouchSaid,
+      _waiting,
+      _volumeGap,
+      for (final asked in _asked.values) asked.timer,
+      ...?_move?.timers,
+      _move?.holding,
+    ]) {
+      timer?.cancel();
+    }
     unawaited(_positions.cancel());
     _lifecycle.dispose();
     final channel = _channel;
@@ -684,3 +1619,58 @@ final playbackSyncProvider = Provider<PlaybackSync>((ref) {
   ref.onDispose(sync.dispose);
   return sync;
 });
+
+/// A command waiting on an answer.
+class _Asked {
+  const _Asked({
+    required this.device,
+    required this.action,
+    required this.timer,
+  });
+
+  /// The ID of the device asked.
+  final String device;
+  final String action;
+  final Timer timer;
+}
+
+/// Music on its way between devices.
+class _Move {
+  _Move({
+    required this.music,
+    this.from,
+    this.to,
+    this.command,
+    this.wasControlled = false,
+    this.handed,
+  });
+
+  /// What moves, as it was.
+  final PlayerSnapshot music;
+
+  /// The device it comes from; `null` for this one.
+  final RemoteDevice? from;
+
+  /// The device it goes to; `null` for this one.
+  final RemoteDevice? to;
+
+  /// The ID of the command that sent it, where it was sent.
+  final String? command;
+
+  /// Whether the app controlled the device it comes from.
+  final bool wasControlled;
+
+  /// [DevicesState.handedTo], as it was.
+  final String? handed;
+
+  /// Whether where it goes has been heard from since.
+  bool heard = false;
+
+  /// Whether it has said it has the music open.
+  bool opened = false;
+
+  /// Running while it has begun playing there and has yet to hold.
+  Timer? holding;
+
+  final timers = <Timer>[];
+}

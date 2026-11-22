@@ -29,6 +29,22 @@ class MediaKitEngine implements PlaybackEngine {
   /// In a web browser, what sets how loud the player is; `null` elsewhere.
   late final WebGain? _webGain = webGainFor(_player);
 
+  /// Counts what was asked to play in place of what was, so that an [open]
+  /// still on its way can tell it has been overtaken.
+  int _opening = 0;
+
+  /// Counts jumps within the queue. One made once a queue is on its way to
+  /// the player chooses where it plays, so that [open] then does not seek.
+  /// It never stops a queue opening.
+  int _jumps = 0;
+
+  /// Whether it was paused since the last [open] or [play]: what is still
+  /// opening then waits.
+  bool _paused = false;
+
+  /// Whether sound may come out: always, but in a web browser.
+  Future<bool> _mayPlay() async => await _webGain?.resume() ?? true;
+
   /// How long a track may take to start sending, or stall, before it fails.
   static const networkTimeout = Duration(seconds: 30);
 
@@ -102,36 +118,47 @@ class MediaKitEngine implements PlaybackEngine {
     Duration at = Duration.zero,
     bool play = true,
   }) async {
-    await _webGain?.resume();
+    final opening = ++_opening;
+    _paused = false;
+    final blocked = play && !await _mayPlay();
     final later = at > Duration.zero;
     final medias = [
       for (final url in queue)
         await _media(url, headers, stored: stored.contains(url)),
     ];
+    if (opening != _opening) return;
     // What libmpv reads first of the first track is on its way before it
     // asks.
     if (medias.elementAtOrNull(startAt) case final first?) {
       _addresses.prefetch(first.uri);
     }
+    final jumps = _jumps;
     await _player.open(
       Playlist(medias, index: startAt),
       // Started part way in, it waits until it is there, so the start of
       // the track is not heard first.
-      play: play && !later,
+      play: play && !later && !blocked && !_paused,
     );
-    if (!later) return;
-    // A track can only be sought once it is open, which its length shows.
-    if (_player.state.duration <= Duration.zero) {
-      try {
-        await _player.stream.duration
-            .firstWhere((duration) => duration > Duration.zero)
-            .timeout(networkTimeout);
-      } on TimeoutException {
-        // Played from its start, then, rather than not at all.
+    if (later && opening == _opening) {
+      // A track can only be sought once it is open, which its length shows.
+      if (_player.state.duration <= Duration.zero) {
+        try {
+          await _player.stream.duration
+              .firstWhere((duration) => duration > Duration.zero)
+              .timeout(networkTimeout);
+        } on TimeoutException {
+          // Played from its start, then, rather than not at all.
+        }
+      }
+      // Something else may have been asked to play meanwhile, or this one
+      // paused.
+      if (opening != _opening || jumps != _jumps) return;
+      await _player.seek(at);
+      if (play && !blocked && !_paused && opening == _opening) {
+        await _player.play();
       }
     }
-    await _player.seek(at);
-    if (play) await _player.play();
+    if (blocked && opening == _opening) throw const PlaybackBlocked();
   }
 
   @override
@@ -169,10 +196,13 @@ class MediaKitEngine implements PlaybackEngine {
   Future<void> remove(int index) => _player.remove(index);
 
   @override
-  Future<void> jump(int index) {
+  Future<void> jump(int index) async {
+    _paused = false;
+    if (!await _mayPlay()) throw const PlaybackBlocked();
     if (_player.state.playlist.medias.elementAtOrNull(index) case final to?) {
       _addresses.prefetch(to.uri);
     }
+    _jumps++;
     return _player.jump(index);
   }
 
@@ -185,21 +215,33 @@ class MediaKitEngine implements PlaybackEngine {
 
   @override
   Future<void> play() async {
-    await _webGain?.resume();
+    _paused = false;
+    if (!await _mayPlay()) throw const PlaybackBlocked();
     await _player.play();
   }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _paused = true;
+    return _player.pause();
+  }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
 
+  // A browser's player plays the track it skips to, paused or not, and
+  // would say it plays while the page holds the sound back.
   @override
-  Future<void> next() => _player.next();
+  Future<void> next() async {
+    if (!await _mayPlay()) throw const PlaybackBlocked();
+    await _player.next();
+  }
 
   @override
-  Future<void> previous() => _player.previous();
+  Future<void> previous() async {
+    if (!await _mayPlay()) throw const PlaybackBlocked();
+    await _player.previous();
+  }
 
   /// The gain and volume set last, which share mpv's `volume` where it
   /// has no `volume-gain`.
@@ -280,7 +322,10 @@ class MediaKitEngine implements PlaybackEngine {
       await _mpv?.getProperty('mpv-version') ?? '';
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() {
+    _opening++;
+    return _player.stop();
+  }
 
   @override
   Future<void> dispose() async {

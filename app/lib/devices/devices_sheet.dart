@@ -1,12 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/devices/device_choice.dart';
+import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/device_parts.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
-import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
-import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 
@@ -48,22 +49,39 @@ Future<VoidCallback?> _showDevices(BuildContext context) {
   );
 }
 
+/// Where the music is while the app controls [remote], in a few words.
+String whereItPlays(RemoteDevice remote) => switch (remote) {
+  _ when !remote.online => 'Reconnecting to ${remote.name}',
+  _ when !remote.hasQueue => 'Controlling ${remote.name}',
+  _ when remote.playing => 'Playing on ${remote.name}',
+  _ => 'Paused on ${remote.name}',
+};
+
 /// Opens the devices: highlighted while the app controls another device.
 class DevicesButton extends ConsumerWidget {
-  const DevicesButton({super.key, this.size = 20});
+  const DevicesButton({super.key, this.size = 20, this.forThumb = false});
 
   final double size;
+
+  /// On a phone: as large as a thumb needs.
+  final bool forThumb;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final remote = ref.watch(playbackProvider.select((state) => state.remote));
+    final scheme = Theme.of(context).colorScheme;
     return IconButton(
-      tooltip: remote == null ? 'Devices' : 'Playing on ${remote.name}',
+      tooltip: remote == null ? 'Devices' : whereItPlays(remote),
       iconSize: size,
-      visualDensity: VisualDensity.compact,
-      color: remote == null
-          ? ModuloColors.of(context).textSecondary
-          : Theme.of(context).colorScheme.primary,
+      visualDensity: forThumb ? VisualDensity.standard : VisualDensity.compact,
+      constraints: forThumb
+          ? const BoxConstraints(minWidth: 48, minHeight: 48)
+          : null,
+      color: remote != null
+          ? scheme.primary
+          : forThumb
+          ? scheme.onSurface
+          : ModuloColors.of(context).textSecondary,
       icon: Icon(remote == null ? Icons.devices_other : Icons.devices),
       onPressed: () => showDevices(context),
     );
@@ -97,8 +115,9 @@ String _playingLine(QueueItem? current, {required bool playing}) {
   return '${playing ? 'Playing' : 'Paused'}: $what';
 }
 
-/// This device and the account's others: what each plays, which one the
-/// app controls, and moving playback between them.
+/// This device and the account's others: what each plays, and, by each,
+/// what tapping it does (see [tapDoes]): the music goes to it, or it is
+/// controlled. Anything else a row offers is named for what it does.
 class DevicesSheet extends ConsumerWidget {
   const DevicesSheet({super.key});
 
@@ -108,19 +127,156 @@ class DevicesSheet extends ConsumerWidget {
     final colors = ModuloColors.of(context);
     final devices = ref.watch(devicesProvider);
     final online = ref.watch(onlineProvider);
-    final remote = ref.watch(playbackProvider.select((state) => state.remote));
+    final playback = ref.watch(playbackProvider);
     final sync = ref.read(playbackSyncProvider);
-    final controller = ref.read(playbackProvider.notifier);
-    // What this device itself plays, whichever device the app controls.
-    ref.watch(playbackProvider);
-    final local = controller.localState;
+    final now = ref.watch(clockProvider)();
     final thisName = devices.self?.name ?? ref.watch(deviceNameProvider);
-    // Where playback would move from: the device the app controls.
-    final sourceHasQueue = remote?.hasQueue ?? (local.current != null);
     // Closes the list, then does [then].
     void done(VoidCallback then) => Navigator.of(context).pop(then);
 
-    final others = devices.others;
+    final remote = playback.remote;
+    // What this device itself plays, whichever device the app controls.
+    final local = playback.here ?? playback;
+    final here = holdingHere(local);
+    final from = musicSource(playback);
+    final source = from == null ? here : holdingOf(from);
+    final music = from == null ? local.current : from.state?.current;
+    final moving = devices.moving;
+
+    final Widget thisRow;
+    {
+      final waiting = moving != null && moving.to == null;
+      String? does;
+      VoidCallback? tap;
+      _Offer? offer;
+      if (remote != null && !waiting) {
+        final there = holdingOf(remote);
+        final tapped = tapDoes(
+          source: there,
+          target: here,
+          handedOver: devices.handedTo == remote.id,
+        );
+        if (tapped == TapDoes.move) {
+          does = 'Bring here';
+          tap = () => done(() => sync.moveHere(remote));
+          offer = _Offer(
+            Icons.link_off,
+            'Stop controlling',
+            () => done(sync.controlThisDevice),
+          );
+        } else {
+          does = 'Switch back';
+          tap = () => done(sync.controlThisDevice);
+          if (remote.state?.current case final theirs?) {
+            offer = _Offer(
+              Icons.swap_horiz,
+              'Replace with "${theirs.track.title}"',
+              () => done(() => sync.moveHere(remote)),
+            );
+          }
+        }
+      }
+      thisRow = _DeviceTile(
+        icon: platformIcon(thisPlatform),
+        name: 'This device',
+        detail: [
+          thisName,
+          _playingLine(local.current, playing: local.playing),
+        ].join('\n'),
+        chosen: remote == null,
+        does: does,
+        waiting: waiting,
+        onTap: tap,
+        offer: offer,
+        controls: remote == null
+            ? const DeviceVolume(
+                padding: EdgeInsets.only(left: 56, right: Space.md),
+              )
+            : null,
+      );
+    }
+
+    Widget otherRow(RemoteDevice listed) {
+      final chosen = remote?.id == listed.id;
+      // The one controlled, as the player shows it.
+      final device = chosen ? remote! : listed;
+      final waiting = moving != null && moving.to == device.id;
+      final theirs = device.state?.current;
+      _Offer playItHere(QueueItem item) => _Offer(
+        Icons.play_circle_outline,
+        'Play "${item.track.title}" here',
+        () => done(() => sync.moveHere(device, play: true)),
+      );
+      String? does;
+      VoidCallback? tap;
+      _Offer? offer;
+      if (waiting) {
+        offer = _Offer(
+          Icons.close,
+          'Cancel moving',
+          () => done(sync.cancelMove),
+        );
+      } else if (chosen) {
+        // It has nothing, and what waits here can go to it.
+        final mine = local.current;
+        if (device.online && !device.hasQueue && mine != null) {
+          offer = _Offer(
+            Icons.cast,
+            'Move "${mine.track.title}" to it',
+            () => done(() => sync.moveTo(device)),
+          );
+        }
+      } else if (!device.online) {
+        if (theirs != null) offer = playItHere(theirs);
+      } else {
+        final target = holdingOf(device);
+        if (tapDoes(source: source, target: target) == TapDoes.move) {
+          does = 'Move to it';
+          tap = () => done(() => sync.moveTo(device));
+        } else {
+          does = 'Control';
+          tap = () => done(() => sync.control(device));
+        }
+        offer = switch (rowOffers(source: source, target: target)) {
+          RowOffers.nothing => null,
+          RowOffers.controlOnly => _Offer(
+            Icons.settings_remote,
+            'Control without moving',
+            () => done(() => sync.control(device)),
+          ),
+          RowOffers.playHere => playItHere(theirs!),
+          RowOffers.replace => _Offer(
+            Icons.swap_horiz,
+            'Replace with "${music!.track.title}"',
+            () => done(() => sync.moveTo(device)),
+          ),
+        };
+      }
+      final detail = switch (device) {
+        _ when device.online => _playingLine(theirs, playing: device.playing),
+        _ when chosen =>
+          devices.cantReach ? "Can't be reached" : 'Reconnecting',
+        _ => [
+          'Last played ${agoInWords(now.difference(device.seenAt))}',
+          if (theirs != null) theirs.track.title,
+        ].join(': '),
+      };
+      return _DeviceTile(
+        key: ValueKey(device.id),
+        icon: platformIcon(device.platform),
+        name: device.name,
+        detail: detail,
+        offline: !device.online,
+        chosen: chosen,
+        does: does,
+        waiting: waiting,
+        onTap: tap,
+        offer: offer,
+        controls: chosen ? const _RemoteControls() : null,
+      );
+    }
+
+    final others = devices.listed(remote);
     return ListView(
       shrinkWrap: true,
       padding: const EdgeInsets.fromLTRB(0, Space.sm, 0, Space.lg),
@@ -132,58 +288,8 @@ class DevicesSheet extends ConsumerWidget {
             child: Text('Devices', style: theme.textTheme.titleLarge),
           ),
         ),
-        _DeviceTile(
-          icon: platformIcon(thisPlatform),
-          name: 'This device',
-          detail: [
-            thisName,
-            _playingLine(local.current, playing: local.playing),
-          ].join('\n'),
-          chosen: remote == null,
-          onTap: remote == null
-              ? null
-              : () {
-                  done(sync.controlThisDevice);
-                },
-        ),
-        for (final device in others)
-          _DeviceTile(
-            icon: platformIcon(device.platform),
-            name: device.name,
-            detail: device.online
-                ? _playingLine(device.state?.current, playing: device.playing)
-                : [
-                    'Last played ${agoInWords(device.seenAgo)}',
-                    if (device.state?.current case final current?)
-                      current.track.title,
-                  ].join(': '),
-            offline: !device.online,
-            chosen: remote?.id == device.id,
-            onTap: device.online && remote?.id != device.id
-                ? () {
-                    done(() => sync.control(device));
-                  }
-                : null,
-            actions: [
-              if (device.hasQueue)
-                TextButton.icon(
-                  icon: const Icon(Icons.play_circle_outline),
-                  label: const Text('Play on this device'),
-                  onPressed: () {
-                    done(() => sync.playHere(device));
-                  },
-                ),
-              if (device.online && sourceHasQueue && remote?.id != device.id)
-                TextButton.icon(
-                  icon: const Icon(Icons.cast),
-                  label: Text('Play on ${device.name}'),
-                  onPressed: () {
-                    done(() => sync.playOn(device));
-                  },
-                ),
-            ],
-            remote: remote?.id == device.id ? const _RemoteControls() : null,
-          ),
+        thisRow,
+        for (final device in others) otherRow(device),
         if (!online)
           _Note(
             'Your other devices show up here when the server can be '
@@ -219,16 +325,28 @@ class _Note extends StatelessWidget {
   );
 }
 
+/// Something a row offers besides being tapped.
+class _Offer {
+  const _Offer(this.icon, this.label, this.run);
+
+  final IconData icon;
+  final String label;
+  final VoidCallback run;
+}
+
 class _DeviceTile extends StatelessWidget {
   const _DeviceTile({
+    super.key,
     required this.icon,
     required this.name,
     required this.detail,
     required this.chosen,
     this.offline = false,
+    this.does,
+    this.waiting = false,
     this.onTap,
-    this.actions = const [],
-    this.remote,
+    this.offer,
+    this.controls,
   });
 
   final IconData icon;
@@ -239,49 +357,90 @@ class _DeviceTile extends StatelessWidget {
   final bool chosen;
   final bool offline;
 
-  /// Controls the device; `null` where that makes no sense.
+  /// What tapping it does, in a word or two.
+  final String? does;
+
+  /// Whether music is on its way to it.
+  final bool waiting;
+
+  /// `null` where tapping makes no sense.
   final VoidCallback? onTap;
-  final List<Widget> actions;
+  final _Offer? offer;
 
   /// The device's own controls, for the one the app controls.
-  final Widget? remote;
+  final Widget? controls;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
-    final primary = Theme.of(context).colorScheme.primary;
+    final primary = theme.colorScheme.primary;
+    final Widget? trailing;
+    if (waiting) {
+      trailing = WaitingMark(color: primary, label: 'Moving music to it');
+    } else if (chosen) {
+      trailing = Icon(Icons.check, color: primary, semanticLabel: 'Controlled');
+    } else if (does case final does?) {
+      trailing = Text(
+        does,
+        style: theme.textTheme.labelLarge?.copyWith(color: primary),
+      );
+    } else {
+      trailing = null;
+    }
+    final offer = this.offer;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListTile(
-          leading: Icon(
-            icon,
-            color: chosen
-                ? primary
-                : offline
-                ? colors.textSecondary
-                : null,
+        // The row is said as one thing, apart from what is under it.
+        Semantics(
+          container: true,
+          child: MergeSemantics(
+            child: ListTile(
+              leading: Icon(
+                icon,
+                color: chosen
+                    ? primary
+                    : offline
+                    ? colors.textSecondary
+                    : null,
+              ),
+              title: Text(
+                name,
+                style: TextStyle(color: chosen ? primary : null),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                detail,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+              isThreeLine: detail.contains('\n'),
+              trailing: trailing,
+              selected: chosen,
+              onTap: onTap,
+            ),
           ),
-          title: Text(
-            name,
-            style: TextStyle(color: chosen ? primary : null),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: Text(detail, maxLines: 3, overflow: TextOverflow.ellipsis),
-          isThreeLine: detail.contains('\n'),
-          trailing: chosen
-              ? Icon(Icons.check, color: primary, semanticLabel: 'Controlled')
-              : null,
-          selected: chosen,
-          onTap: onTap,
         ),
-        ?remote,
-        if (actions.isNotEmpty)
+        ?controls,
+        if (offer != null)
           Padding(
             padding: const EdgeInsets.only(left: 56, right: Space.md),
-            child: Wrap(spacing: Space.xs, children: actions),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                icon: Icon(offer.icon),
+                label: Text(
+                  offer.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onPressed: offer.run,
+              ),
+            ),
           ),
       ],
     );
@@ -298,7 +457,6 @@ class _RemoteControls extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final playback = ref.watch(playbackProvider);
     final controller = ref.read(playbackProvider.notifier);
-    final volume = ref.watch(volumeProvider);
     return Padding(
       padding: const EdgeInsets.only(left: 56, right: Space.md),
       child: Row(
@@ -321,27 +479,7 @@ class _RemoteControls extends ConsumerWidget {
             onPressed: playback.hasNext ? controller.next : null,
           ),
           const SizedBox(width: Space.sm),
-          Icon(
-            volume == 0 ? Icons.volume_off : Icons.volume_up,
-            size: 20,
-            color: ModuloColors.of(context).textSecondary,
-          ),
-          // Named the way the player bar's is: a slider's own label shows
-          // in an overlay as it is dragged.
-          Expanded(
-            child: Semantics(
-              label: 'Volume',
-              // In a sheet that slides in, as the seek bar can be.
-              child: SliderOverlay(
-                child: Slider(
-                  value: volume,
-                  semanticFormatterCallback: (value) =>
-                      '${(value * 100).round()}%',
-                  onChanged: ref.read(volumeProvider.notifier).set,
-                ),
-              ),
-            ),
-          ),
+          const Expanded(child: DeviceVolume()),
         ],
       ),
     );

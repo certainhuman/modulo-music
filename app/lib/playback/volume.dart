@@ -6,21 +6,27 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 
 /// How loud Modulo plays, from 0 to 1, as the person set it on this device;
-/// kept between runs. Phones have their own buttons for this, so only the
-/// desktop player bar shows it.
+/// kept between runs. A phone has its own buttons for this, so its player
+/// shows it only while it is not full, as when another device has turned
+/// it down.
 ///
 /// While the app controls another device, it is that device's volume, and
 /// setting it sets that device's.
 class Volume extends Notifier<double> {
   static const _key = 'volume';
 
-  /// What muting left, to come back to.
-  double _beforeMute = 1;
+  /// What muting left to come back to, by the device muted: this one's is
+  /// under `null`.
+  final _beforeMute = <String?, double>{};
 
   @override
   double build() {
-    final remote = ref.watch(playbackProvider.select((state) => state.remote));
-    if (remote != null) return remote.state?.volume ?? 1;
+    final (remote, level) = ref.watch(
+      playbackProvider.select(
+        (state) => (state.remote?.id, state.remote?.state?.volume),
+      ),
+    );
+    if (remote != null) return level ?? 1;
     final saved = local;
     unawaited(ref.read(playbackEngineProvider).setVolume(saved));
     return saved;
@@ -30,23 +36,34 @@ class Volume extends Notifier<double> {
   double get local => ref.read(sharedPreferencesProvider).getDouble(_key) ?? 1;
 
   void set(double level) {
-    state = level.clamp(0.0, 1.0);
+    final clamped = level.clamp(0.0, 1.0);
     final remote = ref.read(playbackProvider).remote;
-    if (remote != null) {
-      ref.read(remoteLinkProvider).command(remote, 'volume', {'level': state});
-      return;
-    }
-    unawaited(ref.read(playbackEngineProvider).setVolume(state));
-    unawaited(ref.read(sharedPreferencesProvider).setDouble(_key, state));
+    if (remote == null) return setHere(clamped);
+    final asked = ref.read(remoteLinkProvider).command(remote, 'volume', {
+      'level': clamped,
+    });
+    if (!asked) return;
+    state = clamped;
+    ref.read(playbackProvider.notifier).guessVolume(clamped);
+  }
+
+  /// Sets this device's own, whichever device the app controls.
+  void setHere(double level) {
+    final clamped = level.clamp(0.0, 1.0);
+    unawaited(ref.read(playbackEngineProvider).setVolume(clamped));
+    unawaited(ref.read(sharedPreferencesProvider).setDouble(_key, clamped));
+    if (ref.read(playbackProvider).remote == null) state = clamped;
   }
 
   /// Silent, or back to where it was before.
   void toggleMute() {
+    final device = ref.read(playbackProvider).remote?.id;
     if (state > 0) {
-      _beforeMute = state;
+      _beforeMute[device] = state;
       set(0);
     } else {
-      set(_beforeMute > 0 ? _beforeMute : 0.5);
+      final before = _beforeMute[device] ?? 0;
+      set(before > 0 ? before : 0.5);
     }
   }
 }

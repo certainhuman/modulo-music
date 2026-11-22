@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
 import 'package:media_kit/media_kit.dart' show Player;
 // media_kit exports its web player through a conditional export, which
@@ -38,8 +40,22 @@ class _ElementGain implements WebGain {
     _gain?.gain.value = amplitude;
   }
 
+  /// How long a browser has to let the sound out: a little, on a page the
+  /// person has done nothing on, and longer on one they have, whose
+  /// speakers may be waking. Where it will not, it never answers.
+  static const _letOutWithin = Duration(milliseconds: 1500);
+  static const _wakesWithin = Duration(seconds: 5);
+
+  /// Whether the person has done something on the page. Not every browser
+  /// says.
+  static bool get _usedPage {
+    final navigator = web.window.navigator;
+    return (navigator as JSObject).has('userActivation') &&
+        navigator.userActivation.hasBeenActive;
+  }
+
   @override
-  Future<void> resume() async {
+  Future<bool> resume() async {
     var context = _context;
     if (context == null) {
       context = _context = web.AudioContext();
@@ -50,6 +66,13 @@ class _ElementGain implements WebGain {
       context.createMediaElementSource(_element).connect(gain);
       gain.connect(context.destination);
     }
-    if (context.state == 'suspended') await context.resume().toDart;
+    if (context.state != 'suspended') return true;
+    final resumed = context.resume().toDart;
+    try {
+      await resumed.timeout(_usedPage ? _wakesWithin : _letOutWithin);
+    } on TimeoutException {
+      // Held back until the page is clicked.
+    }
+    return context.state == 'running';
   }
 }

@@ -14,7 +14,8 @@ abstract interface class WebGain {
   /// Multiplies the audio by [amplitude]: 1 leaves it as it is.
   void set(double amplitude);
 
-  /// Lets the sound out. Browsers hold it back until the person has done
-  /// something on the page, so this is called on the way to playing.
-  Future<void> resume();
+  /// Lets the sound out, and returns whether it is. Browsers hold it back
+  /// until the person has done something on the page, so this is called on
+  /// the way to playing.
+  Future<bool> resume();
 }

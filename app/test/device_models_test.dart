@@ -125,6 +125,45 @@ void main() {
     expect(gone.positionAt(now), const Duration(seconds: 10));
   });
 
+  test("a track's length stands in until the device knows it", () {
+    final now = DateTime(2026, 11, 22, 12);
+    final playing = RemoteDevice.fromJson({
+      'id': 'pc',
+      'online': true,
+      'state': {...fakePlayerState(positionMs: 10000), 'duration_ms': 0},
+      'updated_ms_ago': 0,
+    }, now: now);
+    expect(
+      playing.positionAt(now.add(const Duration(hours: 1))),
+      const Duration(minutes: 4),
+    );
+  });
+
+  test('how long ago a device was last on moves on with the clock', () {
+    final now = DateTime(2026, 11, 22, 12);
+    final gone = RemoteDevice.fromJson({
+      'id': 'pc',
+      'online': false,
+      'seen_ms_ago': 60000,
+    }, now: now);
+    expect(
+      now.add(const Duration(hours: 3)).difference(gone.seenAt),
+      const Duration(hours: 3, minutes: 1),
+    );
+  });
+
+  test("a snapshot says why it could not play, only while it couldn't", () {
+    final failed = PlayerSnapshot.fromJson({
+      ...fakePlayerState(),
+      'error': 'No audio.',
+    });
+    expect(failed.toJson()['error'], 'No audio.');
+    expect(
+      failed.copyWith(clearError: true).toJson(),
+      isNot(contains('error')),
+    );
+  });
+
   test("the channel's address follows the server's", () {
     expect(
       syncUrl(Uri.parse('http://192.168.1.10:4650')).toString(),

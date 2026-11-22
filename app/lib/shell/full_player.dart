@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/devices/device_parts.dart';
 import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favourite_button.dart';
@@ -333,7 +335,7 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
     if (current == null) {
       final nothing = Scaffold(
         appBar: AppBar(leading: _CloseButton(onPressed: _close)),
-        body: const Center(child: Text('Nothing playing')),
+        body: const _NothingPlaying(),
       );
       // With no mini player to grow out of, or go back into.
       return morph == null
@@ -371,6 +373,64 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
                 : _PhonePlayer(current: current, onClose: _close),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The player with nothing in it: on which device, and the way to the
+/// others.
+class _NothingPlaying extends ConsumerWidget {
+  const _NothingPlaying();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final remote = ref.watch(
+      playbackProvider.select((state) => state.remote?.name),
+    );
+    return SafeArea(
+      top: false,
+      child: Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(Space.xl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      remote == null
+                          ? 'Nothing playing'
+                          : 'Nothing playing on $remote',
+                      textAlign: TextAlign.center,
+                    ),
+                    if (remote != null) ...[
+                      const SizedBox(height: Space.sm),
+                      Text(
+                        'What you play next plays there.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: ModuloColors.of(context).textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(Space.lg),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+              icon: const Icon(Icons.devices_other),
+              label: const Text('Choose a device'),
+              onPressed: () => showDevices(context),
+            ),
+          ),
+          const PlayingElsewhere(),
+        ],
       ),
     );
   }
@@ -601,16 +661,28 @@ class _PlayerMenu extends ConsumerWidget {
   }
 }
 
+/// The least height with room for the line about devices at a player's
+/// foot. Shorter, as a phone on its side is, the line goes at the top, in
+/// the place of where what plays is from.
+const _tallEnoughForLine = 480.0;
+
+/// Whether a player has to say where its music is: on another device, or on
+/// its way to one.
+bool _aboutDevices(WidgetRef ref) =>
+    ref.watch(playbackProvider.select((state) => state.remote != null)) ||
+    ref.watch(devicesProvider.select((devices) => devices.moving != null));
+
 /// The player in a wide window: the cover large at the left, what is up
 /// next and the lyrics at the right, the controls along the foot.
-class _WidePlayer extends StatelessWidget {
+class _WidePlayer extends ConsumerWidget {
   const _WidePlayer({required this.current, required this.onClose});
 
   final QueueItem current;
   final VoidCallback onClose;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final short = MediaQuery.sizeOf(context).height < _tallEnoughForLine;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -620,7 +692,9 @@ class _WidePlayer extends StatelessWidget {
             children: [
               _CloseButton(onPressed: onClose),
               Expanded(
-                child: Center(child: _PlayingFrom(current: current)),
+                child: short && _aboutDevices(ref)
+                    ? const PlayingElsewhere(inPlayer: true)
+                    : Center(child: _PlayingFrom(current: current)),
               ),
               const DevicesButton(size: 24),
               const _PlayerMenu(),
@@ -751,7 +825,7 @@ class _WidePlayer extends StatelessWidget {
             ),
           ),
         ),
-        const PlayingElsewhere(),
+        if (!short) const PlayingElsewhere(inPlayer: true),
       ],
     );
   }
@@ -1026,6 +1100,9 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     );
   }
 
+  /// The least height with room for a volume above the pills.
+  static const _tallEnoughForVolume = 600.0;
+
   Widget _content(
     BuildContext context,
     QueueItem current,
@@ -1069,6 +1146,9 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             ),
           );
 
+    final height = MediaQuery.sizeOf(context).height;
+    final short = height < _tallEnoughForLine;
+    final aboutDevices = _aboutDevices(ref);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1079,9 +1159,10 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               children: [
                 _CloseButton(onPressed: widget.onClose),
                 Expanded(
-                  child: Center(child: _PlayingFrom(current: current)),
+                  child: short && aboutDevices
+                      ? const PlayingElsewhere(inPlayer: true)
+                      : Center(child: _PlayingFrom(current: current)),
                 ),
-                const DevicesButton(size: 24),
                 const _PlayerMenu(),
               ],
             ),
@@ -1187,6 +1268,10 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                   ],
                 ),
               ),
+              if (height >= _tallEnoughForVolume)
+                const DeviceVolume(
+                  padding: EdgeInsets.symmetric(horizontal: Space.xl),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   Space.md,
@@ -1197,16 +1282,32 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                 child: Row(
                   children: [
                     _AddToPlaylist(current: current),
-                    const Spacer(),
-                    pill('Lyrics', Icons.lyrics_outlined, _Showing.lyrics),
-                    pill('Up next', Icons.queue_music, _Showing.queue),
+                    const DevicesButton(size: 24, forThumb: true),
+                    // A little smaller, where they would not fit.
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            pill(
+                              'Lyrics',
+                              Icons.lyrics_outlined,
+                              _Showing.lyrics,
+                            ),
+                            pill('Up next', Icons.queue_music, _Showing.queue),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
             ],
           ),
         ),
-        arrives(const PlayingElsewhere()),
+        if (!short) arrives(const PlayingElsewhere(inPlayer: true)),
       ],
     );
   }

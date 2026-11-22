@@ -201,9 +201,9 @@ under `/api/v1`:
 | `POST /auth/sign-in` | Sign in. Same body; answers with `{"token", "user"}`, or with `"cookie": true`, sets the session cookie and answers `{"user"}`. See Web app. Open to all. |
 | `GET /auth/me`, `POST /auth/sign-out` | The signed-in account; end this session. |
 | `POST /auth/password` | Change your own password. Body: `{"current_password", "new_password"}`. |
-| `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing` and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
+| `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing`, `error` while it could not play, and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
 | `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
-| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them. A browser signed in by cookie may open it only from a page of this server. |
+| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Administrators only. |
 | `GET /admin/sources` | Every source of audio: whether it is `enabled` and `available` (and if not, `unavailable_reason`), its `lane` (`fill` or `upgrade`) and its settings. Secret settings are only said to be set (`is_set`), never given. Administrators only. |
 | `PUT /admin/sources/{key}` | Turn a source on or off and change its settings. Body: `{"enabled", "settings": {"<setting>": "value" or null}}`; settings left out stay as they are. Administrators only. |
@@ -1026,7 +1026,9 @@ the middle; and at its right, buttons for three panels beside the page
 (**Now playing**, with the cover large and an artist card; **Lyrics**; and
 **Up next**), the volume, and the full-screen player. On a phone, the mini
 player has the cover, the title, the heart and play, with how far along it
-is along its foot; tapping it anywhere else opens the player, which the
+is along its foot, and with other devices to play on, **Devices** (which on
+a screen narrower than 360 takes the heart's place); tapping it anywhere
+else opens the player, which the
 mini player grows into: its card to fill the screen, its cover into the
 large one with the title and artist staying beside it as it grows, and
 then, as the rest fades in around them, the title and artist going under
@@ -1054,9 +1056,9 @@ and "Add to playlist"; Up next and Lyrics as tabs at the right; and the
 seek bar and controls along the foot. Esc closes it. On a phone, it takes
 the cover's colour; the cover is swiped sideways to go on a track or back
 one, the next cover coming with the finger; the title and heart, seek bar
-and controls are under it; and the **Lyrics** and **Up next** buttons at
-the foot show either in the cover's place, leaving the controls where they
-are. Dragged down, anywhere that does not scroll, it goes back into the
+and controls are under it; **Devices** is at the foot, by the thumb, and
+the **Lyrics** and **Up next** buttons beside it show either in the
+cover's place, leaving the controls where they are. Dragged down, anywhere that does not scroll, it goes back into the
 mini player the way it came, with the finger, as the button at its top
 left and the system's back do; Android's back gesture shows it on its way
 before it is let go. A finger can catch it while it is still on its way up
@@ -1103,26 +1105,52 @@ so.
 ### Playing on other devices
 
 Every device signed in as you tells the server what it plays, and hears
-what your other devices play. **Devices**, by the volume in the player
-bar, at the top of the full player, and in the account menu, lists them:
-this device first, then the others that are on, then those that are off
-but have something to carry on with ("Last played 2 hours ago").
+what your other devices play. **Devices** is by the volume in the player
+bar, on the mini player and at the foot of the full player on a phone, and
+in the account menu. It lists this device first, then the others that are
+on, by name, then those that are off but have something to carry on with
+("Last played 2 hours ago"). Each says what tapping it does.
 
-- **Play on this device** picks up what another device plays, from where
-  it is, and pauses it there. Listening on your phone, open Modulo on the
-  computer and carry on: with nothing playing, the computer says what the
-  phone is playing, and that opens the list.
-- **Play on studio-pc** moves what plays here to that device, which then
-  plays it while this one pauses.
-- Tapping a device controls it. Until you tap **This device** again, the
-  player shows what that device plays, and everything in it acts there:
-  play and pause, next and previous, seeking, the volume, the queue,
-  shuffle and repeat. So does playing an album, a playlist, a song or
-  radio, or putting something next. "Playing on studio-pc" shows above the
-  player meanwhile, and the device controlled has its own buttons and
-  volume in the list, since a phone's volume buttons are for the phone.
-  What this device was playing waits, paused, and comes back when you
-  return to it.
+- **Tapping a device moves the music to it**, from where it is, and the
+  player becomes its remote. The music plays on where it was until it is
+  playing on the other device, and only then pauses there. If it never
+  starts, as on a phone that is asleep or a browser page not clicked since
+  it loaded, nothing stops, and a message says why. While it is on its
+  way, **Cancel moving** calls it off.
+- **A device playing something of its own is only controlled**: nothing
+  stops, on either. **Replace with "Lucky"**, under it, is how to play over
+  it on purpose. Paused music moves paused, and only onto a device with
+  nothing of its own; otherwise that device is controlled.
+- **This device brings the music back**, from where it has got to. **Stop
+  controlling**, under it, leaves the music where it is.
+- **Play "Lucky" here**, under a device, plays on here with what that one
+  has, also one that is off. Listening on your phone, open Modulo on the
+  computer and carry on: unless something plays on it, the computer says
+  what the phone is playing, and that opens the list. A phone with
+  nothing in its player says what is paused elsewhere too.
+
+While the app controls another device, the player shows what that device
+plays, and everything in it acts there: play and pause, next and previous,
+seeking, the volume, the queue, shuffle and repeat. So does playing an
+album, a playlist, a song or radio, or putting something next. Each shows
+at once, and is put back, saying why, if the device cannot do it. A line
+by the player says where the music is ("Playing on studio-pc", "Moving to
+studio-pc…", "Waiting for studio-pc…") and opens the list, where the
+device controlled has its own buttons and volume, since a phone's volume
+buttons are for the phone. On a phone its volume is in the full player
+too, as is the phone's own whenever that is not full, so that a phone
+turned down from another device can be turned back up.
+
+If either device drops out, the app waits for it: "Reconnecting to
+studio-pc…", and after half a minute "Can't reach studio-pc". Until you
+choose **Use this device**, or the app is started again, nothing meant
+for that device plays on this one instead.
+
+A device being controlled says who by: "Galaxy S24 started playing here",
+and "Started from Galaxy S24" by its player for as long as that plays.
+What another device asks of it is done there without changing which
+device its own player controls, except that music starting on it brings
+its player back, saying so.
 
 Devices play on their own: two can play at once, and nothing stops one
 because another starts. Only moving playback pauses the device it moves
@@ -1132,11 +1160,24 @@ the browser; **Device name**, under Account in Settings, renames it. A
 phone signed in with an earlier version of the app, as "localhost
 (android)", takes its own name the next time it connects.
 
-This needs the server. Offline, the list shows only this device, and
-nothing is tried until the server is back; losing the server while
-controlling another device comes back to this one. The server keeps what
-each device last played, even through a restart, until the device signs
-out.
+Some limits:
+
+- A phone that has played nothing since Modulo was opened is frozen by
+  Android a minute or so after leaving the app, and cannot be started from
+  elsewhere until Modulo is opened on it; it can look online for another
+  minute. A command that reaches it more than 15 seconds late, as it
+  wakes, is not done.
+- Of a very long queue, devices tell each other of the part around what
+  plays, up to 2000 tracks or about 900 KB, and moving it moves that part.
+- Devices with older versions of the app work with newer ones, without
+  what is new: they do not answer commands, so moving to one waits on
+  what it says it plays. With an older server, commands are not dated, so
+  late ones are done.
+
+This needs the server. Offline, the list shows only this device and
+whichever it was controlling, and nothing is tried until the server is
+back. The server keeps what each device last played, even through a
+restart, until the device signs out.
 
 ### Getting around
 

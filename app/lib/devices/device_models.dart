@@ -55,6 +55,7 @@ class PlayerSnapshot {
     this.shuffled = false,
     this.volume,
     this.radio,
+    this.error,
   });
 
   /// [queue] is the one to keep when the JSON has none, as the server
@@ -73,6 +74,7 @@ class PlayerSnapshot {
         shuffled: json['shuffled'] as bool? ?? false,
         volume: (json['volume'] as num?)?.toDouble(),
         radio: RadioStation.fromJson(json['radio']),
+        error: json['error'] as String?,
       );
 
   final List<QueueItem> queue;
@@ -94,10 +96,19 @@ class PlayerSnapshot {
   final double? volume;
   final RadioStation? radio;
 
+  /// Why the device could not play, while that is what it shows.
+  final String? error;
+
   QueueItem? get current =>
       index >= 0 && index < queue.length ? queue[index] : null;
 
   bool get isEmpty => queue.isEmpty;
+
+  /// How long the current track is: as the device said, or until it knows,
+  /// as the catalog does.
+  Duration get length => duration > Duration.zero
+      ? duration
+      : current?.track.duration ?? Duration.zero;
 
   /// As sent to the server. [withQueue] false leaves the queue out.
   Json toJson({bool withQueue = true}) => {
@@ -111,21 +122,32 @@ class PlayerSnapshot {
     'shuffled': shuffled,
     'volume': ?volume,
     'radio': radio?.toJson(),
+    'error': ?error,
   };
 
-  PlayerSnapshot copyWith({Duration? position, bool? playing}) =>
-      PlayerSnapshot(
-        queue: queue,
-        queueVersion: queueVersion,
-        index: index,
-        position: position ?? this.position,
-        duration: duration,
-        playing: playing ?? this.playing,
-        repeat: repeat,
-        shuffled: shuffled,
-        volume: volume,
-        radio: radio,
-      );
+  PlayerSnapshot copyWith({
+    List<QueueItem>? queue,
+    int? index,
+    Duration? position,
+    Duration? duration,
+    bool? playing,
+    Repeat? repeat,
+    bool? shuffled,
+    double? volume,
+    bool clearError = false,
+  }) => PlayerSnapshot(
+    queue: queue ?? this.queue,
+    queueVersion: queueVersion,
+    index: index ?? this.index,
+    position: position ?? this.position,
+    duration: duration ?? this.duration,
+    playing: playing ?? this.playing,
+    repeat: repeat ?? this.repeat,
+    shuffled: shuffled ?? this.shuffled,
+    volume: volume ?? this.volume,
+    radio: radio,
+    error: clearError ? null : error,
+  );
 }
 
 /// Another of the account's devices, or this one, as the server says.
@@ -137,7 +159,7 @@ class RemoteDevice {
     this.online = false,
     this.state,
     required this.heardAt,
-    this.seenAgo = Duration.zero,
+    required this.seenAt,
   });
 
   /// [previous] is what was known of it before, whose queue is kept if
@@ -159,7 +181,7 @@ class RemoteDevice {
           : null,
       // When the state was true, by this device's clock.
       heardAt: now.subtract(updatedAgo),
-      seenAgo: _ms(json['seen_ms_ago']),
+      seenAt: now.subtract(_ms(json['seen_ms_ago'])),
     );
   }
 
@@ -174,8 +196,8 @@ class RemoteDevice {
   /// When [state] was true, by this device's clock.
   final DateTime heardAt;
 
-  /// How long ago it was last connected, as the server said.
-  final Duration seenAgo;
+  /// When it was last connected, by this device's clock.
+  final DateTime seenAt;
 
   /// Whether it has a queue to carry on from.
   bool get hasQueue => state?.current != null;
@@ -189,9 +211,8 @@ class RemoteDevice {
     if (state == null) return Duration.zero;
     if (!playing) return state.position;
     final position = state.position + now.difference(heardAt);
-    return state.duration > Duration.zero && position > state.duration
-        ? state.duration
-        : position;
+    final length = state.length;
+    return length > Duration.zero && position > length ? length : position;
   }
 
   /// The same device, playing [state] as of [heardAt].
@@ -203,16 +224,17 @@ class RemoteDevice {
         online: online,
         state: state,
         heardAt: heardAt,
-        seenAgo: seenAgo,
+        seenAt: seenAt,
       );
 
-  RemoteDevice copyWith({String? name, bool? online}) => RemoteDevice(
-    id: id,
-    name: name ?? this.name,
-    platform: platform,
-    online: online ?? this.online,
-    state: state,
-    heardAt: heardAt,
-    seenAgo: seenAgo,
-  );
+  RemoteDevice copyWith({String? name, bool? online, DateTime? seenAt}) =>
+      RemoteDevice(
+        id: id,
+        name: name ?? this.name,
+        platform: platform,
+        online: online ?? this.online,
+        state: state,
+        heardAt: heardAt,
+        seenAt: seenAt ?? this.seenAt,
+      );
 }

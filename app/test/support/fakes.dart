@@ -1858,6 +1858,14 @@ class FakeEngine implements PlaybackEngine {
   final _index = StreamController<int>.broadcast();
   final _errors = StreamController<String>.broadcast();
 
+  /// Whether sound is held back, as a web browser does until its page has
+  /// been clicked: what would start it throws [PlaybackBlocked].
+  bool blocked = false;
+
+  void _letOut() {
+    if (blocked) throw const PlaybackBlocked();
+  }
+
   /// Everything asked of the engine after [open], e.g. `pause`, `seek 1500`.
   final calls = <String>[];
   List<Uri> queue = const [];
@@ -1906,7 +1914,8 @@ class FakeEngine implements PlaybackEngine {
     openedAt = at;
     _index.add(startAt);
     if (at > Duration.zero) _position.add(at);
-    _playing.add(play);
+    _playing.add(play && !blocked);
+    if (play) _letOut();
   }
 
   /// How far into its first track the queue was last opened.
@@ -1961,6 +1970,7 @@ class FakeEngine implements PlaybackEngine {
 
   @override
   Future<void> jump(int index) async {
+    _letOut();
     calls.add('jump $index');
     _index.add(_current = index);
     _playing.add(true);
@@ -1976,6 +1986,7 @@ class FakeEngine implements PlaybackEngine {
 
   @override
   Future<void> play() async {
+    _letOut();
     calls.add('play');
     _playing.add(true);
   }
@@ -1994,6 +2005,7 @@ class FakeEngine implements PlaybackEngine {
 
   @override
   Future<void> next() async {
+    _letOut();
     calls.add('next');
     // From the last back to the first, when repeating them all.
     _current = repeat == Repeat.all && _current == queue.length - 1
@@ -2010,6 +2022,7 @@ class FakeEngine implements PlaybackEngine {
 
   @override
   Future<void> previous() async {
+    _letOut();
     calls.add('previous');
     _index.add(--_current);
   }
@@ -2093,6 +2106,10 @@ class FakeDeviceHub {
   /// When set, connecting is refused with this HTTP status.
   int? refuse;
 
+  /// The server's clock, told in the welcome, which commands are dated by.
+  /// Without one it is a server from before commands were dated.
+  DateTime Function()? clock;
+
   /// What the app said it plays, latest last.
   List<Map<String, dynamic>> get states => [
     for (final frame in sent)
@@ -2102,8 +2119,27 @@ class FakeDeviceHub {
   /// The commands the app sent other devices.
   List<Map<String, dynamic>> get commands => [
     for (final frame in sent)
-      if (frame['type'] == 'command') frame,
+      if (frame['type'] == 'command' && frame['action'] != 'answer') frame,
   ];
+
+  /// What the app answered to other devices' commands.
+  List<Map<String, dynamic>> get answers => [
+    for (final frame in sent)
+      if (frame['type'] == 'command' && frame['action'] == 'answer') frame,
+  ];
+
+  /// The answer of the device asked to [command], one the app sent: that it
+  /// came, or [problem].
+  void answer(Map<String, dynamic> command, {String? problem}) {
+    channel?.receive({
+      'type': 'command',
+      'action': 'answer',
+      'id': 'answer-${command['id']}',
+      'from': command['to'],
+      're': command['id'],
+      'problem': ?problem,
+    });
+  }
 
   Future<SyncChannel> connect(Uri url, Map<String, String> headers) async {
     connects++;
@@ -2234,6 +2270,7 @@ class FakeSyncChannel implements SyncChannel {
       case 'hello':
         receive({
           'type': 'welcome',
+          'now': ?_hub.clock?.call().millisecondsSinceEpoch,
           'device_id': FakeDeviceHub.thisDevice,
           'devices': [
             {

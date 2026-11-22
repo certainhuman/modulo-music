@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
@@ -358,7 +359,9 @@ class MiniPlayerSummary extends StatelessWidget {
 }
 
 /// What is on the mini player's card: [summary], the heart and play, with
-/// how far along the track is along the foot.
+/// how far along the track is along the foot. With other devices to play
+/// on, their button too, which on the narrowest phones takes the heart's
+/// place.
 class MiniPlayerFace extends ConsumerWidget {
   const MiniPlayerFace({
     super.key,
@@ -381,11 +384,24 @@ class MiniPlayerFace extends ConsumerWidget {
   /// rest.
   final Widget Function(Widget backdrop)? backdrop;
 
+  /// A screen narrower than this has no room for the heart beside the
+  /// devices: it is in the full player.
+  static const roomForBoth = 360.0;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final playing = ref.watch(
       playbackProvider.select((state) => state.playing),
     );
+    final controlling = ref.watch(
+      playbackProvider.select((state) => state.remote != null),
+    );
+    final devices =
+        ref.watch(
+          devicesProvider.select((devices) => devices.online.isNotEmpty),
+        ) ||
+        controlling;
+    final heart = !devices || MediaQuery.sizeOf(context).width >= roomForBoth;
     Widget rest(Widget child) => this.rest?.call(child) ?? child;
     final row = Column(
       mainAxisSize: MainAxisSize.min,
@@ -397,7 +413,9 @@ class MiniPlayerFace extends ConsumerWidget {
             child: Row(
               children: [
                 Expanded(child: summary),
-                rest(FavouriteButton(track: current.listed)),
+                if (devices)
+                  rest(const DevicesButton(size: 24, forThumb: true)),
+                if (heart) rest(FavouriteButton(track: current.listed)),
                 rest(
                   IconButton(
                     tooltip: playing ? 'Pause' : 'Play',

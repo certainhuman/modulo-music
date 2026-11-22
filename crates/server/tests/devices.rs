@@ -375,6 +375,92 @@ async fn commands_go_to_the_device_named_and_only_within_the_account() {
 }
 
 #[tokio::test]
+async fn commands_are_dated_by_the_server_whose_time_the_welcome_gives() {
+    let h = Harness::start().await;
+    let (mut pc, welcome) = h.connect(ADMIN_TOKEN, "windows").await;
+    let pc_id = welcome["device_id"].as_str().unwrap().to_owned();
+    let welcomed_at = welcome["now"].as_i64().expect("the server's time");
+    let (mut phone, _) = h.connect(PHONE_TOKEN, "android").await;
+    receive(&mut pc).await;
+
+    // What the sender claims is not believed: an old command must not pass
+    // for a new one, nor a new one for an old.
+    send(
+        &mut phone,
+        json!({"type": "command", "to": pc_id, "id": "c1", "action": "resume", "sent_at": 5}),
+    )
+    .await;
+    let command = receive(&mut pc).await;
+    let sent_at = command["sent_at"].as_i64().expect("when it was sent");
+    assert!(
+        (welcomed_at..welcomed_at + 60_000).contains(&sent_at),
+        "{command}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_to_a_command_is_passed_back_like_any_command() {
+    let h = Harness::start().await;
+    let (mut pc, welcome) = h.connect(ADMIN_TOKEN, "windows").await;
+    let pc_id = welcome["device_id"].as_str().unwrap().to_owned();
+    let (mut phone, welcome) = h.connect(PHONE_TOKEN, "android").await;
+    let phone_id = welcome["device_id"].as_str().unwrap().to_owned();
+    receive(&mut pc).await;
+
+    send(
+        &mut phone,
+        json!({"type": "command", "to": pc_id, "id": "c1", "action": "play", "answers": true}),
+    )
+    .await;
+    let command = receive(&mut pc).await;
+    assert_eq!(command["answers"], true);
+
+    send(
+        &mut pc,
+        json!({"type": "command", "to": phone_id, "id": "a1", "action": "answer", "re": "c1", "problem": "Asleep."}),
+    )
+    .await;
+    let answer = receive(&mut phone).await;
+    assert_eq!(answer["action"], "answer");
+    assert_eq!(answer["re"], "c1");
+    assert_eq!(answer["problem"], "Asleep.");
+    assert_eq!(answer["from"], pc_id.as_str());
+}
+
+#[tokio::test]
+async fn why_a_device_could_not_play_reaches_the_others_until_it_can() {
+    let h = Harness::start().await;
+    let (mut pc, _) = h.connect(ADMIN_TOKEN, "windows").await;
+    let (mut phone, _) = h.connect(PHONE_TOKEN, "android").await;
+    receive(&mut pc).await;
+
+    send(
+        &mut phone,
+        json!({"type": "state", "state": {"queue": [queue_entry("One")], "error": "No audio."}}),
+    )
+    .await;
+    assert_eq!(receive(&mut pc).await["device"]["state"]["error"], "No audio.");
+
+    // Left out, as a device from before errors were told always does, it is
+    // over.
+    send(
+        &mut phone,
+        json!({"type": "state", "state": {"playing": true}}),
+    )
+    .await;
+    let told = receive(&mut pc).await;
+    assert!(told["device"]["state"].get("error").is_none(), "{told}");
+
+    send(
+        &mut phone,
+        json!({"type": "state", "state": {"error": "x".repeat(1001)}}),
+    )
+    .await;
+    assert_eq!(receive(&mut phone).await["type"], "error");
+    quiet(&mut pc).await;
+}
+
+#[tokio::test]
 async fn a_second_connection_of_a_device_replaces_the_first() {
     let h = Harness::start().await;
     let (mut first, _) = h.connect(ADMIN_TOKEN, "windows").await;

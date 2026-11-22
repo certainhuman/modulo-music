@@ -1788,7 +1788,7 @@ dependencies = [
 
 [[package]]
 name = "modulo-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "ebur128",
  "lofty",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "modulo-server"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "argon2",
  "axum",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "modulo_bridge"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "flutter_rust_bridge",

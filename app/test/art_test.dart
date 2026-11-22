@@ -1,5 +1,8 @@
 // Covers: from the server, kept on the device, shown wherever an album is.
 
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,10 +26,8 @@ bool _inSidebar(Element element) =>
 Finder _showing(Uint8List bytes) => find.byElementPredicate((element) {
   final widget = element.widget;
   if (widget is! Image || _inSidebar(element)) return false;
-  var image = widget.image;
-  // Decoded at the size it is shown.
-  if (image is ResizeImage) image = image.imageProvider;
-  return image is MemoryImage && listEquals(image.bytes, bytes);
+  final image = widget.image;
+  return image is ShrunkImage && listEquals(image.bytes, bytes);
 });
 
 /// What the pictures on screen are of, apart from the sidebar's, leaving
@@ -172,5 +173,55 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(app.offline.keptArt, contains('album-$okComputerAlbumId-500'));
+  });
+
+  testWidgets('a cover shown small keeps its fine lines', (tester) async {
+    // Wide, as a video's thumbnail is: white, with a black line one pixel
+    // wide every seven, which shrunk to a tenth is an even grey. Sampled
+    // rather than averaged, it is stripes of black and white.
+    const width = 640, height = 360, every = 7;
+    final shrunk = (await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder)
+        ..drawColor(const Color(0xffffffff), BlendMode.src);
+      for (var x = 0; x < width; x += every) {
+        canvas.drawRect(
+          Rect.fromLTWH(x.toDouble(), 0, 1, height.toDouble()),
+          Paint()..color = const Color(0xff000000),
+        );
+      }
+      final drawn = await recorder.endRecording().toImage(width, height);
+      final png = await drawn.toByteData(format: ui.ImageByteFormat.png);
+      final loaded = Completer<ui.Image>();
+      ShrunkImage(png!.buffer.asUint8List(), 36)
+          .resolve(ImageConfiguration.empty)
+          .addListener(
+            ImageStreamListener(
+              (info, _) => loaded.complete(info.image),
+              onError: loaded.completeError,
+            ),
+          );
+      final image = await loaded.future;
+      // Drawn as a browser draws it, with no mipmaps to fall back on.
+      final shown = ui.PictureRecorder();
+      ui.Canvas(shown).drawImageRect(
+        image,
+        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        const Rect.fromLTWH(0, 0, 64, 36),
+        Paint()..filterQuality = FilterQuality.low,
+      );
+      final onScreen = await shown.endRecording().toImage(64, 36);
+      return (image, (await onScreen.toByteData())!);
+    }))!;
+    final (image, pixels) = shrunk;
+
+    // Covering the square it is shown in, and no more than twice that.
+    expect(image.width, inInclusiveRange(64, 128));
+    expect(image.height, inInclusiveRange(36, 72));
+    final reds = [
+      for (var i = 0; i < pixels.lengthInBytes; i += 4) pixels.getUint8(i),
+    ];
+    final grey = 255 * (every - 1) / every;
+    expect(reds, everyElement(closeTo(grey, 32)));
   });
 }

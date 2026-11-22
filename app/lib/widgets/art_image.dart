@@ -1,5 +1,7 @@
-import 'dart:typed_data';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
@@ -8,6 +10,99 @@ import 'package:modulo/art/art.dart';
 /// the rounder the larger it is shown, and a photo shown round, all round.
 double artCorner(double size, {bool circle = false}) =>
     circle ? size / 2 : (size >= 120 ? 8 : 4);
+
+/// The picture in [bytes], made small enough to draw covering a square
+/// [pixels] across without losing its fine lines: at most twice that.
+///
+/// Shrunk in one go, a picture is sampled rather than averaged: a few of
+/// its pixels are read for each one kept, and shrunk to a tenth, a line a
+/// pixel or two wide falls mostly between them and comes out dotted, or
+/// not at all. A thumbnail kept by a music site can be ten or twenty times
+/// the size of a row's cover. Decoders differ in how they shrink, and
+/// mipmaps, which would average it, are not made in the browser. So the
+/// picture is decoded whole and halved: drawn at exactly half its size,
+/// each pixel is the average of four, on every renderer. Less than half is
+/// left to drawing it, which then reads every pixel too. Only the last is
+/// kept.
+///
+/// Decoding it at the size shown, as `cacheWidth` asked, also made a wide
+/// picture only as tall as its width shrunk, and then blew it up to cover
+/// the square.
+@immutable
+class ShrunkImage extends ImageProvider<ShrunkImage> {
+  const ShrunkImage(this.bytes, this.pixels);
+
+  final Uint8List bytes;
+  final int pixels;
+
+  @override
+  Future<ShrunkImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    ShrunkImage key,
+    ImageDecoderCallback decode,
+  ) => OneFrameImageStreamCompleter(_load(decode));
+
+  Future<ImageInfo> _load(ImageDecoderCallback decode) async {
+    final codec = await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    ui.Image image;
+    try {
+      image = (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
+    final scale = pixels / math.min(image.width, image.height);
+    final width = math.max(1, (image.width * scale).round());
+    final height = math.max(1, (image.height * scale).round());
+    while (image.width > 2 * width || image.height > 2 * height) {
+      final ui.Image smaller;
+      try {
+        smaller = await _drawn(
+          image,
+          math.max(width, (image.width / 2).ceil()),
+          math.max(height, (image.height / 2).ceil()),
+        );
+      } finally {
+        image.dispose();
+      }
+      image = smaller;
+    }
+    return ImageInfo(image: image);
+  }
+
+  static Future<ui.Image> _drawn(ui.Image image, int width, int height) async {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawImageRect(
+      image,
+      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+      Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      // Between the four pixels nearest, with no mipmaps: the same
+      // everywhere.
+      Paint()..filterQuality = FilterQuality.low,
+    );
+    final picture = recorder.endRecording();
+    try {
+      // Not toImageSync, whose picture would keep the larger one alive.
+      return await picture.toImage(width, height);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShrunkImage &&
+      identical(other.bytes, bytes) &&
+      other.pixels == pixels;
+
+  @override
+  int get hashCode => Object.hash(identityHashCode(bytes), pixels);
+
+  @override
+  String toString() => 'ShrunkImage(${describeIdentity(bytes)}, $pixels px)';
+}
 
 /// A cover or a photo, [size] across, or a placeholder with [icon] while it
 /// loads or if there is none. Decoration only: whatever it shows is named
@@ -117,15 +212,14 @@ class _ArtImageState extends ConsumerState<ArtImage> {
             if (smaller < pixels) cache.peek(source, smaller)?.bytes,
         ].nonNulls.firstOrNull;
     if (bytes == null) return placeholder;
-    return Image.memory(
-      bytes,
+    return Image(
+      // As the other asks for it, which is what makes it ready.
+      image: ShrunkImage(bytes, (small * ratio).round()),
       width: widget.size,
       height: widget.size,
       fit: BoxFit.cover,
       gaplessPlayback: true,
       excludeFromSemantics: true,
-      // As the other asks for it, which is what makes it ready.
-      cacheWidth: (small * ratio).round(),
       frameBuilder: (context, child, frame, synchronous) =>
           frame == null && !synchronous ? placeholder : child,
       errorBuilder: (context, error, stackTrace) => placeholder,
@@ -175,15 +269,16 @@ class _ArtImageState extends ConsumerState<ArtImage> {
         dimension: size,
         child: bytes == null
             ? waiting
-            : Image.memory(
-                bytes,
+            : Image(
+                image: ShrunkImage(
+                  bytes,
+                  (size * MediaQuery.devicePixelRatioOf(context)).round(),
+                ),
                 width: size,
                 height: size,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
                 excludeFromSemantics: true,
-                cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
-                    .round(),
                 // Decoding takes a moment, in which there would otherwise be
                 // nothing where the picture goes.
                 frameBuilder: (context, child, frame, synchronous) =>

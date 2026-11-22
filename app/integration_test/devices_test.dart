@@ -249,9 +249,9 @@ class _Copy {
     expect(controller.localState.playing, isFalse);
     _say('played "${track.title}" on it by tapping the track here');
 
-    // And back to this copy.
+    // And back to this copy, with a tap on it.
     await openDevices();
-    await tester.tap(inDevices(find.text('Play on this device')).first);
+    await tester.tap(inDevices(find.text('This device')));
     await until(
       'playback to come back here',
       () =>
@@ -283,7 +283,7 @@ class _Copy {
     await openDevices();
     await saveScreenshot(tester, 'second-devices');
     // Online devices come first, the first copy alone among them.
-    await tester.tap(inDevices(find.text('Play on this device')).first);
+    await tester.tap(inDevices(find.text('Play "${track.title}" here')).first);
     await until(
       'playback to carry on here',
       () =>

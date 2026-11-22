@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -291,6 +292,9 @@ void main() {
         queue: [fakeQueueEntry(paranoidAndroidTrackId, 'Paranoid Android')],
       ),
     );
+    await tester.pumpAndSettle();
+    // Once it has held there.
+    await tester.pump(PlaybackSync.holdsFor);
     await tester.pumpAndSettle();
     expect(app.engine.calls, contains('pause'));
     expect(find.text('Playing on studio-pc'), findsOneWidget);

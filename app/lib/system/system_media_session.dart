@@ -79,6 +79,16 @@ final class Stop extends MediaCommand {
   const Stop();
 }
 
+/// The system would not let playback start: Android refuses the audio focus
+/// during a call, and to an app off screen without its playback service.
+final class Refused extends MediaCommand {
+  const Refused();
+
+  static const message =
+      "Android won't let Modulo play just now. It may have to be open on "
+      'screen first.';
+}
+
 final class SeekTo extends MediaCommand {
   const SeekTo(this.position);
 

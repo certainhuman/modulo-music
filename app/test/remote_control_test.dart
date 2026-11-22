@@ -19,6 +19,7 @@ import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
+import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -221,6 +222,40 @@ void main() {
       expect(playbackOf(tester).error, isNull);
     });
 
+    testWidgets('what fails just after it began is answered too', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop);
+      final hub = app.server.devices..setDevice('phone');
+      hub.command('phone', 'play', {...fakePlayerState(), 'answers': true});
+      await tester.pump();
+      app.engine.reportDuration(const Duration(minutes: 4));
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).playing, isTrue);
+
+      // As Android's refusal comes: an older server passes no errors on.
+      app.engine.reportError('It was not let play.');
+      await tester.pumpAndSettle();
+      expect(hub.answers.last['problem'], 'It was not let play.');
+    });
+
+    testWidgets('played on once it may, no older failure is answered', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop);
+      app.engine.blocked = true;
+      final hub = app.server.devices..setDevice('phone');
+      hub.command('phone', 'play', fakePlayerState());
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).error, PlaybackBlocked.message);
+
+      app.engine.blocked = false;
+      hub.command('phone', 'resume', {'answers': true});
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).playing, isTrue);
+      expect(hub.answers.single.containsKey('problem'), isFalse);
+    });
+
     testWidgets('say who started what plays here', (tester) async {
       final app = await pumpApp(tester, phone);
       app.server.devices
@@ -313,6 +348,99 @@ void main() {
         find.text('Galaxy S24 started playing here. Back to this device.'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('asked to while controlling', () {
+    testWidgets('radio that finds nothing leaves the player controlling', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final hub = server.devices
+        ..setDevice('pc', state: fakePlayerState())
+        ..setDevice('phone', name: 'Galaxy S24');
+      await pumpApp(tester, desktop, server: server);
+      await control(tester);
+      server.radioItems = [];
+
+      hub.command('phone', 'start_radio', {
+        'station': {
+          'seed': const TrackSeed('nothing-like-it').toJson(),
+          'title': 'Nothing like it',
+        },
+        'answers': true,
+      });
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).remote?.id, 'pc');
+      expect(hub.answers.last['problem'], isNotNull);
+    });
+
+    testWidgets('music moved here paused says the player is back', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final hub = server.devices
+        ..setDevice('pc', state: fakePlayerState())
+        ..setDevice('phone', name: 'Galaxy S24');
+      await pumpApp(tester, desktop, server: server);
+      await control(tester);
+
+      hub.command('phone', 'play', fakePlayerState(playing: false));
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).remote, isNull);
+      expect(
+        find.text('Galaxy S24 moved music here, paused. Back to this device.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('a slow connection', () {
+    testWidgets('has longer to answer a long queue moved', (tester) async {
+      final server = FakeServer();
+      final hub = server.devices
+        ..setDevice('phone')
+        ..setDevice('pc');
+      await pumpApp(tester, desktop, server: server);
+      hub.command(
+        'phone',
+        'play',
+        fakePlayerState(queue: longQueue(1500, padding: 600)),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(told);
+
+      final container = containerOf(tester);
+      await container
+          .read(playbackSyncProvider)
+          .moveTo(container.read(devicesProvider).devices['pc']!);
+      // 900 KiB, up and down again, at a megabit or two.
+      await tester.pump(const Duration(seconds: 15));
+      expect(devicesOf(tester).moving, isNotNull);
+
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pumpAndSettle();
+      expect(devicesOf(tester).moving, isNull);
+    });
+
+    testWidgets('a long queue that took a while to come is still played', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final hub = server.devices
+        ..clock = tester.binding.clock.now
+        ..setDevice('phone');
+      await pumpApp(tester, desktop, server: server);
+
+      hub.command('phone', 'play', {
+        ...fakePlayerState(queue: longQueue(1000, padding: 600)),
+        'sent_at': tester.binding.clock
+            .now()
+            .subtract(const Duration(seconds: 20))
+            .millisecondsSinceEpoch,
+      });
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).current?.track.id, 'long-0');
     });
   });
 
@@ -411,6 +539,33 @@ void main() {
       expect(ids, [for (var at = 0; at < 1500; at++) 'long-$at']);
       for (final lot in lots) {
         expect(utf8.encode(jsonEncode(lot)).length, lessThan(1 << 20));
+      }
+      hub.answer(lots.first);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('queued next into nothing, they start with the first', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final hub = server.devices..setDevice('pc');
+      await pumpApp(tester, desktop, server: server);
+      await control(tester);
+
+      await controllerOf(tester).enqueue([
+        for (final entry in longQueue(1500, padding: 700))
+          queueItemFromJson(entry)!,
+      ], next: true);
+      final lots = hub.commands;
+      expect(lots.length, greaterThan(1));
+      // The first starts it playing, and each after it goes at the end.
+      expect(
+        (lots.first['items'] as List<dynamic>).first['track']['id'],
+        'long-0',
+      );
+      expect(lots.first['next'], isTrue);
+      for (final lot in lots.skip(1)) {
+        expect(lot['next'], isFalse);
       }
       hub.answer(lots.first);
       await tester.pumpAndSettle();
@@ -562,9 +717,37 @@ void main() {
         state: playingParanoid(durationMs: 0, positionMs: 400),
       );
       await tester.pumpAndSettle();
+      // And has held there.
+      expect(app.engine.calls, isNot(contains('pause')));
+      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pumpAndSettle();
       expect(app.engine.calls, contains('pause'));
       expect(devicesOf(tester).moving, isNull);
       expect(playbackOf(tester).remote?.id, 'pc');
+    });
+
+    testWidgets('does not count playing that stops again straight away', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final hub = server.devices..setDevice('pc');
+      final app = await pumpApp(tester, desktop, server: server);
+      await playHere(tester);
+      await choose(tester, 'studio-pc');
+
+      // As Android does with an app it will not let play: an older one
+      // says only this.
+      hub.setDevice('pc', state: playingParanoid());
+      await tester.pump(const Duration(milliseconds: 300));
+      hub.setDevice('pc', state: playingParanoid(playing: false));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(app.engine.calls, isNot(contains('pause')));
+      expect(devicesOf(tester).moving, isNull);
+      expect(playbackOf(tester).remote, isNull);
+      expect(find.textContaining('paused again straight away'), findsOneWidget);
     });
 
     testWidgets('to a device that never answers plays on here, and calls '
@@ -586,6 +769,95 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Still playing here.'), findsOneWidget);
+    });
+
+    testWidgets('called off, it is paused again if it starts late', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final hub = server.devices..setDevice('pc');
+      await pumpApp(tester, desktop, server: server);
+      await playHere(tester);
+      await choose(tester, 'studio-pc');
+      final at = hub.commands.first['position_ms'] as int;
+      await tester.pump(const Duration(seconds: 9));
+
+      // An app from before commands went in turns takes in the pause while
+      // it opens the music, and then plays: as it wakes, minutes later.
+      await tester.pump(const Duration(minutes: 3));
+      hub.setDevice(
+        'pc',
+        state: playingParanoid(durationMs: 0, playing: false),
+      );
+      await tester.pump(told);
+      expect(hub.commands.map((c) => c['action']), ['play', 'pause']);
+      hub.setDevice('pc', state: playingParanoid(positionMs: at));
+      await tester.pump(told);
+      expect(hub.commands.map((c) => c['action']), ['play', 'pause', 'pause']);
+      expect(playbackOf(tester).playing, isTrue);
+
+      // Played there after that, it is meant.
+      hub.setDevice('pc', state: playingParanoid(playing: false));
+      hub.setDevice('pc', state: playingParanoid(positionMs: at));
+      await tester.pump(told);
+      expect(hub.commands, hasLength(3));
+    });
+
+    testWidgets('called off once open there, it can be played there', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final hub = server.devices..setDevice('pc');
+      await pumpApp(tester, desktop, server: server);
+      await playHere(tester);
+      await choose(tester, 'studio-pc');
+      final at = hub.commands.first['position_ms'] as int;
+
+      // As Android leaves what it refuses, until Play is pressed on it.
+      hub.setDevice(
+        'pc',
+        state: playingParanoid(playing: false, positionMs: at),
+      );
+      await tester.pump(const Duration(seconds: 36));
+      final asked = hub.commands.length;
+      hub.setDevice('pc', state: playingParanoid(positionMs: at));
+      await tester.pump(told);
+      expect(hub.commands, hasLength(asked));
+    });
+
+    testWidgets('called off, what else it plays is left alone', (tester) async {
+      final server = FakeServer();
+      final hub = server.devices..setDevice('pc');
+      await pumpApp(tester, desktop, server: server);
+      await playHere(tester);
+      await choose(tester, 'studio-pc');
+      final at = hub.commands.first['position_ms'] as int;
+      await tester.pump(const Duration(seconds: 9));
+
+      hub.setDevice('pc', state: playingParanoid(positionMs: at + 60000));
+      await tester.pump(told);
+      // Playing on, it passes that place.
+      hub.setDevice('pc', state: playingParanoid(positionMs: at + 1000));
+      await tester.pump(told);
+      expect(hub.commands, hasLength(2));
+    });
+
+    testWidgets('called off and moved again, it is meant', (tester) async {
+      final server = FakeServer();
+      final hub = server.devices..setDevice('pc');
+      await pumpApp(tester, desktop, server: server);
+      await playHere(tester);
+      await choose(tester, 'studio-pc');
+      await tester.pump(const Duration(seconds: 9));
+      await tester.pumpAndSettle();
+      await choose(tester, 'studio-pc');
+      final at = hub.commands.last['position_ms'] as int;
+
+      hub.setDevice('pc', state: playingParanoid(positionMs: at));
+      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pumpAndSettle();
+      expect(hub.commands.map((c) => c['action']), ['play', 'pause', 'play']);
+      expect(playbackOf(tester).remote?.id, 'pc');
     });
 
     testWidgets('to a device that answers it cannot plays on here, saying '
@@ -654,6 +926,8 @@ void main() {
       await tester.pumpAndSettle();
       hub.setDevice('pc', state: playingParanoid());
       await tester.pumpAndSettle();
+      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pumpAndSettle();
       expect(hub.commands.last['action'], 'pause');
       expect(hub.commands.last['to'], 'pc');
       expect(playbackOf(tester).playing, isFalse);
@@ -692,6 +966,8 @@ void main() {
         state: fakePlayerState(positionMs: 30000),
       );
       await tester.pumpAndSettle();
+      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pumpAndSettle();
       expect(hub.commands.last['action'], 'pause');
       expect(hub.commands.last['to'], 'pc');
       expect(playbackOf(tester).remote?.id, 'tablet');
@@ -706,6 +982,8 @@ void main() {
       await playHere(tester);
       await choose(tester, 'studio-pc');
       hub.setDevice('pc', state: playingParanoid());
+      await tester.pumpAndSettle();
+      await tester.pump(PlaybackSync.holdsFor);
       await tester.pumpAndSettle();
 
       hub.setDevice(
@@ -778,6 +1056,24 @@ void main() {
       expect(find.textContaining("can't be played here"), findsOneWidget);
     });
 
+    testWidgets('here, what cannot play leaves what plays here alongside '
+        'alone', (tester) async {
+      final entry = fakeQueueEntry('streamed', 'Only streamed');
+      (entry['track'] as Map<String, dynamic>)['renditions'] = <Object>[];
+      final server = FakeServer();
+      server.devices.setDevice('pc', state: fakePlayerState(queue: [entry]));
+      final app = await pumpApp(tester, desktop, server: server);
+      await playHere(tester);
+      await control(tester);
+      await openDevices(tester);
+      await tester.tap(find.text('Replace with "Only streamed"'));
+      await tester.pumpAndSettle();
+
+      expect(app.engine.calls, isNot(contains('pause')));
+      expect(controllerOf(tester).localState.playing, isTrue);
+      expect(playbackOf(tester).remote?.id, 'pc');
+    });
+
     testWidgets('here, what fails as it starts goes back to controlling it', (
       tester,
     ) async {
@@ -848,6 +1144,8 @@ void main() {
         [('pc', 'play'), ('pc', 'pause'), ('tablet', 'play')],
       );
       hub.setDevice('tablet', name: 'Kitchen tablet', state: playingParanoid());
+      await tester.pumpAndSettle();
+      await tester.pump(PlaybackSync.holdsFor);
       await tester.pumpAndSettle();
       expect(playbackOf(tester).remote?.id, 'tablet');
     });

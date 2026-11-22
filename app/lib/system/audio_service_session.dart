@@ -133,7 +133,7 @@ class AudioServiceSession implements SystemMediaSession {
       // Ask Android for the audio focus. If it says no, for instance during
       // a phone call, playback must not go on.
       final granted = await _audioFocus?.setActive(true) ?? true;
-      if (!granted) _commands.add(const Pause());
+      if (!granted) _commands.add(const Refused());
     }
   }
 }

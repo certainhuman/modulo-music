@@ -33,6 +33,11 @@ class MediaKitEngine implements PlaybackEngine {
   /// still on its way can tell it has been overtaken.
   int _opening = 0;
 
+  /// Counts jumps within the queue. One made once a queue is on its way to
+  /// the player chooses where it plays, so that [open] then does not seek.
+  /// It never stops a queue opening.
+  int _jumps = 0;
+
   /// Whether it was paused since the last [open] or [play]: what is still
   /// opening then waits.
   bool _paused = false;
@@ -127,6 +132,7 @@ class MediaKitEngine implements PlaybackEngine {
     if (medias.elementAtOrNull(startAt) case final first?) {
       _addresses.prefetch(first.uri);
     }
+    final jumps = _jumps;
     await _player.open(
       Playlist(medias, index: startAt),
       // Started part way in, it waits until it is there, so the start of
@@ -146,7 +152,7 @@ class MediaKitEngine implements PlaybackEngine {
       }
       // Something else may have been asked to play meanwhile, or this one
       // paused.
-      if (opening != _opening) return;
+      if (opening != _opening || jumps != _jumps) return;
       await _player.seek(at);
       if (play && !blocked && !_paused && opening == _opening) {
         await _player.play();
@@ -191,12 +197,12 @@ class MediaKitEngine implements PlaybackEngine {
 
   @override
   Future<void> jump(int index) async {
-    _opening++;
     _paused = false;
     if (!await _mayPlay()) throw const PlaybackBlocked();
     if (_player.state.playlist.medias.elementAtOrNull(index) case final to?) {
       _addresses.prefetch(to.uri);
     }
+    _jumps++;
     return _player.jump(index);
   }
 

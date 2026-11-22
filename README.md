@@ -1112,11 +1112,13 @@ on, by name, then those that are off but have something to carry on with
 ("Last played 2 hours ago"). Each says what tapping it does.
 
 - **Tapping a device moves the music to it**, from where it is, and the
-  player becomes its remote. The music plays on where it was until it is
-  playing on the other device, and only then pauses there. If it never
-  starts, as on a phone that is asleep or a browser page not clicked since
-  it loaded, nothing stops, and a message says why. While it is on its
-  way, **Cancel moving** calls it off.
+  player becomes its remote. The music plays on where it was until it has
+  played for a second on the other device, and only then pauses there. If
+  it never does, as on a phone that is asleep or a browser page not
+  clicked since it loaded, nothing stops, and a message says why. While it
+  is on its way, **Cancel moving** calls it off. Called off, it is paused
+  where it was sent, and again if it starts there late, as an older app
+  can once it wakes.
 - **A device playing something of its own is only controlled**: nothing
   stops, on either. **Replace with "Lucky"**, under it, is how to play over
   it on purpose. Paused music moves paused, and only onto a device with
@@ -1162,11 +1164,13 @@ phone signed in with an earlier version of the app, as "localhost
 
 Some limits:
 
-- A phone that has played nothing since Modulo was opened is frozen by
-  Android a minute or so after leaving the app, and cannot be started from
-  elsewhere until Modulo is opened on it; it can look online for another
-  minute. A command that reaches it more than 15 seconds late, as it
-  wakes, is not done.
+- Android lets a phone off screen start playing from elsewhere once it
+  has played something since Modulo was opened, also when its music has
+  moved to another device since. Before that it refuses, and the phone
+  says so, to open Modulo on it first. A minute or so off screen it is
+  then frozen and cannot answer at all, though it can look online for
+  another. A command that reaches it more than 15 seconds late, as it
+  wakes, is not done; a long queue on a slow connection is allowed longer.
 - Of a very long queue, devices tell each other of the part around what
   plays, up to 2000 tracks or about 900 KB, and moving it moves that part.
 - Devices with older versions of the app work with newer ones, without
@@ -1551,7 +1555,8 @@ in a few situations, a slider being one. A test fails if the app sent one;
 `app/test/support/semantics_contract.dart` has the rules.
 
 From `app/`, end-to-end tests that call the Rust core through the bridge, and
-check that the real audio engine plays at the volume it is given:
+check that the real audio engine plays at the volume it is given and does
+as it was last asked while it opens a queue:
 
 ```bash
 flutter test integration_test -d windows

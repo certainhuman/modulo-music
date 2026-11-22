@@ -241,6 +241,21 @@ void main() {
       expect(engine.calls.last, 'pause');
     });
 
+    test('refused by the system, says so, and not once it plays', () async {
+      await controller().control(pc());
+      system.send(const Refused());
+      await settle();
+
+      expect(engine.calls.last, 'pause');
+      expect(controller().localState.error, Refused.message);
+      expect(controller().localState.playing, isFalse);
+      expect(asked, isEmpty);
+
+      await controller().resume(here: true);
+      await settle();
+      expect(controller().localState.error, isNull);
+    });
+
     test('is never played in the place of a device out of touch', () async {
       await controller().pause();
       await settle();

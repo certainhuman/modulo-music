@@ -415,6 +415,9 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Whether the current track's play has been recorded.
   bool _counted = false;
 
+  /// The failures that are over as soon as it plays.
+  static const _heldBackBy = {PlaybackBlocked.message, Refused.message};
+
   /// The place in the queue of the track the failure shown is about.
   int? _errorIndex;
 
@@ -433,11 +436,10 @@ class PlaybackController extends Notifier<PlaybackState> {
         // Whatever started it, it plays on alongside, with the system's
         // controls to keep it going in the background.
         if (playing && state.remote != null) _alongside = true;
-        // Playing, the browser lets the sound out now.
-        final heldBack = _local.error == PlaybackBlocked.message;
+        // Playing, the browser or the system lets it now.
         _local = _local.copyWith(
           playing: playing,
-          clearError: playing && heldBack,
+          clearError: playing && _heldBackBy.contains(_local.error),
         );
       }),
       _engine.duration.listen((duration) {
@@ -1304,10 +1306,12 @@ class PlaybackController extends Notifier<PlaybackState> {
       return;
     }
     if (_local.current == null) return;
-    // Played on by the person here, it is no other device's doing.
+    // Played on by the person here, it is no other device's doing. And
+    // whether it may play is found out afresh.
     _local = _local.copyWith(
       startedBy: startedBy,
       clearStartedBy: startedBy == null,
+      clearError: _heldBackBy.contains(_local.error),
     );
     if (state.remote != null) _alongside = true;
     await _orHeldBack(_engine.play);
@@ -1678,6 +1682,13 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   Future<void> _obey(MediaCommand command) async {
+    if (command is Refused) {
+      // Said first: whoever is waiting to hear that it plays hears why not.
+      _errorIndex = _local.index;
+      _local = _local.copyWith(error: Refused.message);
+      await _engine.pause();
+      return;
+    }
     // While another device is controlled the system shows only what plays
     // on here alongside, and its buttons are for that.
     if (state.remote != null && !_alongside) return;
@@ -1696,6 +1707,9 @@ class PlaybackController extends Notifier<PlaybackState> {
         _stopped = true;
         await _engine.pause();
         _publish();
+      case Refused():
+        // Done with above, whatever is controlled.
+        break;
     }
   }
 

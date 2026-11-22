@@ -147,6 +147,37 @@ void main() {
           await _scrollThrough(tester);
         });
 
+        testWidgets('Administration fits, with everything wrong at once', (
+          tester,
+        ) async {
+          final server = FakeServer()
+            ..addAccount('someone-with-a-rather-long-username', 'long enough');
+          (server.status['youtube_music'] as Map<String, dynamic>)['streams'] =
+              {'state': 'resting', 'resting_seconds': 600};
+          final scan = server.status['scan'] as Map<String, dynamic>;
+          scan['last_error'] = 'could not read the music folder /music';
+          (scan['last_scan'] as Map<String, dynamic>)['failed'] = 12345;
+          server.tools['ytdlp'] = {'state': 'not_found', 'version': null};
+          (server.storage['disks'] as List<Map<String, dynamic>>).add({
+            'holds': 'music',
+            'free_bytes': 1536 * 1024 * 1024,
+            'total_bytes': 16000 * 1024 * 1024 * 1024,
+            'low': true,
+          });
+          for (var i = 0; i < 6; i++) {
+            server.fetchFailures.add({
+              'kind': 'upgrade',
+              'title': 'A Song With a Title That Goes On for Quite a While',
+              'artist': 'The Artist & Their Many Friends',
+              'error': 'Soulseek: nobody shares a lossless copy of it.',
+              'failed_at': 1793707200 + i,
+            });
+          }
+          await pumpApp(tester, size, server: server);
+          await openAdministration(tester);
+          await _scrollThrough(tester);
+        });
+
         testWidgets('the player fits, with its lyrics and what is next', (
           tester,
         ) async {

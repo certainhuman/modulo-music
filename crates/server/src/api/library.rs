@@ -31,7 +31,12 @@ fn local_library(state: &AppState) -> Result<&Arc<LocalLibrary>, ApiError> {
     state.local.as_ref().ok_or(ApiError::LocalFilesDisabled)
 }
 
-pub async fn scan_status(State(state): State<AppState>) -> Result<Json<ScanStatus>, ApiError> {
+/// Whether a scan is running, and how the last one went. Administrators
+/// only, as it names files and folders on the server.
+pub async fn scan_status(
+    State(state): State<AppState>,
+    _: Admin,
+) -> Result<Json<ScanStatus>, ApiError> {
     Ok(Json(local_library(&state)?.status()))
 }
 

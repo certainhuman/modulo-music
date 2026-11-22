@@ -147,7 +147,7 @@ void main() {
       );
 
       await api.albums();
-      await api.users();
+      await api.accounts();
 
       expect(headers, ['Bearer abc123', 'Bearer abc123']);
       expect(api.authHeaders, {'Authorization': 'Bearer abc123'});
@@ -196,13 +196,39 @@ void main() {
         isAdmin: false,
       );
       expect(sam.isAdmin, isFalse);
-      expect((await api.users()).map((user) => user.username), [
+      expect((await api.accounts()).map((it) => it.user.username), [
         'admin',
         'sam',
       ]);
 
       await api.deleteUser(sam.id);
-      expect((await api.users()).map((user) => user.username), ['admin']);
+      expect((await api.accounts()).map((it) => it.user.username), ['admin']);
+    });
+
+    test('an administrator can change an account and reset it', () async {
+      final server = FakeServer();
+      final api = _apiWith(server.client);
+      final sam = server.addAccount('sam', 'a good password');
+
+      final promoted = await api.changeAccount(sam.id, isAdmin: true);
+      expect(promoted.user.isAdmin, isTrue);
+      expect(promoted.disabled, isFalse);
+
+      final disabled = await api.changeAccount(sam.id, disabled: true);
+      expect(disabled.disabled, isTrue);
+      // What was left out stayed as it was.
+      expect(disabled.user.isAdmin, isTrue);
+
+      await api.resetPassword(sam.id, 'another password');
+      expect(sam.password, 'another password');
+    });
+
+    test('a scan being started is an answer, not a failure', () async {
+      final server = FakeServer();
+
+      await _apiWith(server.client).startScan();
+
+      expect(server.scansStarted, 1);
     });
 
     test('explains why an account could not be added', () async {
@@ -380,7 +406,7 @@ void main() {
         api.requestAlbumFetch(okComputerAlbumId),
         throwsA(
           _serverError(
-            'No source of audio is set up on the server; an administrator can turn one on in Settings.',
+            'No source of audio is set up on the server; an administrator can turn one on in Administration.',
           ),
         ),
       );

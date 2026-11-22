@@ -23,6 +23,9 @@ pub enum ApiError {
     InvalidCredentials,
     #[error("only an administrator can do this")]
     Forbidden,
+    /// Said only to someone who knows the account's password.
+    #[error("this account is disabled; ask an administrator to enable it")]
+    AccountDisabled,
     /// A request signed in with the browser's cookie came without the header
     /// the web app sends, so it may come from another site's page.
     #[error("this request must come from the Modulo web app")]
@@ -55,11 +58,11 @@ pub enum ApiError {
     #[error("no music folder is configured (set MODULO_MUSIC_DIR)")]
     LocalFilesDisabled,
     #[error(
-        "no source of audio is set up on the server; an administrator can turn one on in Settings"
+        "no source of audio is set up on the server; an administrator can turn one on in Administration"
     )]
     FetchDisabled,
     #[error(
-        "no source of better audio is set up on the server; an administrator can turn one on in Settings"
+        "no source of better audio is set up on the server; an administrator can turn one on in Administration"
     )]
     UpgradesDisabled,
     /// The request is fine in itself but clashes with the server's state.
@@ -111,6 +114,7 @@ impl ApiError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::AccountDisabled => (StatusCode::FORBIDDEN, "account_disabled"),
             Self::ClientHeaderRequired => (StatusCode::FORBIDDEN, "client_header_required"),
             Self::NotAllowed(_) => (StatusCode::FORBIDDEN, "not_allowed"),
             Self::TooManyAttempts(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),

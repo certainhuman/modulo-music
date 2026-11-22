@@ -379,6 +379,10 @@ impl Source for YtDlp {
         })
     }
 
+    fn direct_status(&self) -> Option<super::youtube_music::DirectStatus> {
+        self.direct.as_ref().map(Direct::status)
+    }
+
     fn refused(&self, candidate: &Candidate, target: &StreamTarget) {
         // yt-dlp asks as the visionOS client too. Either way, asking directly
         // again for this video would likely get the same: it is looked up

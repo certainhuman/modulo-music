@@ -92,8 +92,32 @@ pub struct Direct {
     health: Mutex<Health>,
 }
 
+/// How asking YouTube Music directly is going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectState {
+    /// Not asked since the server started, its sources changed, or it
+    /// rested.
+    Untried,
+    Answering,
+    Unreachable,
+    /// Refused lately, but not often enough in a row to rest.
+    Refusing,
+    Resting,
+}
+
+/// [`DirectState`], and while resting, for how much longer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct DirectStatus {
+    pub state: DirectState,
+    pub resting_seconds: Option<u64>,
+}
+
 #[derive(Default)]
 struct Health {
+    /// Whether the last request got an answer, or could not reach YouTube;
+    /// `None` before one has done either.
+    last_reached: Option<bool>,
     /// Refusals since YouTube last answered.
     refusals_in_a_row: u32,
     resting_until: Option<Instant>,
@@ -143,6 +167,31 @@ impl Direct {
             .is_some_and(|until| Instant::now() < until)
     }
 
+    /// How asking directly is going, for administrators to see.
+    pub fn status(&self) -> DirectStatus {
+        let health = lock(&self.health);
+        let now = Instant::now();
+        let resting_seconds = health
+            .resting_until
+            .filter(|until| now < *until)
+            .map(|until| (until - now).as_secs_f64().ceil() as u64);
+        let state = if resting_seconds.is_some() {
+            DirectState::Resting
+        } else if health.refusals_in_a_row > 0 {
+            DirectState::Refusing
+        } else {
+            match health.last_reached {
+                Some(true) => DirectState::Answering,
+                Some(false) => DirectState::Unreachable,
+                None => DirectState::Untried,
+            }
+        };
+        DirectStatus {
+            state,
+            resting_seconds,
+        }
+    }
+
     /// Whether `video_id`'s audio is to be asked for directly: not while
     /// resting, nor for a video YouTube lately would not give this way.
     pub fn asks_for(&self, video_id: &str) -> bool {
@@ -184,6 +233,7 @@ impl Direct {
             "YouTube keeps refusing to be asked directly, so only yt-dlp is asked for a while"
         );
         health.refusals_in_a_row = 0;
+        health.last_reached = None;
         health.resting_until = Some(Instant::now() + REST);
     }
 
@@ -192,9 +242,11 @@ impl Direct {
     fn note<T>(&self, result: &Result<T, DirectError>) {
         match result {
             Err(DirectError::Refused(why)) => self.refused(why),
-            Err(DirectError::Unreachable(_)) => {}
+            Err(DirectError::Unreachable(_)) => lock(&self.health).last_reached = Some(false),
             Ok(_) | Err(DirectError::Unavailable(_)) => {
-                lock(&self.health).refusals_in_a_row = 0;
+                let mut health = lock(&self.health);
+                health.refusals_in_a_row = 0;
+                health.last_reached = Some(true);
             }
         }
     }

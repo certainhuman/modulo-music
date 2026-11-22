@@ -196,6 +196,11 @@ impl Config {
         self.data_dir.join("art")
     }
 
+    /// Where songs being streamed are kept while they are.
+    pub fn streaming_dir(&self) -> PathBuf {
+        self.data_dir.join("streaming")
+    }
+
     /// The User-Agent sent to metadata services.
     pub fn user_agent(&self) -> String {
         let name = concat!("modulo-server/", env!("CARGO_PKG_VERSION"));

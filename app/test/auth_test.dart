@@ -307,9 +307,13 @@ void main() {
       expect(app.server.sessions, isEmpty);
     });
 
-    testWidgets('let an administrator add and delete accounts', (tester) async {
+    testWidgets('lead an administrator to adding and deleting accounts', (
+      tester,
+    ) async {
       final app = await pumpApp(tester, desktop);
       await openSettings(tester);
+      await tester.tap(find.widgetWithText(ListTile, 'Administration'));
+      await tester.pumpAndSettle();
       expect(find.text('Accounts'), findsOneWidget);
       expect(find.text('Administrator · You'), findsOneWidget);
 
@@ -328,21 +332,19 @@ void main() {
       expect(app.server.accounts['sam']?.isAdmin, isFalse);
 
       // Deleting asks first.
-      await tester.tap(find.byTooltip('Delete sam'));
-      await tester.pumpAndSettle();
+      await changeAccount(tester, 'sam', 'Delete');
       expect(find.text('Delete sam?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(app.server.accounts, contains('sam'));
 
-      await tester.tap(find.byTooltip('Delete sam'));
-      await tester.pumpAndSettle();
+      await changeAccount(tester, 'sam', 'Delete');
       await _press(tester, 'Delete');
       expect(find.text('sam'), findsNothing);
       expect(app.server.accounts, isNot(contains('sam')));
 
       // Nobody can delete the account they are signed in with.
-      expect(find.byTooltip('Delete admin'), findsNothing);
+      expect(find.byTooltip('Change admin'), findsNothing);
     });
 
     testWidgets('hide account management from everyone else', (tester) async {
@@ -355,6 +357,7 @@ void main() {
       expect(find.text('Signed in'), findsOneWidget);
       expect(find.text('Accounts'), findsNothing);
       expect(find.text('Add account'), findsNothing);
+      expect(find.text('Administration'), findsNothing);
       expect(
         server.requests.where((url) => url.path == '/api/v1/users'),
         isEmpty,

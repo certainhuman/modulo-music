@@ -163,6 +163,12 @@ pub trait Source: Send + Sync {
         Box::pin(async { Ok("Ready.".to_owned()) })
     }
 
+    /// How asking the source's service directly is going, for one that
+    /// does.
+    fn direct_status(&self) -> Option<youtube_music::DirectStatus> {
+        None
+    }
+
     /// Whether it can stream a candidate's audio straight away, without
     /// fetching it first.
     fn can_stream(&self) -> bool {

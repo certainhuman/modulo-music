@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/admin/admin_page.dart';
 import 'package:modulo/features/artist/artist_screen.dart';
 import 'package:modulo/features/library/album_page.dart';
 import 'package:modulo/features/library/favourites_view.dart';
@@ -94,8 +95,7 @@ final class FavouritesPlace extends Place {
   int get hashCode => (FavouritesPlace).hashCode;
 }
 
-/// Settings: the account, the server, downloads, and for administrators,
-/// accounts and where audio comes from.
+/// Settings: the account, the server, how things play and downloads.
 final class SettingsPlace extends Place {
   const SettingsPlace();
 
@@ -104,6 +104,18 @@ final class SettingsPlace extends Place {
 
   @override
   int get hashCode => (SettingsPlace).hashCode;
+}
+
+/// Administration: the server, its accounts and where audio comes from.
+/// For administrators.
+final class AdminPlace extends Place {
+  const AdminPlace();
+
+  @override
+  bool operator ==(Object other) => other is AdminPlace;
+
+  @override
+  int get hashCode => (AdminPlace).hashCode;
 }
 
 /// An album or a playlist on YouTube Music that a search found, looked at
@@ -820,6 +832,7 @@ class PlaceView extends StatelessWidget {
     final LinkPlace found => LinkPreviewPage(place: found),
     FavouritesPlace() => const FavouritesPage(),
     SettingsPlace() => const SettingsPage(),
+    AdminPlace() => const AdminPage(),
   };
 }
 

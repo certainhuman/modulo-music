@@ -315,6 +315,36 @@ impl SourceManager {
         Ok(views)
     }
 
+    /// The values of every source's secret settings, to keep out of what is
+    /// shown.
+    pub async fn secrets(&self) -> sqlx::Result<Vec<String>> {
+        let stored = self.stored().await?;
+        Ok(SOURCES
+            .iter()
+            .filter_map(|spec| stored.get(spec.key).map(|stored| (spec, stored)))
+            .flat_map(|(spec, stored)| {
+                spec.fields
+                    .iter()
+                    .filter(|field| field.secret)
+                    .filter_map(|field| setting(&stored.values, field.key).map(str::to_owned))
+            })
+            .collect())
+    }
+
+    /// Whether the source is turned on, without setting it up to find out
+    /// whether it can be used, as [`Self::list`] does.
+    pub async fn is_enabled(&self, key: &str) -> sqlx::Result<bool> {
+        let stored = self.stored().await?;
+        Ok(stored
+            .get(key)
+            .and_then(|stored| stored.enabled)
+            .unwrap_or_else(|| {
+                SOURCES
+                    .iter()
+                    .any(|spec| spec.key == key && spec.enabled_by_default)
+            }))
+    }
+
     fn view(&self, spec: &'static SourceSpec, index: i64, stored: &Stored) -> SourceView {
         let unavailable_reason = self.build(spec, &stored.values).err();
         SourceView {

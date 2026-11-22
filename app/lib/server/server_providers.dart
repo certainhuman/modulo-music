@@ -83,8 +83,3 @@ final serverApiProvider = Provider<ServerApi>(
 final serverHealthProvider = FutureProvider<ServerHealth>(
   (ref) => ref.watch(anonymousApiProvider).health(),
 );
-
-/// Every account on the server. Only administrators may ask.
-final usersProvider = FutureProvider<List<User>>(
-  (ref) => ref.watch(serverApiProvider).users(),
-);

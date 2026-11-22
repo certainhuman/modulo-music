@@ -40,7 +40,7 @@ impl Harness {
             .await
             .unwrap()
             .unwrap()
-            .0;
+            .user;
         auth::store::create_session(
             &state.db,
             admin.id,

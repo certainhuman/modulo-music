@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::Items;
 use super::error::ApiError;
 use crate::AppState;
-use crate::auth::store::{self, CreateUserError};
+use crate::auth::store::{self, Account, CreateUserError, Outcome};
 use crate::auth::{self, CurrentSession, User, password};
 use crate::library;
 
@@ -208,6 +208,18 @@ pub struct NewUser {
     is_admin: bool,
 }
 
+/// What to change of an account; what is left out stays as it is.
+#[derive(Debug, Deserialize)]
+pub struct AccountChange {
+    is_admin: Option<bool>,
+    disabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PasswordReset {
+    new_password: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct PasswordChange {
     current_password: String,
@@ -231,18 +243,22 @@ fn check_cookie_request(cookie: bool, headers: &HeaderMap) -> Result<(), ApiErro
     Ok(())
 }
 
-/// Starts a session for `user`. Its token goes in the answer, or with
-/// `cookie`, into the browser's session cookie and nowhere else.
+/// Starts a session for `user`, whose password, with the hash `checked`,
+/// was found to be right. Its token goes in the answer, or with `cookie`,
+/// into the browser's session cookie and nowhere else.
 async fn start_session(
     state: &AppState,
     user: User,
+    checked: &str,
     device_name: Option<&str>,
     cookie: bool,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
     let token = auth::new_token().map_err(|error| ApiError::Internal(error.to_string()))?;
     let device_name = auth::device_name(device_name);
-    store::create_session(&state.db, user.id, &token.hash, &device_name).await?;
+    if !store::start_session(&state.db, user.id, checked, &token.hash, &device_name).await? {
+        return Err(ApiError::InvalidCredentials);
+    }
     if !cookie {
         let token = Some(token.token);
         return Ok(Json(SignedIn { token, user }).into_response());
@@ -277,7 +293,15 @@ pub async fn set_up(
     tracing::info!(username = %user.username, "created the first account");
     library::welcome(&state.db, user.id).await?;
     let device_name = request.device_name.as_deref();
-    start_session(&state, user, device_name, request.cookie, &headers).await
+    start_session(
+        &state,
+        user,
+        &password_hash,
+        device_name,
+        request.cookie,
+        &headers,
+    )
+    .await
 }
 
 pub async fn sign_in(
@@ -293,7 +317,7 @@ pub async fn sign_in(
         .check(address, username)
         .map_err(ApiError::TooManyAttempts)?;
     let found = store::find_for_sign_in(&state.db, username).await?;
-    let Some((user, stored_hash)) = found else {
+    let Some(found) = found else {
         // Take as long as a real check would, and answer the same way, so
         // the reply does not give away whether the username exists.
         password::verify_nothing(request.password).await;
@@ -301,14 +325,28 @@ pub async fn sign_in(
         tracing::info!(%address, "sign-in with a wrong username or password");
         return Err(ApiError::InvalidCredentials);
     };
-    if !password::verify(request.password, stored_hash).await {
+    let checked = found.password_hash;
+    if !password::verify(request.password, checked.clone()).await {
         limiter.failed(address, username);
         tracing::info!(%address, "sign-in with a wrong username or password");
         return Err(ApiError::InvalidCredentials);
     }
     limiter.succeeded(address, username);
+    // Only once the password is found right, so that it gives away nothing
+    // to someone guessing.
+    if found.disabled {
+        return Err(ApiError::AccountDisabled);
+    }
     let device_name = request.device_name.as_deref();
-    start_session(&state, user, device_name, request.cookie, &headers).await
+    start_session(
+        &state,
+        found.user,
+        &checked,
+        device_name,
+        request.cookie,
+        &headers,
+    )
+    .await
 }
 
 /// The account signed in. A browser signed in by cookie is given the cookie
@@ -363,13 +401,24 @@ pub async fn change_password(
     let stored_hash = store::password_hash(&state.db, session.user.id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    if !password::verify(request.current_password, stored_hash).await {
+    if !password::verify(request.current_password, stored_hash.clone()).await {
         limiter.failed(address, username);
         return Err(ApiError::InvalidCredentials);
     }
     limiter.succeeded(address, username);
     let new_hash = password::hash(request.new_password).await?;
-    store::set_password(&state.db, session.user.id, &new_hash, session.id).await?;
+    let changed = store::set_password(
+        &state.db,
+        session.user.id,
+        &stored_hash,
+        &new_hash,
+        session.id,
+    )
+    .await?;
+    if !changed {
+        // Reset or disabled meanwhile, which signed this device out as well.
+        return Err(ApiError::Unauthorized);
+    }
     state
         .devices
         .signed_out_everywhere(session.user.id, Some(session.id));
@@ -379,19 +428,27 @@ pub async fn change_password(
 pub async fn list_users(
     State(state): State<AppState>,
     _: Admin,
-) -> Result<Json<Items<User>>, ApiError> {
-    let items = store::list_users(&state.db).await?;
+) -> Result<Json<Items<Account>>, ApiError> {
+    let items = store::list_accounts(&state.db).await?;
     Ok(Json(Items { items }))
 }
 
 pub async fn create_user(
     State(state): State<AppState>,
-    _: Admin,
+    Admin(session): Admin,
     Json(request): Json<NewUser>,
 ) -> Result<Json<User>, ApiError> {
     let username = validated(&request.username, &request.password)?;
     let password_hash = password::hash(request.password).await?;
-    match store::create_user(&state.db, &username, &password_hash, request.is_admin).await {
+    let created = store::create_user_as(
+        &state.db,
+        session.user.id,
+        &username,
+        &password_hash,
+        request.is_admin,
+    )
+    .await;
+    match created {
         Ok(user) => {
             library::welcome(&state.db, user.id).await?;
             Ok(Json(user))
@@ -400,6 +457,7 @@ pub async fn create_user(
             code: "username_taken",
             message: "that username is already taken",
         }),
+        Err(CreateUserError::Refused(outcome)) => Err(refusal(outcome)),
         Err(CreateUserError::Database(error)) => Err(error.into()),
     }
 }
@@ -417,10 +475,78 @@ pub async fn delete_user(
             message: "you cannot delete the account you are signed in with",
         });
     }
-    if store::delete_user(&state.db, id).await? {
+    done(store::delete_user(&state.db, session.user.id, id).await?)?;
+    state.devices.signed_out_everywhere(id, None);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Makes an account an administrator or no longer one, and disables or
+/// enables it.
+pub async fn change_user(
+    State(state): State<AppState>,
+    Admin(session): Admin,
+    Path(id): Path<Uuid>,
+    Json(change): Json<AccountChange>,
+) -> Result<Json<Account>, ApiError> {
+    let AccountChange { is_admin, disabled } = change;
+    if is_admin.is_none() && disabled.is_none() {
+        return Err(ApiError::BadRequest(
+            "give is_admin, disabled or both".to_owned(),
+        ));
+    }
+    // As with deleting: whoever is asking stays an administrator.
+    if id == session.user.id {
+        return Err(ApiError::Conflict {
+            code: "cannot_change_self",
+            message: "you cannot change the role of, or disable, the account you are signed in with",
+        });
+    }
+    done(store::change_account(&state.db, session.user.id, id, is_admin, disabled).await?)?;
+    if disabled == Some(true) {
         state.devices.signed_out_everywhere(id, None);
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::NotFound("user"))
+    }
+    store::find_account(&state.db, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound("user"))
+}
+
+/// Gives another account a new password and signs it out everywhere.
+pub async fn reset_password(
+    State(state): State<AppState>,
+    Admin(session): Admin,
+    Path(id): Path<Uuid>,
+    Json(request): Json<PasswordReset>,
+) -> Result<StatusCode, ApiError> {
+    // One's own takes the current password, so that a stolen token is not
+    // enough to change it.
+    if id == session.user.id {
+        return Err(ApiError::Conflict {
+            code: "cannot_reset_self",
+            message: "change your own password in Settings, with your current one",
+        });
+    }
+    auth::validate_password(&request.new_password).map_err(ApiError::BadRequest)?;
+    let hash = password::hash(request.new_password).await?;
+    done(store::reset_password(&state.db, session.user.id, id, &hash).await?)?;
+    state.devices.signed_out_everywhere(id, None);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Turns what became of a change to an account into the answer to give.
+fn done(outcome: Outcome) -> Result<(), ApiError> {
+    match outcome {
+        Outcome::Done => Ok(()),
+        refused => Err(refusal(refused)),
+    }
+}
+
+/// What to answer someone whose change to the accounts changed nothing.
+fn refusal(outcome: Outcome) -> ApiError {
+    match outcome {
+        Outcome::CallerGone => ApiError::Unauthorized,
+        Outcome::CallerNotAdmin => ApiError::Forbidden,
+        Outcome::NoSuchAccount => ApiError::NotFound("user"),
+        Outcome::Done => ApiError::Internal("a change both made and refused".to_owned()),
     }
 }

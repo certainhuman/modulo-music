@@ -1,5 +1,6 @@
 //! The HTTP API.
 
+mod admin;
 mod art;
 mod auth;
 mod catalog;
@@ -19,7 +20,7 @@ mod refresh;
 mod sources;
 mod upgrade;
 
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router, middleware};
 use serde::Serialize;
 
@@ -63,10 +64,18 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/sign-out", post(auth::sign_out))
         .route("/auth/password", post(auth::change_password))
         .route("/users", get(auth::list_users).post(auth::create_user))
-        .route("/users/{id}", delete(auth::delete_user))
+        .route(
+            "/users/{id}",
+            patch(auth::change_user).delete(auth::delete_user),
+        )
+        .route("/users/{id}/password", post(auth::reset_password))
         .route("/devices", get(devices::list))
         .route("/devices/this", put(devices::rename))
         .route("/devices/connect", get(devices::connect))
+        .route("/admin/status", get(admin::status))
+        .route("/admin/tools", get(admin::tools))
+        .route("/admin/storage", get(admin::storage))
+        .route("/admin/failures", get(admin::failures))
         .route("/admin/sources", get(sources::list))
         .route("/admin/sources/order", put(sources::reorder))
         .route("/admin/sources/{key}", put(sources::update))

@@ -985,7 +985,10 @@ pub async fn rendition_origin(db: &SqlitePool, rendition_id: Uuid) -> sqlx::Resu
 /// them until their file changes.
 pub async fn levels_counts(db: &SqlitePool) -> sqlx::Result<(u32, u32, u32)> {
     sqlx::query_as(
-        "SELECT COUNT(l.data),
+        // Measured is a row without an error. Counting `l.data` says the
+        // same and reads every blob to say it, some forty times slower,
+        // which the Administration page asks for every few seconds.
+        "SELECT COUNT(l.rendition_id) - COUNT(l.error),
                 COUNT(*) - COUNT(l.rendition_id),
                 COUNT(l.error)
          FROM rendition r LEFT JOIN rendition_levels l ON l.rendition_id = r.id",

@@ -174,7 +174,7 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
         if (!upgrade.isAvailable)
           Text(
             'This server has nowhere to look for better audio. An '
-            'administrator can turn on Soulseek or Prowlarr in Settings.',
+            'administrator can turn on Soulseek or Prowlarr in Administration.',
             style: theme.textTheme.bodySmall,
           )
         else if (!upgrade.isBusy)

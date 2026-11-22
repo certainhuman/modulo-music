@@ -1,17 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/admin/admin_providers.dart';
 import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/skeleton.dart';
-
-/// Every source of audio the server knows, as the administrator has set
-/// them up. Only administrators may ask.
-final sourcesProvider = FutureProvider<List<SourceInfo>>(
-  (ref) => ref.watch(serverApiProvider).sources(),
-);
 
 /// Where the server fetches audio from: which sources are on, in what order
 /// they are asked, and how each is set up. For administrators.
@@ -29,7 +24,7 @@ class SourcesSection extends ConsumerWidget {
     } on ServerException catch (error) {
       messenger?.showSnackBar(SnackBar(content: Text(error.message)));
     }
-    ref.invalidate(sourcesProvider);
+    if (context.mounted) ref.invalidate(sourcesProvider);
   }
 
   @override
@@ -164,8 +159,9 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
       await ref
           .read(serverApiProvider)
           .updateSource(widget.source.key, settings: _changes);
+      if (!mounted) return;
       ref.invalidate(sourcesProvider);
-      if (mounted) Navigator.pop(context);
+      Navigator.pop(context);
     } on ServerException catch (error) {
       if (mounted) {
         setState(() {
@@ -188,6 +184,7 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
       if (widget.source.fields.isNotEmpty) {
         await api.updateSource(widget.source.key, settings: _changes);
         _touched.clear();
+        if (!mounted) return;
         ref.invalidate(sourcesProvider);
       }
       final result = await api.checkSource(widget.source.key);

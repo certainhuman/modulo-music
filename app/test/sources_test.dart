@@ -18,7 +18,7 @@ void main() {
     tester,
   ) async {
     await pumpApp(tester, desktop);
-    await openSettings(tester);
+    await openAdministration(tester);
     await _scrollTo(tester, _tile('Soulseek'));
 
     expect(find.text('Where audio comes from'), findsOneWidget);
@@ -44,7 +44,7 @@ void main() {
 
   testWidgets('a source is switched on and off', (tester) async {
     final app = await pumpApp(tester, desktop);
-    await openSettings(tester);
+    await openAdministration(tester);
     await _scrollTo(tester, _tile('YouTube Music'));
 
     await tester.tap(
@@ -67,7 +67,7 @@ void main() {
 
   testWidgets('sources are put in order by dragging', (tester) async {
     final app = await pumpApp(tester, desktop);
-    await openSettings(tester);
+    await openAdministration(tester);
     await _scrollTo(tester, _tile('Soulseek'));
 
     final handle = find.descendant(
@@ -88,7 +88,7 @@ void main() {
   ) async {
     final app = await pumpApp(tester, desktop);
     app.server.sources.last.values['api_key'] = 'the old key';
-    await openSettings(tester);
+    await openAdministration(tester);
     await _scrollTo(tester, _tile('Soulseek'));
     await tester.tap(find.text('Soulseek'));
     await tester.pumpAndSettle();
@@ -111,7 +111,7 @@ void main() {
 
   testWidgets('a source can be tried, and says how it went', (tester) async {
     await pumpApp(tester, desktop);
-    await openSettings(tester);
+    await openAdministration(tester);
     await _scrollTo(tester, _tile('YouTube Music'));
     await tester.tap(find.text('YouTube Music'));
     await tester.pumpAndSettle();

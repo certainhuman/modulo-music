@@ -186,12 +186,28 @@ class FakeAccount {
   final String id;
   final String username;
   String password;
-  final bool isAdmin;
+  bool isAdmin;
+  bool disabled = false;
 
   Map<String, Object?> toJson() => {
     'id': id,
     'username': username,
     'is_admin': isAdmin,
+  };
+
+  /// As administrators see it, signed in on [devices] devices.
+  Map<String, Object?> toManagedJson({required int devices}) => {
+    ...toJson(),
+    'disabled': disabled,
+    'devices': devices,
+    // 3 November 2026, at noon UTC.
+    'created_at': 1793707200,
+    'last_seen_at': devices == 0
+        ? null
+        : DateTime.now()
+                  .subtract(const Duration(minutes: 5, seconds: 5))
+                  .millisecondsSinceEpoch ~/
+              1000,
   };
 }
 
@@ -214,6 +230,102 @@ class FakeServer {
 
   /// When set, every request fails as if the server were unreachable.
   bool unreachable = false;
+
+  /// When set, asking how the server is fails, saying this.
+  String? statusFailure;
+
+  /// How long the server takes to say how it is.
+  Duration? statusDelay;
+
+  /// Set to act as a server from before Administration.
+  bool beforeAdministration = false;
+
+  /// How the server is, as Administration is told: well, unless a test
+  /// changes it.
+  final Map<String, dynamic> status = <String, dynamic>{
+    'server_version': '0.1.0',
+    'core_version': '0.1.0',
+    'uptime_seconds': 3 * 24 * 3600 + 4 * 3600,
+    'library': <String, dynamic>{
+      'albums': 1234,
+      'tracks': 15678,
+      'tracks_with_audio': 12001,
+    },
+    'scan': <String, dynamic>{
+      'running': false,
+      'last_error': null,
+      'last_scan': <String, dynamic>{
+        'started_at': 1793707100,
+        'finished_at': 1793707200,
+        'files': 12001,
+        'added': 12,
+        'updated': 0,
+        'unchanged': 11989,
+        'removed': 0,
+        'failed': 0,
+        'failures': <Object>[],
+      },
+    },
+    'loudness': <String, dynamic>{
+      'running': false,
+      'measured': 12001,
+      'waiting': 0,
+      'failed': 0,
+      'levels': <String, dynamic>{
+        'measured': 9000,
+        'waiting': 3000,
+        'failed': 1,
+      },
+    },
+    'queues': <String, dynamic>{
+      'fill': <String, dynamic>{'waiting': 0, 'running': 0},
+      'upgrade': <String, dynamic>{'waiting': 0, 'running': 0},
+    },
+    'youtube_music': <String, dynamic>{
+      'enabled': true,
+      'streams': <String, dynamic>{
+        'state': 'answering',
+        'resting_seconds': null,
+      },
+      'searches': <String, dynamic>{
+        'state': 'answering',
+        'resting_seconds': null,
+      },
+    },
+  };
+
+  /// The programs the server runs.
+  final Map<String, dynamic> tools = <String, dynamic>{
+    'ytdlp': <String, dynamic>{'state': 'ready', 'version': '2026.10.22'},
+    'ffmpeg': <String, dynamic>{'state': 'ready', 'version': '7.1'},
+    'checked_at': 1793707200,
+  };
+
+  /// How much room what the server keeps takes.
+  final Map<String, dynamic> storage = <String, dynamic>{
+    'database_bytes': 52 * 1024 * 1024,
+    'fetched_bytes': 12 * 1024 * 1024 * 1024,
+    'pictures_bytes': 340 * 1024 * 1024,
+    'streaming_bytes': 0,
+    'music_bytes': 800 * 1024 * 1024 * 1024,
+    'disks': <Map<String, dynamic>>[
+      <String, dynamic>{
+        'holds': 'data',
+        'free_bytes': 100 * 1024 * 1024 * 1024,
+        'total_bytes': 400 * 1024 * 1024 * 1024,
+        'low': false,
+      },
+    ],
+  };
+
+  /// What failed lately, as Administration is told.
+  final fetchFailures = <Map<String, dynamic>>[];
+
+  /// How many scans of the music folder were asked for.
+  int scansStarted = 0;
+
+  int _devicesOf(String username) =>
+      sessions.values.where((owner) => owner == username.toLowerCase()).length;
 
   /// The devices channel, and the account's other devices.
   late final devices = FakeDeviceHub(this);
@@ -1365,6 +1477,13 @@ class FakeServer {
             'the username or password is wrong',
           );
         }
+        if (account.disabled) {
+          return _error(
+            403,
+            'account_disabled',
+            'this account is disabled; ask an administrator to enable it',
+          );
+        }
         return _signIn(account, body);
     }
 
@@ -1379,7 +1498,7 @@ class FakeServer {
       return _noClientHeader;
     }
     final me = accounts[sessions[token]];
-    if (me == null) {
+    if (me == null || me.disabled) {
       return _error(401, 'unauthorized', 'sign in to use this server');
     }
     final collections = _collections(request, body, me);
@@ -1478,13 +1597,100 @@ class FakeServer {
               ? {'ok': true, 'message': '${source.name} answered.'}
               : {'ok': false, 'message': 'API key is not set.'},
         );
+      case (
+            'GET',
+            [
+              'api',
+              'v1',
+              'admin',
+              'status' || 'tools' || 'storage' || 'failures',
+            ],
+          )
+          when beforeAdministration:
+        return _error(404, 'not_found', 'no such address');
+      case ('GET', ['api', 'v1', 'admin', 'status']):
+        if (statusDelay case final delay?) await Future<void>.delayed(delay);
+        if (!me.isAdmin) return forbidden;
+        if (statusFailure case final why?) return _error(500, 'internal', why);
+        return _json(status);
+      case ('GET', ['api', 'v1', 'admin', 'tools']):
+        if (!me.isAdmin) return forbidden;
+        return _json(tools);
+      case ('GET', ['api', 'v1', 'admin', 'storage']):
+        if (!me.isAdmin) return forbidden;
+        return _json(storage);
+      case ('GET', ['api', 'v1', 'admin', 'failures']):
+        if (!me.isAdmin) return forbidden;
+        return _json({'items': fetchFailures});
+      case ('POST', ['api', 'v1', 'library', 'scan']):
+        if (!me.isAdmin) return forbidden;
+        final scan = status['scan'] as Map<String, dynamic>?;
+        if (scan == null) {
+          return _error(
+            409,
+            'local_files_disabled',
+            'no music folder is configured (set MODULO_MUSIC_DIR)',
+          );
+        }
+        scansStarted++;
+        scan['running'] = true;
+        return _json(scan, 202);
       case ('GET', ['api', 'v1', 'users']):
         if (!me.isAdmin) return forbidden;
         final users = accounts.values.toList()
           ..sort((a, b) => a.username.compareTo(b.username));
         return _json({
-          'items': [for (final user in users) user.toJson()],
+          'items': [
+            for (final user in users)
+              user.toManagedJson(devices: _devicesOf(user.username)),
+          ],
         });
+      case ('PATCH', ['api', 'v1', 'users', final id]):
+        if (!me.isAdmin) return forbidden;
+        if (id == me.id) {
+          return _error(
+            409,
+            'cannot_change_self',
+            'you cannot change the role of, or disable, '
+                'the account you are signed in with',
+          );
+        }
+        final user = accounts.values.where((user) => user.id == id).firstOrNull;
+        if (user == null) return _error(404, 'not_found', 'no such user');
+        if (body['is_admin'] case final bool isAdmin) user.isAdmin = isAdmin;
+        if (body['disabled'] case final bool disabled) {
+          user.disabled = disabled;
+          if (disabled) {
+            sessions.removeWhere(
+              (_, owner) => owner == user.username.toLowerCase(),
+            );
+          }
+        }
+        return _json(user.toManagedJson(devices: _devicesOf(user.username)));
+      case ('POST', ['api', 'v1', 'users', final id, 'password']):
+        if (!me.isAdmin) return forbidden;
+        if (id == me.id) {
+          return _error(
+            409,
+            'cannot_reset_self',
+            'change your own password in Settings, with your current one',
+          );
+        }
+        final replacement = body['new_password'] as String;
+        if (replacement.length < 8) {
+          return _error(
+            400,
+            'bad_request',
+            'the password must be at least 8 characters',
+          );
+        }
+        final user = accounts.values.where((user) => user.id == id).firstOrNull;
+        if (user == null) return _error(404, 'not_found', 'no such user');
+        user.password = replacement;
+        sessions.removeWhere(
+          (_, owner) => owner == user.username.toLowerCase(),
+        );
+        return http.Response('', 204);
       case ('POST', ['api', 'v1', 'users']):
         if (!me.isAdmin) return forbidden;
         final username = (body['username'] as String).trim();
@@ -1832,7 +2038,7 @@ class FakeServer {
           return _error(
             409,
             'fetch_disabled',
-            'no source of audio is set up on the server; an administrator can turn one on in Settings',
+            'no source of audio is set up on the server; an administrator can turn one on in Administration',
           );
         }
         final album = _album(id);

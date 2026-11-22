@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use modulo_server::admin::{Overview, Places};
 use modulo_server::art::{Art, Services};
 use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
@@ -85,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A song streamed from a source is downloaded once, and the copy kept
     // of it is made from that download.
     let source_fetches = Arc::new(modulo_server::source_fetch::SourceFetches::new(
-        config.data_dir.join("streaming"),
+        config.streaming_dir(),
         config.ffmpeg.clone(),
     ));
     source_fetches.start();
@@ -175,6 +176,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let devices = Arc::new(Devices::new(db.clone()));
+    let overview = Arc::new(Overview::new(
+        Places {
+            data: config.data_dir.clone(),
+            database: config.database_path(),
+            audio: config.audio_dir(),
+            pictures: config.art_dir(),
+            streaming: config.streaming_dir(),
+            music: config.music_dir.clone(),
+        },
+        config.ytdlp.clone(),
+        config.ffmpeg.clone(),
+    ));
     let state = AppState {
         db,
         musicbrainz,
@@ -197,6 +210,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
         devices,
+        overview,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;

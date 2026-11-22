@@ -36,7 +36,7 @@ class ConnectionMonitor {
       if (was == online) return;
       online ? _cameBack() : _startLooking();
     });
-    _lifecycle = AppLifecycleListener(onResume: () => unawaited(checkNow()));
+    _lifecycle = AppLifecycleListener(onResume: _resumed);
     if (_ref.read(onlineProvider)) {
       unawaited(_ref.read(outboxProvider.notifier).send());
     } else {
@@ -57,6 +57,13 @@ class ConnectionMonitor {
   late final AppLifecycleListener _lifecycle;
   Timer? _timer;
   int _looks = 0;
+
+  void _resumed() {
+    unawaited(checkNow());
+    // Who this is may have changed while the app was away: made an
+    // administrator, say, or disabled.
+    unawaited(_ref.read(sessionProvider.notifier).refreshUser());
+  }
 
   void _startLooking() {
     _looks = 0;

@@ -59,11 +59,31 @@ account.
   done, anyone who can reach the server can claim it.
 - **Signing in** returns a token, which the client sends with every request
   as `Authorization: Bearer <token>`. Tokens last until the device signs out,
-  the account is deleted, or its password is changed on another device. A
-  web browser is given its token in a cookie instead; see Web app.
-- **Administrators** can add and delete accounts and start a scan of the music
-  folder. Everyone else can browse, search, import, ask for audio to be
-  fetched, and play.
+  the account is deleted or disabled, or its password is changed on another
+  device or reset. A web browser is given its token in a cookie instead; see
+  Web app.
+- **Administrators** run the server from Administration in the app (see
+  Administration): they add and delete accounts, make others administrators
+  or no longer, disable accounts, reset passwords, set up the sources of
+  audio and start scans of the music folder. Everyone else can browse,
+  search, import, ask for audio to be fetched, and play.
+- **There is always an administrator.** Nobody can delete, demote or disable
+  the account they are signed in with. Adding an account, or changing,
+  deleting or resetting the password of another, only takes effect if
+  whoever does it is still an administrator at that moment. So two
+  administrators removing each other at once leave one of them, first-time
+  setup never opens again, and one who has just been removed cannot finish
+  making themselves a new account.
+- **A disabled account** is signed out everywhere and cannot sign in: with
+  the right password it is answered `403` with the code `account_disabled`,
+  with a wrong one as any other wrong password is. Nothing of its own is
+  deleted, and all of it is there again when an administrator enables it.
+- **A reset password** is for someone who has forgotten theirs: the account
+  is signed out everywhere. **An administrator who resets someone's password
+  can then sign in as that person and see their private library,
+  favourites, playlists and plays**, so make administrators only of people
+  you would trust with that. Your own password is changed only with the
+  current one.
 - **What is stored.** Passwords are stored only as Argon2id hashes, and
   tokens only as SHA-256 hashes.
 - **What is whose.** The catalog and its audio are shared by everyone on the
@@ -71,10 +91,20 @@ account.
   the artists followed. The music folder's albums are in everyone's, new
   accounts included; anyone can take them out of their own. Libraries,
   favourites, playlists and what you have played belong to one
-  account: nobody else can see or change them, administrators included,
-  unless you share a playlist with them, and they go when the account is
+  account: nobody else can see or change them unless you share a
+  playlist with them, with two exceptions for administrators. One who
+  resets your password can sign in as you and see all of them, and
+  administrators see which songs failed to fetch, which can include one you
+  streamed or favourited (see below). They go when the account is
   deleted. A playlist's name is unique within its
   account, whatever its case.
+- **What administrators see of people:** each account's name, role, when it
+  was made, how many devices are signed in to it and when one was last
+  heard from. **They also see which songs failed to fetch or upgrade, by
+  title and artist, with why and when. That can include something someone
+  streamed or favourited**, as the server fetches a copy of those, **though
+  never who.** Songs waiting to be fetched are only counted, since one is
+  queued as soon as it streams, and the server's log is not shown.
 - **Sharing playlists.** A playlist's owner can share it with others on the
   server, each either to listen to or also to change its tracks (add,
   remove, move). Only the owner can rename or delete it, or change whom it
@@ -204,7 +234,13 @@ under `/api/v1`:
 | `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing` and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
 | `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
 | `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them. A browser signed in by cookie may open it only from a page of this server. |
-| `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Administrators only. |
+| `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Each listed is `{"id", "username", "is_admin", "disabled", "created_at", "last_seen_at", "devices"}`: when a signed-in device of it was last heard from, to within five minutes, and how many there are. Your own cannot be deleted (409 `cannot_delete_self`). Administrators only. |
+| `PATCH /users/{id}` | Make an account an administrator or no longer one, and disable or enable it. Body: `{"is_admin", "disabled"}`, either or both; what is left out stays. Disabling signs it out everywhere. Answers the account as `GET /users` lists it. Not your own (409 `cannot_change_self`). Administrators only. |
+| `POST /users/{id}/password` | Reset someone else's password and sign them out everywhere. Body: `{"new_password"}`. Not your own (409 `cannot_reset_self`): that is `POST /auth/password`. Administrators only. |
+| `GET /admin/status` | How the server is, cheap enough to ask every few seconds: `server_version`, `core_version`, `uptime_seconds`; `library` (`albums`, `tracks`, `tracks_with_audio`); `scan`, as `GET /library/scan` gives it, or null without a music folder; `loudness`, as `GET /library/loudness` gives it; `queues`, `fill` and `upgrade`, each only `waiting` and `running` counts; and `youtube_music`: whether it is `enabled`, and how asking it directly goes for `streams` and for `searches`, which rest separately, each `{"state", "resting_seconds"}` with a state of `untried`, `answering`, `unreachable`, `refusing` or `resting`, or null where it is not asked directly. Administrators only. |
+| `GET /admin/tools` | Whether `ytdlp` and `ffmpeg` run, each `{"state", "version"}` with a state of `ready`, `not_set`, `not_found` or `failed`, and `checked_at`. Found by running them, at most every five minutes; `?refresh=true` runs them now. Administrators only. |
+| `GET /admin/storage` | Bytes taken: `database_bytes`, `fetched_bytes`, `pictures_bytes`, `streaming_bytes`, and `music_bytes` as last scanned (null without a music folder). And `disks`, the data folder's and the music folder's, each `{"holds", "free_bytes", "total_bytes", "low"}`, low being under 5 GiB free. Counted at most once a minute; `?refresh=true` counts now. Administrators only. |
+| `GET /admin/failures` | The last 20 fetches and upgrades that failed and have not worked since, as `{"items": [{"kind", "title", "artist", "error", "failed_at"}]}`. Every one names its song, copies of what streamed and favourites' fetches included, and never who asked. `artist` is null only for a song that credits nobody. `error` has secrets taken out: the sources' secret settings as they now are, whatever follows a name such as key, token or password given with `:` or `=`, and all of an address after its scheme. Administrators only. |
 | `GET /admin/sources` | Every source of audio: whether it is `enabled` and `available` (and if not, `unavailable_reason`), its `lane` (`fill` or `upgrade`) and its settings. Secret settings are only said to be set (`is_set`), never given. Administrators only. |
 | `PUT /admin/sources/{key}` | Turn a source on or off and change its settings. Body: `{"enabled", "settings": {"<setting>": "value" or null}}`; settings left out stay as they are. Administrators only. |
 | `PUT /admin/sources/order` | The order sources are asked in. Body: `{"keys": [...]}`, naming every source once. Administrators only. |
@@ -248,7 +284,7 @@ under `/api/v1`:
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
 | `GET /listen/{recording}/ready` | Whether a recording can be played now: 204 if the catalog has audio for it or a source can stream it, which is then found and kept so the stream asked for next starts at once. Otherwise 503 `stream_failed` with why, as "Nothing on YouTube Music matches this track.", or 404 `no_audio` on a server that cannot stream. Adds nothing. |
 | `GET /listen/{recording}/next?album=<release group>` | The songs after the recording on that album, as `{"items": [{"musicbrainz_id", "title", "artist", "artists", "duration_ms"}]}`. They are not added until they are played. |
-| `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result. |
+| `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result, with the files it could not read. Administrators only. |
 
 When something the server depends on fails, MusicBrainz, YouTube Music, a
 picture's site, it answers 503 with a code saying what, never 502 or 504:
@@ -408,7 +444,7 @@ Hidden files and folders are ignored.
 
 ### Sources of audio
 
-Administrators choose, in the app's Settings, which sources of audio are
+Administrators choose, in the app's Administration, which sources of audio are
 enabled and in what order they are asked, and set up each source's
 addresses and keys. The server starts using a change at once.
 
@@ -909,7 +945,7 @@ about the same volume.
   75 KB for a four-minute song. Renditions measured before levels existed
   are gone through again in the background, one at a time, which takes a
   while for a large library; `GET /library/loudness` shows how far it has
-  got.
+  got, as Administration does.
 - A song streamed from a source has its levels from its first play: the
   download it streams from (see Streaming) is decoded with ffmpeg once it
   has arrived, a few seconds in. They are kept in memory for the 64 songs
@@ -947,19 +983,54 @@ strip of their own.
 
 The round button with your initial, at the top right of the page in a
 window and at the top of Home, Search and the Library on a phone, opens
-**Settings** or signs you out.
+**Settings**, for administrators **Administration** too, or signs you out.
 Settings, in cards: the account (its password can be changed, which signs
-it out on every other device), the server, how loud tracks play and
-whether bars move behind the mini player, what is
-saved on the device, and, for administrators, the accounts on the server
-and where audio comes from. On a computer it also lists the keyboard
-shortcuts.
+it out on every other device), the server, with a way to Administration
+for administrators, how loud tracks play and whether bars move behind the
+mini player, and what is saved on the device. On a computer it also lists
+the keyboard shortcuts.
 
 The app keeps the sign-in token, never the password. On Windows, macOS and
 Linux the token goes into the system's credential store (Credential Manager,
 Keychain, Secret Service) through the Rust bridge. On Android it goes into the
 app's private storage, which other apps cannot read and which is excluded
 from backups.
+
+### Administration
+
+Only administrators are offered it, in the account menu and in Settings,
+and the server refuses its requests from anyone else. It is cards: in one
+column on a phone, in two in a wide window.
+
+- **Needs attention**, at the top, only while something is wrong: yt-dlp
+  missing while YouTube Music is on, ffmpeg not running, YouTube Music
+  resting, a scan that stopped early, or a disk with less than 5 GB free.
+- **Server:** its version and how long it has run, the versions of yt-dlp
+  and ffmpeg with a way to check again, and how YouTube Music is doing
+  when asked directly. It rests separately for streams and for searches,
+  so it is said for each, with until when.
+- **Library:** how many albums and songs there are and how many have
+  audio, the last scan of the music folder with the files it could not
+  read, **Scan now**, and how far loudness and levels have got.
+- **Fetches and upgrades:** how many wait and are under way in each queue,
+  and the songs that failed lately, by title and artist, with why.
+  **A failed song can be one someone streamed or favourited**: it is named
+  all the same, though never who. Keys and passwords are taken out of the
+  reasons.
+- **Storage:** what the music, fetched audio, pictures, songs being
+  streamed and database take, and how full their disks are.
+- **Accounts:** add one, and from the menu beside anyone's but your own,
+  make them an administrator or no longer, disable or enable the account,
+  reset its password (which lets you sign in as them and see what is
+  private to them), or delete it.
+- **Where audio comes from:** the sources, switched on and off, set up,
+  tried, and dragged into the order they are asked in.
+
+While it is on screen it asks the server how it is every five seconds, and
+for the rest every minute. Under another page, in another section or with
+the app out of sight, it asks nothing. The app learns of being made an
+administrator, or no longer one, when it starts, comes back to the front
+or opens the account menu.
 
 ### How it looks
 

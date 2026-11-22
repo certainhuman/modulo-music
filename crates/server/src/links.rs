@@ -185,6 +185,15 @@ impl Links {
         self.direct.is_some() && self.can_read()
     }
 
+    /// How asking YouTube Music directly for searches is going, where it
+    /// is, resting or not.
+    pub fn direct_status(&self) -> Option<crate::fetch::youtube_music::DirectStatus> {
+        self.direct
+            .as_ref()
+            .filter(|_| self.can_read())
+            .map(Direct::status)
+    }
+
     /// The page an album came from, to refresh it from: as remembered, or,
     /// for an album that began as one song from YouTube, the album YouTube
     /// Music has that song on, asked of it directly.

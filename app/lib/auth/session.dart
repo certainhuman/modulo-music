@@ -167,6 +167,37 @@ class SessionController extends AsyncNotifier<Session?> {
     state = AsyncData(Session(user: signedIn.user, token: signedIn.token));
   }
 
+  /// Asks the server again who is signed in, as an administrator can make
+  /// an account one, or no longer one, at any time. Offline, or if that
+  /// fails, it stays as it was.
+  Future<void> refreshUser() async {
+    final session = state.value;
+    if (session == null || !ref.read(onlineProvider)) return;
+    final tools = _tools();
+    final User user;
+    try {
+      user = await _api(tools, session.token).me();
+    } on SignedOutException {
+      // Disabled, deleted or given a new password meanwhile.
+      if (ref.mounted && state.value?.identity == session.identity) {
+        await expire();
+      }
+      return;
+    } on ServerException {
+      return;
+    }
+    // Someone else may have signed in meanwhile.
+    if (!ref.mounted) return;
+    final now = state.value;
+    if (now == null || now.identity != session.identity) return;
+    if (now.user.isAdmin == user.isAdmin &&
+        now.user.username == user.username) {
+      return;
+    }
+    state = AsyncData(Session(user: user, token: now.token));
+    await _rememberUser(tools, user);
+  }
+
   /// Signs out here and tells the server to forget this sign-in. Everything
   /// saved on this device for the account goes with it.
   Future<void> signOut() async {

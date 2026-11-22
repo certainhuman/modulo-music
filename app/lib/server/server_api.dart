@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
+import 'package:modulo/server/admin_models.dart';
 import 'package:modulo/server/models.dart';
 
 /// A failure talking to the server, with a message fit to show to a person.
@@ -76,6 +77,14 @@ class ServerApi {
   /// allows one question a second and on a busy day has to be asked several
   /// times.
   static const _musicBrainzTimeout = Duration(seconds: 45);
+
+  /// The server runs yt-dlp and ffmpeg to say which they are, and gives
+  /// each 15 seconds.
+  static const _toolsTimeout = Duration(seconds: 40);
+
+  /// The server counts what is in its folders, which on a busy disk takes
+  /// a while. Giving up sooner would look like being offline.
+  static const _storageTimeout = Duration(seconds: 90);
 
   /// Reading a link's page takes the server a few seconds, a long playlist
   /// longer.
@@ -190,13 +199,32 @@ class ServerApi {
 
   // --- Accounts (administrators only) --------------------------------------
 
-  Future<List<User>> users() async {
+  Future<List<ManagedAccount>> accounts() async {
     final body = await _get(['api', 'v1', 'users']);
     return [
       for (final item in body['items'] as List<dynamic>)
-        User.fromJson(item as Json),
+        ManagedAccount.fromJson(item as Json),
     ];
   }
+
+  /// Makes an account an administrator or no longer one, and disables or
+  /// enables it; what is left out stays as it is.
+  Future<ManagedAccount> changeAccount(
+    String id, {
+    bool? isAdmin,
+    bool? disabled,
+  }) async => ManagedAccount.fromJson(
+    await _send(
+      'PATCH',
+      ['api', 'v1', 'users', id],
+      body: {'is_admin': ?isAdmin, 'disabled': ?disabled},
+    ),
+  );
+
+  /// Gives someone else's account a new password. The server signs it out
+  /// everywhere.
+  Future<void> resetPassword(String id, String password) =>
+      _post(['api', 'v1', 'users', id, 'password'], {'new_password': password});
 
   Future<User> createUser({
     required String username,
@@ -211,6 +239,59 @@ class ServerApi {
 
   Future<void> deleteUser(String id) =>
       _send('DELETE', ['api', 'v1', 'users', id]);
+
+  // --- The server itself (administrators only) -----------------------------
+
+  Future<ServerStatus> adminStatus() async =>
+      ServerStatus.fromJson(await _getAdmin('status'));
+
+  /// The programs the server runs. With [refresh] it runs them now to find
+  /// out, rather than saying what it found lately.
+  Future<ServerTools> adminTools({bool refresh = false}) async =>
+      ServerTools.fromJson(
+        await _getAdmin(
+          'tools',
+          query: refresh ? {'refresh': 'true'} : null,
+          timeout: _toolsTimeout,
+        ),
+      );
+
+  Future<ServerStorage> adminStorage() async => ServerStorage.fromJson(
+    await _getAdmin('storage', timeout: _storageTimeout),
+  );
+
+  Future<List<FetchFailure>> adminFailures() async {
+    final body = await _getAdmin('failures');
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        FetchFailure.fromJson(item as Json),
+    ];
+  }
+
+  /// Asks what Administration shows as [what]. A server from before it
+  /// says there is no such address, which would not tell anyone what to do.
+  Future<Json> _getAdmin(
+    String what, {
+    Map<String, String>? query,
+    Duration timeout = _timeout,
+  }) async {
+    try {
+      return await _get(
+        ['api', 'v1', 'admin', what],
+        query: query,
+        timeout: timeout,
+      );
+    } on ServerException catch (error) {
+      if (error.code != 'not_found') rethrow;
+      throw const ServerException(
+        'This server is older than the app. Update it to see this.',
+        code: 'not_found',
+      );
+    }
+  }
+
+  /// Starts a scan of the music folder, unless one is running.
+  Future<void> startScan() => _post(['api', 'v1', 'library', 'scan'], null);
 
   // --- Sources of audio (administrators only) ------------------------------
 
@@ -979,7 +1060,8 @@ class ServerApi {
         '(HTTP ${response.statusCode}).',
       );
     }
-    if (response.statusCode != 200) {
+    // 202 is something started, such as a scan.
+    if (response.statusCode != 200 && response.statusCode != 202) {
       final error = decoded is Json ? decoded['error'] : null;
       final code = error is Json ? error['code'] : null;
       final message = error is Json ? error['message'] : null;

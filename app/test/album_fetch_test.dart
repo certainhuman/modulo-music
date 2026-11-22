@@ -211,7 +211,7 @@ void main() {
 
     expect(
       find.text(
-        'No source of audio is set up on the server; an administrator can turn one on in Settings.',
+        'No source of audio is set up on the server; an administrator can turn one on in Administration.',
       ),
       findsOneWidget,
     );

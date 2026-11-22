@@ -6,8 +6,6 @@ import 'package:modulo/core/core_info.dart';
 import 'package:modulo/devices/device_name_tile.dart';
 import 'package:modulo/features/settings/password_dialog.dart';
 import 'package:modulo/features/settings/settings_group.dart';
-import 'package:modulo/features/settings/sources_section.dart';
-import 'package:modulo/features/settings/users_section.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/playback/levels.dart';
@@ -15,6 +13,7 @@ import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
@@ -59,9 +58,13 @@ class SettingsPage extends ConsumerWidget {
                         ),
                       ),
                       const _AccountGroup(),
-                      const SettingsGroup(
+                      SettingsGroup(
                         title: 'Server',
-                        children: [_ServerTile()],
+                        children: [
+                          const _ServerTile(),
+                          if (user?.isAdmin ?? false)
+                            const _AdministrationTile(),
+                        ],
                       ),
                       const SettingsGroup(
                         title: 'Playback',
@@ -76,10 +79,6 @@ class SettingsPage extends ConsumerWidget {
                           title: 'On this device',
                           children: [_DownloadsTile()],
                         ),
-                      if (user != null && user.isAdmin) ...[
-                        const UsersSection(),
-                        const SourcesSection(),
-                      ],
                       if (keyboard) const _KeyboardGroup(),
                       if (ref.watch(coreVersionProvider) case final core?)
                         SettingsGroup(
@@ -315,6 +314,23 @@ class _ServerTile extends ConsumerWidget {
           ),
         );
   }
+}
+
+/// The way to Administration, where the server's accounts and sources
+/// are, for administrators.
+class _AdministrationTile extends ConsumerWidget {
+  const _AdministrationTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ListTile(
+    leading: const Icon(Icons.admin_panel_settings_outlined),
+    title: const Text('Administration'),
+    subtitle: const Text(
+      'Accounts, where audio comes from, and how the server is doing',
+    ),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => openPlace(ref, const AdminPlace()),
+  );
 }
 
 /// The keys that work anywhere in the app, on a computer.

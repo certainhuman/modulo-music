@@ -6,8 +6,8 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 
-/// The signed-in person's initial, in a circle: opens Settings, or signs
-/// them out.
+/// The signed-in person's initial, in a circle: opens Settings, and for
+/// administrators Administration, or signs them out.
 class AccountButton extends ConsumerWidget {
   const AccountButton({super.key, this.size = 32});
 
@@ -28,6 +28,9 @@ class AccountButton extends ConsumerWidget {
       tooltip: 'Account',
       position: PopupMenuPosition.under,
       onSelected: (run) => run(),
+      // So that someone made an administrator, or no longer one, is soon
+      // offered what they now may do.
+      onOpened: () => ref.read(sessionProvider.notifier).refreshUser(),
       itemBuilder: (context) => [
         if (user != null)
           PopupMenuItem(
@@ -43,6 +46,11 @@ class AccountButton extends ConsumerWidget {
           value: () => showDevices(shell),
           child: const Text('Devices'),
         ),
+        if (user?.isAdmin ?? false)
+          PopupMenuItem(
+            value: () => openPlace(ref, const AdminPlace()),
+            child: const Text('Administration'),
+          ),
         PopupMenuItem(
           value: () => openPlace(ref, const SettingsPlace()),
           child: const Text('Settings'),

@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 argon2 = "0.6.0"
 axum = { version = "0.8.9", features = ["ws"] }
+# How much room is left on a disk, which std cannot say.
+fs4 = { version = "1.1.0", default-features = false }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom = "0.4.3"
 mime = "0.3.18"

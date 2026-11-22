@@ -100,7 +100,7 @@ Add `--user 568:568` to run as another user.
   mount. Without a mount, `/music` is an empty folder and no local files are
   served.
 - **slskd and qBittorrent.** Their downloads folders, which an administrator
-  enters in the app's Settings, are read by the server *as it sees them*.
+  enters in the app's Administration, are read by the server *as it sees them*.
   Mount each into the container, read-only is enough since the server copies
   what it takes, and enter the path inside the container, such as
   `/downloads/slskd`:
@@ -277,7 +277,7 @@ ways:
   rebuild is quick when only yt-dlp has changed, and nothing needs clearing.
   This is the lasting way.
 
-In the app's Settings, the YouTube Music source's Check button has the
+In the app's Administration, the YouTube Music source's Check button has the
 server run yt-dlp and say which version it found.
 
 ### Choosing which yt-dlp is built in

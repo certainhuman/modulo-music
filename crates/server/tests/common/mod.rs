@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use modulo_server::admin::{Overview, Places};
 use modulo_server::art::{Art, Services};
 use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
@@ -153,6 +154,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(TrustedProxies::default()),
         devices: Arc::new(Devices::new(devices_db)),
+        overview: Arc::new(Overview::new(Places::default(), None, "ffmpeg".into())),
     };
     remeasure_with(&mut state, "ffmpeg");
     state

@@ -1,6 +1,7 @@
 //! The Modulo server: catalog, metadata search and (later) providers, sync
 //! and streaming.
 
+pub mod admin;
 pub mod api;
 pub mod art;
 pub mod artists;
@@ -37,6 +38,7 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use admin::Overview;
 use art::Art;
 use artists::ArtistPages;
 use auth::limit::SignInLimiter;
@@ -93,4 +95,6 @@ pub struct AppState {
     pub trusted_proxies: Arc<TrustedProxies>,
     /// Each account's devices: who is online and what each plays.
     pub devices: Arc<Devices>,
+    /// What the Administration page tells of the server itself.
+    pub overview: Arc<Overview>,
 }

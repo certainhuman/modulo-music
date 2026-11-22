@@ -176,6 +176,29 @@ Future<void> openSettings(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Opens Administration from the account button, as an administrator can.
+Future<void> openAdministration(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Account').first);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Administration').last);
+  await tester.pumpAndSettle();
+}
+
+/// Chooses [action] from the menu of what can be done to [username]'s
+/// account, in Administration.
+Future<void> changeAccount(
+  WidgetTester tester,
+  String username,
+  String action,
+) async {
+  final menu = find.byTooltip('Change $username');
+  await scrollTo(tester, menu);
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(action).last);
+  await tester.pumpAndSettle();
+}
+
 /// One of the chips that choose what a page shows: the library's lists,
 /// the kinds of search result.
 Finder chip(String label) =>

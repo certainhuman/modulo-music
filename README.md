@@ -12,6 +12,7 @@ syncs, fetches and streams music for its users.
 | `app` | The Flutter app for Android, Windows, macOS and Linux. |
 | `app/rust` | `modulo_bridge`: exposes `modulo-core` to Dart through flutter_rust_bridge, and drives Windows' media controls. |
 | `app/rust_builder` | Generated build glue that compiles the bridge during `flutter build`. Do not edit. |
+| `tool` | Scripts for working on Modulo: cleaning old build cache (see Build cache). |
 
 The three Rust crates form one Cargo workspace rooted here.
 
@@ -1596,6 +1597,33 @@ After changing anything under `app/rust/src/api`, regenerate the Dart bindings:
 
 ```bash
 flutter_rust_bridge_codegen generate
+```
+
+## Build cache
+
+Cargo never deletes what it built before, and each new version, feature or
+compiler builds new copies beside the old: about 14 GB for one version bump of
+the server's tests and program on Windows. With Python 3.9 or newer, from the
+repository's root:
+
+```bash
+python tool/clean_build_cache.py            # says what it would delete
+python tool/clean_build_cache.py --delete   # deletes it
+```
+
+That is whatever no build has used for 14 days (`--days` changes it, down to
+2) in this checkout and its other git worktrees: Cargo's units and
+incremental state, in `target/` and in the folders Cargokit makes under
+`app/build/`, and Flutter's state of each way the app was built or tested.
+Dependencies built long ago and still used stay, as do built programs, the
+built apps and web app, and anything outside those folders. A folder Cargo is
+building in is skipped, and on a disk that does not record when files are
+read, nothing is deleted. Nothing runs it by itself.
+
+Its tests:
+
+```bash
+python -m unittest discover -s tool
 ```
 
 ## Tests

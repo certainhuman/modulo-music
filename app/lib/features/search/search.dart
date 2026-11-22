@@ -11,7 +11,8 @@ enum SearchKind {
   all('All'),
   albums('Albums'),
   tracks('Songs'),
-  artists('Artists');
+  artists('Artists'),
+  playlists('Playlists');
 
   const SearchKind(this.label);
 
@@ -48,6 +49,7 @@ class Search extends Notifier<SearchRequest> {
       ref.invalidate(albumSearchProvider(words));
       ref.invalidate(trackSearchProvider(words));
       ref.invalidate(artistSearchProvider(words));
+      ref.invalidate(playlistSearchProvider(words));
     }
     state = SearchRequest(text: words, kind: state.kind);
     ref.read(recentSearchesProvider.notifier).remember(words);
@@ -150,6 +152,12 @@ final trackSearchProvider =
 final artistSearchProvider =
     FutureProvider.family<SearchResults<ArtistSearchResult>, String>(
       (ref, text) => ref.watch(serverApiProvider).searchArtists(text),
+    );
+
+/// YouTube Music's playlists, asked for only once their tab is shown.
+final playlistSearchProvider =
+    FutureProvider.family<SearchResults<YoutubeMusicPlaylist>, String>(
+      (ref, text) => ref.watch(serverApiProvider).searchPlaylists(text),
     );
 
 /// Where adding an album to the library has got to.

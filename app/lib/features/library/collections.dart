@@ -126,6 +126,14 @@ class PlaylistEditor {
     return playlist;
   }
 
+  /// Saves the playlist at a link to YouTube as a new one of the person's,
+  /// its songs brought in each as itself.
+  Future<AddedPlaylist> saveFromLink(String link) async {
+    final saved = await _api.addPlaylistLink(link);
+    _changed();
+    return saved;
+  }
+
   Future<void> rename(String id, String name) async {
     await _api.renamePlaylist(id, name);
     _changed(id);

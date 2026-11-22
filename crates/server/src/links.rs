@@ -5,8 +5,10 @@
 //! by names rather than MusicBrainz IDs. Each song keeps the page it came
 //! from, so its audio is that page's and is never searched for.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use reqwest::Url;
 use serde::Serialize;
@@ -28,6 +30,11 @@ const READ_LIMIT: Duration = Duration::from_secs(90);
 /// The most songs a link brings in: a channel's every upload is not an
 /// album.
 const MOST_SONGS: usize = 200;
+/// How long what a page had on it is taken as still so: long enough to
+/// look at a page and then play or add it without reading it again.
+const STILL_READ: Duration = Duration::from_secs(10 * 60);
+/// The most pages remembered as read.
+const PAGES_REMEMBERED: usize = 64;
 
 /// Whether a link may be read: an `http(s)` address on YouTube, YouTube
 /// Music, Bandcamp or SoundCloud. Only these: yt-dlp would follow any
@@ -112,6 +119,9 @@ pub struct LinkTrack {
     pub duration_ms: Option<i64>,
     /// Where its audio is: a YouTube video's ID, or its page's address.
     pub source: String,
+    /// Its own picture, where the page shows one: a video's frame, for a
+    /// playlist's songs, which have no cover of their own.
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -132,21 +142,31 @@ pub enum LinkError {
 pub struct Links {
     ytdlp: Option<Box<dyn Runner>>,
     direct: Option<Direct>,
+    /// Pages read lately, by address, and when.
+    read: Mutex<HashMap<String, (Instant, LinkPreview)>>,
 }
 
 impl Links {
     /// `ytdlp` is the program, if the server has one; `youtube_direct`
     /// says whether YouTube Music is asked directly.
     pub fn new(ytdlp: Option<PathBuf>, youtube_direct: bool) -> Self {
-        Self {
-            ytdlp: ytdlp.map(|program| Box::new(Program(program)) as Box<dyn Runner>),
-            direct: youtube_direct.then(Direct::new),
-        }
+        Self::with(
+            ytdlp.map(|program| Box::new(Program(program)) as Box<dyn Runner>),
+            youtube_direct.then(Direct::new),
+        )
     }
 
     /// With stand-ins, for tests.
     pub fn with(ytdlp: Option<Box<dyn Runner>>, direct: Option<Direct>) -> Self {
-        Self { ytdlp, direct }
+        Self {
+            ytdlp,
+            direct,
+            read: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn read_lately(&self) -> MutexGuard<'_, HashMap<String, (Instant, LinkPreview)>> {
+        self.read.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// YouTube Music, asked directly, where it may be.
@@ -156,6 +176,13 @@ impl Links {
 
     pub fn can_read(&self) -> bool {
         self.ytdlp.is_some()
+    }
+
+    /// Whether searches may ask YouTube Music for what can then be read
+    /// from it: it is asked directly, and links can be read. While it
+    /// rests after refusing, [`Links::direct`] is `None` even so.
+    pub fn searches_youtube_music(&self) -> bool {
+        self.direct.is_some() && self.can_read()
     }
 
     /// The page an album came from, to refresh it from: as remembered, or,
@@ -193,10 +220,43 @@ impl Links {
         Ok(None)
     }
 
-    /// What the page at `link` has on it, as yt-dlp reads it, without
+    /// What the page at `link` has on it, as read in the last few minutes
+    /// if it was, so that a page looked at is played or added as it was
+    /// seen, at once; else read now.
+    pub async fn recent_preview(&self, link: &str) -> Result<LinkPreview, LinkError> {
+        let url = allowed(link).ok_or(LinkError::NotAllowed)?;
+        let kept = self
+            .read_lately()
+            .get(url.as_str())
+            .filter(|(when, _)| when.elapsed() < STILL_READ)
+            .map(|(_, preview)| preview.clone());
+        match kept {
+            Some(preview) => Ok(preview),
+            None => self.preview(link).await,
+        }
+    }
+
+    /// What the page at `link` has on it, as yt-dlp reads it now, without
     /// downloading anything.
     pub async fn preview(&self, link: &str) -> Result<LinkPreview, LinkError> {
         let url = allowed(link).ok_or(LinkError::NotAllowed)?;
+        let preview = self.read_preview(&url).await?;
+        let mut read = self.read_lately();
+        read.retain(|_, (when, _)| when.elapsed() < STILL_READ);
+        if read.len() >= PAGES_REMEMBERED
+            && let Some(oldest) = read
+                .iter()
+                .min_by_key(|(_, (when, _))| *when)
+                .map(|(page, _)| page.clone())
+        {
+            read.remove(&oldest);
+        }
+        read.insert(url.to_string(), (Instant::now(), preview.clone()));
+        Ok(preview)
+    }
+
+    async fn read_preview(&self, url: &Url) -> Result<LinkPreview, LinkError> {
+        let url = url.clone();
         let page = self.read(&url, true).await?;
         let mut preview = read_page(&page).ok_or(LinkError::Empty)?;
         // A list read quickly may lack its artist and cover, as Bandcamp's
@@ -337,15 +397,16 @@ pub fn read_page(page: &Value) -> Option<LinkPreview> {
                     .or_else(|| text(&entry["uploader"]))
                     .unwrap_or_else(|| artist.clone());
                 let named = names::clean(&text(&entry["title"])?, Some(&channel));
-                Some((named, source, entry["duration"].as_f64()))
+                Some((named, source, entry["duration"].as_f64(), best_picture(entry)))
             })
             .enumerate()
-            .map(|(at, (named, source, seconds))| LinkTrack {
+            .map(|(at, (named, source, seconds, picture))| LinkTrack {
                 position: at as u32 + 1,
                 title: named.title,
                 artist: named.artist,
                 duration_ms: seconds.map(|seconds| (seconds * 1000.0).round() as i64),
                 source,
+                picture,
             })
             .collect();
         if tracks.is_empty() {
@@ -406,6 +467,8 @@ pub fn read_page(page: &Value) -> Option<LinkPreview> {
                 .as_f64()
                 .map(|seconds| (seconds * 1000.0).round() as i64),
             source,
+            // The page's picture is the album's.
+            picture: None,
         }],
         is_list: false,
     })
@@ -537,6 +600,46 @@ pub async fn add_to_catalog(
     Ok((album, tracks))
 }
 
+/// Brings each song of a page into the catalog as itself, as a
+/// playlist's songs are, rather than as the page's album: one the catalog
+/// has from the same page stays where it is, and the rest come in each on
+/// its own, as a song from a link does. Returns the catalog's track for
+/// each song, in the page's order, the same one for a song listed twice.
+pub async fn add_songs(db: &SqlitePool, preview: &LinkPreview) -> Result<Vec<Uuid>, LinkError> {
+    if preview.tracks.is_empty() {
+        return Err(LinkError::Empty);
+    }
+    let mut tracks = Vec::with_capacity(preview.tracks.len());
+    for track in &preview.tracks {
+        let known = {
+            let mut conn = db.acquire().await?;
+            store::track_by_source(&mut conn, &track.source).await?
+        };
+        let track_id = match known {
+            Some(track_id) => track_id,
+            None => {
+                let alone = LinkPreview {
+                    url: preview.url.clone(),
+                    title: track.title.clone(),
+                    artist: track.artist.clone(),
+                    kind: "Single".to_owned(),
+                    year: None,
+                    picture: track.picture.clone(),
+                    tracks: vec![LinkTrack {
+                        position: 1,
+                        ..track.clone()
+                    }],
+                    is_list: false,
+                };
+                let (_, ids) = add_to_catalog(db, &alone, None).await?;
+                ids[0]
+            }
+        };
+        tracks.push(track_id);
+    }
+    Ok(tracks)
+}
+
 /// The match a song from a link is fetched and streamed by: its own page.
 pub fn exact_candidate(source: &str, title: &str, duration_ms: Option<i64>) -> Candidate {
     Candidate {
@@ -602,6 +705,7 @@ mod tests {
                 artist: "bookworm".to_owned(),
                 duration_ms: Some(124_000),
                 source: "qj9kRCH6VY0".to_owned(),
+                picture: preview.tracks[0].picture.clone(),
             }]
         );
         assert!(preview.picture.unwrap().starts_with("https://i.ytimg.com/"));

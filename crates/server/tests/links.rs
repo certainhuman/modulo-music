@@ -1,4 +1,4 @@
-//! Adding music from a link, and YouTube Music in song searches: what
+//! Adding music from a link, and YouTube Music in searches: what
 //! MusicBrainz does not have.
 
 mod common;
@@ -418,4 +418,302 @@ async fn a_song_search_offers_what_youtube_music_has_and_musicbrainz_lacks() {
         found["youtube_music"][0]["catalog_album_id"],
         added["album_id"]
     );
+}
+
+const PLAYLIST: &str = "https://music.youtube.com/playlist?list=PLhOoH-JuJwpYbUXFOK55PsIYGDrrkhr2C";
+
+/// The playlist people made of The Wind Rises, as yt-dlp reads it, with
+/// its second song made DEMISE, which the other fixtures add on its own.
+fn playlist_with_demise() -> String {
+    let mut page: Value =
+        serde_json::from_str(&fixture("ytdlp", "link_playlist_wind_rises.json")).unwrap();
+    let entry = &mut page["entries"][1];
+    entry["id"] = json!("qj9kRCH6VY0");
+    entry["url"] = json!("https://www.youtube.com/watch?v=qj9kRCH6VY0");
+    entry["title"] = json!("DEMISE");
+    entry["channel"] = json!("bookworm");
+    page.to_string()
+}
+
+#[tokio::test]
+async fn a_playlist_is_saved_as_a_playlist_of_its_songs_each_as_itself() {
+    let setup = setup_with_album("link_song_demise.json", Some(playlist_with_demise()), false).await;
+    // DEMISE, added on its own before, is on its album.
+    let (_, demise) = post(
+        &setup.app,
+        "/api/v1/links",
+        json!({ "url": "https://music.youtube.com/watch?v=qj9kRCH6VY0" }),
+    )
+    .await;
+
+    let (status, saved) = post(&setup.app, "/api/v1/links/playlist", json!({ "url": PLAYLIST })).await;
+
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let playlist = &saved["playlist"];
+    assert_eq!(playlist["name"], "The Wind Rises Soundtrack");
+    // One song is gone from YouTube, and is left out.
+    assert_eq!(playlist["track_count"], 15);
+    let tracks = saved["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 15);
+    // DEMISE is the very track added before, and stays on its album.
+    assert_eq!(tracks[1]["id"], demise["tracks"][0]["id"]);
+    assert_eq!(tracks[1]["album"]["title"], "A New Beginning");
+    // A song listed three times is one track, three times.
+    assert_eq!(tracks[0]["source"], "FqDPGik7eg0");
+    assert_eq!(tracks[0]["id"], tracks[2]["id"]);
+    assert_eq!(tracks[0]["id"], tracks[5]["id"]);
+    // The rest came in each on its own, not as an album of the playlist.
+    assert_eq!(tracks[3]["source"], "nad7DQhscc0");
+    assert_eq!(tracks[3]["album"]["title"], tracks[3]["title"]);
+    let playlist_albums: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM album WHERE title = 'The Wind Rises Soundtrack'")
+            .fetch_one(&setup.state.db)
+            .await
+            .unwrap();
+    assert_eq!(playlist_albums, 0);
+    // None of them joined the library: the playlist is what was saved.
+    let (_, library) = get(&setup.app, "/api/v1/me/albums").await;
+    assert_eq!(library["items"].as_array().unwrap().len(), 1, "{library}");
+    // The playlist has them in the page's order.
+    let id = playlist["id"].as_str().unwrap();
+    let (status, opened) = get(&setup.app, &format!("/api/v1/playlists/{id}")).await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    let entries: Vec<&Value> = opened["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| &entry["id"])
+        .collect();
+    let added: Vec<&Value> = tracks.iter().map(|track| &track["id"]).collect();
+    assert_eq!(entries, added, "{opened}");
+}
+
+#[tokio::test]
+async fn a_playlist_saved_again_is_named_apart_with_the_same_songs() {
+    let setup = setup_with_album(
+        "link_song_demise.json",
+        Some(fixture("ytdlp", "link_playlist_wind_rises.json")),
+        false,
+    )
+    .await;
+
+    let (_, first) = post(&setup.app, "/api/v1/links/playlist", json!({ "url": PLAYLIST })).await;
+    let (status, second) =
+        post(&setup.app, "/api/v1/links/playlist", json!({ "url": PLAYLIST })).await;
+
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["playlist"]["name"], "The Wind Rises Soundtrack (2)");
+    assert_ne!(second["playlist"]["id"], first["playlist"]["id"]);
+    assert_eq!(second["tracks"], first["tracks"]);
+}
+
+#[tokio::test]
+async fn a_playlist_only_to_play_is_not_saved() {
+    let setup = setup_with_album(
+        "link_song_demise.json",
+        Some(fixture("ytdlp", "link_playlist_wind_rises.json")),
+        false,
+    )
+    .await;
+
+    let (status, played) = post(
+        &setup.app,
+        "/api/v1/links/playlist",
+        json!({ "url": PLAYLIST, "save": false }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{played}");
+    assert_eq!(played["playlist"], Value::Null);
+    assert_eq!(played["tracks"].as_array().unwrap().len(), 15);
+    let (_, playlists) = get(&setup.app, "/api/v1/playlists").await;
+    assert_eq!(playlists["items"], json!([]), "{playlists}");
+}
+
+#[tokio::test]
+async fn a_page_looked_at_is_played_without_reading_it_again() {
+    let setup = setup_with_album(
+        "link_song_demise.json",
+        Some(fixture("ytdlp", "link_playlist_wind_rises.json")),
+        false,
+    )
+    .await;
+
+    let (_, preview) = post(&setup.app, "/api/v1/links/preview", json!({ "url": PLAYLIST })).await;
+    let (status, _) = post(
+        &setup.app,
+        "/api/v1/links/playlist",
+        json!({ "url": PLAYLIST, "save": false }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(setup.asked.lock().unwrap().len(), 1);
+    // A playlist's songs each have their own picture, as they have no
+    // album's cover.
+    assert!(
+        preview["tracks"][0]["picture"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://i.ytimg.com/vi/FqDPGik7eg0/"),
+        "{preview}"
+    );
+}
+
+/// MusicBrainz answering an album search with the soundtrack under its
+/// Japanese name, and a single YouTube Music has too.
+async fn mount_album_search(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/ws/2/release-group"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "created": "2026-11-21T00:00:00Z", "count": 2, "offset": 0,
+            "release-groups": [
+                {
+                    "id": "0a5e3b2c-8a5e-4c39-9b0b-9b1d64c0a001", "score": 100, "count": 2,
+                    "title": "風立ちぬ サウンドトラック", "primary-type": "Album",
+                    "first-release-date": "2013-07-16",
+                    "artist-credit": [{ "name": "久石譲", "artist": {
+                        "id": "0a5e3b2c-8a5e-4c39-9b0b-9b1d64c0a002", "name": "久石譲", "sort-name": "Hisaishi, Joe"
+                    } }]
+                },
+                {
+                    "id": "0a5e3b2c-8a5e-4c39-9b0b-9b1d64c0a003", "score": 90, "count": 1,
+                    "title": "The Wind Rises", "primary-type": "Single",
+                    "first-release-date": "2026-01-01",
+                    "artist-credit": [{ "name": "Yara Liz", "artist": {
+                        "id": "0a5e3b2c-8a5e-4c39-9b0b-9b1d64c0a004", "name": "Yara Liz", "sort-name": "Liz, Yara"
+                    } }]
+                }
+            ]
+        })))
+        .mount(server)
+        .await;
+}
+
+async fn mount_youtube_music(server: &MockServer, answers: &[(&str, &str)]) {
+    for (filter, answer) in answers {
+        Mock::given(method("POST"))
+            .and(path("/youtubei/v1/search"))
+            .and(body_partial_json(json!({ "params": filter })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(fixture("youtube_music", answer), "application/json"),
+            )
+            .mount(server)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn an_album_search_offers_what_youtube_music_has_and_musicbrainz_lacks() {
+    let setup = setup("link_song_demise.json", true).await;
+    mount_album_search(&setup._server).await;
+    mount_youtube_music(
+        &setup._server,
+        &[(
+            "EgWKAQIYAWoMEA4QChADEAQQCRAF",
+            "search_wind_rises_albums.json",
+        )],
+    )
+    .await;
+
+    let (status, found) = get(&setup.app, "/api/v1/metadata/albums?q=The%20Wind%20Rises").await;
+
+    assert_eq!(status, StatusCode::OK, "{found}");
+    // MusicBrainz has the soundtrack, but by its Japanese name.
+    let titles: Vec<&Value> = found["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|album| &album["title"])
+        .collect();
+    assert!(titles.contains(&&json!("風立ちぬ サウンドトラック")), "{titles:?}");
+    let offered = found["youtube_music_albums"].as_array().unwrap();
+    assert_eq!(
+        offered[0],
+        json!({
+            "link": "https://music.youtube.com/browse/MPREb_pqy3qD2Qi57",
+            "title": "The Wind Rises [From \"The Wind Rises\"] (Piano Version)",
+            "artist": "URE Relaxing",
+            "kind": "Single",
+            "year": "2022",
+            "picture": offered[0]["picture"],
+        })
+    );
+    // YouTube Music's own soundtrack plays only for its Premium members, so
+    // the server could neither stream it nor keep it.
+    assert!(
+        offered
+            .iter()
+            .all(|album| album["title"] != "The Wind Rises Soundtrack"),
+        "{offered:#?}"
+    );
+    // The single MusicBrainz found is not offered again.
+    assert!(
+        offered.iter().all(|album| album["artist"] != "Yara Liz"),
+        "{offered:#?}"
+    );
+    assert_eq!(offered.len(), 8);
+}
+
+#[tokio::test]
+async fn an_album_search_without_youtube_music_is_musicbrainz_alone() {
+    let setup = setup("link_song_demise.json", false).await;
+    mount_album_search(&setup._server).await;
+
+    let (status, found) = get(&setup.app, "/api/v1/metadata/albums?q=The%20Wind%20Rises").await;
+
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found["items"].as_array().unwrap().len(), 2);
+    assert_eq!(found["youtube_music_albums"], json!([]));
+}
+
+#[tokio::test]
+async fn a_playlist_search_offers_youtube_musics_playlists_named_for_it() {
+    let setup = setup("link_song_demise.json", true).await;
+    mount_youtube_music(
+        &setup._server,
+        &[
+            (
+                "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU=",
+                "search_wind_rises_featured_playlists.json",
+            ),
+            (
+                "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=",
+                "search_wind_rises_community_playlists.json",
+            ),
+        ],
+    )
+    .await;
+
+    let (status, found) = get(&setup.app, "/api/v1/metadata/playlists?q=The%20Wind%20Rises").await;
+
+    assert_eq!(status, StatusCode::OK, "{found}");
+    let offered = found["items"].as_array().unwrap();
+    assert_eq!(
+        offered[0]["link"],
+        "https://music.youtube.com/playlist?list=PLefCP1-8Equ8vVCJcbSM0KxNzIE47Zy--"
+    );
+    assert_eq!(offered[0]["owner"], "RTAF Channel");
+    assert_eq!(offered[0]["views"], 1300);
+    assert_eq!(offered[0]["featured"], false);
+    let titles: Vec<String> = offered
+        .iter()
+        .map(|playlist| playlist["title"].as_str().unwrap().to_lowercase())
+        .collect();
+    // Uploads of the film, and YouTube Music's own playlists of other
+    // things, are not offered.
+    assert!(titles.iter().all(|title| !title.contains("full movie")), "{titles:#?}");
+    assert!(titles.iter().all(|title| !title.contains("hendrix")), "{titles:#?}");
+    assert!(titles.iter().all(|title| title.contains("wind")), "{titles:#?}");
+}
+
+#[tokio::test]
+async fn a_playlist_search_says_when_the_server_does_not_ask_youtube_music() {
+    let setup = setup("link_song_demise.json", false).await;
+
+    let (status, body) = get(&setup.app, "/api/v1/metadata/playlists?q=The%20Wind%20Rises").await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "youtube_music_off");
 }

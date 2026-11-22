@@ -26,14 +26,23 @@ class FoundTracks extends Notifier<Map<String, FoundTrack>> {
   void learn(String key, FoundTrack found) => state = {...state, key: found};
 
   /// Learns each song [added] brought in, by the page it came from.
-  void learnAdded(AddedFromLink added) {
+  void learnAdded(AddedFromLink added) =>
+      learnSongs(added.tracks, added.sources, albumId: added.albumId);
+
+  /// Learns each of [tracks] by the page it came from, in [sources], on
+  /// [albumId] or else on its own album.
+  void learnSongs(
+    List<ListedTrack> tracks,
+    List<String> sources, {
+    String? albumId,
+  }) {
     final found = {...state};
-    for (var i = 0; i < added.tracks.length && i < added.sources.length; i++) {
-      final source = added.sources[i];
+    for (var i = 0; i < tracks.length && i < sources.length; i++) {
+      final source = sources[i];
       if (source.isEmpty) continue;
       found[linkKey(source)] = (
-        trackId: added.tracks[i].track.id,
-        albumId: added.albumId,
+        trackId: tracks[i].track.id,
+        albumId: albumId ?? tracks[i].album?.id,
       );
     }
     state = found;

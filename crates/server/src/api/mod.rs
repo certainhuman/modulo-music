@@ -80,6 +80,7 @@ pub fn router(state: AppState) -> Router {
         .route("/metadata/albums/{id}", get(metadata::album))
         .route("/metadata/artists/{id}", get(metadata::artist))
         .route("/metadata/tracks", get(metadata::search_tracks))
+        .route("/metadata/playlists", get(metadata::search_playlists))
         .route("/catalog/artists", get(catalog::list_artists))
         .route("/catalog/artists/{id}", get(catalog::get_artist))
         .route(
@@ -115,6 +116,7 @@ pub fn router(state: AppState) -> Router {
         .route("/radio", post(radio::radio))
         .route("/links/preview", post(links::preview))
         .route("/links", post(links::add))
+        .route("/links/playlist", post(links::add_playlist))
         .route("/capabilities", get(listen::capabilities))
         .route("/listen", post(listen::listen))
         .route("/listen/{recording}/stream", get(listen::stream))

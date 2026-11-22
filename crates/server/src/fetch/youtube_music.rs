@@ -40,6 +40,12 @@ const VISIONOS_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3
 const SONGS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
 /// The same, for videos only: uploads not released as songs.
 const VIDEOS: &str = "EgWKAQIQAWoMEA4QChADEAQQCRAF";
+/// The same, for albums, singles and EPs.
+const ALBUMS: &str = "EgWKAQIYAWoMEA4QChADEAQQCRAF";
+/// The same, for playlists people made.
+const COMMUNITY_PLAYLISTS: &str = "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=";
+/// The same, for YouTube Music's own playlists.
+const FEATURED_PLAYLISTS: &str = "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU=";
 /// How many songs of a search are offered, as many as yt-dlp is asked for.
 const CANDIDATES: usize = 4;
 /// How many videos: all of one answer, about twenty. A song may be uploaded
@@ -255,6 +261,36 @@ impl Direct {
                 }
                 Ok(rows)
             }
+        };
+        self.note(&result);
+        result
+    }
+
+    /// The albums, singles and EPs YouTube Music finds for `words`, in its
+    /// order, each as it describes it.
+    pub async fn find_albums(&self, words: &str) -> Result<Vec<MusicList>, DirectError> {
+        let result = self
+            .search_with(words, ALBUMS)
+            .await
+            .map(|answer| lists(&answer, false));
+        self.note(&result);
+        result
+    }
+
+    /// The playlists YouTube Music finds for `words`: its own, then those
+    /// people made, each in its order.
+    pub async fn find_playlists(&self, words: &str) -> Result<Vec<MusicList>, DirectError> {
+        let (featured, community) = tokio::join!(
+            self.search_with(words, FEATURED_PLAYLISTS),
+            self.search_with(words, COMMUNITY_PLAYLISTS),
+        );
+        let result = match (featured, community) {
+            (Err(error), Err(_)) => Err(error),
+            (featured, community) => Ok([(featured, true), (community, false)]
+                .into_iter()
+                .filter_map(|(answer, featured)| Some(lists(&answer.ok()?, featured)))
+                .flatten()
+                .collect()),
         };
         self.note(&result);
         result
@@ -542,6 +578,146 @@ fn music_row(item: &Value, kind: RowKind) -> Option<MusicRow> {
         plays,
         picture,
     })
+}
+
+/// What a list a search found is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListKind {
+    Album,
+    Playlist,
+}
+
+/// An album or a playlist in a YouTube Music search, as it describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicList {
+    pub kind: ListKind,
+    /// An album's YouTube Music ID (`MPREb_…`), or a playlist's own.
+    pub id: String,
+    pub title: String,
+    /// "Album", "Single" or "EP"; "Playlist" for a playlist.
+    pub label: String,
+    /// An album's artists, or who made a playlist.
+    pub by: Vec<String>,
+    pub year: Option<String>,
+    /// How many songs it has, where the row says.
+    pub songs: Option<u64>,
+    /// How often a playlist has been played, where the row says.
+    pub views: Option<u64>,
+    /// Whether YouTube Music made it, rather than a person.
+    pub featured: bool,
+    /// Whether YouTube Music plays it only for its Premium members, as it
+    /// does some soundtracks: neither it nor yt-dlp gives the server its
+    /// audio.
+    pub premium: bool,
+    pub picture: Option<String>,
+}
+
+impl MusicList {
+    /// Its page on YouTube Music, which `POST /links` reads.
+    pub fn link(&self) -> String {
+        match self.kind {
+            ListKind::Album => format!("https://music.youtube.com/browse/{}", self.id),
+            ListKind::Playlist => format!("https://music.youtube.com/playlist?list={}", self.id),
+        }
+    }
+}
+
+/// The albums or playlists in a YouTube Music search answer, in its order.
+fn lists(answer: &Value, featured: bool) -> Vec<MusicList> {
+    let mut items = Vec::new();
+    collect(answer, "musicResponsiveListItemRenderer", &mut items);
+    items
+        .into_iter()
+        .filter_map(|item| music_list(item, featured))
+        .collect()
+}
+
+/// A row of an album or playlist search: its title in the first column,
+/// then "Album • Artist • 2013" for an album, or "Maker • 36K views" (or
+/// "• 151 songs") for a playlist.
+fn music_list(item: &Value, featured: bool) -> Option<MusicList> {
+    if item["musicItemRendererDisplayPolicy"] == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" {
+        return None;
+    }
+    let browse = &item["navigationEndpoint"]["browseEndpoint"];
+    let browse_id = browse["browseId"].as_str()?;
+    let page = browse["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]
+        ["pageType"]
+        .as_str()?;
+    let (kind, id) = match page {
+        "MUSIC_PAGE_TYPE_ALBUM" if browse_id.starts_with("MPREb_") => (ListKind::Album, browse_id),
+        "MUSIC_PAGE_TYPE_PLAYLIST" => (ListKind::Playlist, browse_id.strip_prefix("VL")?),
+        _ => return None,
+    };
+    // Longer than a video's: "RDCLAK5uy_…" is 43 characters.
+    let fits = (10..=64).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !fits {
+        return None;
+    }
+    let columns = item["flexColumns"].as_array()?;
+    let title: String = runs(columns.first()?).concat().trim().to_owned();
+    if title.is_empty() {
+        return None;
+    }
+    // The second column's parts, between its dots, each the names in it.
+    let mut parts: Vec<Vec<String>> = vec![Vec::new()];
+    for text in columns.get(1).map(runs).unwrap_or_default() {
+        let text = text.trim();
+        match text {
+            "•" => parts.push(Vec::new()),
+            "" | "," | "&" => {}
+            _ => parts.last_mut()?.push(text.to_owned()),
+        }
+    }
+    parts.retain(|part| !part.is_empty());
+
+    let mut list = MusicList {
+        kind,
+        id: id.to_owned(),
+        title,
+        label: "Playlist".to_owned(),
+        by: Vec::new(),
+        year: None,
+        songs: None,
+        views: None,
+        featured,
+        // Its play button offers Premium instead of playing it.
+        premium: item["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]
+            ["musicPlayButtonRenderer"]["playNavigationEndpoint"]["showDialogCommand"]
+            ["panelLoadingStrategy"]["requestTemplate"]["panelId"]
+            .as_str()
+            .is_some_and(|panel| panel.contains("premium")),
+        picture: item["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
+            .as_array()
+            .and_then(|pictures| pictures.last())
+            .and_then(|picture| picture["url"].as_str())
+            .map(str::to_owned),
+    };
+    let mut parts = parts.into_iter().peekable();
+    if kind == ListKind::Album {
+        list.label = "Album".to_owned();
+        if let Some(label) = parts
+            .next_if(|part| matches!(part.concat().as_str(), "Album" | "Single" | "EP"))
+        {
+            list.label = label.concat();
+        }
+    }
+    for part in parts {
+        let text = part.concat();
+        if text.len() == 4 && text.chars().all(|c| c.is_ascii_digit()) {
+            list.year = Some(text);
+        } else if [" views", " view", " plays"].iter().any(|end| text.ends_with(end)) {
+            list.views = crate::names::count(&text);
+        } else if text.ends_with(" songs") || text.ends_with(" song") {
+            list.songs = crate::names::count(&text);
+        } else if list.by.is_empty() {
+            list.by = part;
+        }
+    }
+    Some(list)
 }
 
 /// The songs (or videos) in a YouTube Music search answer, at most `most`.
@@ -1099,5 +1275,117 @@ mod finding {
         assert_eq!(demise_video.album, None);
         assert_eq!(demise_video.plays, Some(130_000));
         assert!(rows.len() > 20, "{}", rows.len());
+    }
+
+    const ALBUMS_ANSWER: &str =
+        include_str!("../../tests/fixtures/youtube_music/search_wind_rises_albums.json");
+    const FEATURED_ANSWER: &str =
+        include_str!("../../tests/fixtures/youtube_music/search_wind_rises_featured_playlists.json");
+    const COMMUNITY_ANSWER: &str = include_str!(
+        "../../tests/fixtures/youtube_music/search_wind_rises_community_playlists.json"
+    );
+
+    async fn answering(answers: &[(&str, &'static str)]) -> (MockServer, Direct) {
+        let server = MockServer::start().await;
+        for (filter, answer) in answers {
+            Mock::given(method("POST"))
+                .and(path("/youtubei/v1/search"))
+                .and(body_partial_json(serde_json::json!({ "params": filter })))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(*answer, "application/json"))
+                .mount(&server)
+                .await;
+        }
+        let url = Url::parse(&server.uri()).unwrap();
+        (server, Direct::with_hosts(url.clone(), url))
+    }
+
+    #[tokio::test]
+    async fn albums_are_read_as_youtube_music_describes_them() {
+        let (_server, direct) = answering(&[(ALBUMS, ALBUMS_ANSWER)]).await;
+
+        let albums = direct.find_albums("The Wind Rises").await.unwrap();
+
+        assert_eq!(
+            albums[0],
+            MusicList {
+                kind: ListKind::Album,
+                id: "MPREb_8w6768D59yo".to_owned(),
+                title: "The Wind Rises Soundtrack".to_owned(),
+                label: "Album".to_owned(),
+                by: vec!["Joe Hisaishi".to_owned()],
+                year: Some("2013".to_owned()),
+                songs: None,
+                views: None,
+                featured: false,
+                // YouTube Music plays Studio Ghibli's soundtracks only for
+                // its Premium members.
+                premium: true,
+                picture: albums[0].picture.clone(),
+            }
+        );
+        assert!(albums[0].picture.as_deref().unwrap().contains("w544-h544"));
+        assert_eq!(
+            albums[0].link(),
+            "https://music.youtube.com/browse/MPREb_8w6768D59yo"
+        );
+        let several = albums
+            .iter()
+            .find(|album| album.id == "MPREb_mCmDKgmVmRv")
+            .unwrap();
+        assert_eq!(several.label, "Single");
+        assert_eq!(several.by, ["beigecatt", "GNOD IAD", "Piano Dreamers"]);
+        assert!(!several.premium);
+        // A row with no year.
+        let undated = albums
+            .iter()
+            .find(|album| album.id == "MPREb_n48OeeMJiAz")
+            .unwrap();
+        assert_eq!(undated.by, ["Ban AM"]);
+        assert_eq!(undated.year, None);
+        assert_eq!(albums.len(), 19);
+    }
+
+    #[tokio::test]
+    async fn playlists_are_youtube_musics_own_then_those_people_made() {
+        let (_server, direct) = answering(&[
+            (FEATURED_PLAYLISTS, FEATURED_ANSWER),
+            (COMMUNITY_PLAYLISTS, COMMUNITY_ANSWER),
+        ])
+        .await;
+
+        let playlists = direct.find_playlists("The Wind Rises").await.unwrap();
+
+        let own = &playlists[0];
+        assert!(own.featured);
+        assert_eq!(own.kind, ListKind::Playlist);
+        assert_eq!(own.id, "RDCLAK5uy_nIRgGCv8-e7YuKIc9WFyuz9cGyrM1P4Rg");
+        assert_eq!(own.by, ["YouTube Music"]);
+        assert_eq!(own.songs, Some(151));
+        assert_eq!(
+            own.link(),
+            "https://music.youtube.com/playlist?list=RDCLAK5uy_nIRgGCv8-e7YuKIc9WFyuz9cGyrM1P4Rg"
+        );
+        let made = &playlists[2];
+        assert!(!made.featured);
+        assert_eq!(made.id, "PLefCP1-8Equ8vVCJcbSM0KxNzIE47Zy--");
+        assert_eq!(made.by, ["RTAF Channel"]);
+        assert_eq!(made.views, Some(1_300));
+        assert_eq!(made.label, "Playlist");
+        let counted = playlists
+            .iter()
+            .find(|list| list.id == "PLldVQ3jFa-yuZQkog1s4DRYRL-nLtorS3")
+            .unwrap();
+        assert_eq!(counted.songs, Some(34));
+        assert_eq!(counted.views, None);
+        assert_eq!(playlists.len(), 22);
+    }
+
+    #[tokio::test]
+    async fn playlists_still_come_when_one_kind_cannot_be_asked() {
+        let (_server, direct) = answering(&[(COMMUNITY_PLAYLISTS, COMMUNITY_ANSWER)]).await;
+
+        let playlists = direct.find_playlists("The Wind Rises").await.unwrap();
+
+        assert_eq!(playlists.len(), 20);
     }
 }

@@ -329,6 +329,31 @@ pub async fn create_playlist(
         .expect("a playlist just made is there"))
 }
 
+/// Makes a playlist for the account named `name`, or, where it has one of
+/// that name, "name (2)" and so on: for a playlist saved from elsewhere,
+/// whose name the person did not choose. A name too long is cut short.
+pub async fn create_playlist_named_after(
+    db: &SqlitePool,
+    account: Uuid,
+    name: &str,
+) -> Result<Playlist, NameError> {
+    let name = name.trim();
+    let name = if name.is_empty() { "Playlist" } else { name };
+    let base: String = name.chars().take(LONGEST_NAME - 5).collect();
+    let base = base.trim_end();
+    for number in 1..=50 {
+        let name = match number {
+            1 => name.chars().take(LONGEST_NAME).collect(),
+            _ => format!("{base} ({number})"),
+        };
+        match create_playlist(db, account, &name).await {
+            Err(NameError::Taken) => continue,
+            made => return made,
+        }
+    }
+    Err(NameError::Taken)
+}
+
 /// One of the account's playlists with its tracks in order. `None` if the
 /// account has no such playlist.
 pub async fn playlist(

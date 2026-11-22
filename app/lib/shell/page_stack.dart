@@ -10,6 +10,7 @@ import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/features/search/album_preview_page.dart';
 import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
+import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/features/settings/settings_page.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
@@ -103,6 +104,43 @@ final class SettingsPlace extends Place {
 
   @override
   int get hashCode => (SettingsPlace).hashCode;
+}
+
+/// An album or a playlist on YouTube Music that a search found, looked at
+/// by reading its page.
+final class LinkPlace extends Place {
+  const LinkPlace({
+    required this.link,
+    required this.title,
+    this.artist,
+    this.picture,
+    this.year,
+    this.kind = 'Album',
+    this.isPlaylist = false,
+  });
+
+  /// Its page.
+  final String link;
+
+  /// Shown while its page is read.
+  final String title;
+
+  /// An album's artist, or who made a playlist.
+  final String? artist;
+  final String? picture;
+
+  /// An album's, as the search said.
+  final String? year;
+
+  /// Album, Single, EP or Playlist.
+  final String kind;
+  final bool isPlaylist;
+
+  @override
+  bool operator ==(Object other) => other is LinkPlace && other.link == link;
+
+  @override
+  int get hashCode => Object.hash(LinkPlace, link);
 }
 
 final class PlaylistPlace extends Place {
@@ -768,6 +806,7 @@ class PlaceView extends StatelessWidget {
     final AlbumPlace album => AlbumScreen(place: album),
     final ArtistPlace artist => ArtistScreen(place: artist),
     PlaylistPlace(:final id) => PlaylistPage(playlistId: id),
+    final LinkPlace found => LinkPreviewPage(place: found),
     FavouritesPlace() => const FavouritesPage(),
     SettingsPlace() => const SettingsPage(),
   };

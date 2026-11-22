@@ -82,6 +82,9 @@ pub enum ApiError {
     /// A link's page could not be read; says why.
     #[error("{0}")]
     LinkUnreadable(String),
+    /// YouTube Music could not be searched; says why.
+    #[error("{0}")]
+    YoutubeMusicUnavailable(String),
     /// Nothing an album came from could be read again; says why.
     #[error("{0}")]
     RefreshFailed(String),
@@ -125,6 +128,9 @@ impl ApiError {
             Self::StreamFailed(_) => (StatusCode::SERVICE_UNAVAILABLE, "stream_failed"),
             Self::RadioUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "radio_unavailable"),
             Self::LinkUnreadable(_) => (StatusCode::SERVICE_UNAVAILABLE, "link_unreadable"),
+            Self::YoutubeMusicUnavailable(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "youtube_music_unavailable")
+            }
             Self::RefreshFailed(_) => (StatusCode::SERVICE_UNAVAILABLE, "refresh_failed"),
             Self::Conflict { code, .. } => (StatusCode::CONFLICT, code),
             Self::Import(ImportError::NoTrackList) => {

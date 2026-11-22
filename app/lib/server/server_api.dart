@@ -499,6 +499,18 @@ class ServerApi {
         AlbumSearchResult.fromJson,
       );
 
+  /// Searches YouTube Music for playlists: MusicBrainz has none.
+  Future<SearchResults<YoutubeMusicPlaylist>> searchPlaylists(
+    String text,
+  ) async => SearchResults.fromJson(
+    await _get(
+      ['api', 'v1', 'metadata', 'playlists'],
+      query: {'q': text},
+      timeout: _musicBrainzTimeout,
+    ),
+    YoutubeMusicPlaylist.fromJson,
+  );
+
   /// Searches MusicBrainz for artists by name.
   Future<SearchResults<ArtistSearchResult>> searchArtists(String text) async =>
       SearchResults.fromJson(
@@ -563,6 +575,18 @@ class ServerApi {
         await _post(
           ['api', 'v1', 'links'],
           {'url': url, 'library': library},
+          timeout: _linkTimeout,
+        ),
+      );
+
+  /// Brings the songs of a playlist at a link into the catalog, each as
+  /// itself rather than as an album, and, unless [save] is false, saves
+  /// them as a new playlist of the person's, named as the page names it.
+  Future<AddedPlaylist> addPlaylistLink(String url, {bool save = true}) async =>
+      AddedPlaylist.fromJson(
+        await _post(
+          ['api', 'v1', 'links', 'playlist'],
+          {'url': url, 'save': save},
           timeout: _linkTimeout,
         ),
       );

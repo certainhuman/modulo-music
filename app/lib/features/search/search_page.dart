@@ -6,6 +6,7 @@ import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/found_tracks.dart';
 import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/features/search/search.dart';
+import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -30,8 +31,9 @@ import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 
-/// Finds albums, songs and artists on MusicBrainz, to look at, play and add
-/// to the library.
+/// Finds albums, songs and artists on MusicBrainz, and what YouTube Music
+/// has that it lacks, playlists among them, to look at, play and add to
+/// the library.
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
 
@@ -172,6 +174,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     onRetry: () =>
                         ref.invalidate(albumSearchProvider(request.text)),
                     tile: (album) => _AlbumTile(album: album),
+                    // Below MusicBrainz's: what YouTube Music has and it
+                    // lacks, or names otherwise.
+                    more: (results) => YoutubeMusicAlbumsSection(
+                      albums: results.youtubeMusicAlbums,
+                    ),
+                    hasMore: (results) => results.youtubeMusicAlbums.isNotEmpty,
                   ),
                   SearchKind.tracks => _Results(
                     results: ref.watch(trackSearchProvider(request.text)),
@@ -190,6 +198,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         ref.invalidate(artistSearchProvider(request.text)),
                     tile: (artist) => _ArtistTile(artist: artist),
                   ),
+                  SearchKind.playlists => _Results(
+                    results: ref.watch(playlistSearchProvider(request.text)),
+                    onRetry: () =>
+                        ref.invalidate(playlistSearchProvider(request.text)),
+                    tile: (playlist) =>
+                        YoutubeMusicPlaylistTile(playlist: playlist),
+                    asking: 'YouTube Music',
+                  ),
                 },
         ),
       ],
@@ -205,11 +221,15 @@ class _Results<T> extends StatelessWidget {
     required this.tile,
     this.more,
     this.hasMore,
+    this.asking = 'MusicBrainz',
   });
 
   final AsyncValue<SearchResults<T>> results;
   final VoidCallback onRetry;
   final Widget Function(T result) tile;
+
+  /// Who is asked, to say while waiting.
+  final String asking;
 
   /// Under the list: results from elsewhere.
   final Widget Function(SearchResults<T> results)? more;
@@ -221,7 +241,7 @@ class _Results<T> extends StatelessWidget {
       // A search takes seconds, so asking again must be seen to do
       // something rather than leave the old answer up.
       skipLoadingOnRefresh: false,
-      loading: () => const _Searching(),
+      loading: () => _Searching(asking: asking),
       error: (error, _) => ErrorState(message: '$error', onRetry: onRetry),
       data: (results) =>
           results.items.isEmpty && !(hasMore?.call(results) ?? false)
@@ -242,7 +262,10 @@ class _Results<T> extends StatelessWidget {
 }
 
 class _Searching extends StatelessWidget {
-  const _Searching();
+  const _Searching({this.asking = 'MusicBrainz'});
+
+  /// Who is asked.
+  final String asking;
 
   @override
   Widget build(BuildContext context) {
@@ -259,7 +282,7 @@ class _Searching extends StatelessWidget {
               Space.sm,
             ),
             child: Text(
-              'Asking MusicBrainz. This can take a few seconds.',
+              'Asking $asking. This can take a few seconds.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -643,8 +666,8 @@ class _Recent extends ConsumerWidget {
         icon: Icons.search,
         title: 'Find music to add',
         message:
-            'Search for an album, a song or an artist. A title with its '
-            'artist finds the right one fastest.',
+            'Search for an album, a song, an artist or a playlist. A '
+            'title with its artist finds the right one fastest.',
       );
     }
     return ListView(
@@ -698,11 +721,14 @@ class _AllResults extends ConsumerWidget {
     final foundArtists = artists.value?.items ?? const <ArtistSearchResult>[];
     final fromYoutubeMusic =
         tracks.value?.youtubeMusic ?? const <YoutubeMusicSong>[];
+    final albumsFromYoutubeMusic =
+        albums.value?.youtubeMusicAlbums ?? const <YoutubeMusicAlbum>[];
     if (all.every((results) => results.hasValue) &&
         foundAlbums.isEmpty &&
         foundTracks.isEmpty &&
         foundArtists.isEmpty &&
-        fromYoutubeMusic.isEmpty) {
+        fromYoutubeMusic.isEmpty &&
+        albumsFromYoutubeMusic.isEmpty) {
       return const EmptyState(
         icon: Icons.search_off,
         title: 'Nothing found',
@@ -781,6 +807,18 @@ class _AllResults extends ConsumerWidget {
             ),
             count: foundAlbums.length,
             tile: (index) => _AlbumCover(album: foundAlbums[index]),
+          ),
+        // Apart, as MusicBrainz may have the same album by another name.
+        if (albumsFromYoutubeMusic.isNotEmpty)
+          Shelf(
+            title: 'Albums on YouTube Music',
+            action: TextButton(
+              onPressed: () => search.show(SearchKind.albums),
+              child: const Text('Show all'),
+            ),
+            count: albumsFromYoutubeMusic.length,
+            tile: (index) =>
+                YoutubeMusicAlbumCover(album: albumsFromYoutubeMusic[index]),
           ),
         if (foundArtists.isNotEmpty)
           Shelf(

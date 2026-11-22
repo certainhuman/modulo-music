@@ -447,6 +447,7 @@ class SearchResults<T> {
     required this.items,
     required this.isPartial,
     this.youtubeMusic = const [],
+    this.youtubeMusicAlbums = const [],
   });
 
   factory SearchResults.fromJson(Json json, T Function(Json) parse) =>
@@ -457,6 +458,10 @@ class SearchResults<T> {
         youtubeMusic: json['youtube_music'] == null
             ? const []
             : _list(json['youtube_music'], YoutubeMusicSong.fromJson),
+        // Only album searches have them.
+        youtubeMusicAlbums: json['youtube_music_albums'] == null
+            ? const []
+            : _list(json['youtube_music_albums'], YoutubeMusicAlbum.fromJson),
       );
 
   final List<T> items;
@@ -464,6 +469,10 @@ class SearchResults<T> {
   /// For a song search: songs YouTube Music has that MusicBrainz did not
   /// find, cleaned up, each once, best first.
   final List<YoutubeMusicSong> youtubeMusic;
+
+  /// For an album search: albums YouTube Music has that MusicBrainz did not
+  /// find, best first.
+  final List<YoutubeMusicAlbum> youtubeMusicAlbums;
 
   /// Whether more matched than the server could look at, so that the best
   /// match may be missing. Searching for a title together with its artist is
@@ -1430,6 +1439,84 @@ class YoutubeMusicSong {
   String get link => 'https://music.youtube.com/watch?v=$videoId';
 }
 
+/// An album, single or EP YouTube Music has that MusicBrainz does not, as
+/// a search offers it.
+class YoutubeMusicAlbum {
+  const YoutubeMusicAlbum({
+    required this.link,
+    required this.title,
+    required this.artist,
+    this.kind = 'Album',
+    this.year,
+    this.picture,
+  });
+
+  factory YoutubeMusicAlbum.fromJson(Json json) => YoutubeMusicAlbum(
+    link: json['link'] as String,
+    title: json['title'] as String,
+    artist: json['artist'] as String? ?? '',
+    kind: json['kind'] as String? ?? 'Album',
+    year: json['year'] as String?,
+    picture: json['picture'] as String?,
+  );
+
+  /// Its page, which [ServerApi.previewLink] reads and [ServerApi.addLink]
+  /// adds.
+  final String link;
+  final String title;
+  final String artist;
+
+  /// Album, Single or EP.
+  final String kind;
+  final String? year;
+
+  /// Its cover's address on YouTube's own sites.
+  final String? picture;
+}
+
+/// A playlist on YouTube Music, as a search offers it.
+class YoutubeMusicPlaylist {
+  const YoutubeMusicPlaylist({
+    required this.link,
+    required this.title,
+    required this.owner,
+    this.featured = false,
+    this.songs,
+    this.views,
+    this.picture,
+  });
+
+  factory YoutubeMusicPlaylist.fromJson(Json json) => YoutubeMusicPlaylist(
+    link: json['link'] as String,
+    title: json['title'] as String,
+    owner: json['owner'] as String? ?? '',
+    featured: json['featured'] as bool? ?? false,
+    songs: json['songs'] as int?,
+    views: json['views'] as int?,
+    picture: json['picture'] as String?,
+  );
+
+  /// Its page, which [ServerApi.previewLink] reads and
+  /// [ServerApi.addPlaylistLink] plays or saves.
+  final String link;
+  final String title;
+
+  /// Who made it: a person's channel, or YouTube Music.
+  final String owner;
+
+  /// Whether YouTube Music made it.
+  final bool featured;
+
+  /// How many songs it has, where YouTube Music says.
+  final int? songs;
+
+  /// How often it has been played, where YouTube Music says.
+  final int? views;
+
+  /// Its picture's address on YouTube's own sites.
+  final String? picture;
+}
+
 /// What a link's page has on it, as adding it would bring it in.
 class LinkPreview {
   const LinkPreview({
@@ -1469,6 +1556,8 @@ class LinkTrack {
     required this.title,
     required this.artist,
     this.duration,
+    this.source = '',
+    this.picture,
   });
 
   factory LinkTrack.fromJson(Json json) => LinkTrack(
@@ -1479,12 +1568,21 @@ class LinkTrack {
       final ms? => Duration(milliseconds: ms),
       null => null,
     },
+    source: json['source'] as String? ?? '',
+    picture: json['picture'] as String?,
   );
 
   final int position;
   final String title;
   final String artist;
   final Duration? duration;
+
+  /// Where its audio is: a YouTube video's ID, or its page's address.
+  final String source;
+
+  /// Its own picture, where the page shows one: a video's frame, for a
+  /// playlist's songs.
+  final String? picture;
 }
 
 /// What adding a link brought in: its album, and its songs.
@@ -1544,6 +1642,36 @@ class RefreshedAlbum {
     'music_folder': 'Music folder',
     'link': 'Its page',
   };
+}
+
+/// What a playlist's link brought in: its songs, each as itself, and the
+/// playlist of the person's they were saved as, if they were.
+class AddedPlaylist {
+  const AddedPlaylist({
+    required this.tracks,
+    this.playlist,
+    this.sources = const [],
+  });
+
+  factory AddedPlaylist.fromJson(Json json) => AddedPlaylist(
+    playlist: switch (json['playlist']) {
+      final Json playlist => Playlist.fromJson(playlist),
+      _ => null,
+    },
+    tracks: _list(json['tracks'], ListedTrack.fromJson),
+    sources: [
+      for (final track in (json['tracks'] as List<dynamic>? ?? const []))
+        (track as Json)['source'] as String? ?? '',
+    ],
+  );
+
+  final Playlist? playlist;
+
+  /// In the page's order: a song listed twice is here twice.
+  final List<ListedTrack> tracks;
+
+  /// The page (or YouTube video) each of [tracks] came from, in order.
+  final List<String> sources;
 }
 
 class AddedFromLink {

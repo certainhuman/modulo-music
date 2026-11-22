@@ -1,16 +1,31 @@
 //! YouTube Music's answer to a search, made fit to show beside
 //! MusicBrainz's: names cleaned, the same song found several times shown
 //! once, what MusicBrainz found already left out, and the rest ranked by
-//! what a person most likely means.
+//! what a person most likely means. Its albums are offered the same way,
+//! and its playlists on their own.
 
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::fetch::youtube_music::{MusicRow, RowKind};
+use crate::fetch::youtube_music::{ListKind, MusicList, MusicRow, RowKind};
 use crate::names;
 
 /// The most offered.
 const OFFERED: usize = 8;
+/// The most albums offered.
+const ALBUMS_OFFERED: usize = 8;
+/// The most playlists offered.
+const PLAYLISTS_OFFERED: usize = 20;
+/// What a playlist named with any of these is, rather than music: uploads
+/// of a film, or talk about one.
+const NOT_MUSIC: [&str; 6] = [
+    "full movie",
+    "dubbed",
+    "explained",
+    "trailer",
+    "reaction",
+    "episode",
+];
 /// Two songs as long as each other to within this are the same length.
 const SAME_LENGTH_MS: i64 = 10_000;
 /// Longer than this, an upload is likely a whole album or a mix.
@@ -39,6 +54,46 @@ pub struct Offered {
     pub official: bool,
     /// Its picture's address, for `GET /art/remote`.
     pub picture: Option<String>,
+}
+
+/// An album, single or EP from YouTube Music, as offered in search results.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OfferedAlbum {
+    /// Its page: pass it to `POST /links/preview` to see its songs, and to
+    /// `POST /links` to play or add it.
+    pub link: String,
+    pub title: String,
+    pub artist: String,
+    /// Album, Single or EP.
+    pub kind: String,
+    pub year: Option<String>,
+    /// Its cover's address, for `GET /art/remote`.
+    pub picture: Option<String>,
+}
+
+/// A playlist from YouTube Music, as offered in search results.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OfferedPlaylist {
+    /// Its page: pass it to `POST /links/preview` to see its songs, and to
+    /// `POST /links/playlist` to play or save it.
+    pub link: String,
+    pub title: String,
+    /// Who made it: a person's channel, or YouTube Music.
+    pub owner: String,
+    /// Whether YouTube Music made it.
+    pub featured: bool,
+    /// How many songs it has, where YouTube Music says.
+    pub songs: Option<u64>,
+    /// How often it has been played, where YouTube Music says.
+    pub views: Option<u64>,
+    /// Its picture's address, for `GET /art/remote`.
+    pub picture: Option<String>,
+}
+
+/// An album a search found elsewhere, to leave out of what is offered.
+pub struct KnownAlbum<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
 }
 
 /// A song a search found elsewhere, to leave out of what is offered.
@@ -154,6 +209,173 @@ pub fn offer(rows: Vec<MusicRow>, words: &str, known: &[Known<'_>]) -> Vec<Offer
         .take(OFFERED)
         .map(|scored| scored.offered)
         .collect()
+}
+
+/// What to offer of YouTube Music's albums `lists` for the search `words`,
+/// leaving out those in `known`. YouTube Music's order mostly stands, as
+/// it knows what is listened to, but an album comes before a single that
+/// shares its words.
+pub fn offer_albums(
+    lists: Vec<MusicList>,
+    words: &str,
+    known: &[KnownAlbum<'_>],
+) -> Vec<OfferedAlbum> {
+    let asked = names::key(words);
+    let asked_words: Vec<&str> = asked.split(' ').filter(|word| !word.is_empty()).collect();
+    if asked_words.is_empty() {
+        return Vec::new();
+    }
+    let known: Vec<(String, String)> = known
+        .iter()
+        .map(|album| (names::key(album.title), names::key(album.artist)))
+        .collect();
+    let mut seen = Vec::new();
+    let mut offered: Vec<(f64, OfferedAlbum)> = Vec::new();
+    for (index, list) in lists.into_iter().enumerate() {
+        // Nothing of it would play.
+        if list.kind != ListKind::Album || list.premium {
+            continue;
+        }
+        let artist = names::unique_artists(&list.by).join(", ");
+        let key = (names::key(&list.title), names::key(&artist));
+        if key.0.is_empty() || seen.contains(&key) {
+            continue;
+        }
+        seen.push(key.clone());
+        let already = known.iter().any(|(title, by)| {
+            *title == key.0
+                && (*by == key.1 || by.contains(&key.1) || key.1.contains(by.as_str()))
+        });
+        if already {
+            continue;
+        }
+        let Some(share) = share_asked(&key.0, &key.1, &asked_words) else {
+            continue;
+        };
+        let mut score = share * 60.0 + order_points(index);
+        score += match list.label.as_str() {
+            "Album" => 15.0,
+            "EP" => 5.0,
+            _ => 0.0,
+        };
+        if format!(" {asked} ").contains(&format!(" {} ", key.0)) {
+            score += 5.0;
+        }
+        if names::unwanted_in(&list.title)
+            .iter()
+            .any(|word| !asked_words.contains(word))
+        {
+            score -= 40.0;
+        }
+        offered.push((
+            score,
+            OfferedAlbum {
+                link: list.link(),
+                title: list.title,
+                artist,
+                kind: list.label,
+                year: list.year,
+                picture: list.picture,
+            },
+        ));
+    }
+    // Stable, so equal points keep YouTube Music's order.
+    offered.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    offered
+        .into_iter()
+        .take(ALBUMS_OFFERED)
+        .map(|(_, album)| album)
+        .collect()
+}
+
+/// What to offer of YouTube Music's playlists `lists` for the search
+/// `words`: those named for what was searched, best first, without
+/// uploads of films and the like. Anyone may make a playlist, so how often
+/// one has been played counts for much, and YouTube Music's own count for
+/// more.
+pub fn offer_playlists(lists: Vec<MusicList>, words: &str) -> Vec<OfferedPlaylist> {
+    let asked = names::key(words);
+    let asked_words: Vec<&str> = asked.split(' ').filter(|word| !word.is_empty()).collect();
+    if asked_words.is_empty() {
+        return Vec::new();
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut offered: Vec<(f64, OfferedPlaylist)> = Vec::new();
+    // How many of YouTube Music's own, and of people's, came before.
+    let mut before = (0, 0);
+    for list in lists {
+        if list.kind != ListKind::Playlist || list.premium || seen.contains(&list.id) {
+            continue;
+        }
+        seen.push(list.id.clone());
+        let counter = if list.featured {
+            &mut before.0
+        } else {
+            &mut before.1
+        };
+        let index = *counter;
+        *counter += 1;
+        let title = names::key(&list.title);
+        let owner = list.by.join(" ");
+        let folded = format!(" {title} ");
+        let not_music = NOT_MUSIC.iter().any(|phrase| {
+            folded.contains(&format!(" {phrase} ")) && !format!(" {asked} ").contains(&format!(" {phrase} "))
+        });
+        if not_music {
+            continue;
+        }
+        let Some(share) = share_asked(&title, &names::key(&owner), &asked_words) else {
+            continue;
+        };
+        let mut score = share * 60.0 + order_points(index);
+        if list.featured {
+            score += 30.0;
+        }
+        if let Some(views) = list.views {
+            score += ((views as f64 + 1.0).ln() * 2.0).min(30.0);
+        }
+        offered.push((
+            score,
+            OfferedPlaylist {
+                link: list.link(),
+                title: list.title,
+                owner,
+                featured: list.featured,
+                songs: list.songs,
+                views: list.views,
+                picture: list.picture,
+            },
+        ));
+    }
+    offered.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    offered
+        .into_iter()
+        .take(PLAYLISTS_OFFERED)
+        .map(|(_, playlist)| playlist)
+        .collect()
+}
+
+/// The share of the words searched for that a list's title, or `by` (its
+/// artist or maker), has: `None` where it hardly answers the search, as
+/// more than half must be there, one of them in the title.
+fn share_asked(title: &str, by: &str, asked: &[&str]) -> Option<f64> {
+    let about = format!(" {title} {by} ");
+    let in_title = format!(" {title} ");
+    let matched = asked
+        .iter()
+        .filter(|word| about.contains(&format!(" {word} ")))
+        .count();
+    let share = matched as f64 / asked.len() as f64;
+    let any_in_title = asked
+        .iter()
+        .any(|word| in_title.contains(&format!(" {word} ")));
+    (share > 0.5 && any_in_title).then_some(share)
+}
+
+/// Points for coming `index`th (from 0) in YouTube Music's answer: 20 for
+/// the first, two fewer for each after, none from the eleventh.
+fn order_points(index: usize) -> f64 {
+    20.0 - 2.0 * (index.min(10) as f64)
 }
 
 /// Whether two lengths are the same, to within [`SAME_LENGTH_MS`], or
@@ -467,5 +689,160 @@ mod tests {
             titles(&offered),
             [("Karma Police (Live)", "Radiohead", true)]
         );
+    }
+
+    fn album(id: &str, title: &str, label: &str, by: &str) -> MusicList {
+        MusicList {
+            kind: ListKind::Album,
+            id: id.to_owned(),
+            title: title.to_owned(),
+            label: label.to_owned(),
+            by: vec![by.to_owned()],
+            year: None,
+            songs: None,
+            views: None,
+            featured: false,
+            premium: false,
+            picture: None,
+        }
+    }
+
+    fn playlist(id: &str, title: &str, by: &str, views: Option<u64>, featured: bool) -> MusicList {
+        MusicList {
+            kind: ListKind::Playlist,
+            id: id.to_owned(),
+            title: title.to_owned(),
+            label: "Playlist".to_owned(),
+            by: vec![by.to_owned()],
+            year: None,
+            songs: None,
+            views,
+            featured,
+            premium: false,
+            picture: None,
+        }
+    }
+
+    fn album_titles(offered: &[OfferedAlbum]) -> Vec<(&str, &str)> {
+        offered
+            .iter()
+            .map(|album| (album.title.as_str(), album.artist.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn an_album_comes_before_singles_that_share_its_words() {
+        let offered = offer_albums(
+            vec![
+                album("MPREb_soundtrack1", "The Wind Rises Soundtrack", "Album", "Joe Hisaishi"),
+                album("MPREb_pianocover", "The Wind Rises", "Single", "Yara Liz"),
+                album("MPREb_otherone01", "The Wind Rises", "Single", "Luna Grey"),
+            ],
+            "the wind rises",
+            &[],
+        );
+
+        assert_eq!(
+            album_titles(&offered),
+            [
+                ("The Wind Rises Soundtrack", "Joe Hisaishi"),
+                ("The Wind Rises", "Yara Liz"),
+                ("The Wind Rises", "Luna Grey"),
+            ]
+        );
+        assert_eq!(offered[0].link, "https://music.youtube.com/browse/MPREb_soundtrack1");
+    }
+
+    #[test]
+    fn albums_musicbrainz_found_or_that_hardly_answer_are_left_out() {
+        let offered = offer_albums(
+            vec![
+                album("MPREb_okcomputer", "OK Computer", "Album", "Radiohead"),
+                album("MPREb_okcompute2", "OK Computer", "Album", "Radiohead"),
+                album("MPREb_kidaaaaaaa", "Kid A", "Album", "Radiohead"),
+                album("MPREb_okcomputer3", "OK Computer (Nightcore)", "Single", "Someone"),
+                album("MPREb_lemaitre00", "Ok Computer", "Single", "Lemaitre"),
+            ],
+            "ok computer",
+            &[KnownAlbum {
+                title: "OK Computer",
+                artist: "Radiohead",
+            }],
+        );
+
+        // Radiohead's is MusicBrainz's, Kid A is not what was asked, and
+        // a nightcore take comes last.
+        assert_eq!(
+            album_titles(&offered),
+            [
+                ("Ok Computer", "Lemaitre"),
+                ("OK Computer (Nightcore)", "Someone"),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_only_youtube_music_premium_plays_is_left_out() {
+        let soundtrack = MusicList {
+            premium: true,
+            ..album("MPREb_soundtrack1", "The Wind Rises Soundtrack", "Album", "Joe Hisaishi")
+        };
+        let cover = album("MPREb_pianocover", "The Wind Rises", "Single", "Yara Liz");
+
+        let offered = offer_albums(vec![soundtrack, cover], "the wind rises", &[]);
+
+        assert_eq!(album_titles(&offered), [("The Wind Rises", "Yara Liz")]);
+    }
+
+    #[test]
+    fn playlists_of_the_film_and_of_other_things_are_left_out() {
+        let offered = offer_playlists(
+            vec![
+                playlist("RDCLAK5uy_hendrix", "Presenting Jimi Hendrix", "YouTube Music", None, true),
+                playlist("PLfullmovie00001", "the wind rises full movie in hindi", "Someone", None, false),
+                playlist("PLsoundtrack0001", "The Wind Rises Soundtrack", "Denver Pascua", Some(36_000), false),
+                playlist("PLghibli00000001", "All Studio Ghibli Songs", "lúthien", Some(7_300), false),
+            ],
+            "the wind rises",
+        );
+
+        assert_eq!(offered.len(), 1, "{offered:#?}");
+        assert_eq!(offered[0].title, "The Wind Rises Soundtrack");
+        assert_eq!(offered[0].owner, "Denver Pascua");
+        assert_eq!(
+            offered[0].link,
+            "https://music.youtube.com/playlist?list=PLsoundtrack0001"
+        );
+    }
+
+    #[test]
+    fn a_playlist_much_played_or_youtube_musics_own_comes_first() {
+        let offered = offer_playlists(
+            vec![
+                playlist("RDCLAK5uy_ghibli01", "Studio Ghibli Essentials", "YouTube Music", None, true),
+                playlist("PLfewviews000001", "studio ghibli", "Someone", Some(12), false),
+                playlist("PLmanyviews00001", "Studio Ghibli Piano", "Someone else", Some(250_000), false),
+                // The same playlist twice is offered once.
+                playlist("PLfewviews000001", "studio ghibli", "Someone", Some(12), false),
+            ],
+            "studio ghibli",
+        );
+
+        let titles: Vec<&str> = offered.iter().map(|list| list.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Studio Ghibli Essentials", "Studio Ghibli Piano", "studio ghibli"]
+        );
+        assert!(offered[0].featured);
+    }
+
+    #[test]
+    fn a_film_asked_for_by_name_is_offered() {
+        let offered = offer_playlists(
+            vec![playlist("PLfullmovie00001", "The Wind Rises full movie", "Someone", None, false)],
+            "the wind rises full movie",
+        );
+
+        assert_eq!(offered.len(), 1);
     }
 }

@@ -1,5 +1,7 @@
 //! Adding music from a link: `POST /links/preview` says what a page has,
-//! `POST /links` adds it. See [`crate::links`].
+//! `POST /links` adds it as an album, and `POST /links/playlist` brings in
+//! a playlist's songs each as itself, to play or to save as a playlist.
+//! See [`crate::links`].
 
 use axum::extract::State;
 use axum::{Extension, Json};
@@ -10,7 +12,7 @@ use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
 use crate::catalog::store;
-use crate::collections::{self, ListedTrack};
+use crate::collections::{self, Added as AddedToPlaylist, ListedTrack, Playlist};
 use crate::fetch::upgrade::Offer;
 use crate::fetch::ytdlp;
 use crate::library;
@@ -27,6 +29,24 @@ pub struct LinkRequest {
 
 fn yes() -> bool {
     true
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlaylistRequest {
+    url: String,
+    /// Whether to save it as one of the person's playlists: false for one
+    /// only to be played.
+    #[serde(default = "yes")]
+    save: bool,
+}
+
+/// A playlist's songs, as they came in, and the playlist they were saved
+/// as.
+#[derive(Debug, Serialize)]
+pub struct AddedPlaylist {
+    /// The person's new playlist, if it was saved.
+    playlist: Option<Playlist>,
+    tracks: Vec<AddedTrack>,
 }
 
 /// What was added: the album, and its songs as lists show them.
@@ -64,7 +84,7 @@ pub async fn preview(
     State(state): State<AppState>,
     Json(request): Json<LinkRequest>,
 ) -> Result<Json<LinkPreview>, ApiError> {
-    Ok(Json(state.links.preview(&request.url).await?))
+    Ok(Json(state.links.recent_preview(&request.url).await?))
 }
 
 /// Adds what the page at the link has on it to the catalog, and, unless
@@ -75,7 +95,7 @@ pub async fn add(
     Extension(session): Extension<CurrentSession>,
     Json(request): Json<LinkRequest>,
 ) -> Result<Json<Added>, ApiError> {
-    let preview = state.links.preview(&request.url).await?;
+    let preview = state.links.recent_preview(&request.url).await?;
     let (album_id, track_ids) = links::add_to_catalog(&state.db, &preview, None).await?;
     if request.library {
         library::add_album(&state.db, session.user.id, album_id).await?;
@@ -98,18 +118,60 @@ pub async fn add(
             }
         }
     }
-    let mut listed = collections::listed(&state.db, &track_ids).await?;
     Ok(Json(Added {
         album_id,
-        tracks: track_ids
-            .iter()
-            .zip(&preview.tracks)
-            .filter_map(|(id, track)| {
-                Some(AddedTrack {
-                    listed: listed.remove(id)?,
-                    source: track.source.clone(),
-                })
-            })
-            .collect(),
+        tracks: added_tracks(&state, &track_ids, &preview).await?,
     }))
+}
+
+/// Brings the songs of a playlist at the link into the catalog, each as
+/// itself rather than as an album of the playlist, and, unless asked not
+/// to, saves them as a new playlist of the person's, named as the page
+/// names it. Their audio comes from their own pages, as they play.
+pub async fn add_playlist(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Json(request): Json<PlaylistRequest>,
+) -> Result<Json<AddedPlaylist>, ApiError> {
+    let preview = state.links.recent_preview(&request.url).await?;
+    let track_ids = links::add_songs(&state.db, &preview).await?;
+    let mut playlist = None;
+    if request.save {
+        let made =
+            collections::create_playlist_named_after(&state.db, session.user.id, &preview.title)
+                .await?;
+        let id = made.id;
+        playlist = Some(made);
+        for track in &track_ids {
+            if let AddedToPlaylist::Yes(now) =
+                collections::add_to_playlist(&state.db, session.user.id, id, *track).await?
+            {
+                playlist = Some(now);
+            }
+        }
+    }
+    Ok(Json(AddedPlaylist {
+        playlist,
+        tracks: added_tracks(&state, &track_ids, &preview).await?,
+    }))
+}
+
+/// The songs added from a page, as lists show them, each with where it came
+/// from.
+async fn added_tracks(
+    state: &AppState,
+    track_ids: &[Uuid],
+    preview: &LinkPreview,
+) -> Result<Vec<AddedTrack>, ApiError> {
+    let listed = collections::listed(&state.db, track_ids).await?;
+    Ok(track_ids
+        .iter()
+        .zip(&preview.tracks)
+        .filter_map(|(id, track)| {
+            Some(AddedTrack {
+                listed: listed.get(id)?.clone(),
+                source: track.source.clone(),
+            })
+        })
+        .collect())
 }

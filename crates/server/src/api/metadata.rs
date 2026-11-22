@@ -1,4 +1,5 @@
-//! Searching MusicBrainz for things that could be added to the catalog.
+//! Searching MusicBrainz for things that could be added to the catalog,
+//! and YouTube Music for what MusicBrainz lacks.
 
 use std::collections::HashSet;
 
@@ -15,7 +16,8 @@ use crate::auth::CurrentSession;
 use crate::catalog::import::best_album;
 use crate::catalog::store;
 use crate::listen;
-use crate::music_search::{self, Known, Offered};
+use crate::fetch::youtube_music::Direct;
+use crate::music_search::{self, Known, KnownAlbum, Offered, OfferedAlbum, OfferedPlaylist};
 use crate::musicbrainz::model::{Credit, credits, display_credit};
 use crate::musicbrainz::{Found, Matching};
 use crate::stream::StreamKey;
@@ -67,6 +69,18 @@ pub struct TrackSearch {
     /// Songs YouTube Music has that MusicBrainz did not find, cleaned,
     /// each once, best first. Empty where the server cannot read links.
     youtube_music: Vec<Offered>,
+}
+
+/// An album search: MusicBrainz's albums, and YouTube Music's that it
+/// lacks.
+#[derive(Debug, Serialize)]
+pub struct AlbumSearch {
+    #[serde(flatten)]
+    results: SearchResults<AlbumResult>,
+    /// Albums YouTube Music has that MusicBrainz did not find, best first.
+    /// Empty where the server cannot read links. Named apart from a song
+    /// search's `youtube_music`, which apps before these read as songs.
+    youtube_music_albums: Vec<OfferedAlbum>,
 }
 
 #[derive(Debug, Serialize)]
@@ -268,12 +282,35 @@ pub async fn album(
     ))
 }
 
+/// YouTube Music, where a search may ask it.
+fn youtube_music(state: &AppState) -> Option<&Direct> {
+    state
+        .links
+        .direct()
+        .filter(|_| state.links.searches_youtube_music())
+}
+
 pub async fn search_albums(
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
-) -> Result<Json<SearchResults<AlbumResult>>, ApiError> {
+) -> Result<Json<AlbumSearch>, ApiError> {
     let text = params.text()?;
-    let found = state.musicbrainz.search_albums(text).await?;
+    // YouTube Music is asked at the same time, for what MusicBrainz lacks
+    // or names otherwise: a film's soundtrack under its English title.
+    let youtube = async {
+        match youtube_music(&state) {
+            Some(direct) => match direct.find_albums(text).await {
+                Ok(lists) => Some(lists),
+                Err(error) => {
+                    tracing::info!(%error, "could not ask YouTube Music for albums");
+                    None
+                }
+            },
+            None => None,
+        }
+    };
+    let (found, lists) = tokio::join!(state.musicbrainz.search_albums(text), youtube);
+    let found = found?;
     let partial = !found.complete;
     let mut groups = rank(found, text, |group| Standing {
         title: &group.title,
@@ -285,6 +322,21 @@ pub async fn search_albums(
 
     let ids: Vec<Uuid> = groups.iter().map(|group| group.id).collect();
     let in_catalog = store::albums_by_musicbrainz_id(&state.db, &ids).await?;
+    let credited: Vec<String> = groups
+        .iter()
+        .map(|group| display_credit(&group.artist_credit))
+        .collect();
+    let known: Vec<KnownAlbum<'_>> = groups
+        .iter()
+        .zip(&credited)
+        .map(|(group, artist)| KnownAlbum {
+            title: &group.title,
+            artist,
+        })
+        .collect();
+    let youtube_music_albums = lists
+        .map(|lists| music_search::offer_albums(lists, text, &known))
+        .unwrap_or_default();
     let items = groups
         .into_iter()
         .map(|group| AlbumResult {
@@ -297,7 +349,41 @@ pub async fn search_albums(
             catalog_id: in_catalog.get(&group.id).copied(),
         })
         .collect();
-    Ok(Json(SearchResults { items, partial }))
+    Ok(Json(AlbumSearch {
+        results: SearchResults { items, partial },
+        youtube_music_albums,
+    }))
+}
+
+/// YouTube Music's playlists for a search, best first: MusicBrainz has
+/// none.
+pub async fn search_playlists(
+    State(state): State<AppState>,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<SearchResults<OfferedPlaylist>>, ApiError> {
+    let text = params.text()?;
+    if !state.links.searches_youtube_music() {
+        return Err(ApiError::Conflict {
+            code: "youtube_music_off",
+            message: "Playlists come from YouTube Music, which this server does not search. \
+                      It needs yt-dlp (MODULO_YTDLP) and MODULO_YOUTUBE_DIRECT left on.",
+        });
+    }
+    let direct = state.links.direct().ok_or_else(|| {
+        ApiError::YoutubeMusicUnavailable(
+            "YouTube Music turned the server away lately. Try again in a few minutes.".to_owned(),
+        )
+    })?;
+    let lists = direct
+        .find_playlists(text)
+        .await
+        .map_err(|error| ApiError::YoutubeMusicUnavailable(error.to_string()))?;
+    let mut items = music_search::offer_playlists(lists, text);
+    items.truncate(params.limit());
+    Ok(Json(SearchResults {
+        items,
+        partial: false,
+    }))
 }
 
 pub async fn search_tracks(
@@ -308,7 +394,7 @@ pub async fn search_tracks(
     // YouTube Music is asked at the same time, for what MusicBrainz lacks:
     // a game's soundtrack, a song only its artist has put up.
     let youtube = async {
-        match state.links.direct().filter(|_| state.links.can_read()) {
+        match youtube_music(&state) {
             Some(direct) => match direct.find(text).await {
                 Ok(rows) => Some(rows),
                 Err(error) => {

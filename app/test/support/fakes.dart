@@ -775,6 +775,18 @@ class FakeServer {
   /// Songs YouTube Music offers with every song search.
   List<Map<String, dynamic>> youtubeMusic = [];
 
+  /// Albums YouTube Music offers with every album search.
+  List<Map<String, dynamic>> youtubeMusicAlbums = [];
+
+  /// Playlists YouTube Music offers for every search of them.
+  List<Map<String, dynamic>> youtubeMusicPlaylists = [];
+
+  /// When set, playlists are not searched, as on a server without yt-dlp.
+  bool youtubeMusicOff = false;
+
+  /// What each `POST /links/playlist` asked: the link, and whether to save.
+  final playlistLinks = <Map<String, dynamic>>[];
+
   /// What each `POST /links` asked: the link, and whether for the library.
   final linksAdded = <Map<String, dynamic>>[];
 
@@ -1225,6 +1237,7 @@ class FakeServer {
     if (nothingFound) results['items'] = <Object?>[];
     results['partial'] = searchesArePartial;
     if (kind == 'tracks') results['youtube_music'] = youtubeMusic;
+    if (kind == 'albums') results['youtube_music_albums'] = youtubeMusicAlbums;
     // As on the real server, an album added since shows as in the library.
     for (final item in results['items'] as List<dynamic>) {
       final album = item as Map<String, dynamic>;
@@ -1593,6 +1606,29 @@ class FakeServer {
         );
       case ('POST', ['api', 'v1', 'links', 'preview']):
         return _json(linkPreview);
+      case ('POST', ['api', 'v1', 'links', 'playlist']):
+        playlistLinks.add(body);
+        final songs = [
+          for (final (id, source) in linkAlbumSongs)
+            if (_listed(id) case final listed?) {...listed, 'source': source},
+        ];
+        FakePlaylist? saved;
+        if (body['save'] != false) {
+          saved = FakePlaylist(
+            'playlist-${++_serial}',
+            linkPreview['title'] as String,
+          );
+          for (final song in songs) {
+            saved.entries.add(('entry-${++_serial}', song['id'] as String));
+          }
+          playlistsOf
+              .putIfAbsent(me.username.toLowerCase(), () => [])
+              .add(saved);
+        }
+        return _json({
+          'playlist': saved?.toJson(owner: me.username),
+          'tracks': songs,
+        });
       case ('POST', ['api', 'v1', 'links']):
         linksAdded.add(body);
         final songs = (body['url'] as String).contains('/browse/')
@@ -1726,6 +1762,16 @@ class FakeServer {
         return _search('tracks', request.url, 'search_tracks.json');
       case ('GET', ['api', 'v1', 'metadata', 'artists']):
         return _search('artists', request.url, 'search_artists.json');
+      case ('GET', ['api', 'v1', 'metadata', 'playlists']):
+        searches.add('playlists: ${request.url.queryParameters['q']}');
+        if (youtubeMusicOff) {
+          return _error(
+            409,
+            'youtube_music_off',
+            'Playlists come from YouTube Music, which this server does not search.',
+          );
+        }
+        return _json({'items': youtubeMusicPlaylists, 'partial': false});
       case ('GET', ['api', 'v1', 'metadata', 'artists', final musicbrainzId]):
         artistPages.add(musicbrainzId);
         if (musicBrainzBusy) return _busy;

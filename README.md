@@ -211,10 +211,12 @@ under `/api/v1`:
 | `POST /admin/sources/{key}/check` | Try a source as it is set up. Answers `{"ok", "message"}`. Administrators only. |
 | `GET /metadata/artists?q=` | Search MusicBrainz for artists. |
 | `GET /metadata/artists/{id}` | An artist's page: who they are (`kind`, `country`, `begin`, `end`), their `catalog_id` if the catalog has them, whether you are `following` them, everything they have released (`releases`, up to 300 release groups, newest first, leaving out those with no official release, such as bootlegs, unless that is all there is; each with its `kind`, `secondary_kinds` such as `Live` or `Compilation`, and `catalog_id` if it is in the catalog), and their songs most played on this server (`popular`, up to 10). What MusicBrainz says is kept for an hour. |
-| `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. |
+| `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. Also `youtube_music_albums`: up to eight albums, singles and EPs YouTube Music has that MusicBrainz did not find, each `{"link", "title", "artist", "kind", "year", "picture"}`, best first (see Albums and playlists from YouTube Music); `link` is its YouTube Music page, to pass to `POST /links/preview` and `POST /links`. Empty where the server cannot read links. |
+| `GET /metadata/playlists?q=` | Search YouTube Music for playlists, best first: `{"items", "partial"}`, each `{"link", "title", "owner", "featured", "songs", "views", "picture"}`, `featured` for YouTube Music's own, `songs` and `views` where it says them. `link` is its page, to pass to `POST /links/preview` and `POST /links/playlist`. 409 `youtube_music_off` where the server does not ask YouTube Music (it needs yt-dlp and `MODULO_YOUTUBE_DIRECT`), 503 `youtube_music_unavailable` with why when it would not answer. |
 | `GET /metadata/tracks?q=` | Search MusicBrainz for tracks (recordings), best match first. Each names the `album` to import to get it, and its catalog `track_id` if it has been played or added before. Also `youtube_music`: up to eight songs YouTube Music has that MusicBrainz did not find, each `{"video_id", "title", "artist", "album", "album_link", "duration_ms", "official", "picture", "track_id", "catalog_album_id"}`, best first (see Songs from YouTube Music); `album_link` is its album's YouTube Music page, to pass to `POST /links`, and `track_id` and `catalog_album_id` say what the catalog has of it. Empty where the server cannot read links. |
-| `POST /links/preview` | What the page at a link has on it, as adding it would bring it in, without adding it: `{"url", "title", "artist", "kind", "year", "picture", "tracks"}`, each track with its `position`, `title`, `artist`, `duration_ms` and `source`. Body: `{"url"}`. 400 for a link to another site, 409 `links_unavailable` without yt-dlp, 503 `link_unreadable` with why when the page could not be read. See Adding from a link. |
+| `POST /links/preview` | What the page at a link has on it, as adding it would bring it in, without adding it: `{"url", "title", "artist", "kind", "year", "picture", "tracks"}`, each track with its `position`, `title`, `artist`, `duration_ms`, `source` and its own `picture` where the page shows one, as a playlist's songs have. Body: `{"url"}`. A page read in the last ten minutes is answered as it was then, so that looking at a page and then playing or adding it reads it once. 400 for a link to another site, 409 `links_unavailable` without yt-dlp, 503 `link_unreadable` with why when the page could not be read. See Adding from a link. |
 | `POST /links` | Add what the page at a link has on it: an album and its songs, put in your library, with their audio fetched from the page itself. Body: `{"url", "library"}`; with `"library": false` it is only added to the catalog, as for a song played from a search. Answers `{"album_id", "tracks"}`, the songs as lists show them, each with the `source` it came from: a YouTube video's ID or a page's address. |
+| `POST /links/playlist` | Bring in a playlist's songs each as itself, rather than as an album of the playlist, and save them as a new playlist of yours named as the page names it. Body: `{"url", "save"}`; with `"save": false` they are only brought into the catalog, to play. Answers `{"playlist", "tracks"}`: the playlist as `GET /playlists` lists it (`null` unless saved), and the songs in the page's order, a song listed twice there twice, each with its `source`. See Saving a playlist. |
 | `GET /art/remote?url=` | A picture from YouTube, YouTube Music, Bandcamp or SoundCloud, by its address, as YouTube Music's search results give them, fetched through the server. 404 `no_art` for an address on another site. |
 | `GET /art/release-groups/{id}?size=` | The cover of a MusicBrainz release group, at least `size` pixels wide (250, 500 or 1200; 500 if not said). 404 `no_art` when there is none, 503 `art_unavailable` when it could not be fetched just now. See Pictures. |
 | `GET /catalog/albums/{id}/art?size=` | The cover of a catalog album: its release group's, its edition's, or the music folder's own. |
@@ -348,6 +350,38 @@ names made for videos, so what it says is tidied first:
 So "bookworm DEMISE", which MusicBrainz knows nothing of, offers DEMISE by
 bookworm once, from its album A New Beginning, rather than its song, its
 video and its lyric video.
+
+#### Albums and playlists from YouTube Music
+
+An album search asks YouTube Music for its albums, singles and EPs too, at
+the same time and on the same terms as a song search, and offers up to
+eight. That finds what MusicBrainz has not got, and what it names
+otherwise, such as a soundtrack MusicBrainz has only by its Japanese name.
+
+- **What MusicBrainz found is left out**: the same title by the same artist.
+  The same album twice is offered once.
+- **What YouTube Music plays only for its Premium members is left out**,
+  albums and playlists alike: its search says so, and neither YouTube Music
+  nor yt-dlp gives the server any of it. Studio Ghibli's soundtracks are
+  such, Joe Hisaishi's The Wind Rises Soundtrack among them.
+- **YouTube Music's order mostly stands**, as it knows what is listened to,
+  with more than half the words asked for in the title or the artist (one
+  in the title) or the album is not offered. An album comes before a single
+  sharing its words, and takes rarely meant, nightcore, sped up, karaoke,
+  go to the end.
+
+Playlists are searched for on their own (`GET /metadata/playlists`), only
+when asked for, as anyone may make one and most of what YouTube Music
+offers is not what was meant. Both YouTube Music's own playlists and those
+people made are asked for, and up to twenty offered:
+
+- **Only those named for the search**: more than half its words in the
+  title or the maker's name, one in the title. Playlists of a film rather
+  than its music, named "full movie", "dubbed", "explained", "trailer",
+  "reaction" or "episode", are left out unless the search says the same.
+- **Ranking is by** how many of the words it has, then YouTube Music's
+  order, YouTube Music's own before people's, and how often it has been
+  played.
 
 ### Local files
 
@@ -601,6 +635,22 @@ that song, as a MusicBrainz ID would say: one added on its own and then
 with its album takes its place on the album rather than coming twice.
 
 An album or playlist page added is remembered, to refresh the album from.
+
+#### Saving a playlist
+
+A playlist is not an album: its songs are each from somewhere else. A
+playlist found in Search (or any playlist link, through
+`POST /links/playlist`) is brought in song by song instead:
+
+- A song the catalog has from the same page stays where it is, on its
+  album. The rest come in each on its own, as a song from a link does, with
+  its video's picture for a cover, and none joins your library.
+- They are saved as a new playlist of yours, in the page's order, named as
+  the page names it, or "Name (2)" and so on where you have one so named.
+  A song listed twice is in it twice.
+- Their audio comes from their own pages, as they play.
+
+The same, with `"save": false`, plays a playlist without saving it.
 
 ### Refreshing an album
 
@@ -1177,7 +1227,7 @@ your library.
 ### Finding and adding music
 
 The Search section looks albums, songs and artists up on MusicBrainz,
-through the server. It searches when Enter is pressed rather than as you
+and albums, songs and playlists on YouTube Music, through the server. It searches when Enter is pressed rather than as you
 type, because the server may ask MusicBrainz only one question a second and
 an answer can take several. With the field empty, it offers what you
 searched for lately, which is kept with your other things on the device
@@ -1185,8 +1235,9 @@ and goes when you sign out.
 
 **All**, the first chip, shows everything at once: the likeliest match
 large (an artist of just the name typed, or else the first album), four
-songs, and shelves of albums and artists. The other chips show all of one
-kind. An album in your library has a quiet icon to open it, and the rest
+songs, and shelves of albums, of albums on YouTube Music, and of artists.
+The other chips show all of one kind; **Playlists**, the last, is the only
+place playlists are, and YouTube Music is only asked for them there. An album in your library has a quiet icon to open it, and the rest
 one to add it. An album the catalog has opens as the catalog has it, with
 its audio. Artists open their page; the first three found have photos,
 which each cost the server a lookup.
@@ -1222,6 +1273,21 @@ the songs MusicBrainz found do:
 Every song a search finds, from MusicBrainz or YouTube Music, has a heart.
 Hearting one the catalog has not got adds it first, as playing it would,
 and the server keeps a copy, as of every favourite.
+
+Under the albums MusicBrainz found, the Albums chip lists those it did not,
+from YouTube Music. Tapping one opens it as YouTube Music has it, its songs
+read from its page by the server, a few seconds the first time. A song
+tapped there plays the album from that song, and the round play button
+from the first, added to the catalog as that album but not to your
+library. Its "+", or "Add to
+library" on its page, adds it, the server keeping the audio, and then
+opens it.
+
+The Playlists chip lists YouTube Music's playlists, who made each, and how
+many songs it has or plays it has had. Tapping one opens it, each song
+with its own picture, to play from any of them without saving it. Its
+save button, or "Save as playlist" on its page, saves it as a playlist of
+yours (see Saving a playlist), once: then it opens it.
 
 A link to YouTube, YouTube Music, Bandcamp or SoundCloud typed or pasted
 into Search is read rather than searched for, and what the page has is

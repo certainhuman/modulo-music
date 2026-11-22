@@ -123,6 +123,14 @@ is privileged. BuildKit only drops Docker's seccomp and AppArmor profiles,
 so that it can make its own user namespace. The runner is limited to 10 GB
 of memory and 12 CPUs, BuildKit to 8 GB.
 
+**The disk.** Builds share it with whatever else the machine runs, and
+linking the server's test programs with debug info, all at once, can stall
+everything else on it. So the workflow builds those tests without debug
+info and four at a time, and their databases go in the container's
+`/dev/shm`, which is Docker's usual 64 MB. Keep both limits. A run uses the
+workflow of the tag or branch it runs on, so don't run the workflow again
+on v0.1.4 or older: those tags still have the heavy settings.
+
 **Who can run it.** A self-hosted runner runs whatever a workflow asks of
 it. This one takes jobs only from this repository, and the release workflow
 runs only for tags and for people with write access, never for pull

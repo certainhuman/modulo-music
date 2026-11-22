@@ -69,10 +69,25 @@ jobs:
         env:
           # Kept between runs, so only what changed is built again.
           CARGO_TARGET_DIR: /work/_cache/target
-          # The tests' databases go on the runner's work volume, not the
-          # container's own layered /tmp, which is far slower to write.
+          # No debug info, dependencies' included: it is most of what linking
+          # each test program writes, and the runner shares its disk with
+          # everything else on the machine. A panic still names file and line.
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          # Four compiles or links at once: linking every test program at
+          # the same moment stalls the disk for all that share it.
+          CARGO_BUILD_JOBS: "4"
+          # Where compiling puts its temporary files: the work volume, not
+          # the container's own layered /tmp, which is far slower to write.
           TMPDIR: ${{ runner.temp }}
-        run: cargo test --locked -p modulo-server -p modulo-core
+        run: |
+          cargo test --locked --no-run -p modulo-server -p modulo-core
+          # The tests' databases go in the container's RAM disk (64 MB, of
+          # which the tests take about 10), so that they wait for no disk.
+          # Only theirs: compiling could fill it, so it is done by then.
+          rm -rf /dev/shm/modulo-tests.*
+          tests=$(mktemp -d /dev/shm/modulo-tests.XXXXXX)
+          trap 'rm -rf "$tests"' EXIT
+          TMPDIR=$tests cargo test --locked -p modulo-server -p modulo-core
 
       - name: App tests
         working-directory: app

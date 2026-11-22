@@ -13,11 +13,9 @@ one tag:
 | `SHA256SUMS` | The SHA-256 of each. |
 
 The workflow is `.github/workflows/release.yml`. It runs the server's and the
-app's tests, then builds everything:
-
-- the server image, and the Android and Linux apps, on a self-hosted runner,
-  described below;
-- the Windows app on one of GitHub's Windows runners.
+app's tests, then builds the server image and each app in a job of its own,
+all on GitHub's runners. Nothing is built on the NAS or any other machine of
+yours.
 
 ## Cutting a release
 
@@ -40,11 +38,16 @@ A **dry run** builds everything without releasing anything: on GitHub, open
 Actions → Release → Run workflow, and choose a branch. The builds can then be
 downloaded from the run's page for a day. Run on a tag, it can publish too.
 
-**GitHub's minutes.** The repository is private, so jobs on GitHub's runners
-count against the account's free minutes, and Windows minutes count twice.
-Only the Windows app is built there, about 15 minutes, so a release costs
-about 30 minutes of the 2,000 a month. Jobs on the self-hosted runner cost
-nothing.
+**What it costs.** The repository is private, so a run draws on the account's
+allowance: on GitHub Free, $12 of compute a month. A Linux runner costs
+$0.006 a minute and a Windows one $0.010, and each job rounds up to a whole
+minute. Past the allowance it costs money, or stops, as the account's budget
+says. The builds are kept for a day, against the 500 MB of artifact storage
+that comes with the plan, which counts by the hour.
+See [GitHub's billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+
+**When the app moves to another Flutter,** change `FLUTTER_VERSION` in the
+workflow and in the `Dockerfile`, which builds the web app.
 
 ### Putting a new server on the NAS
 
@@ -103,90 +106,20 @@ keyAlias=modulo
 keyPassword=...
 ```
 
-## The self-hosted runner
+## Never build on the NAS
 
-The runner runs on a Linux machine of yours (x86_64, Docker). The project's
-runs on the NAS beside the server. It is two containers, in
-`ci/runner/compose.yaml`:
+Up to v0.1.5 the tests, the server image and the Android and Linux apps were
+built by a self-hosted runner on the NAS, from `ci/runner/`. Its services
+share one SSD. Each kind of build stalled it enough that other apps' workers
+lost their leases and restarted, and so did the tests built from scratch
+with the lighter settings tried later (no debug info, four links at a time).
+So don't give the workflow a self-hosted `runs-on` again.
+Loading a finished image there is fine.
 
-- **`runner`.** GitHub's runner. Its image, `ci/runner/Dockerfile`, adds
-  everything the builds need, so that a job installs nothing:
-  - Rust, with the Android targets;
-  - Flutter, at the app's version;
-  - Java 21, the Android SDK and NDK;
-  - the Linux app's libraries, ffmpeg, `gh` and `buildctl`.
-- **`buildkit`.** BuildKit, rootless, which builds the server's image for the
-  runner.
+A run uses the workflow of the tag or branch it runs on. **Don't re-run the
+workflow on v0.1.5 or older:** those tags still ask for the NAS's runner.
+(v0.1.5 has no release: its run was cancelled for this.)
 
-**Limits.** The runner gets no Docker of the host's, and neither container
-is privileged. BuildKit only drops Docker's seccomp and AppArmor profiles,
-so that it can make its own user namespace. The runner is limited to 10 GB
-of memory and 12 CPUs, BuildKit to 8 GB.
-
-**The disk.** Builds share it with whatever else the machine runs, and
-linking the server's test programs with debug info, all at once, can stall
-everything else on it. So the workflow builds those tests without debug
-info and four at a time, and their databases go in the container's
-`/dev/shm`, which is Docker's usual 64 MB. Keep both limits. A run uses the
-workflow of the tag or branch it runs on, so don't run the workflow again
-on v0.1.4 or older: those tags still have the heavy settings.
-
-**Who can run it.** A self-hosted runner runs whatever a workflow asks of
-it. This one takes jobs only from this repository, and the release workflow
-runs only for tags and for people with write access, never for pull
-requests. Keep it so: never let a workflow that a pull request can trigger
-use it.
-
-### Setting it up
-
-1. **Build the image** on the machine, from a checkout, or from a copy of
-   `ci/runner/`:
-
-   ```bash
-   sudo docker build -t modulo-runner:2.338.2 ci/runner
-   ```
-
-   The first build takes about 15 minutes, mostly Flutter and the Android
-   SDK.
-
-2. **Register the runner**, once. GitHub hands out a registration token,
-   good for an hour, to someone allowed to administer the repository. The
-   runner keeps what GitHub gives it in the `state` volume:
-
-   ```bash
-   gh api -X POST repos/OWNER/modulo-music/actions/runners/registration-token --jq .token \
-     | sudo docker run --rm -i \
-         -e RUNNER_URL=https://github.com/OWNER/modulo-music -e RUNNER_NAME=nas \
-         -v modulo-runner_state:/state \
-         modulo-runner:2.338.2 register
-   ```
-
-   Where `gh` is on another computer, as with a NAS, ask for the token
-   there and pipe it over SSH into the same `sudo docker run ...`:
-   `gh api ... --jq .token | ssh nas 'sudo docker run --rm -i ... register'`.
-   The token never touches a disk.
-
-   The volume's name is the Compose project's (`modulo-runner`, or
-   `ix-modulo-runner` for a TrueNAS app) followed by `_state`. On TrueNAS,
-   install the app first and stop it, so that the volume exists under its
-   name, then register.
-
-3. **Start it.** Use `docker compose up -d` in `ci/runner/`, or on TrueNAS
-   install `ci/runner/compose.yaml` with Apps → Discover Apps → ⋮ → Install
-   via YAML. It shows as Idle under the repository's Settings → Actions →
-   Runners.
-
-### Keeping it up to date
-
-- **When the app moves to another Flutter,** change `FLUTTER_VERSION` in
-  `ci/runner/Dockerfile` and in the workflow, rebuild the image, and
-  redeploy the app. The workflow stops with an error while the two differ.
-- **The runner updates itself** when GitHub asks it to. A new image, with a
-  new `RUNNER_VERSION` and tag, only spares it doing so again after each
-  restart. Change the tag in `compose.yaml` to match.
-- **Caches** of Dart packages, Gradle's downloads and the server's test
-  build live in the `work` volume, and built image layers in `buildkit`.
-  Removing either costs only time.
-
-To retire the runner, remove it under Settings → Actions → Runners, then
-remove the app and its volumes.
+To make that impossible, retire the runner: remove it under Settings →
+Actions → Runners, then remove its app (`modulo-runner` on TrueNAS) and that
+app's volumes. Those tags' runs would then wait for a runner that never comes.

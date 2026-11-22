@@ -1,14 +1,17 @@
 # Builds a release of Modulo and publishes it on GitHub. See docs/releasing.md.
 #
 # Pushing a tag such as v0.2.0, whose version matches Cargo.toml's, runs the
-# tests, builds the server's Docker image (with the web app), the Android and
-# Linux apps on the self-hosted runner, and the Windows app on GitHub's own
-# Windows runner, then makes a GitHub release of them. Run by hand from the
-# Actions tab, it builds everything without publishing: the builds can be
-# downloaded from the run's page for a day.
+# tests, builds the server's Docker image (with the web app) and the Android,
+# Linux and Windows apps, then makes a GitHub release of them. Run by hand
+# from the Actions tab, it builds everything without publishing: the builds
+# can be downloaded from the run's page for a day.
 #
-# Only tags and people with write access can start it: a self-hosted runner
-# must never run code from pull requests.
+# Every job runs on a runner of GitHub's, never on a machine of one's own:
+# building on the NAS stalled the other services that share its disk. Each
+# build has a job to itself, as a runner promises only 14 GB of disk.
+#
+# Only tags and people with write access can start it: it is given the
+# Android signing key, so it must never run code from pull requests.
 name: Release
 
 on:
@@ -34,7 +37,7 @@ env:
 jobs:
   check:
     name: Version and tests
-    runs-on: [self-hosted, modulo-linux]
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -56,53 +59,42 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version $version"
 
-      - name: The runner's Flutter
+      # Not cached, here or in the other Linux jobs: what one tag's run
+      # caches, the next tag's cannot read.
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - name: What the tests need
         run: |
-          found=$(flutter --version 2>&1)
-          sed -n 1p <<< "$found"
-          if ! grep -q "Flutter $FLUTTER_VERSION " <<< "$found"; then
-            echo "::error::The runner has another Flutter than $FLUTTER_VERSION: rebuild its image (docs/releasing.md)."
-            exit 1
-          fi
+          sudo apt-get update
+          # The server's tests decode Opus with it, to measure loudness.
+          sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Server tests
         env:
-          # Kept between runs, so only what changed is built again.
-          CARGO_TARGET_DIR: /work/_cache/target
-          # No debug info, dependencies' included: it is most of what linking
-          # each test program writes, and the runner shares its disk with
-          # everything else on the machine. A panic still names file and line.
+          # No debug info, dependencies' included: most of what linking the
+          # test programs writes, and takes. A panic still names file and line.
           CARGO_PROFILE_DEV_DEBUG: "0"
-          # Four compiles or links at once: linking every test program at
-          # the same moment stalls the disk for all that share it.
-          CARGO_BUILD_JOBS: "4"
-          # Where compiling puts its temporary files: the work volume, not
-          # the container's own layered /tmp, which is far slower to write.
-          TMPDIR: ${{ runner.temp }}
-        run: |
-          cargo test --locked --no-run -p modulo-server -p modulo-core
-          # The tests' databases go in the container's RAM disk (64 MB, of
-          # which the tests take about 10), so that they wait for no disk.
-          # Only theirs: compiling could fill it, so it is done by then.
-          rm -rf /dev/shm/modulo-tests.*
-          tests=$(mktemp -d /dev/shm/modulo-tests.XXXXXX)
-          trap 'rm -rf "$tests"' EXIT
-          TMPDIR=$tests cargo test --locked -p modulo-server -p modulo-core
+        run: cargo test --locked -p modulo-server -p modulo-core
 
       - name: App tests
         working-directory: app
-        env:
-          TMPDIR: ${{ runner.temp }}
         run: |
           flutter pub get --enforce-lockfile
           flutter analyze
           flutter test
 
-  linux:
-    name: Server image, Android and Linux apps
+  image:
+    name: Server image
     needs: check
-    runs-on: [self-hosted, modulo-linux]
-    timeout-minutes: 120
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
@@ -110,15 +102,49 @@ jobs:
 
       - name: Server image
         run: |
+          docker build --progress plain --tag "modulo-server:$VERSION" .
           mkdir -p dist
-          # Built by the BuildKit beside the runner, as an archive that
-          # `docker load` takes: the image needs no registry.
-          buildctl build \
-            --frontend dockerfile.v0 \
-            --local context=. \
-            --local dockerfile=. \
-            --output "type=docker,name=modulo-server:$VERSION,dest=dist/modulo-server-$VERSION.tar"
-          gzip -1 "dist/modulo-server-$VERSION.tar"
+          # An archive that `docker load` takes: the image needs no registry.
+          docker save "modulo-server:$VERSION" | gzip -1 > "dist/modulo-server-$VERSION.tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  android:
+    name: Android app
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Java and Gradle
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          # The app's own gradle.properties asks for 8 GB, all the runner has.
+          mkdir -p "$HOME/.gradle"
+          printf 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g\n' > "$HOME/.gradle/gradle.properties"
+
+      - name: Packages
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
 
       - name: Android release key
         env:
@@ -140,13 +166,10 @@ jobs:
       - name: Android app
         working-directory: app
         run: |
-          # Gradle's own default asks for 8 GB; the runner has 10 in all.
-          mkdir -p "$GRADLE_USER_HOME"
-          printf 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g\n' > "$GRADLE_USER_HOME/gradle.properties"
-          flutter pub get --enforce-lockfile
           flutter build apk --release --split-per-abi \
             --target-platform android-arm64,android-arm \
             --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          mkdir -p ../dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../dist/Modulo-$VERSION-android-arm64.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../dist/Modulo-$VERSION-android-arm32.apk"
 
@@ -154,18 +177,56 @@ jobs:
         if: always()
         run: rm -f app/android/key.properties "$RUNNER_TEMP/release.jks"
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-app
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  linux:
+    name: Linux app
+    needs: check
+    # Not ubuntu-latest: what this runs decides the oldest Linux the app runs on.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: What the Linux app needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang lld cmake ninja-build pkg-config \
+            libgtk-3-dev libmpv-dev libsecret-1-dev liblzma-dev
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
       - name: Linux app
         working-directory: app
         run: |
+          flutter pub get --enforce-lockfile
           flutter build linux --release \
             --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          mkdir -p ../dist
           tar -czf "../dist/Modulo-$VERSION-linux-x64.tar.gz" \
             -C build/linux/x64/release --transform "s,^bundle,modulo-$VERSION," bundle
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-builds
+          name: linux-app
           path: dist/
+          if-no-files-found: error
           retention-days: 1
           compression-level: 0
 
@@ -208,9 +269,9 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [check, linux, windows]
+    needs: [check, image, android, linux, windows]
     if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
-    runs-on: [self-hosted, modulo-linux]
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write

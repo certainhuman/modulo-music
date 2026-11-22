@@ -43,7 +43,7 @@ creates, empty, if it is not there. Then, from the repository's root:
 docker compose up -d --build
 ```
 
-This builds the image, `modulo-server:0.1.3`, which takes a few minutes the
+This builds the image, `modulo-server:0.1.4`, which takes a few minutes the
 first time, and starts the server. **Create the administrator account at
 once**, from the app pointed at `http://<this machine>:4650`: until an
 account exists, anyone who can reach the server can claim it.
@@ -60,7 +60,7 @@ Every variable `compose.yaml` reads:
 | `MODULO_MUSIC_MODE` | `rw` | How it is mounted: `rw`, so that the server can save fetched tracks into it, or `ro` to have it only ever read. |
 | `MODULO_UID`, `MODULO_GID` | `1000` | The user and group the server runs as. See Running as another user. |
 | `MODULO_PORT` | `4650` | The port on this machine. |
-| `MODULO_IMAGE` | `modulo-server:0.1.3` | The image's name and tag. See Running it where it was not built. |
+| `MODULO_IMAGE` | `modulo-server:0.1.4` | The image's name and tag. See Running it where it was not built. |
 | `MODULO_CONTACT` | none | Passed on to the server. See Environment. |
 | `MODULO_TRUSTED_PROXIES` | none | Passed on to the server. See Behind a reverse proxy. |
 
@@ -69,7 +69,7 @@ Only the last two reach the server; the others are for Compose.
 ## Without Compose
 
 ```bash
-docker build -t modulo-server:0.1.3 .
+docker build -t modulo-server:0.1.4 .
 docker volume create modulo-data
 docker run -d --name modulo --restart unless-stopped \
   -p 4650:4650 \
@@ -77,7 +77,7 @@ docker run -d --name modulo --restart unless-stopped \
   -v /srv/music:/music \
   -e MODULO_CONTACT=you@example.org \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  modulo-server:0.1.3
+  modulo-server:0.1.4
 ```
 
 Add `--user 568:568` to run as another user.
@@ -191,21 +191,21 @@ Rebuilding also brings yt-dlp up to date (see below). After a rebuild,
 ## Running it where it was not built
 
 The image is never pulled from a registry: `compose.yaml` names it
-`modulo-server:0.1.3`, after the server's version, and says
+`modulo-server:0.1.4`, after the server's version, and says
 `pull_policy: never`. To run it on a machine that is not to build it, such
 as a NAS with little memory to spare for a Rust build, build it here and
 carry it over:
 
 ```bash
 docker compose build
-docker save modulo-server:0.1.3 | gzip > modulo-server-0.1.3.tar.gz
-scp modulo-server-0.1.3.tar.gz admin@nas:/tmp/
-ssh -t admin@nas sudo docker load -i /tmp/modulo-server-0.1.3.tar.gz
+docker save modulo-server:0.1.4 | gzip > modulo-server-0.1.4.tar.gz
+scp modulo-server-0.1.4.tar.gz admin@nas:/tmp/
+ssh -t admin@nas sudo docker load -i /tmp/modulo-server-0.1.4.tar.gz
 ```
 
 The archive is about 90 MB. Where the user on the other machine can run
 `docker` without a password, one line does it:
-`docker save modulo-server:0.1.3 | gzip | ssh nas docker load`. Build on a
+`docker save modulo-server:0.1.4 | gzip | ssh nas docker load`. Build on a
 machine of the same kind as the one it runs on (both x86-64, or both ARM),
 or add `--platform linux/amd64` (or `linux/arm64`) to `docker build`.
 
@@ -218,7 +218,7 @@ recreated from the newly loaded image of the same name: `docker compose up
 -d`, or on TrueNAS, edit the app and save it. Restarting the container
 alone keeps the image it was created from. To keep the previous
 image to go back to, give each build its own tag, such as
-`MODULO_IMAGE=modulo-server:0.1.3-20261118 docker compose build`, and name
+`MODULO_IMAGE=modulo-server:0.1.4-20261118 docker compose build`, and name
 that tag on the other machine.
 
 ### On TrueNAS SCALE
@@ -229,7 +229,7 @@ above:
 ```yaml
 services:
   server:
-    image: modulo-server:0.1.3
+    image: modulo-server:0.1.4
     pull_policy: never
     restart: unless-stopped
     user: "568:568"
@@ -418,7 +418,7 @@ within seconds.
   `DEBIAN_RELEASE` (`trixie`), `FFMPEG_VERSION` with `FFMPEG_SHA256`, and
   `CARGO_CHEF_VERSION`.
 - **The image's tag** follows the server's version in `Cargo.toml`
-  (`0.1.3`). When that changes, change the default of `MODULO_IMAGE` in
+  (`0.1.4`). When that changes, change the default of `MODULO_IMAGE` in
   `compose.yaml` to match.
 - **A newer ffmpeg.** Download the release and its signature from
   <https://ffmpeg.org/download.html>, check the signature against FFmpeg's

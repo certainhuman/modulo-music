@@ -335,9 +335,10 @@ class _AlbumTile extends ConsumerWidget {
     return ListTile(
       leading: ArtTakeoff(
         size: 52,
-        picture: (size) => ArtImage(
+        picture: (size, standIn) => ArtImage(
           source: ArtSource.releaseGroup(album.musicbrainzId),
           size: size,
+          standIn: standIn,
         ),
       ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -524,11 +525,13 @@ class _ArtistTile extends ConsumerWidget {
     return ListTile(
       leading: ArtTakeoff(
         size: 52,
-        picture: (size) => ArtImage(
+        circle: true,
+        picture: (size, standIn) => ArtImage(
           source: likely ? ArtSource.artist(artist.musicbrainzId) : null,
           size: size,
           icon: Icons.person,
           circle: true,
+          standIn: standIn,
         ),
       ),
       title: Text(artist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -848,9 +851,10 @@ class _TopAlbum extends ConsumerWidget {
     return _TopCard(
       art: ArtTakeoff(
         size: 96,
-        picture: (size) => ArtImage(
+        picture: (size, standIn) => ArtImage(
           source: ArtSource.releaseGroup(album.musicbrainzId),
           size: size,
+          standIn: standIn,
         ),
       ),
       title: album.title,
@@ -881,11 +885,13 @@ class _TopArtist extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => _TopCard(
     art: ArtTakeoff(
       size: 96,
-      picture: (size) => ArtImage(
+      circle: true,
+      picture: (size, standIn) => ArtImage(
         source: ArtSource.artist(artist.musicbrainzId),
         size: size,
         circle: true,
         icon: Icons.person,
+        standIn: standIn,
       ),
     ),
     title: artist.name,

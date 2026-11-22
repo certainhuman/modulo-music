@@ -267,12 +267,21 @@ enum _Showing {
 /// A cover on its way between the tile that was tapped and the top of the
 /// page it opened.
 class _Flight {
-  _Flight(this.page, this.takeoff, this.from, this.to);
+  _Flight(this.page, this.takeoff, ArtLandingState landing, this.from, this.to)
+    : corners = (takeoff.corner, landing.cornerAt(to.width)),
+      shadow = landing.shadow;
 
   final _OpenPage page;
   final ArtTakeoffState takeoff;
   final Rect from;
   final Rect to;
+
+  /// How round its corners are where it was tapped, and at the top of the
+  /// page.
+  final (double, double) corners;
+
+  /// The shadow under the picture at the top of the page.
+  final List<BoxShadow> shadow;
 }
 
 /// Shows [section]'s own page, [root], and what has been opened on top of
@@ -474,7 +483,7 @@ class _SectionHostState extends ConsumerState<SectionHost>
     if (from == null || to == null || size == null) return;
     final screen = Offset.zero & size;
     if (!screen.overlaps(from) || !screen.overlaps(to)) return;
-    _flight = _Flight(page, takeoff, from, to);
+    _flight = _Flight(page, takeoff, landing, from, to);
     takeoff.away = true;
     page.art.flying.value = true;
   }
@@ -662,7 +671,9 @@ class _SectionHostState extends ConsumerState<SectionHost>
                     from: flight.from,
                     to: flight.to,
                     progress: _slide,
-                    picture: flight.takeoff.picture,
+                    picture: flight.takeoff.drawnAt(flight.to.width),
+                    corners: flight.corners,
+                    shadow: flight.shadow,
                   ),
               ],
             ),

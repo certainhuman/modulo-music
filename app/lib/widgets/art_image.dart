@@ -4,6 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 
+/// How round the corners of a picture [size] across are cut: a cover's
+/// the rounder the larger it is shown, and a photo shown round, all round.
+double artCorner(double size, {bool circle = false}) =>
+    circle ? size / 2 : (size >= 120 ? 8 : 4);
+
 /// A cover or a photo, [size] across, or a placeholder with [icon] while it
 /// loads or if there is none. Decoration only: whatever it shows is named
 /// beside it.
@@ -101,10 +106,16 @@ class _ArtImageState extends ConsumerState<ArtImage> {
     final small = widget.standIn;
     if (source == null || small == null) return placeholder;
     final ratio = MediaQuery.devicePixelRatioOf(context);
-    final bytes = ref
-        .read(artCacheProvider)
-        .peek(source, artSizeFor(small * ratio))
-        ?.bytes;
+    final cache = ref.read(artCacheProvider);
+    final pixels = artSizeFor(small * ratio);
+    // As the other shows it: its own size, or a smaller copy standing in
+    // while that comes.
+    final bytes =
+        cache.peek(source, pixels)?.bytes ??
+        [
+          for (final smaller in const [500, 250])
+            if (smaller < pixels) cache.peek(source, smaller)?.bytes,
+        ].nonNulls.firstOrNull;
     if (bytes == null) return placeholder;
     return Image.memory(
       bytes,
@@ -138,9 +149,11 @@ class _ArtImageState extends ConsumerState<ArtImage> {
     );
     final theme = Theme.of(context);
     final size = widget.size;
-    final radius = widget.circle
-        ? BorderRadius.circular(size / 2)
-        : BorderRadius.circular(widget.radius ?? (size >= 120 ? 8 : 4));
+    final radius = BorderRadius.circular(
+      widget.circle
+          ? artCorner(size, circle: true)
+          : widget.radius ?? artCorner(size),
+    );
     final bytes = _bytes;
     final placeholder = ColoredBox(
       color: theme.colorScheme.surfaceContainerHighest,

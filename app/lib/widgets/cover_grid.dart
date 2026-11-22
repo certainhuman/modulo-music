@@ -171,11 +171,13 @@ class _CoverTileState extends State<CoverTile> {
                     children: [
                       ArtTakeoff(
                         size: constraints.maxWidth,
-                        picture: (size) => ArtImage(
+                        circle: widget.circle,
+                        picture: (size, standIn) => ArtImage(
                           source: widget.art,
                           size: size,
                           icon: widget.icon,
                           circle: widget.circle,
+                          standIn: standIn,
                         ),
                       ),
                       if (widget.badge case final badge?)

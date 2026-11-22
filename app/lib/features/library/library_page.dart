@@ -643,8 +643,11 @@ class _AlbumRow extends ConsumerWidget {
     return ListTile(
       leading: ArtTakeoff(
         size: 48,
-        picture: (size) =>
-            ArtImage(source: ArtSource.album(album.id), size: size),
+        picture: (size, standIn) => ArtImage(
+          source: ArtSource.album(album.id),
+          size: size,
+          standIn: standIn,
+        ),
       ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(

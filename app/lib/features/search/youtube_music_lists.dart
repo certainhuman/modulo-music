@@ -250,9 +250,10 @@ class YoutubeMusicAlbumTile extends ConsumerWidget {
     return ListTile(
       leading: ArtTakeoff(
         size: 52,
-        picture: (size) => ArtImage(
+        picture: (size, standIn) => ArtImage(
           source: picture == null ? null : ArtSource.remote(picture),
           size: size,
+          standIn: standIn,
         ),
       ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -306,10 +307,11 @@ class YoutubeMusicPlaylistTile extends ConsumerWidget {
     return ListTile(
       leading: ArtTakeoff(
         size: 52,
-        picture: (size) => ArtImage(
+        picture: (size, standIn) => ArtImage(
           source: picture == null ? null : ArtSource.remote(picture),
           size: size,
           icon: Icons.queue_music,
+          standIn: standIn,
         ),
       ),
       title: Text(playlist.title, maxLines: 1, overflow: TextOverflow.ellipsis),

@@ -1,4 +1,7 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/widgets/art_image.dart';
 
 /// Pictures that travel between the pages of a section: the cover that was
 /// tapped grows into the one at the top of the page it opens, and goes
@@ -60,12 +63,23 @@ class ArtFlightScope extends InheritedWidget {
 /// A picture that opens a page when tapped: an album's cover in a grid, an
 /// artist's photo in a row.
 class ArtTakeoff extends StatefulWidget {
-  const ArtTakeoff({super.key, required this.size, required this.picture});
+  const ArtTakeoff({
+    super.key,
+    required this.size,
+    required this.picture,
+    this.circle = false,
+  });
 
   final double size;
 
-  /// The picture, [size] across.
-  final Widget Function(double size) picture;
+  /// The picture, `size` across. While it is at a size it has not been
+  /// drawn at yet, as on its way, it is drawn as it is at `standIn`
+  /// meanwhile: an [ArtImage]'s [ArtImage.standIn].
+  final Widget Function(double size, double? standIn) picture;
+
+  /// Whether it is round, as an artist's photo is, rather than a cover
+  /// with its corners rounded as [artCorner] has them.
+  final bool circle;
 
   /// Notes the picture under [context] as the one tapped. Called by what
   /// was tapped just before it opens its page; without a page opening in
@@ -98,18 +112,34 @@ class ArtTakeoffState extends State<ArtTakeoff> {
     if (mounted && away != _away) setState(() => _away = away);
   }
 
-  /// The picture as it is drawn in its place, to draw on its way.
-  Widget get picture => widget.picture(widget.size);
+  /// How round its corners are, in its place.
+  double get corner => artCorner(widget.size, circle: widget.circle);
+
+  /// The picture as it is drawn [size] across, to draw on its way there:
+  /// the one in its place until it is ready at that size.
+  Widget drawnAt(double size) => widget.picture(size, widget.size);
 
   @override
   Widget build(BuildContext context) =>
-      Opacity(opacity: _away ? 0 : 1, child: picture);
+      Opacity(opacity: _away ? 0 : 1, child: widget.picture(widget.size, null));
 }
 
 /// The picture at the top of a page, where the one tapped to open the page
 /// comes to rest.
 class ArtLanding extends StatefulWidget {
-  const ArtLanding({super.key, required this.child});
+  const ArtLanding({
+    super.key,
+    this.circle = false,
+    this.shadow = const [],
+    required this.child,
+  });
+
+  /// Whether the picture is round, as an artist's photo is, rather than a
+  /// cover with its corners rounded as [artCorner] has them.
+  final bool circle;
+
+  /// The shadow under the picture, which comes in with the one tapped.
+  final List<BoxShadow> shadow;
 
   final Widget child;
 
@@ -140,15 +170,29 @@ class ArtLandingState extends State<ArtLanding> {
 
   void _changed() => setState(() {});
 
+  /// How round its corners are, [size] across.
+  double cornerAt(double size) => artCorner(size, circle: widget.circle);
+
+  List<BoxShadow> get shadow => widget.shadow;
+
   @override
   Widget build(BuildContext context) => Opacity(
     opacity: (_page?.flying.value ?? false) ? 0 : 1,
-    child: widget.child,
+    child: DecoratedBox(
+      decoration: BoxDecoration(boxShadow: widget.shadow),
+      child: widget.child,
+    ),
   );
 }
 
 /// A picture between where it was tapped, [from], and the top of the page
 /// it opened, [to], as far along as [progress] says.
+///
+/// It is the picture as the page has it, scaled down, so that it is as
+/// sharp as that one when it gets there. Its corners are cut as round as
+/// they are where it was tapped and at the top of the page, [corners],
+/// and in between, between the two; and the page's [shadow] comes in
+/// under it.
 class ArtInFlight extends StatelessWidget {
   const ArtInFlight({
     super.key,
@@ -156,6 +200,8 @@ class ArtInFlight extends StatelessWidget {
     required this.to,
     required this.progress,
     required this.picture,
+    required this.corners,
+    this.shadow = const [],
   });
 
   final Rect from;
@@ -163,7 +209,11 @@ class ArtInFlight extends StatelessWidget {
 
   /// 0 where it was tapped, 1 at the top of the page.
   final Animation<double> progress;
+
+  /// The picture, drawn as large as it is at the top of the page.
   final Widget picture;
+  final (double, double) corners;
+  final List<BoxShadow> shadow;
 
   @override
   Widget build(BuildContext context) => Positioned.fill(
@@ -171,15 +221,42 @@ class ArtInFlight extends StatelessWidget {
       child: ExcludeSemantics(
         child: AnimatedBuilder(
           animation: progress,
-          builder: (context, child) => Stack(
-            children: [
-              Positioned.fromRect(
-                rect: Rect.lerp(from, to, progress.value)!,
-                child: child!,
-              ),
-            ],
+          builder: (context, child) {
+            final t = progress.value;
+            final rect = Rect.lerp(from, to, t)!;
+            final scale = to.width > 0 ? rect.width / to.width : 1.0;
+            return Stack(
+              children: [
+                Positioned.fromRect(
+                  rect: rect,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      boxShadow: [
+                        for (final shadow in shadow)
+                          shadow
+                              .scale(scale)
+                              .copyWith(
+                                color: shadow.color.withValues(
+                                  alpha: shadow.color.a * t,
+                                ),
+                              ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        lerpDouble(corners.$1, corners.$2, t)!,
+                      ),
+                      child: child,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+          child: FittedBox(
+            fit: BoxFit.fill,
+            child: SizedBox.fromSize(size: to.size, child: picture),
           ),
-          child: FittedBox(fit: BoxFit.fill, child: picture),
         ),
       ),
     ),

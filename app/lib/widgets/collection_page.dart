@@ -69,21 +69,33 @@ const favouritesGradient = LinearGradient(
 /// The tint behind favourites, which have no cover to take one from.
 const _favouritesTint = Color(0xFF5A2A1C);
 
-/// Draws [art] [size] across.
+/// Draws [art] [size] across: as it is at [standIn] until it is ready at
+/// [size], if it is on screen at that size already.
 class CollectionArtView extends StatelessWidget {
-  const CollectionArtView({super.key, required this.art, required this.size});
+  const CollectionArtView({
+    super.key,
+    required this.art,
+    required this.size,
+    this.standIn,
+  });
 
   final CollectionArt art;
   final double size;
+  final double? standIn;
 
   @override
   Widget build(BuildContext context) => switch (art) {
-    CoverArt(:final source) => ArtImage(source: source, size: size),
+    CoverArt(:final source) => ArtImage(
+      source: source,
+      size: size,
+      standIn: standIn,
+    ),
     PhotoArt(:final source) => ArtImage(
       source: source,
       size: size,
       circle: true,
       icon: Icons.person,
+      standIn: standIn,
     ),
     MosaicArt(:final sources) when sources.length >= 4 => ClipRRect(
       borderRadius: BorderRadius.circular(Radii.card),
@@ -92,7 +104,12 @@ class CollectionArtView extends StatelessWidget {
         child: Wrap(
           children: [
             for (final source in sources.take(4))
-              ArtImage(source: source, size: size / 2, radius: 0),
+              ArtImage(
+                source: source,
+                size: size / 2,
+                radius: 0,
+                standIn: standIn == null ? null : standIn! / 2,
+              ),
           ],
         ),
       ),
@@ -101,11 +118,12 @@ class CollectionArtView extends StatelessWidget {
       source: sources.firstOrNull,
       size: size,
       icon: Icons.queue_music,
+      standIn: standIn,
     ),
     FavouritesArt() => DecoratedBox(
       decoration: BoxDecoration(
         gradient: favouritesGradient,
-        borderRadius: BorderRadius.circular(size >= 120 ? 8 : 4),
+        borderRadius: BorderRadius.circular(artCorner(size)),
       ),
       child: SizedBox.square(
         dimension: size,
@@ -232,9 +250,9 @@ class CollectionHeader extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       ArtLanding(
-                        child: _Lifted(
-                          child: CollectionArtView(art: art, size: artSize),
-                        ),
+                        circle: art is PhotoArt,
+                        shadow: _lifted,
+                        child: CollectionArtView(art: art, size: artSize),
                       ),
                       const SizedBox(width: Space.xl),
                       Expanded(child: textColumn),
@@ -243,9 +261,9 @@ class CollectionHeader extends StatelessWidget {
                 else ...[
                   Center(
                     child: ArtLanding(
-                      child: _Lifted(
-                        child: CollectionArtView(art: art, size: artSize),
-                      ),
+                      circle: art is PhotoArt,
+                      shadow: _lifted,
+                      child: CollectionArtView(art: art, size: artSize),
                     ),
                   ),
                   const SizedBox(height: Space.lg),
@@ -269,26 +287,10 @@ class CollectionHeader extends StatelessWidget {
   }
 }
 
-/// A shadow under a header's picture, so it stands off its colour.
-class _Lifted extends StatelessWidget {
-  const _Lifted({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
-      boxShadow: [
-        BoxShadow(
-          color: Color(0x80000000),
-          blurRadius: 40,
-          offset: Offset(0, 8),
-        ),
-      ],
-    ),
-    child: child,
-  );
-}
+/// The shadow under a header's picture, so it stands off its colour.
+const _lifted = [
+  BoxShadow(color: Color(0x80000000), blurRadius: 40, offset: Offset(0, 8)),
+];
 
 /// The colour at the top of a page, fading into the page under it, moving
 /// to a new colour when the cover's is known.

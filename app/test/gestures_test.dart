@@ -1346,6 +1346,115 @@ void main() {
       expect(find.byType(ArtInFlight), findsNothing);
     });
 
+    for (final rows in [false, true]) {
+      testWidgets('moving: is the picture as its page has it, its corners and '
+          'its shadow coming round on the way, from '
+          '${rows ? 'a row' : 'a cover'}', (tester) async {
+        await pumpApp(tester, phone, motion: true);
+        if (rows) {
+          await tester.tap(find.byTooltip('Show as a list'));
+          await tester.pumpAndSettle();
+        }
+        final tapped = tester.widget<ArtTakeoff>(
+          find.descendant(
+            of: find
+                .ancestor(
+                  of: find.text('OK Computer'),
+                  matching: find.byType(InkWell),
+                )
+                .first,
+            matching: find.byType(ArtTakeoff),
+          ),
+        );
+
+        await tester.tap(find.text('OK Computer'));
+        await tester.pump();
+        await tester.pump();
+        final flight = find.byType(ArtInFlight);
+        expect(flight, findsOneWidget);
+        final drawn = tester.widget<ArtImage>(
+          find.descendant(of: flight, matching: find.byType(ArtImage)),
+        );
+        final landing = tester.widget<ArtImage>(
+          find.descendant(
+            of: find.byType(ArtLanding),
+            matching: find.byType(ArtImage),
+          ),
+        );
+        // As sharp as the page's own, which it turns into: the tile's only
+        // stands in until that is ready.
+        expect(drawn.size, closeTo(landing.size, 0.001));
+        expect(drawn.standIn, tapped.size);
+        final from = artCorner(tapped.size);
+        final to = artCorner(landing.size);
+        // A row's is less round than the page's; a cover in a grid, large
+        // too, as round, and not the rounder for being drawn larger.
+        expect(from, rows ? lessThan(to) : to);
+
+        double corner() =>
+            (tester
+                        .widget<ClipRRect>(
+                          find
+                              .descendant(
+                                of: flight,
+                                matching: find.byType(ClipRRect),
+                              )
+                              .first,
+                        )
+                        .borderRadius
+                    as BorderRadius)
+                .topLeft
+                .x;
+        double shade() =>
+            (tester
+                        .widget<DecoratedBox>(
+                          find
+                              .descendant(
+                                of: flight,
+                                matching: find.byType(DecoratedBox),
+                              )
+                              .first,
+                        )
+                        .decoration
+                    as BoxDecoration)
+                .boxShadow!
+                .single
+                .color
+                .a;
+
+        // Each frame a little nearer the page's, never past it.
+        final corners = [corner()];
+        final shades = [shade()];
+        while (tester.any(flight)) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (!tester.any(flight)) break;
+          corners.add(corner());
+          shades.add(shade());
+        }
+        expect(corners.first, closeTo(from, (to - from).abs() / 2));
+        expect(corners.last, closeTo(to, 0.2));
+        for (var i = 1; i < corners.length; i++) {
+          expect(
+            (corners[i] - to).abs(),
+            lessThanOrEqualTo((corners[i - 1] - to).abs()),
+          );
+          expect(shades[i], greaterThanOrEqualTo(shades[i - 1]));
+        }
+        expect(shades.first, lessThan(0.3));
+        expect(shades.last, closeTo(0.5, 0.02));
+        // Landed, the page's own is where it was, as round.
+        final page = tester.widget<ClipRRect>(
+          find
+              .descendant(
+                of: find.byType(ArtLanding),
+                matching: find.byType(ClipRRect),
+              )
+              .first,
+        );
+        expect((page.borderRadius as BorderRadius).topLeft.x, to);
+      });
+    }
+
     testWidgets('moving: comes back with a finger dragging its page away', (
       tester,
     ) async {

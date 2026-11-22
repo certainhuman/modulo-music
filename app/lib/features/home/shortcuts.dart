@@ -97,8 +97,12 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
                 else
                   ArtTakeoff(
                     size: height,
-                    picture: (size) =>
-                        CollectionArtView(art: shortcut.art, size: size),
+                    circle: shortcut.art is PhotoArt,
+                    picture: (size, standIn) => CollectionArtView(
+                      art: shortcut.art,
+                      size: size,
+                      standIn: standIn,
+                    ),
                   ),
                 const SizedBox(width: Space.md),
                 Expanded(

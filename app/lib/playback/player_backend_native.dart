@@ -12,6 +12,9 @@ Mpv? mpvOf(Player player) {
 /// Only a web browser's player has a [WebGain].
 WebGain? webGainFor(Player player) => null;
 
+/// Only a web browser calls cutting the start of a track short a failure.
+void allowInterruptedPlay(Player player) {}
+
 class _NativeMpv implements Mpv {
   _NativeMpv(this._player);
 

@@ -22,6 +22,38 @@ WebGain? webGainFor(Player player) {
   return platform is WebPlayer ? _ElementGain(platform.element) : null;
 }
 
+/// Stops [player] calling it a failure when starting a track is cut short.
+///
+/// A browser rejects the promise of `play()` with an `AbortError` when a
+/// pause or another track comes before the sound does, as they do when
+/// skipping quickly, and media_kit reports every rejection as an error. A
+/// track that cannot play rejects with another name, which still gets
+/// through, as do the element's own errors.
+void allowInterruptedPlay(Player player) {
+  final platform = player.platform;
+  if (platform is! WebPlayer) return;
+  // Through JavaScript, because media_kit expects what the browser rejected
+  // with, which would not survive being thrown again from Dart.
+  final JSObject element = platform.element;
+  final play = element.getProperty<JSFunction>('play'.toJS);
+  final promises = globalContext.getProperty<JSObject>('Promise'.toJS);
+  final unlessCutShort = ((JSAny? reason) {
+    final cutShort =
+        reason.isA<web.DOMException>() &&
+        (reason as web.DOMException).name == 'AbortError';
+    return cutShort
+        ? null
+        : promises.callMethod<JSPromise>('reject'.toJS, reason);
+  }).toJS;
+  element.setProperty(
+    'play'.toJS,
+    (() {
+      final JSObject started = play.callAsFunction(element) as JSPromise;
+      return started.callMethod<JSPromise>('catch'.toJS, unlessCutShort);
+    }).toJS,
+  );
+}
+
 class _ElementGain implements WebGain {
   _ElementGain(this._element);
 

@@ -10,6 +10,8 @@ import 'package:modulo/playback/stream_addresses.dart';
 /// the web, where it plays through the browser's own media element.
 class MediaKitEngine implements PlaybackEngine {
   MediaKitEngine() {
+    // Skipping or pausing before the sound starts is no error.
+    allowInterruptedPlay(_player);
     // Opens the next track before the current one ends, so one that has to
     // be streamed from a source is ready when it is reached.
     if (_mpv case final mpv?) {

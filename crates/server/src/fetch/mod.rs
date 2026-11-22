@@ -119,7 +119,8 @@ pub struct Quality {
 /// Something a source has that might be the wanted track.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Candidate {
-    /// The source's own ID for it.
+    /// The source's own ID for it. It can hold what is secret, as a torrent's
+    /// links do, so people are never sent it: see `upgrade::Offer::public_id`.
     pub id: String,
     pub title: String,
     pub duration_ms: Option<i64>,

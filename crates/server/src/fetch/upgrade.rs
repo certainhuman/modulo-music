@@ -15,6 +15,7 @@
 //! deleted. Files in the music folder are never touched.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::jobs::{self, Job};
@@ -45,6 +46,17 @@ pub struct Choice {
 }
 
 impl Offer {
+    /// What people know the offer by, and choose it with. The source's own ID
+    /// stays on the server, as it can hold secrets: Prowlarr's links carry
+    /// its API key, and magnet links passkeys. A one-way hash of it names the
+    /// same offer, whenever it was saved, and says nothing else.
+    pub fn public_id(&self) -> String {
+        Sha256::digest(self.candidate.id.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     pub fn is(&self, choice: &Choice) -> bool {
         self.source == choice.source && self.candidate.id == choice.id
     }

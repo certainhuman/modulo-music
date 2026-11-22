@@ -7,17 +7,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::StatusCode;
-use common::{ALBUM, MusicFolder, audio_fixture, get, mount_album, post};
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use common::{ALBUM, MusicFolder, audio_fixture, get, mount_album, post, send_raw};
 use modulo_server::fetch::jobs;
+use modulo_server::fetch::prowlarr::{Polling, Prowlarr, Settings};
 use modulo_server::fetch::{
     BoxFuture, Candidate, Fetcher, Lane, Quality, Source, SourceError, Wanted,
 };
 use modulo_server::storage::AudioStore;
-use modulo_server::{AppState, api};
+use modulo_server::{AppState, api, auth};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
-use wiremock::MockServer;
+use wiremock::matchers::{body_string_contains, method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// What a made-up source hands over for an offer.
 #[derive(Clone, Copy)]
@@ -283,6 +286,19 @@ impl Setup {
         .1
     }
 
+    /// The ID people are given for the offer made as `offer(id, ..)`.
+    async fn id_of(&self, id: &str) -> String {
+        let status = self.status().await;
+        status["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|offer| offer["title"] == format!("Airbag ({id})"))
+            .and_then(|offer| offer["id"].as_str())
+            .unwrap()
+            .to_owned()
+    }
+
     async fn renditions(&self) -> Vec<Value> {
         let (_, track) = get(
             &self.app,
@@ -341,10 +357,10 @@ async fn the_best_better_offer_replaces_what_was_fetched_before() {
     let status = setup.status().await;
     assert_eq!(status["state"], "done");
     let offers = status["offers"].as_array().unwrap();
-    assert_eq!(offers[0]["id"], "flac");
+    assert_eq!(offers[0]["title"], "Airbag (flac)");
     assert_eq!(offers[0]["chosen"], true);
     assert_eq!(offers[0]["source_name"], "offering");
-    assert_eq!(offers[1]["id"], "mp3-128");
+    assert_eq!(offers[1]["title"], "Airbag (mp3-128)");
     assert_eq!(offers[1]["chosen"], false);
 }
 
@@ -400,11 +416,13 @@ async fn a_person_can_choose_an_offer_the_server_would_not() {
         let app = setup.app.clone();
         async move { post(&app, &uri, body).await }
     };
-    let (status, body) = choose("mp3-64").await;
+    let offered = setup.id_of("mp3-64").await;
+    assert_ne!(offered, "mp3-64", "the source's own ID was given");
+    let (status, body) = choose(&offered).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "queued");
     // Only once the server is done with a track.
-    let (status, body) = choose("mp3-64").await;
+    let (status, body) = choose(&offered).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"]["code"], "upgrade_in_progress");
 
@@ -419,8 +437,11 @@ async fn a_person_can_choose_an_offer_the_server_would_not() {
     assert_eq!(renditions.len(), 1);
     assert_eq!(renditions[0]["provider"], "offering");
 
-    let (status, _) = choose("never-offered").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Nor is an offer known by its source's own ID.
+    for id in ["never-offered", "mp3-64"] {
+        let (status, _) = choose(id).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+    }
 }
 
 #[tokio::test]
@@ -552,4 +573,175 @@ async fn better_audio_replaces_a_copy_saved_into_the_music_folder_but_not_the_ow
     assert!(music.path("Radiohead/OK Computer/01 Airbag.wav").is_file());
     assert!(music.path("Radiohead/OK Computer/cover.jpg").is_file());
     assert!(setup.stored_files().is_empty());
+}
+
+#[tokio::test]
+async fn an_offer_is_chosen_without_anyone_being_sent_what_is_secret_in_it() {
+    const KEY: &str = "test-only-prowlarr-key";
+    const PASSKEY: &str = "test-only-tracker-passkey";
+    const PASSWORD: &str = "test-only-qbittorrent-password";
+    const MEMBER: &str = "test-member-token";
+    let magnet = |hash: char| {
+        format!(
+            "magnet:?xt=urn:btih:{}&tr=http://tracker.invalid/{PASSKEY}/announce",
+            hash.to_string().repeat(40)
+        )
+    };
+
+    // Prowlarr and qBittorrent, both.
+    let programs = MockServer::start().await;
+    let downloads = tempfile::tempdir().unwrap();
+    let source = Prowlarr::new(Settings {
+        prowlarr_url: &programs.uri(),
+        prowlarr_api_key: KEY,
+        qbittorrent_url: &programs.uri(),
+        qbittorrent_username: "modulo",
+        qbittorrent_password: PASSWORD,
+        downloads: downloads.path().to_owned(),
+        time_limit: Some(Duration::from_secs(5)),
+    })
+    .unwrap()
+    .with_polling(Polling(Duration::from_millis(1)));
+    let setup = setup(vec![Arc::new(source) as Arc<dyn Source>]).await;
+
+    let audio = wav(AIRBAG_MS.with(|length| *length.lock().unwrap()));
+    std::fs::create_dir_all(downloads.path().join("OK Computer")).unwrap();
+    std::fs::write(downloads.path().join("OK Computer/01 Airbag.wav"), &audio).unwrap();
+    // One release has the key in its link, the other a passkey in its magnet.
+    Mock::given(path("/api/v1/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {
+                "guid": "1", "title": "Radiohead - OK Computer [FLAC]", "seeders": 5,
+                "protocol": "torrent",
+                "downloadUrl": format!("{}/1/download?apikey={KEY}&link=abc", programs.uri()),
+            },
+            {
+                "guid": "2", "title": "Radiohead - OK Computer [MP3 320]", "seeders": 5,
+                "protocol": "torrent",
+                "magnetUrl": magnet('b'),
+            },
+        ])))
+        .mount(&programs)
+        .await;
+    Mock::given(path("/1/download"))
+        .and(query_param("apikey", KEY))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", magnet('a')))
+        .expect(1)
+        .mount(&programs)
+        .await;
+    Mock::given(path("/api/v2/auth/login"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "SID=session-1; path=/")
+                .set_body_string("Ok."),
+        )
+        .mount(&programs)
+        .await;
+    Mock::given(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&programs)
+        .await;
+    for hash in ["aaaa", "bbbb"] {
+        Mock::given(method("POST"))
+            .and(path("/api/v2/torrents/add"))
+            .and(body_string_contains(hash))
+            .and(body_string_contains(PASSKEY))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&programs)
+            .await;
+    }
+    Mock::given(path("/api/v2/torrents/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "index": 0, "name": "OK Computer/01 Airbag.wav", "size": audio.len(),
+            "progress": 1.0, "priority": 1,
+        }])))
+        .mount(&programs)
+        .await;
+    for done in ["filePrio", "start"] {
+        Mock::given(path(format!("/api/v2/torrents/{done}")))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&programs)
+            .await;
+    }
+
+    let member = auth::store::create_user(&setup.state.db, "member", "!", false)
+        .await
+        .unwrap();
+    auth::store::create_session(&setup.state.db, member.id, &auth::hash_token(MEMBER), "x")
+        .await
+        .unwrap();
+    // Asks as the member, and looks through all that comes back.
+    let ask = |method: Method, uri: String, body: Value| {
+        let app = setup.app.clone();
+        async move {
+            let request = Request::builder()
+                .method(method)
+                .uri(&uri)
+                .header(header::AUTHORIZATION, format!("Bearer {MEMBER}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let (status, headers, bytes) = send_raw(&app, request).await;
+            let sent = format!("{headers:?} {}", String::from_utf8_lossy(&bytes));
+            for secret in [KEY, PASSKEY, PASSWORD, "apikey", "magnet:"] {
+                assert!(!sent.contains(secret), "{uri} sent {secret}: {sent}");
+            }
+            let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (status, body)
+        }
+    };
+    let track = format!("/api/v1/catalog/tracks/{}", setup.airbag);
+    let album = format!("/api/v1/catalog/albums/{}", setup.album);
+    let upgrade = format!("{track}/upgrade");
+    let choose = format!("{upgrade}/choose");
+    let offer = |status: &Value, named: &str| {
+        status["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|offer| offer["title"].as_str().unwrap().contains(named))
+            .unwrap_or_else(|| panic!("no {named} in {status}"))
+            .clone()
+    };
+
+    let (status, body) = ask(Method::POST, upgrade.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(setup.fetcher.run_next_upgrade().await.unwrap());
+    let (_, found) = ask(Method::GET, upgrade.clone(), json!({})).await;
+    assert_eq!(found["state"], "done", "{found}");
+    assert_eq!(offer(&found, "FLAC")["chosen"], true);
+
+    let mp3 = offer(&found, "MP3");
+    let body = json!({ "source": mp3["source"], "id": mp3["id"] });
+    let (status, body) = ask(Method::POST, choose.clone(), body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(setup.fetcher.run_next_upgrade().await.unwrap());
+    let (_, fetched) = ask(Method::GET, upgrade.clone(), json!({})).await;
+    assert_eq!(fetched["state"], "done", "{fetched}");
+    assert_eq!(offer(&fetched, "MP3")["chosen"], true);
+    assert_eq!(offer(&fetched, "FLAC")["chosen"], false);
+
+    // Nor does anything else said of the track once it has that audio.
+    for uri in [
+        track.clone(),
+        format!("{track}/levels"),
+        album.clone(),
+        format!("{album}/upgrade"),
+        format!("{album}/fetch"),
+    ] {
+        ask(Method::GET, uri, json!({})).await;
+    }
+
+    // Nor does a failure say so.
+    programs.verify().await;
+    programs.reset().await;
+    let flac = offer(&fetched, "FLAC");
+    let body = json!({ "source": flac["source"], "id": flac["id"] });
+    let (status, body) = ask(Method::POST, choose, body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(setup.fetcher.run_next_upgrade().await.unwrap());
+    let (_, failed) = ask(Method::GET, upgrade, json!({})).await;
+    assert_eq!(failed["state"], "failed", "{failed}");
+    ask(Method::GET, format!("{album}/upgrade"), json!({})).await;
 }

@@ -21,6 +21,7 @@ pub struct OfferView {
     /// The source's key, and what it is called.
     source: String,
     source_name: String,
+    /// [`Offer::public_id`], never the source's own.
     id: String,
     title: String,
     duration_ms: Option<i64>,
@@ -89,9 +90,9 @@ async fn track_status(state: &AppState, track_id: Uuid) -> Result<Json<TrackUpgr
                 .as_ref()
                 .is_some_and(|quality| is_better(quality, current.as_ref())),
             chosen: chosen.as_ref().is_some_and(|chosen| offer.is(chosen)),
+            id: offer.public_id(),
             source_name: source_name(&offer.source),
             source: offer.source,
-            id: offer.candidate.id,
             title: offer.candidate.title,
             duration_ms: offer.candidate.duration_ms,
             quality: offer.candidate.quality,
@@ -145,6 +146,7 @@ pub async fn request_track(
 #[derive(Debug, Deserialize)]
 pub struct Chosen {
     source: String,
+    /// As the offer's [`OfferView`] gave it.
     id: String,
 }
 
@@ -173,14 +175,15 @@ pub async fn choose(
         .as_deref()
         .and_then(|offers| serde_json::from_str(offers).ok())
         .unwrap_or_default();
-    let choice = Choice {
-        source: chosen.source,
-        id: chosen.id,
-        by_person: true,
-    };
-    if !offers.iter().any(|offer| offer.is(&choice)) {
-        return Err(ApiError::NotFound("offer"));
-    }
+    let choice = offers
+        .iter()
+        .find(|offer| offer.source == chosen.source && offer.public_id() == chosen.id)
+        .map(|offer| Choice {
+            source: offer.source.clone(),
+            id: offer.candidate.id.clone(),
+            by_person: true,
+        })
+        .ok_or(ApiError::NotFound("offer"))?;
     fetcher
         .request_upgrade(track_id, Some(session.user.id), Some((&offers, &choice)))
         .await?;

@@ -19,7 +19,7 @@ use reqwest::{StatusCode, Url, redirect};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
-use super::downloaded::{audio_kind, copy_into, find_finished, last_part};
+use super::downloaded::{arrived, audio_kind, copy_into, last_part};
 use super::progress::{Report, Transfer};
 use super::qbittorrent::{QBittorrent, Torrent, TorrentFile, TorrentInfo};
 use super::torrent::{info_hash, magnet_hash};
@@ -294,16 +294,14 @@ impl Prowlarr {
             tokio::time::sleep(self.polling.0).await;
         }
 
-        let downloads = self.downloads.clone();
-        let relative = PathBuf::from(&wanted.name);
-        let name = last_part(&wanted.name).to_owned();
-        let size = wanted.size;
-        let found = tokio::task::spawn_blocking(move || {
-            find_finished(&downloads, &[relative], &name, Some(size))
-        })
+        let found = arrived(
+            self.downloads.clone(),
+            vec![PathBuf::from(&wanted.name)],
+            last_part(&wanted.name).to_owned(),
+            Some(wanted.size),
+            self.polling.0,
+        )
         .await
-        .ok()
-        .flatten()
         .ok_or_else(|| {
             SourceError(
                 "qBittorrent says the file is complete, but it is not in its downloads folder \

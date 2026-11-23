@@ -3,7 +3,9 @@
 //! The answers below follow the shape of slskd's API (version 0). They were
 //! written from its documentation, not recorded from a running slskd.
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,6 +33,7 @@ fn quick(slskd: Slskd) -> Slskd {
     slskd.with_polling(Polling {
         search: Duration::from_millis(1),
         download: Duration::from_millis(1),
+        busy: Duration::from_millis(1),
     })
 }
 
@@ -194,6 +197,41 @@ async fn a_chosen_file_is_downloaded_and_copied_out_of_slskds_folder() {
             .join("OK Computer/02 Paranoid Android.flac")
             .exists()
     );
+}
+
+/// slskd calls a download succeeded before it has moved the file out of its
+/// incomplete folder: a copy, when the two are separate mounts.
+#[tokio::test]
+async fn a_file_slskd_is_still_moving_is_waited_for() {
+    let downloads = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    let source = Slskd::new(&server.uri(), KEY, downloads.path().to_owned(), None)
+        .unwrap()
+        .with_polling(Polling {
+            search: Duration::from_millis(1),
+            download: Duration::from_millis(10),
+            busy: Duration::from_millis(1),
+        });
+    let candidate = found_flac(&source, &server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(transfers("Completed, Succeeded"))
+        .mount(&server)
+        .await;
+    let folder = downloads.path().join("OK Computer");
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(40));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("02 Paranoid Android.flac");
+        std::fs::write(&file, vec![7u8; 15_000]).unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        std::fs::write(&file, vec![7u8; 40_000]).unwrap();
+    });
+
+    let work = tempfile::tempdir().unwrap();
+    let file = source.fetch(&candidate, work.path()).await.unwrap();
+
+    assert_eq!(std::fs::read(&file).unwrap().len(), 40_000);
 }
 
 #[tokio::test]
@@ -540,4 +578,242 @@ async fn a_finished_download_is_not_dropped_when_stopped() {
         .await;
 
     source.cancel(&candidate).await;
+}
+
+#[tokio::test]
+async fn slskd_too_busy_to_queue_a_download_is_asked_again() {
+    let downloads = tempfile::tempdir().unwrap();
+    std::fs::write(
+        downloads.path().join("02 Paranoid Android.flac"),
+        vec![7u8; 40_000],
+    )
+    .unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    let candidate = found_flac(&source, &server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(ResponseTemplate::new(404))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(transfers("Completed, Succeeded"))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    // slskd queues two downloads at a time, for everyone using it.
+    Mock::given(method("POST"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(ResponseTemplate::new(429))
+        .up_to_n_times(2)
+        .with_priority(1)
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(ResponseTemplate::new(201))
+        .with_priority(2)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let work = tempfile::tempdir().unwrap();
+    assert!(source.fetch(&candidate, work.path()).await.is_ok());
+}
+
+#[tokio::test]
+async fn slskd_that_stays_too_busy_says_so() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    let candidate = found_flac(&source, &server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(ResponseTemplate::new(429))
+        .expect(20)
+        .mount(&server)
+        .await;
+
+    let work = tempfile::tempdir().unwrap();
+    let error = source.fetch(&candidate, work.path()).await.unwrap_err();
+
+    assert_eq!(
+        error.0,
+        "slskd was too busy with other requests to take this one for a minute."
+    );
+}
+
+#[tokio::test]
+async fn a_search_slskd_is_too_busy_to_start_is_asked_again() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    // slskd starts one search at a time, for everyone using it.
+    Mock::given(method("POST"))
+        .and(path("/api/v0/searches"))
+        .respond_with(ResponseTemplate::new(429))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_search(&server).await;
+
+    assert_eq!(source.find(&wanted()).await.unwrap().len(), 2);
+}
+
+/// Requests of one kind under way at once at a stand-in for slskd, and the
+/// most there ever were.
+#[derive(Default)]
+struct Crowd {
+    now: AtomicUsize,
+    most: AtomicUsize,
+    seen: AtomicUsize,
+}
+
+impl Crowd {
+    async fn through(&self) {
+        let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
+        self.seen.fetch_add(1, Ordering::SeqCst);
+        // Long enough for every other request sent at once to arrive.
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        self.now.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Default)]
+struct Busy {
+    searching: Crowd,
+    queuing: Crowd,
+    queued: Mutex<HashSet<String>>,
+}
+
+/// A stand-in for slskd that takes its time starting searches and queuing
+/// downloads, and counts how many it is asked for at once. Where it
+/// answers.
+async fn busy_slskd(busy: Arc<Busy>) -> String {
+    use axum::extract::{Path, State};
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use axum::routing::{delete, get, post};
+    use axum::{Json, Router};
+
+    let app = Router::new()
+        .route(
+            "/api/v0/searches",
+            post(|State(busy): State<Arc<Busy>>| async move {
+                busy.searching.through().await;
+                Json(json!({ "id": "search", "isComplete": true }))
+            }),
+        )
+        .route(
+            "/api/v0/searches/{id}/responses",
+            get(|| async { Json(json!([])) }),
+        )
+        .route(
+            "/api/v0/searches/{id}",
+            delete(|| async { StatusCode::NO_CONTENT }),
+        )
+        .route(
+            "/api/v0/transfers/downloads/{user}",
+            post(
+                |State(busy): State<Arc<Busy>>, Path(user): Path<String>| async move {
+                    busy.queuing.through().await;
+                    busy.queued.lock().unwrap().insert(user);
+                    StatusCode::CREATED
+                },
+            )
+            .get(
+                |State(busy): State<Arc<Busy>>, Path(user): Path<String>| async move {
+                    if !busy.queued.lock().unwrap().contains(&user) {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    Json(json!({
+                        "username": user,
+                        "directories": [{ "directory": "Music", "files": [{
+                            "id": "transfer", "username": user,
+                            "filename": format!(r"Music\{user}.flac"), "size": 5,
+                            "state": "Completed, Succeeded",
+                            "requestedAt": "2026-11-23T20:00:00"
+                        }] }]
+                    }))
+                    .into_response()
+                },
+            ),
+        )
+        .with_state(busy);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}")
+}
+
+/// Three searches and three downloads from three people, all at once, with
+/// `at_once` downloads queued at a time if given: the most searches, then
+/// the most downloads, slskd was asked to start at once.
+async fn all_at_once(at_once: Option<usize>) -> (usize, usize) {
+    let busy = Arc::new(Busy::default());
+    let base = busy_slskd(Arc::clone(&busy)).await;
+    let downloads = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(downloads.path().join("Music")).unwrap();
+    let people = ["ann", "bo", "cy"];
+    for person in people {
+        std::fs::write(
+            downloads.path().join(format!("Music/{person}.flac")),
+            b"12345",
+        )
+        .unwrap();
+    }
+    let source = quick(Slskd::new(&base, KEY, downloads.path().to_owned(), None).unwrap());
+    let source = match at_once {
+        Some(at_once) => source.queuing_at_once(at_once),
+        None => source,
+    };
+    let offers: Vec<Candidate> = people
+        .iter()
+        .map(|person| Candidate {
+            id: json!({ "user": person, "file": format!(r"Music\{person}.flac"), "size": 5 })
+                .to_string(),
+            title: (*person).to_owned(),
+            duration_ms: None,
+            quality: None,
+            size_bytes: Some(5),
+            detail: None,
+        })
+        .collect();
+    let work = tempfile::tempdir().unwrap();
+
+    let wanted = wanted();
+    let (searched, fetched) = tokio::join!(
+        futures_util::future::join_all(people.iter().map(|_| source.find(&wanted))),
+        futures_util::future::join_all(offers.iter().map(|offer| source.fetch(offer, work.path()))),
+    );
+
+    assert!(searched.iter().all(Result::is_ok));
+    assert!(fetched.iter().all(Result::is_ok), "{fetched:?}");
+    assert_eq!(busy.searching.seen.load(Ordering::SeqCst), 3);
+    assert_eq!(busy.queuing.seen.load(Ordering::SeqCst), 3);
+    (
+        busy.searching.most.load(Ordering::SeqCst),
+        busy.queuing.most.load(Ordering::SeqCst),
+    )
+}
+
+#[tokio::test]
+async fn searches_start_one_at_a_time_and_downloads_queue_one_at_a_time_by_default() {
+    assert_eq!(all_at_once(None).await, (1, 1));
+}
+
+#[tokio::test]
+async fn two_downloads_queue_at_once_when_the_administrator_says_so() {
+    assert_eq!(all_at_once(Some(2)).await, (1, 2));
+    // Never more than slskd takes.
+    assert_eq!(all_at_once(Some(5)).await, (1, 2));
 }

@@ -481,7 +481,9 @@ with:
 - slskd's downloads folder as the server sees it, which must be readable by
   the server: on the same machine, or a shared or mounted folder;
 - optionally, how long one download may take before it is given up (an
-  hour by default).
+  hour by default);
+- optionally, how many downloads it asks slskd to queue at once: 1 (the
+  default) or 2.
 
 For a track, the server searches Soulseek for its artist and title for 15
 seconds and ranks the audio files offered: lossless first, then by bit
@@ -491,10 +493,22 @@ for it, and copies the finished file out of slskd's folder; slskd keeps its
 copy and goes on sharing it. A download slskd already has, as after the
 server restarted, is waited for rather than asked for again. The file is
 only looked for inside slskd's folder, by its name and size, and is thrown
-away unless it is audio the server can read.
+away unless it is audio the server can read. slskd says a download is done
+before it has moved the file out of its incomplete folder, a copy that takes
+a few seconds when the two folders are separate mounts, so the server keeps
+looking for up to two minutes, and takes the file once it is whole and has
+stopped changing.
 
-The server's tests check this against a stand-in for slskd's API written
-from its documentation; it has not been run against a real slskd yet.
+slskd starts one search at a time and queues two downloads at a time, for
+everyone using it, and turns away more (HTTP 429) rather than have them
+wait. So the server starts its searches one at a time, and queues one
+download at a time unless the administrator says two; 1 leaves room for
+someone queuing from slskd's own page, and 2 gets through an album from one
+person sooner, and past someone slow to answer. A request slskd turns away
+as busy all the same is sent again every three seconds for up to a minute.
+
+The server's tests check this against stand-ins for slskd's API, written
+from its documentation and its source (version 0.26.2).
 
 ### Prowlarr and qBittorrent
 
@@ -516,7 +530,9 @@ then the number of seeders.
 The chosen torrent is added to qBittorrent under the category `modulo`,
 with every file turned off except the track's, which is the audio file whose
 name has every word of the track's title. Once that file is complete it is
-copied out of qBittorrent's folder. The torrent stays in qBittorrent and
+copied out of qBittorrent's folder, waiting up to a few minutes for it to
+be whole there if qBittorrent is still moving or renaming it. The torrent
+stays in qBittorrent and
 seeds under qBittorrent's own rules; give the `modulo` category a ratio or
 time limit there if it should not seed for ever. When another track of the
 same album is wanted later, that file of the same torrent is turned on. A

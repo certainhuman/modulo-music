@@ -15,9 +15,10 @@ use std::time::Duration;
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
-use super::downloaded::{copy_into, find_finished, last_part, quality_of};
+use super::downloaded::{arrived, copy_into, last_part, quality_of};
 use super::progress::{self, Report};
 use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted};
 
@@ -32,12 +33,20 @@ const MOST_RESPONSES: u32 = 100;
 const MOST_FILES: u32 = 1000;
 /// How long a download may take unless the administrator says otherwise.
 pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
+/// The most downloads slskd queues at once, for everyone using it: it turns
+/// away more (HTTP 429) rather than have them wait.
+pub const MOST_QUEUED_AT_ONCE: usize = 2;
+/// How many times a request slskd turned away as busy is sent, at
+/// [`Polling::busy`] apart: a minute at the usual 3 s.
+const BUSY_TRIES: u32 = 20;
 
 /// How often slskd is asked how things are going.
 #[derive(Debug, Clone, Copy)]
 pub struct Polling {
     pub search: Duration,
     pub download: Duration,
+    /// How long to wait before asking again when slskd was busy.
+    pub busy: Duration,
 }
 
 impl Default for Polling {
@@ -45,6 +54,7 @@ impl Default for Polling {
         Self {
             search: Duration::from_secs(1),
             download: Duration::from_secs(3),
+            busy: Duration::from_secs(3),
         }
     }
 }
@@ -57,6 +67,11 @@ pub struct Slskd {
     downloads: PathBuf,
     time_limit: Duration,
     polling: Polling,
+    /// slskd starts one search at a time, for everyone using it.
+    searching: Semaphore,
+    /// And queues [`MOST_QUEUED_AT_ONCE`] downloads; the server asks for
+    /// fewer, as the administrator says.
+    queuing: Semaphore,
 }
 
 /// What identifies a file on Soulseek: who shares it, and its path there.
@@ -87,12 +102,21 @@ impl Slskd {
             downloads,
             time_limit: time_limit.unwrap_or(DEFAULT_TIME_LIMIT),
             polling: Polling::default(),
+            searching: Semaphore::new(1),
+            queuing: Semaphore::new(1),
         })
     }
 
     /// For tests, which cannot wait seconds between questions.
     pub fn with_polling(mut self, polling: Polling) -> Self {
         self.polling = polling;
+        self
+    }
+
+    /// How many downloads are asked of slskd at once: one unless the
+    /// administrator says two, which is as many as slskd takes.
+    pub fn queuing_at_once(mut self, at_once: usize) -> Self {
+        self.queuing = Semaphore::new(at_once.clamp(1, MOST_QUEUED_AT_ONCE));
         self
     }
 
@@ -119,16 +143,42 @@ impl Slskd {
         request: reqwest::RequestBuilder,
     ) -> Result<T, SourceError> {
         let response = request.send().await.map_err(unreachable)?;
-        let response = check_status(response)?;
-        response.json().await.map_err(|_| {
-            SourceError("slskd answered in a way the server did not understand.".into())
-        })
+        read(check_status(response)?).await
+    }
+
+    /// Sends a request of a kind slskd takes only so many of at once, for
+    /// everyone using it, and turns away beyond that (HTTP 429): holding
+    /// one of `turns` while it is under way, and asking again a little
+    /// later, for up to a minute, when slskd is busy all the same, as when
+    /// someone is using slskd's own page.
+    async fn when_free(
+        &self,
+        turns: &Semaphore,
+        request: impl Fn() -> Result<reqwest::RequestBuilder, SourceError>,
+    ) -> Result<reqwest::Response, SourceError> {
+        for attempt in 1..=BUSY_TRIES {
+            let response = {
+                // Never closed, so a turn always comes.
+                let _turn = turns.acquire().await.ok();
+                request()?.send().await.map_err(unreachable)?
+            };
+            if response.status() != StatusCode::TOO_MANY_REQUESTS {
+                return check_status(response);
+            }
+            if attempt < BUSY_TRIES {
+                tokio::time::sleep(self.polling.busy).await;
+            }
+        }
+        Err(SourceError(
+            "slskd was too busy with other requests to take this one for a minute.".into(),
+        ))
     }
 
     async fn search(&self, text: &str) -> Result<Vec<Response>, SourceError> {
-        let search: Search = self
-            .call(
-                self.request(reqwest::Method::POST, "api/v0/searches")?
+        let response = self
+            .when_free(&self.searching, || {
+                Ok(self
+                    .request(reqwest::Method::POST, "api/v0/searches")?
                     .json(&json!({
                         "searchText": text,
                         "searchTimeout": SEARCH_TIME.as_millis() as u64,
@@ -136,9 +186,10 @@ impl Slskd {
                         "minimumResponseFileCount": 1,
                         "responseLimit": MOST_RESPONSES,
                         "fileLimit": MOST_FILES,
-                    })),
-            )
+                    })))
+            })
             .await?;
+        let search: Search = read(response).await?;
 
         // Peers answer for as long as the search runs; give it a little
         // longer than that to say it is done.
@@ -221,16 +272,15 @@ impl Slskd {
             .as_ref()
             .is_some_and(|transfer| !transfer.state.contains("Completed") || transfer.succeeded());
         if !still_useful {
-            let response = self
-                .request(
-                    reqwest::Method::POST,
-                    &format!("api/v0/transfers/downloads/{}", encode(&file.user)),
-                )?
-                .json(&json!([{ "filename": file.file, "size": file.size }]))
-                .send()
-                .await
-                .map_err(unreachable)?;
-            check_status(response)?;
+            self.when_free(&self.queuing, || {
+                Ok(self
+                    .request(
+                        reqwest::Method::POST,
+                        &format!("api/v0/transfers/downloads/{}", encode(&file.user)),
+                    )?
+                    .json(&json!([{ "filename": file.file, "size": file.size }])))
+            })
+            .await?;
         }
 
         let deadline = Instant::now() + self.time_limit;
@@ -269,15 +319,16 @@ impl Slskd {
             .nth(1)
             .map(|parent| PathBuf::from(parent).join(name));
         let expected: Vec<PathBuf> = parent.into_iter().chain([PathBuf::from(name)]).collect();
-        let downloads = self.downloads.clone();
-        let name = name.to_owned();
-        let size = file.size;
-        let found = tokio::task::spawn_blocking(move || {
-            find_finished(&downloads, &expected, &name, Some(size))
-        })
+        // slskd says so before it has moved the file out of its incomplete
+        // folder.
+        let found = arrived(
+            self.downloads.clone(),
+            expected,
+            name.to_owned(),
+            Some(file.size),
+            self.polling.download,
+        )
         .await
-        .ok()
-        .flatten()
         .ok_or_else(|| {
             SourceError(
                 "slskd says the download finished, but the file is not in its downloads \
@@ -499,6 +550,16 @@ fn unreachable(error: reqwest::Error) -> SourceError {
     } else {
         "slskd could not be reached.".to_owned()
     })
+}
+
+/// Reads slskd's JSON answer.
+async fn read<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, SourceError> {
+    response
+        .json()
+        .await
+        .map_err(|_| SourceError("slskd answered in a way the server did not understand.".into()))
 }
 
 fn check_status(response: reqwest::Response) -> Result<reqwest::Response, SourceError> {

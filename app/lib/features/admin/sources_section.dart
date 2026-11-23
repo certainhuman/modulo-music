@@ -219,24 +219,35 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
               Text(source.about, style: theme.textTheme.bodyMedium),
               for (final field in source.fields) ...[
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _fields[field.key],
-                  obscureText: field.secret,
-                  autocorrect: false,
-                  keyboardType: field.kind == SourceFieldKind.minutes
-                      ? TextInputType.number
-                      : TextInputType.text,
-                  onChanged: (_) => _touched.add(field.key),
-                  decoration: InputDecoration(
-                    labelText: field.required
-                        ? field.label
-                        : '${field.label} (optional)',
-                    helperText: field.secret && field.isSet
-                        ? 'Set. Type a new one to replace it.'
-                        : field.help,
-                    helperMaxLines: 3,
+                if (field.kind == SourceFieldKind.choice &&
+                    field.choices.isNotEmpty)
+                  _ChoiceField(
+                    field: field,
+                    chosen: _fields[field.key]!.text.trim(),
+                    onChanged: (choice) => setState(() {
+                      _fields[field.key]!.text = choice ?? '';
+                      _touched.add(field.key);
+                    }),
+                  )
+                else
+                  TextField(
+                    controller: _fields[field.key],
+                    obscureText: field.secret,
+                    autocorrect: false,
+                    keyboardType: field.kind == SourceFieldKind.minutes
+                        ? TextInputType.number
+                        : TextInputType.text,
+                    onChanged: (_) => _touched.add(field.key),
+                    decoration: InputDecoration(
+                      labelText: field.required
+                          ? field.label
+                          : '${field.label} (optional)',
+                      helperText: field.secret && field.isSet
+                          ? 'Set. Type a new one to replace it.'
+                          : field.help,
+                      helperMaxLines: 3,
+                    ),
                   ),
-                ),
               ],
               if (checked != null) ...[
                 const SizedBox(height: 12),
@@ -279,6 +290,47 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
             child: const Text('Save'),
           ),
       ],
+    );
+  }
+}
+
+/// A setting that is one of a few values. None chosen leaves it to the
+/// server's default, which the help says; choosing the chosen one again
+/// goes back to that.
+class _ChoiceField extends StatelessWidget {
+  const _ChoiceField({
+    required this.field,
+    required this.chosen,
+    required this.onChanged,
+  });
+
+  final SourceField field;
+  final String chosen;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: field.required ? field.label : '${field.label} (optional)',
+        helperText: field.help,
+        helperMaxLines: 5,
+        border: InputBorder.none,
+        contentPadding: const EdgeInsets.only(top: 8),
+      ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: SegmentedButton<String>(
+          segments: [
+            for (final choice in field.choices)
+              ButtonSegment(value: choice, label: Text(choice)),
+          ],
+          selected: {if (field.choices.contains(chosen)) chosen},
+          emptySelectionAllowed: true,
+          showSelectedIcon: false,
+          onSelectionChanged: (selected) => onChanged(selected.firstOrNull),
+        ),
+      ),
     );
   }
 }

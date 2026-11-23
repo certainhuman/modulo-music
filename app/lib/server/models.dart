@@ -684,7 +684,7 @@ class SignedIn {
 
 enum SourceLane { fill, upgrade }
 
-enum SourceFieldKind { url, text, folder, minutes }
+enum SourceFieldKind { url, text, folder, minutes, choice }
 
 /// One thing a source of audio needs to know.
 class SourceField {
@@ -696,6 +696,7 @@ class SourceField {
     required this.secret,
     required this.required,
     required this.isSet,
+    this.choices = const [],
     this.value,
   });
 
@@ -707,6 +708,8 @@ class SourceField {
       (kind) => kind.name == json['kind'],
       orElse: () => SourceFieldKind.text,
     ),
+    // Servers from before choices leave them out.
+    choices: (json['choices'] as List<dynamic>? ?? const []).cast<String>(),
     secret: json['secret'] as bool,
     required: json['required'] as bool,
     isSet: json['is_set'] as bool,
@@ -717,6 +720,9 @@ class SourceField {
   final String label;
   final String help;
   final SourceFieldKind kind;
+
+  /// What a [SourceFieldKind.choice] may be.
+  final List<String> choices;
 
   /// Never shown once set, such as an API key.
   final bool secret;

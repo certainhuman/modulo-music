@@ -9,6 +9,7 @@
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use walkdir::WalkDir;
 
@@ -17,6 +18,14 @@ use super::Quality;
 /// How deep in the downloads folder a finished file is looked for when it
 /// is not where it was expected.
 const SEARCH_DEPTH: usize = 6;
+
+/// How many times a finished download is looked for, at the source's own
+/// interval, before it counts as missing: two minutes at slskd's 3 s. slskd
+/// says a download succeeded before it moves the file out of its incomplete
+/// folder, which is a copy when the two are separate mounts (two seconds for
+/// a 44 MB file on the NAS); qBittorrent can move or rename a finished file
+/// too.
+const ARRIVAL_LOOKS: u32 = 40;
 
 /// The codec, and whether it is lossless, for an audio file's extension.
 /// `None` for anything that is not audio the server can play.
@@ -106,6 +115,39 @@ pub fn find_finished(
         .find(|path| fits(path))
 }
 
+/// Waits for a download its program calls finished to arrive whole: found
+/// as [`find_finished`] finds it, and of the same size and modification time
+/// on two looks `every` apart, so that a file still being written is not
+/// taken. `None` when it has not after [`ARRIVAL_LOOKS`] looks.
+pub async fn arrived(
+    folder: PathBuf,
+    expected: Vec<PathBuf>,
+    name: String,
+    size: Option<u64>,
+    every: Duration,
+) -> Option<PathBuf> {
+    let mut last: Option<(PathBuf, u64, Option<SystemTime>)> = None;
+    for look in 1..=ARRIVAL_LOOKS {
+        let (folder, expected, name) = (folder.clone(), expected.clone(), name.clone());
+        let seen = tokio::task::spawn_blocking(move || {
+            let path = find_finished(&folder, &expected, &name, size)?;
+            let metadata = std::fs::metadata(&path).ok()?;
+            Some((path, metadata.len(), metadata.modified().ok()))
+        })
+        .await
+        .ok()
+        .flatten();
+        if seen.is_some() && seen == last {
+            return seen.map(|(path, ..)| path);
+        }
+        last = seen;
+        if look < ARRIVAL_LOOKS {
+            tokio::time::sleep(every).await;
+        }
+    }
+    None
+}
+
 /// Copies a finished download into the work folder `into`, under its own
 /// name, leaving the original for the other program to go on sharing.
 pub async fn copy_into(file: &Path, into: &Path) -> io::Result<PathBuf> {
@@ -159,6 +201,54 @@ mod tests {
             find_finished(folder.path(), &expected, "01 Song.flac", Some(9)),
             None
         );
+    }
+
+    /// Writes `bytes` of a file at `path` a little later, as slskd moving a
+    /// finished download does: first part of it, then the whole.
+    fn arriving(path: PathBuf, bytes: usize) {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            std::fs::write(&path, vec![1u8; bytes / 2]).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+            std::fs::write(&path, vec![1u8; bytes]).unwrap();
+        });
+    }
+
+    #[tokio::test]
+    async fn a_finished_file_is_waited_for_until_it_is_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(folder.path().join("Album")).unwrap();
+        let path = folder.path().join("Album/01 Song.flac");
+        arriving(path.clone(), 4000);
+
+        let found = arrived(
+            folder.path().to_owned(),
+            vec![PathBuf::from("Album/01 Song.flac")],
+            "01 Song.flac".into(),
+            Some(4000),
+            Duration::from_millis(10),
+        )
+        .await;
+
+        assert_eq!(found, Some(path.clone()));
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 4000);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_never_arrives_whole_is_given_up_on() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("01 Song.flac"), b"123").unwrap();
+
+        let found = arrived(
+            folder.path().to_owned(),
+            vec![],
+            "01 Song.flac".into(),
+            Some(5),
+            Duration::from_millis(1),
+        )
+        .await;
+
+        assert_eq!(found, None);
     }
 
     #[test]

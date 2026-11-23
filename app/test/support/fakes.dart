@@ -137,9 +137,13 @@ class FakePlaylist {
 }
 
 /// A source of audio as the fake server's administrator sees it: YouTube,
-/// ready, and Soulseek, which needs an address and a secret API key.
+/// ready, and Soulseek, which needs an address and a secret API key, and
+/// may be told how many downloads to queue at once.
 class FakeSource {
   FakeSource(this.key, this.name, {this.lane = 'fill', this.fields = const []});
+
+  /// The one field that is a choice, and not required.
+  static const _choice = 'queue_at_once';
 
   final String key;
   final String name;
@@ -148,7 +152,8 @@ class FakeSource {
   bool enabled = true;
   final values = <String, String>{};
 
-  bool get available => fields.every(values.containsKey);
+  bool get available =>
+      fields.where((field) => field != _choice).every(values.containsKey);
 
   Map<String, Object?> toJson() => {
     'key': key,
@@ -163,11 +168,20 @@ class FakeSource {
       for (final field in fields)
         {
           'key': field,
-          'label': field == 'url' ? 'Address' : 'API key',
-          'help': '',
-          'kind': field == 'url' ? 'url' : 'text',
+          'label': switch (field) {
+            'url' => 'Address',
+            _choice => 'Downloads queued at once',
+            _ => 'API key',
+          },
+          'help': field == _choice ? '1 if left empty.' : '',
+          'kind': switch (field) {
+            'url' => 'url',
+            _choice => 'choice',
+            _ => 'text',
+          },
+          'choices': field == _choice ? ['1', '2'] : <String>[],
           'secret': field == 'api_key',
-          'required': true,
+          'required': field != _choice,
           'is_set': values.containsKey(field),
           'value': field == 'api_key' ? null : values[field],
         },
@@ -527,7 +541,7 @@ class FakeServer {
       'soulseek',
       'Soulseek',
       lane: 'upgrade',
-      fields: ['url', 'api_key'],
+      fields: ['url', 'api_key', 'queue_at_once'],
     )..enabled = false,
   ];
 

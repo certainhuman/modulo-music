@@ -35,6 +35,8 @@ pub enum FieldKind {
     Folder,
     /// A whole number of minutes, at least one.
     Minutes,
+    /// One of the field's `choices`.
+    Choice,
 }
 
 /// One thing a source needs to know.
@@ -44,6 +46,8 @@ pub struct FieldSpec {
     pub label: &'static str,
     pub help: &'static str,
     pub kind: FieldKind,
+    /// What a [`FieldKind::Choice`] may be; empty for any other kind.
+    pub choices: &'static [&'static str],
     /// Never given back once set, only said to be set.
     pub secret: bool,
     pub required: bool,
@@ -88,6 +92,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 label: "slskd address",
                 help: "Where slskd answers, such as http://localhost:5030.",
                 kind: FieldKind::Url,
+                choices: &[],
                 secret: false,
                 required: true,
             },
@@ -97,6 +102,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 help: "A key from slskd's settings, under web, authentication, \
                        api_keys. The role ReadWrite is enough.",
                 kind: FieldKind::Text,
+                choices: &[],
                 secret: true,
                 required: true,
             },
@@ -106,6 +112,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 help: "Where slskd puts finished downloads, as this server sees \
                        that folder.",
                 kind: FieldKind::Folder,
+                choices: &[],
                 secret: false,
                 required: true,
             },
@@ -115,6 +122,20 @@ pub const SOURCES: &[SourceSpec] = &[
                 help: "How long one download may take before it is given up. \
                        60 if left empty.",
                 kind: FieldKind::Minutes,
+                choices: &[],
+                secret: false,
+                required: false,
+            },
+            FieldSpec {
+                key: "queue_at_once",
+                label: "Downloads queued at once",
+                help: "How many downloads the server asks slskd to queue at the \
+                       same time. slskd takes two at a time from everyone using it \
+                       and turns away more, so 1 leaves room for queuing from \
+                       slskd's own page; 2 gets through an album sooner, and past \
+                       someone slow to answer. 1 if left empty.",
+                kind: FieldKind::Choice,
+                choices: &["1", "2"],
                 secret: false,
                 required: false,
             },
@@ -135,6 +156,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 label: "Prowlarr address",
                 help: "Where Prowlarr answers, such as http://localhost:9696.",
                 kind: FieldKind::Url,
+                choices: &[],
                 secret: false,
                 required: true,
             },
@@ -143,6 +165,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 label: "Prowlarr API key",
                 help: "From Prowlarr's Settings, General, Security.",
                 kind: FieldKind::Text,
+                choices: &[],
                 secret: true,
                 required: true,
             },
@@ -151,6 +174,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 label: "qBittorrent address",
                 help: "Where qBittorrent's Web UI answers, such as http://localhost:8080.",
                 kind: FieldKind::Url,
+                choices: &[],
                 secret: false,
                 required: true,
             },
@@ -159,6 +183,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 label: "qBittorrent username",
                 help: "The Web UI's username.",
                 kind: FieldKind::Text,
+                choices: &[],
                 secret: false,
                 required: true,
             },
@@ -167,6 +192,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 label: "qBittorrent password",
                 help: "The Web UI's password.",
                 kind: FieldKind::Text,
+                choices: &[],
                 secret: true,
                 required: true,
             },
@@ -176,6 +202,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 help: "Where qBittorrent saves torrents, as this server sees that \
                        folder.",
                 kind: FieldKind::Folder,
+                choices: &[],
                 secret: false,
                 required: true,
             },
@@ -185,6 +212,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 help: "How long one download may take before it is given up. \
                        180 if left empty.",
                 kind: FieldKind::Minutes,
+                choices: &[],
                 secret: false,
                 required: false,
             },
@@ -208,6 +236,7 @@ pub struct FieldView {
     pub label: &'static str,
     pub help: &'static str,
     pub kind: FieldKind,
+    pub choices: &'static [&'static str],
     pub secret: bool,
     pub required: bool,
     /// The value, unless it is a secret or not set.
@@ -375,6 +404,7 @@ impl SourceManager {
                         label: field.label,
                         help: field.help,
                         kind: field.kind,
+                        choices: field.choices,
                         secret: field.secret,
                         required: field.required,
                         value: value.filter(|_| !field.secret).map(str::to_owned),
@@ -419,7 +449,12 @@ impl SourceManager {
                     required("api_key"),
                     PathBuf::from(required("downloads_folder")),
                     minutes(values, "time_limit"),
-                )?;
+                )?
+                .queuing_at_once(
+                    setting(values, "queue_at_once")
+                        .and_then(|at_once| at_once.parse().ok())
+                        .unwrap_or(1),
+                );
                 Ok(Arc::new(source))
             }
             prowlarr::PROVIDER => {
@@ -618,6 +653,13 @@ fn validate(field: &FieldSpec, text: &str) -> Result<String, SettingsError> {
         FieldKind::Minutes => match text.parse::<u32>() {
             Ok(minutes) if minutes > 0 => Ok(minutes.to_string()),
             _ => Err(invalid("must be a whole number of minutes")),
+        },
+        FieldKind::Choice => match field.choices.iter().find(|choice| **choice == text) {
+            Some(choice) => Ok((*choice).to_owned()),
+            None => Err(invalid(&format!(
+                "must be one of {}",
+                field.choices.join(", ")
+            ))),
         },
         FieldKind::Folder | FieldKind::Text => {
             if text.chars().any(char::is_control) {

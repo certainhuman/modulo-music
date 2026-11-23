@@ -330,6 +330,40 @@ async fn soulseek_needs_setting_up_and_keeps_its_key_secret() {
         "slskd address must be an http:// or https:// address"
     );
 
+    // How many downloads are queued at once is one of a few values.
+    assert_eq!(field("queue_at_once")["kind"], "choice");
+    assert_eq!(field("queue_at_once")["choices"], json!(["1", "2"]));
+    assert_eq!(field("queue_at_once")["required"], false);
+    assert_eq!(field("url")["choices"], json!([]));
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/soulseek",
+            Some(json!({ "settings": { "queue_at_once": "3" } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"]["message"],
+        "Downloads queued at once must be one of 1, 2"
+    );
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/soulseek",
+            Some(json!({ "settings": { "queue_at_once": " 2 " } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let queue_at_once = body["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["key"] == "queue_at_once")
+        .unwrap();
+    assert_eq!(queue_at_once["value"], "2");
+    assert_eq!(body["available"], true);
+
     let (_, body) = server
         .call(
             Method::PUT,

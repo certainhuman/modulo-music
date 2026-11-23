@@ -24,7 +24,7 @@ const PHOTO: &[u8] = b"\xFF\xD8\xFF\xE0 a photo";
 struct Setup {
     app: Router,
     server: MockServer,
-    _art: tempfile::TempDir,
+    art: tempfile::TempDir,
 }
 
 /// A server whose pictures are kept in a folder of their own.
@@ -51,7 +51,7 @@ async fn with_art(
     Setup {
         app: api::router(state),
         server,
-        _art: folder,
+        art: folder,
     }
 }
 
@@ -76,6 +76,16 @@ impl Setup {
             .iter()
             .filter(|request| request.url.path() == at)
             .count()
+    }
+
+    /// The names of the files kept of albums' own pictures.
+    fn kept_own(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(self.art.path().join("album")) else {
+            return Vec::new();
+        };
+        entries
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
     }
 }
 
@@ -209,8 +219,9 @@ async fn an_album_without_a_group_cover_has_its_editions() {
     );
 }
 
-#[tokio::test]
-async fn an_album_from_the_music_folder_has_its_folders_cover() {
+/// A server with one album, from the music folder, whose folder has
+/// `cover` in it as `name`; and the album's ID.
+async fn album_with_folder_cover(name: &str, cover: &[u8]) -> (Setup, MusicFolder, String) {
     let server = MockServer::start().await;
     let folder = MusicFolder::new();
     folder.write_song(
@@ -223,19 +234,104 @@ async fn an_album_from_the_music_folder_has_its_folders_cover() {
             ..Song::default()
         },
     );
-    folder.write("Fixtures/Cover.JPG", COVER);
+    folder.write(&format!("Fixtures/{name}"), cover);
     let state = common::state_with_music(&server, &folder).await;
     state.local.as_ref().unwrap().scan().await.unwrap();
     let local = state.local.clone();
     let setup = with_art(state, server, local).await;
     let (_, albums) = common::get(&setup.app, "/api/v1/catalog/albums").await;
     let id = albums["items"][0]["id"].as_str().unwrap().to_owned();
+    (setup, folder, id)
+}
+
+/// A square picture of one colour, `side` pixels wide, as a PNG.
+fn square_png(side: u32, colour: [u8; 3]) -> Vec<u8> {
+    let mut data = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(side, side, image::Rgb(colour))
+        .write_to(&mut data, image::ImageFormat::Png)
+        .unwrap();
+    data.into_inner()
+}
+
+#[tokio::test]
+async fn an_album_from_the_music_folder_has_its_folders_cover() {
+    let (setup, _folder, id) = album_with_folder_cover("Cover.JPG", COVER).await;
 
     let (status, headers, body) = setup.get(&format!("/api/v1/catalog/albums/{id}/art")).await;
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, COVER);
     assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+}
+
+#[tokio::test]
+async fn a_large_own_cover_comes_in_the_size_asked_for_and_is_kept() {
+    let cover = square_png(1000, [200, 30, 40]);
+    let (setup, folder, id) = album_with_folder_cover("cover.png", &cover).await;
+    let small = format!("/api/v1/catalog/albums/{id}/art?size=250");
+
+    let (status, headers, body) = setup.get(&small).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    let picture = image::load_from_memory(&body).unwrap();
+    assert_eq!((picture.width(), picture.height()), (250, 250));
+
+    // Asked for again, it is what was kept at that size: neither the
+    // folder's cover nor the copy of it kept as found is needed.
+    folder.remove("Fixtures/cover.png");
+    std::fs::remove_file(setup.art.path().join(format!("album/{id}-0.png"))).unwrap();
+    let (again, _, body_again) = setup.get(&small).await;
+
+    assert_eq!(again, StatusCode::OK);
+    assert!(body_again == body, "made again");
+}
+
+#[tokio::test]
+async fn an_own_cover_that_fits_the_size_asked_for_is_sent_as_it_is() {
+    let cover = square_png(1000, [200, 30, 40]);
+    let (setup, _folder, id) = album_with_folder_cover("cover.png", &cover).await;
+    let large = format!("/api/v1/catalog/albums/{id}/art?size=1200");
+
+    let (status, headers, body) = setup.get(&large).await;
+    let (again, _, body_again) = setup.get(&large).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert!(body == cover && body_again == cover, "not the cover itself");
+    assert_eq!(again, StatusCode::OK);
+    // Kept once, not copied for the size.
+    assert_eq!(setup.kept_own(), [format!("{id}-0.png")]);
+}
+
+#[tokio::test]
+async fn refreshing_an_album_drops_its_own_cover_in_every_size() {
+    let (setup, folder, id) =
+        album_with_folder_cover("cover.png", &square_png(1000, [200, 30, 40])).await;
+    let small = format!("/api/v1/catalog/albums/{id}/art?size=250");
+    let (status, _, _) = setup.get(&small).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(setup.kept_own().contains(&format!("{id}-250.jpg")));
+
+    // Its cover changed since for one that needs no making smaller.
+    let changed = square_png(200, [20, 40, 220]);
+    folder.write("Fixtures/cover.png", &changed);
+    let (status, refreshed) = post(
+        &setup.app,
+        &format!("/api/v1/catalog/albums/{id}/refresh"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    let (status, _, body) = setup.get(&small).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(body == changed, "not the changed cover");
+    assert!(
+        !setup.kept_own().contains(&format!("{id}-250.jpg")),
+        "the smaller copy of the old cover is left: {:?}",
+        setup.kept_own()
+    );
 }
 
 /// MusicBrainz, Wikidata and Commons as they answered about Radiohead,

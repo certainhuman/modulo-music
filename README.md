@@ -256,7 +256,7 @@ under `/api/v1`:
 | `POST /links/playlist` | Bring in a playlist's songs each as itself, rather than as an album of the playlist, and save them as a new playlist of yours named as the page names it. Body: `{"url", "save"}`; with `"save": false` they are only brought into the catalog, to play. Answers `{"playlist", "tracks"}`: the playlist as `GET /playlists` lists it (`null` unless saved), and the songs in the page's order, a song listed twice there twice, each with its `source`. See Saving a playlist. |
 | `GET /art/remote?url=` | A picture from YouTube, YouTube Music, Bandcamp or SoundCloud, by its address, as YouTube Music's search results give them, fetched through the server. 404 `no_art` for an address on another site. |
 | `GET /art/release-groups/{id}?size=` | The cover of a MusicBrainz release group, at least `size` pixels wide (250, 500 or 1200; 500 if not said). 404 `no_art` when there is none, 503 `art_unavailable` when it could not be fetched just now. See Pictures. |
-| `GET /catalog/albums/{id}/art?size=` | The cover of a catalog album: its release group's, its edition's, or the music folder's own. |
+| `GET /catalog/albums/{id}/art?size=` | The cover of a catalog album: its release group's, its edition's, or its own (the music folder's, or the page's it came from), in the same sizes. |
 | `GET /art/artists/{id}?size=` | A photo of a MusicBrainz artist (250, 500 or 960 wide), with whom to credit in `X-Modulo-Credit`, percent-encoded. |
 | `GET /metadata/albums/{id}` | An album (release group) as adding it would bring it in, without adding it: the same edition, with its `tracks` in order, each with its recording's `musicbrainz_id`, `disc` and `position`. `catalog_id` says if it is in the catalog already. Its tracks stream at `/listen/{recording}/stream`, and the first is got ready to stream. |
 | `POST /catalog/albums` | Import an album with its artists and tracks, and put it in your library. Body: `{"musicbrainz_id": "<release group>"}`. |
@@ -882,7 +882,11 @@ kept in the data folder's `art/` folder, and sent from there:
   `front.jpg` or `album.jpg` beside its files (or `.jpeg`, `.png`), or a
   picture inside one of them. An album added from a link has the page's
   own picture. The Cover Art Archive makes them 250, 500 and 1200 pixels
-  wide; the music folder's and links' are sent as they are.
+  wide, and the server makes the music folder's and links' pictures the
+  same sizes: one larger than the size asked for is averaged down to fit
+  inside a square that wide, so thin lines survive, and kept. A video's
+  thumbnail that is a square cover between plain bars is cropped to the
+  cover. A picture that fits already is sent as it is.
 - **Artist photos** come from Wikimedia Commons: the image of the artist's
   Wikidata entry, which MusicBrainz names, or, where that has none, the
   freely licensed picture leading the artist's Wikipedia article, as

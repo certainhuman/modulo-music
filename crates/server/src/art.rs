@@ -13,6 +13,11 @@
 //! asked about again after a month. A failure to reach a service is
 //! remembered for a few minutes, so a screen full of covers does not ask
 //! again for each.
+//!
+//! The Cover Art Archive and Commons make pictures in the sizes asked for.
+//! An album's own picture is kept as it was found, and made smaller for
+//! each size asked for (see `resize`), so a small cover is not a download
+//! of a large one.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -30,6 +35,8 @@ use crate::catalog::store;
 use crate::local::{self, LocalLibrary};
 use crate::musicbrainz::{self, MusicBrainz};
 
+mod resize;
+
 /// What could not be found is asked about again after this long.
 const RETRY_MISSING_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// What could not be reached is not asked again for this long.
@@ -42,6 +49,9 @@ const WIKIMEDIA_AT_ONCE: usize = 2;
 /// Artist lookups waiting in MusicBrainz's one-a-second queue at once, so
 /// photos never hold up searches for long.
 const ARTIST_LOOKUPS_AT_ONCE: usize = 1;
+/// Own pictures made smaller at once. A large one takes a moment and much
+/// memory to decode.
+const RESIZES_AT_ONCE: usize = 2;
 const REQUEST_LIMIT: Duration = Duration::from_secs(20);
 /// Pictures larger than this are not kept.
 const LARGEST: usize = 15 * 1024 * 1024;
@@ -172,6 +182,7 @@ pub struct Art {
     cover_art: Semaphore,
     wikimedia: Semaphore,
     artist_lookups: Semaphore,
+    resizes: Semaphore,
     /// Lookups under way, so several asking for one picture share one.
     looking: Mutex<HashMap<Key, Lookup>>,
     /// Why lookups failed lately, and when.
@@ -203,6 +214,7 @@ impl Art {
             cover_art: Semaphore::new(COVER_ART_AT_ONCE),
             wikimedia: Semaphore::new(WIKIMEDIA_AT_ONCE),
             artist_lookups: Semaphore::new(ARTIST_LOOKUPS_AT_ONCE),
+            resizes: Semaphore::new(RESIZES_AT_ONCE),
             looking: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashMap::new()),
         }
@@ -254,19 +266,97 @@ impl Art {
                 Err(error) => failure = failure.or(Some(error)),
             }
         }
-        match self
-            .kept_or((Kind::Album, id, 0), || self.find_own(id))
-            .await?
-        {
+        match self.own(id, size.cover_art()).await? {
             Some(picture) => Ok(Some(picture)),
             None => failure.map_or(Ok(None), Err),
         }
     }
 
+    /// An album's own picture, made to fit `px`: kept once as it was found,
+    /// and once for each size asked for.
+    async fn own(&self, id: Uuid, px: u32) -> Result<Option<Picture>, String> {
+        let key = (Kind::Album, id, px);
+        self.kept_or_found(key, || async move {
+            match self
+                .kept_or((Kind::Album, id, 0), || self.find_own(id))
+                .await?
+            {
+                Some(found) => self.keep_fitted(key, found).await.map(Some),
+                None => Ok(None),
+            }
+        })
+        .await
+    }
+
+    /// Keeps `found`, an album's own picture as it was found, made to fit
+    /// `key`'s size: a smaller copy, or `found` itself where that fits
+    /// already or cannot be made smaller.
+    async fn keep_fitted(&self, key: Key, found: Picture) -> Result<Picture, String> {
+        let (_, id, px) = key;
+        let data = tokio::fs::read(&found.path)
+            .await
+            .map_err(|error| format!("could not read a kept picture: {error}"))?;
+        let resized = {
+            let _permit = self
+                .resizes
+                .acquire()
+                .await
+                .map_err(|error| error.to_string())?;
+            tokio::task::spawn_blocking(move || resize::fit(&data, px))
+                .await
+                .map_err(|error| error.to_string())?
+        };
+        let resized = resized.unwrap_or_else(|error| {
+            tracing::warn!(
+                %error,
+                album = %id,
+                "could not make a cover smaller, so it is sent whole"
+            );
+            None
+        });
+        match resized {
+            Some(resized) => {
+                let fetched = Fetched {
+                    data: resized.data,
+                    mime_type: resized.mime_type,
+                    credit: found.credit,
+                };
+                let picture = self.keep(key, Some(fetched)).await?;
+                Ok(picture.expect("a picture kept is one"))
+            }
+            None => {
+                self.keep_as_found(key).await?;
+                Ok(found)
+            }
+        }
+    }
+
+    /// Keeps the picture kept as found for `key`'s album as its picture at
+    /// `key`'s size too: the same file.
+    async fn keep_as_found(&self, (kind, id, size): Key) -> Result<(), String> {
+        sqlx::query(
+            "INSERT INTO artwork (kind, key, size, file, mime_type, credit, fetched_at) \
+             SELECT kind, key, ?, file, mime_type, credit, ? FROM artwork \
+             WHERE kind = ? AND key = ? AND size = 0 \
+             ON CONFLICT (kind, key, size) DO UPDATE SET file = excluded.file, \
+             mime_type = excluded.mime_type, credit = excluded.credit, \
+             fetched_at = excluded.fetched_at",
+        )
+        .bind(i64::from(size))
+        .bind(unix_now())
+        .bind(kind.as_str())
+        .bind(id)
+        .execute(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     /// Forgets what is kept of an album's cover, and that it had none, so
     /// that it is looked for afresh: in the Cover Art Archive, the music
     /// folder, and the page it came from. Files fetched again replace those
-    /// kept.
+    /// kept; the album's own pictures, as found and made smaller, go at
+    /// once, as one found afresh may not need every size made.
     pub async fn forget_album(&self, id: Uuid) -> Result<(), String> {
         let row: Option<(Option<Uuid>, Option<Uuid>)> =
             sqlx::query_as("SELECT mb_release_group_id, mb_release_id FROM album WHERE id = ?")
@@ -275,6 +365,15 @@ impl Art {
                 .await
                 .map_err(|error| error.to_string())?;
         let (release_group, release) = row.unwrap_or_default();
+        let own: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT file FROM artwork \
+             WHERE kind = ? AND key = ? AND file IS NOT NULL",
+        )
+        .bind(Kind::Album.as_str())
+        .bind(id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
         let keys = [
             (Kind::Album, Some(id)),
             (Kind::ReleaseGroup, release_group),
@@ -291,6 +390,14 @@ impl Art {
             lock(&self.failed).retain(|(failed_kind, failed_key, _), _| {
                 (*failed_kind, *failed_key) != (kind, key)
             });
+        }
+        for file in own {
+            match tokio::fs::remove_file(self.folder.join(&file)).await {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::debug!(%error, file, "could not remove a forgotten cover");
+                }
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -312,6 +419,21 @@ impl Art {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Option<Fetched>, String>>,
     {
+        self.kept_or_found(key, || async move {
+            let fetched = fetch().await?;
+            self.keep(key, fetched).await
+        })
+        .await
+    }
+
+    /// What is kept for `key`, or else what `find` finds and keeps. Those
+    /// asking for one picture at once share one lookup, and a failure is
+    /// not tried again for a while.
+    async fn kept_or_found<F, Fut>(&self, key: Key, find: F) -> Result<Option<Picture>, String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Option<Picture>, String>>,
+    {
         if let Some(kept) = self.kept(key).await? {
             return Ok(kept);
         }
@@ -321,13 +443,7 @@ impl Art {
             return Err(reason.clone());
         }
         let lookup = Arc::clone(lock(&self.looking).entry(key).or_default());
-        let result = lookup
-            .get_or_init(|| async {
-                let fetched = fetch().await?;
-                self.keep(key, fetched).await
-            })
-            .await
-            .clone();
+        let result = lookup.get_or_init(find).await.clone();
         lock(&self.looking).remove(&key);
         if let Err(reason) = &result {
             let mut failed = lock(&self.failed);

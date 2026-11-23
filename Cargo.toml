@@ -15,3 +15,18 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# Decoding and resizing pictures, likewise: making a cover 3000 pixels
+# across smaller takes about five seconds without optimisation, and half a
+# second with.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3

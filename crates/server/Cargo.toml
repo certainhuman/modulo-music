@@ -12,6 +12,8 @@ axum = { version = "0.8.9", features = ["ws"] }
 fs4 = { version = "1.1.0", default-features = false }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom = "0.4.3"
+# Making an album's own picture smaller for the size asked for.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 mime = "0.3.18"
 modulo-core = { path = "../core", features = ["loudness"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "multipart", "query", "rustls", "stream"] }

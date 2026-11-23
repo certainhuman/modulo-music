@@ -58,6 +58,18 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
   Widget build(BuildContext context) {
     final albumId = widget.albumId;
     final album = ref.watch(albumProvider(albumId));
+    // Each time an upgrade of one of its tracks ends, that track may have
+    // better audio: look again. Upgrades are the server's doing, so there
+    // is nothing to follow offline.
+    if (ref.watch(onlineProvider)) {
+      ref.listen(albumUpgradeProvider(albumId), (previous, next) {
+        final before = previous?.value?.waiting;
+        final after = next.value?.waiting;
+        if (before != null && after != null && after < before) {
+          ref.invalidate(albumProvider(albumId));
+        }
+      });
+    }
     return CollectionPage(
       art: CoverArt(ArtSource.album(albumId)),
       title: album.value?.album.title,
@@ -465,14 +477,17 @@ class _TrackTile extends ConsumerWidget {
           );
     final streaming = ref.watch(canStreamProvider);
     // How looking for better audio for it stands: anyone's request, as the
-    // album's tracks are everyone's, or else this person's own lately.
+    // album's tracks are everyone's, or else this person's own lately. The
+    // album leaves out upgrades that are done, so what one got is said from
+    // this person's own, as the server has the track now.
+    final mine = online ? ref.watch(myUpgradeProvider(track.id)) : null;
     final upgrade = !online
         ? null
         : ref.watch(
                 albumUpgradeProvider(album.album.id)
                     .select((upgrade) => upgrade.value?.tracks[track.id]),
               ) ??
-              ref.watch(myUpgradeProvider(track.id));
+              mine?.status;
     final upgrading = upgrade?.isBusy ?? false;
     // Whether the album is on its way to this device.
     final downloading = ref.watch(
@@ -513,7 +528,7 @@ class _TrackTile extends ConsumerWidget {
         : upgradeWords(
             upgrade,
             now: ref.read(clockProvider)(),
-            audio: best.description,
+            audio: mine?.audio ?? best.description,
             endedFor: endedShownOnRows,
           );
     // The track as favourites and playlists hold one: with its album.

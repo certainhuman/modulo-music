@@ -113,7 +113,7 @@ class _UpgradeTile extends ConsumerWidget {
     final words = upgradeWords(
       item.status,
       now: ref.read(clockProvider)(),
-      audio: listed.track.renditions.firstOrNull?.description,
+      audio: item.audio,
       quietToo: true,
     );
     final fraction = item.status.isBusy

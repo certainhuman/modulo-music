@@ -32,10 +32,12 @@ final upgradesProvider = FutureProvider<Upgrades>((ref) async {
   }
 });
 
-/// How the signed-in person's latest upgrade of a track stands, if they
-/// asked for one lately.
-final myUpgradeProvider = Provider.family<UpgradeStatus?, String>(
+/// The signed-in person's latest upgrade of a track, if they asked for one
+/// lately: how it stands, and the track as the server has it now. A row
+/// says what audio an upgrade got from [UpgradeItem.audio], not from the
+/// list it is in, which may have been loaded before the upgrade ended.
+final myUpgradeProvider = Provider.family<UpgradeItem?, String>(
   (ref, trackId) => ref.watch(
-    upgradesProvider.select((upgrades) => upgrades.value?.of(trackId)?.status),
+    upgradesProvider.select((upgrades) => upgrades.value?.of(trackId)),
   ),
 );

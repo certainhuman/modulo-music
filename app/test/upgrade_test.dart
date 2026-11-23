@@ -57,6 +57,20 @@ Map<String, dynamic> _offer(
   'better': better,
 };
 
+/// The audio an upgrade puts in place of a track's own.
+const _flacRendition = <String, dynamic>{
+  'id': 'upgraded',
+  'provider': 'soulseek',
+  'codec': 'flac',
+  'lossless': true,
+  'bitrate_kbps': null,
+  'sample_rate_hz': 96000,
+  'bit_depth': 24,
+  'channels': 2,
+  'duration_ms': 1000,
+  'size_bytes': 42000000,
+};
+
 /// Has the server downloading [trackId]'s better copy, [fraction] of it
 /// there.
 void _downloading(FakeServer server, String trackId, double fraction) {
@@ -290,6 +304,76 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ended this week'), findsOneWidget);
     expect(find.text('Upgraded to ALAC · 16-bit, 44.1 kHz'), findsOneWidget);
+  });
+
+  testWidgets('a row says what audio an upgrade got, though its list was '
+      'loaded before the upgrade ended', (tester) async {
+    final server = FakeServer();
+    _downloading(server, nightDriveTrackId, 0.42);
+    await pumpApp(tester, desktop, server: server);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ChoiceChip),
+        matching: find.text('Songs'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: _row('Night Drive'),
+        matching: find.text('Downloading · 42% · 1.2 MB/s'),
+      ),
+      findsOneWidget,
+    );
+
+    // The songs were loaded while the track had ALAC; it has FLAC now.
+    server.upgradeEnds(nightDriveTrackId, audio: _flacRendition);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+
+    expect(
+      find.text('Night Drive upgraded to FLAC · 24-bit, 96 kHz'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: _row('Night Drive'),
+        matching: find.text('Upgraded to FLAC · 24-bit, 96 kHz'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Upgraded to ALAC'), findsNothing);
+  });
+
+  testWidgets('an album open when an upgrade of its track ends looks again', (
+    tester,
+  ) async {
+    final server = FakeServer();
+    _downloading(server, nightDriveTrackId, 0.42);
+    await pumpApp(tester, desktop, server: server);
+    await _openFixtures(tester);
+    expect(
+      find.descendant(of: _row('Night Drive'), matching: find.text('ALAC')),
+      findsOneWidget,
+    );
+
+    server.upgradeEnds(nightDriveTrackId, audio: _flacRendition);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: _row('Night Drive'),
+        matching: find.text('Upgraded to FLAC · 24-bit, 96 kHz'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: _row('Night Drive'), matching: find.text('FLAC')),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle();
   });
 
   testWidgets('several ending together are counted in one note', (

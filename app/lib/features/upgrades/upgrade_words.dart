@@ -215,7 +215,7 @@ String endedNote(List<UpgradeItem> ended) {
   if (ended.length == 1) {
     final item = ended.single;
     final title = item.listed.track.title;
-    final audio = item.listed.track.renditions.firstOrNull?.description;
+    final audio = item.audio;
     return switch (item.status.state) {
       UpgradeState.done when audio != null => '$title upgraded to $audio',
       UpgradeState.done => '$title upgraded',

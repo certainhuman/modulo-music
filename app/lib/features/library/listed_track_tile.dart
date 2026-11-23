@@ -131,7 +131,7 @@ class TrackMenu extends ConsumerWidget {
         enabled: online,
         value: () => showUpgradeSheet(context, track),
         child: Text(
-          ref.read(myUpgradeProvider(track.track.id))?.isBusy ?? false
+          ref.read(myUpgradeProvider(track.track.id))?.status.isBusy ?? false
               ? 'See how the upgrade is going'
               : 'Find better audio',
         ),
@@ -201,14 +201,16 @@ class ListedTrackTile extends ConsumerWidget {
     final streaming = ref.watch(canStreamProvider);
     final duration = track.duration;
     // Where an upgrade this person asked for has got to, or how it ended
-    // lately: said in place of who made it and the album.
-    final upgrade = online ? ref.watch(myUpgradeProvider(track.id)) : null;
-    final upgradeLine = upgrade == null || !track.isPlayable
+    // lately: said in place of who made it and the album. What audio it
+    // got is as the server has it now, as this row may be older.
+    final mine = online ? ref.watch(myUpgradeProvider(track.id)) : null;
+    final upgrade = mine?.status;
+    final upgradeLine = mine == null || !track.isPlayable
         ? null
         : upgradeWords(
-            upgrade,
+            mine.status,
             now: ref.read(clockProvider)(),
-            audio: track.renditions.firstOrNull?.description,
+            audio: mine.audio ?? track.renditions.firstOrNull?.description,
             endedFor: endedShownOnRows,
           );
     final availability = switch (track.isPlayable) {

@@ -1179,6 +1179,11 @@ class UpgradeItem {
 
   final ListedTrack listed;
   final UpgradeStatus status;
+
+  /// The track's best audio as the server has it now, as [describeQuality]
+  /// puts it. Newer than a list of tracks loaded before the upgrade ended,
+  /// so what is said of how it ended comes from here.
+  String? get audio => listed.track.renditions.firstOrNull?.description;
 }
 
 /// The upgrades someone asked for that wait or are under way, and those

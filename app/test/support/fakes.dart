@@ -418,7 +418,14 @@ class FakeServer {
   }
 
   /// Ends [trackId]'s upgrade: with better audio, or failing with [error].
-  void upgradeEnds(String trackId, {String? error}) {
+  /// With [audio], a rendition, the track has that audio from now on, best
+  /// of all it has.
+  void upgradeEnds(
+    String trackId, {
+    String? error,
+    Map<String, dynamic>? audio,
+  }) {
+    if (audio != null) upgradedAudio[trackId] = audio;
     final upgrade = upgrades[trackId]!;
     upgrade
       ..['state'] = error == null ? 'done' : 'failed'
@@ -552,6 +559,10 @@ class FakeServer {
   /// Renditions that are no longer on the server.
   final goneRenditions = <String>{};
 
+  /// The better audio an upgrade put in place, by track: the best each of
+  /// them has now.
+  final upgradedAudio = <String, Map<String, dynamic>>{};
+
   /// Every search made, in order, as `albums: words` or `tracks: words`.
   /// Whatever the words, the answer is the recorded one: Radiohead's albums,
   /// or recordings of "Karma Police".
@@ -618,6 +629,9 @@ class FakeServer {
       (track['renditions'] as List<dynamic>).removeWhere(
         (rendition) => goneRenditions.contains((rendition as Map)['id']),
       );
+      if (upgradedAudio[track['id']] case final better?) {
+        (track['renditions'] as List<dynamic>).insert(0, better);
+      }
       if (fetched.contains(track['id'])) {
         (track['renditions'] as List<dynamic>).add({
           'id': 'fetched-${track['id']}',

@@ -6,12 +6,14 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use reqwest::header::RETRY_AFTER;
+use reqwest::header::{RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use uuid::Uuid;
+
+use crate::contact::UserAgent;
 
 use model::{
     Artist, ArtistLookup, ArtistSearch, Recording, RecordingSearch, Release, ReleaseBrowse,
@@ -139,6 +141,8 @@ impl SearchPage for RecordingSearch {
 
 pub struct MusicBrainz {
     http: reqwest::Client,
+    /// Sent with each request, so a new contact is sent at once.
+    user_agent: UserAgent,
     /// The web service root, e.g. `https://musicbrainz.org/ws/2/`.
     root: Url,
     pacing: Pacing,
@@ -152,7 +156,11 @@ pub struct MusicBrainz {
 impl MusicBrainz {
     /// `base_url` is the site root, such as `https://musicbrainz.org` or a
     /// mirror of it.
-    pub fn new(base_url: &str, user_agent: &str, pacing: Pacing) -> Result<Self, SetupError> {
+    pub fn new(
+        base_url: &str,
+        user_agent: impl Into<UserAgent>,
+        pacing: Pacing,
+    ) -> Result<Self, SetupError> {
         let invalid = |reason: String| SetupError::Url {
             url: base_url.to_owned(),
             reason,
@@ -164,11 +172,11 @@ impl MusicBrainz {
         }
 
         let http = reqwest::Client::builder()
-            .user_agent(user_agent)
             .timeout(REQUEST_TIMEOUT)
             .build()?;
         Ok(Self {
             http,
+            user_agent: user_agent.into(),
             root,
             pacing,
             next_slot: Mutex::new(Instant::now()),
@@ -439,6 +447,7 @@ impl MusicBrainz {
             let response = self
                 .http
                 .get(url.clone())
+                .header(USER_AGENT, self.user_agent.header())
                 .query(params)
                 .query(&[("fmt", "json")])
                 .send()

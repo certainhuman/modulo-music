@@ -396,3 +396,43 @@ class FetchFailure {
   final String error;
   final DateTime? failedAt;
 }
+
+/// Where the contact the server sends was set.
+enum ContactFrom { administration, environment }
+
+/// Who the services the server asks for metadata, pictures and lyrics are
+/// told to contact about it, in the User-Agent of every request.
+class ServerContact {
+  const ServerContact({
+    required this.userAgent,
+    this.value,
+    this.environment,
+    this.inUse,
+    this.from,
+  });
+
+  factory ServerContact.fromJson(Json json) => ServerContact(
+    value: json['value'] as String?,
+    environment: json['environment'] as String?,
+    inUse: json['in_use'] as String?,
+    from: switch (json['from']) {
+      'administration' => ContactFrom.administration,
+      'environment' => ContactFrom.environment,
+      _ => null,
+    },
+    userAgent: json['user_agent'] as String,
+  );
+
+  /// What has been set in Administration, if anything.
+  final String? value;
+
+  /// What MODULO_CONTACT says on the server, if it is set.
+  final String? environment;
+
+  /// What is sent: [value] when it is set, and [environment] otherwise.
+  final String? inUse;
+  final ContactFrom? from;
+
+  /// The whole User-Agent sent.
+  final String userAgent;
+}

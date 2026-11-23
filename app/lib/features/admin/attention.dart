@@ -12,6 +12,7 @@ List<Attention> needingAttention({
   ServerStatus? status,
   ServerTools? tools,
   ServerStorage? storage,
+  ServerContact? contact,
 }) {
   String until(DirectStatus direct) =>
       clock(now.add(direct.restingFor ?? Duration.zero));
@@ -71,6 +72,13 @@ List<Attention> needingAttention({
       ),
     if (scanError != null)
       (title: 'The music folder scan stopped early', detail: scanError),
+    if (contact != null && contact.inUse == null)
+      (
+        title: 'No contact is set',
+        detail:
+            'MusicBrainz may slow down a server that names nobody to '
+            'contact about it. Set one under Contact.',
+      ),
     for (final disk in storage?.disks ?? const <ServerDisk>[])
       if (disk.low)
         (

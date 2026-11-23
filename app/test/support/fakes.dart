@@ -335,6 +335,33 @@ class FakeServer {
   /// What failed lately, as Administration is told.
   final fetchFailures = <Map<String, dynamic>>[];
 
+  /// The contact set in Administration, if any.
+  String? contact;
+
+  /// What MODULO_CONTACT says on the server, if anything: something, so
+  /// that nothing needs attention unless a test says otherwise.
+  String? contactEnvironment = 'https://music.example.org/about';
+
+  /// Every contact Administration set, `null` for clearing it, in order.
+  final contactChanges = <String?>[];
+
+  Map<String, dynamic> get _contact {
+    final inUse = contact ?? contactEnvironment;
+    return {
+      'value': contact,
+      'environment': contactEnvironment,
+      'in_use': inUse,
+      'from': contact != null
+          ? 'administration'
+          : inUse != null
+          ? 'environment'
+          : null,
+      'user_agent': inUse == null
+          ? 'modulo-server/0.1.0'
+          : 'modulo-server/0.1.0 ( $inUse )',
+    };
+  }
+
   /// How many scans of the music folder were asked for.
   int scansStarted = 0;
 
@@ -1728,7 +1755,7 @@ class FakeServer {
               'api',
               'v1',
               'admin',
-              'status' || 'tools' || 'storage' || 'failures',
+              'status' || 'tools' || 'storage' || 'failures' || 'contact',
             ],
           )
           when beforeAdministration:
@@ -1747,6 +1774,22 @@ class FakeServer {
       case ('GET', ['api', 'v1', 'admin', 'failures']):
         if (!me.isAdmin) return forbidden;
         return _json({'items': fetchFailures});
+      case ('GET', ['api', 'v1', 'admin', 'contact']):
+        if (!me.isAdmin) return forbidden;
+        return _json(_contact);
+      case ('PUT', ['api', 'v1', 'admin', 'contact']):
+        if (!me.isAdmin) return forbidden;
+        final text = (body['contact'] as String? ?? '').trim();
+        if (text.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+          return _error(
+            400,
+            'bad_request',
+            'the contact cannot hold control characters',
+          );
+        }
+        contact = text.isEmpty ? null : text;
+        contactChanges.add(contact);
+        return _json(_contact);
       case ('POST', ['api', 'v1', 'library', 'scan']):
         if (!me.isAdmin) return forbidden;
         final scan = status['scan'] as Map<String, dynamic>?;

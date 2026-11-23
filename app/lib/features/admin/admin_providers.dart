@@ -30,6 +30,12 @@ final adminFailuresProvider = FutureProvider.autoDispose<List<FetchFailure>>(
   retry: _once,
 );
 
+/// Who outside services are told to contact about the server.
+final adminContactProvider = FutureProvider.autoDispose<ServerContact>(
+  (ref) => ref.watch(serverApiProvider).contact(),
+  retry: _once,
+);
+
 /// Every account on the server.
 final adminAccountsProvider = FutureProvider.autoDispose<List<ManagedAccount>>(
   (ref) => ref.watch(serverApiProvider).accounts(),

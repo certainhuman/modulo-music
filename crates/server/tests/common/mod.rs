@@ -11,6 +11,7 @@ use modulo_server::admin::{Overview, Places};
 use modulo_server::art::{Art, Services};
 use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
+use modulo_server::contact::Contact;
 use modulo_server::devices::Devices;
 use modulo_server::listen::ListenCache;
 use modulo_server::listenbrainz::ListenBrainzApi;
@@ -115,6 +116,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         art_services(server),
     ));
     let devices_db = db.clone();
+    let contact_db = db.clone();
     let mut state = AppState {
         sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
         streams: Arc::new(StreamResolver::new(None)),
@@ -155,6 +157,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         trusted_proxies: Arc::new(TrustedProxies::default()),
         devices: Arc::new(Devices::new(devices_db)),
         overview: Arc::new(Overview::new(Places::default(), None, "ffmpeg".into())),
+        contact: Arc::new(Contact::load(contact_db, None).await.unwrap()),
     };
     remeasure_with(&mut state, "ffmpeg");
     state

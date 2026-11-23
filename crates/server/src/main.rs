@@ -6,6 +6,7 @@ use modulo_server::art::{Art, Services};
 use modulo_server::artists::ArtistPages;
 use modulo_server::auth::limit::SignInLimiter;
 use modulo_server::config::Config;
+use modulo_server::contact::Contact;
 use modulo_server::devices::Devices;
 use modulo_server::discover::Discovery;
 use modulo_server::fetch::Fetcher;
@@ -26,18 +27,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     let config = Config::from_env()?;
-    if config.contact.is_none() {
-        tracing::warn!(
-            "MODULO_CONTACT is not set. MusicBrainz asks every API client to name a contact \
-             (a URL or email address) and may throttle clients that do not."
-        );
-    }
 
     tokio::fs::create_dir_all(&config.data_dir).await?;
     let db = db::open(&config.database_path()).await?;
+    // Set on the Administration page, or failing that with MODULO_CONTACT.
+    // Every client below sends it, and a change, from the next request on.
+    let contact = Arc::new(Contact::load(db.clone(), config.contact.clone()).await?);
+    if contact.show().await?.in_use.is_none() {
+        tracing::warn!(
+            "No contact is set. MusicBrainz asks every API client to name one (a web or \
+             email address) and may throttle clients that do not. An administrator can set \
+             it on the Administration page, or set MODULO_CONTACT."
+        );
+    }
+    let user_agent = contact.user_agent();
     let musicbrainz = MusicBrainz::new(
         &config.musicbrainz_url,
-        &config.user_agent(),
+        user_agent.clone(),
         Pacing::default(),
     )?;
     let local = match &config.music_dir {
@@ -112,14 +118,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loudness.start();
 
     let listenbrainz = match &config.listenbrainz_url {
-        Some(url) => Some(ListenBrainz::new(url, &config.user_agent())?),
+        Some(url) => Some(ListenBrainz::new(url, user_agent.clone())?),
         None => {
             tracing::info!("MODULO_LISTENBRAINZ_URL is off, so no similar artists are suggested");
             None
         }
     };
     let listenbrainz_api = match &config.listenbrainz_api_url {
-        Some(url) => Some(ListenBrainzApi::new(url, &config.user_agent())?),
+        Some(url) => Some(ListenBrainzApi::new(url, user_agent.clone())?),
         None => {
             tracing::info!(
                 "MODULO_LISTENBRAINZ_API_URL is off, so radio plays only from the library"
@@ -141,13 +147,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let lyrics = Arc::new(Lyrics::new(
         db.clone(),
         lrclib,
-        &config.user_agent(),
+        user_agent.clone(),
         local.clone(),
     ));
     let art = Arc::new(Art::new(
         db.clone(),
         config.art_dir(),
-        &config.user_agent(),
+        user_agent,
         Arc::clone(&musicbrainz),
         local.clone(),
         Services::default(),
@@ -211,6 +217,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
         devices,
         overview,
+        contact,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;

@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use reqwest::header::USER_AGENT;
 use reqwest::{StatusCode, Url};
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -32,6 +33,7 @@ use tokio::sync::{OnceCell, Semaphore};
 use uuid::Uuid;
 
 use crate::catalog::store;
+use crate::contact::UserAgent;
 use crate::local::{self, LocalLibrary};
 use crate::musicbrainz::{self, MusicBrainz};
 
@@ -176,6 +178,8 @@ pub struct Art {
     db: SqlitePool,
     folder: PathBuf,
     http: reqwest::Client,
+    /// Sent with each request, so a new contact is sent at once.
+    user_agent: UserAgent,
     services: Services,
     musicbrainz: Arc<MusicBrainz>,
     local: Option<Arc<LocalLibrary>>,
@@ -195,7 +199,7 @@ impl Art {
     pub fn new(
         db: SqlitePool,
         folder: PathBuf,
-        user_agent: &str,
+        user_agent: impl Into<UserAgent>,
         musicbrainz: Arc<MusicBrainz>,
         local: Option<Arc<LocalLibrary>>,
         services: Services,
@@ -204,10 +208,10 @@ impl Art {
             db,
             folder,
             http: reqwest::Client::builder()
-                .user_agent(user_agent)
                 .timeout(REQUEST_LIMIT)
                 .build()
                 .expect("a plain client can be built"),
+            user_agent: user_agent.into(),
             services,
             musicbrainz,
             local,
@@ -569,6 +573,7 @@ impl Art {
             let response = self
                 .http
                 .get(url.clone())
+                .header(USER_AGENT, self.user_agent.header())
                 .send()
                 .await
                 .map_err(|_| "The Cover Art Archive could not be reached.".to_owned())?;
@@ -629,6 +634,7 @@ impl Art {
         let response = self
             .http
             .get(url)
+            .header(USER_AGENT, self.user_agent.header())
             .send()
             .await
             .map_err(|_| "The picture's site could not be reached.".to_owned())?;
@@ -760,6 +766,7 @@ impl Art {
         let response = self
             .http
             .get(address)
+            .header(USER_AGENT, self.user_agent.header())
             .send()
             .await
             .map_err(|_| "Wikimedia Commons could not be reached.".to_owned())?;
@@ -868,6 +875,7 @@ impl Art {
         let response = self
             .http
             .get(url)
+            .header(USER_AGENT, self.user_agent.header())
             .send()
             .await
             .map_err(|_| format!("{service} could not be reached."))?;

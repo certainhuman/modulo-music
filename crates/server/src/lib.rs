@@ -9,6 +9,7 @@ pub mod auth;
 pub mod catalog;
 pub mod collections;
 pub mod config;
+pub mod contact;
 pub mod db;
 pub mod devices;
 pub mod discover;
@@ -42,6 +43,7 @@ use admin::Overview;
 use art::Art;
 use artists::ArtistPages;
 use auth::limit::SignInLimiter;
+use contact::Contact;
 use devices::Devices;
 use fetch::Fetcher;
 use listen::ListenCache;
@@ -97,4 +99,6 @@ pub struct AppState {
     pub devices: Arc<Devices>,
     /// What the Administration page tells of the server itself.
     pub overview: Arc<Overview>,
+    /// Who outside services are told to contact about the server.
+    pub contact: Arc<Contact>,
 }

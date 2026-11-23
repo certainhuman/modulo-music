@@ -7,6 +7,7 @@ import 'package:modulo/features/admin/accounts_section.dart';
 import 'package:modulo/features/admin/admin_providers.dart';
 import 'package:modulo/features/admin/admin_widgets.dart';
 import 'package:modulo/features/admin/attention.dart';
+import 'package:modulo/features/admin/contact_card.dart';
 import 'package:modulo/features/admin/fetches_card.dart';
 import 'package:modulo/features/admin/library_card.dart';
 import 'package:modulo/features/admin/server_card.dart';
@@ -160,7 +161,8 @@ class _DashboardState extends ConsumerState<_Dashboard> {
       ..invalidate(adminAccountsProvider)
       ..invalidate(adminStorageProvider)
       ..invalidate(adminToolsProvider)
-      ..invalidate(sourcesProvider);
+      ..invalidate(sourcesProvider)
+      ..invalidate(adminContactProvider);
   }
 
   void _listen() {
@@ -202,7 +204,7 @@ class _DashboardState extends ConsumerState<_Dashboard> {
           FetchesCard(),
           StorageCard(),
         ];
-        const people = [AccountsSection(), SourcesSection()];
+        const people = [AccountsSection(), SourcesSection(), ContactCard()];
         return ListView(
           padding: const EdgeInsets.only(bottom: Space.xxl),
           children: [
@@ -294,12 +296,14 @@ class _AttentionCard extends ConsumerWidget {
     final ServerStatus? status = ref.watch(adminStatusProvider).value;
     final ServerTools? tools = ref.watch(adminToolsProvider).value;
     final ServerStorage? storage = ref.watch(adminStorageProvider).value;
+    final ServerContact? contact = ref.watch(adminContactProvider).value;
     final wrong = needingAttention(
       now: DateTime.now(),
       clock: (moment) => clockTime(context, moment),
       status: status,
       tools: tools,
       storage: storage,
+      contact: contact,
     );
     if (wrong.isEmpty) return const SizedBox.shrink();
     final danger = Theme.of(context).colorScheme.error;

@@ -31,8 +31,10 @@ pub struct Config {
     pub save_to_music_dir: bool,
     /// `MODULO_MUSICBRAINZ_URL`: MusicBrainz or a mirror of it.
     pub musicbrainz_url: String,
-    /// `MODULO_CONTACT`: a URL or email address sent to MusicBrainz in the
-    /// User-Agent, as its API guidelines ask of every client.
+    /// `MODULO_CONTACT`: a URL or email address sent to MusicBrainz and
+    /// the other services the server asks, in the User-Agent, as their
+    /// guidelines ask of every client. One set on the Administration page
+    /// is sent instead.
     pub contact: Option<String>,
     /// `MODULO_YTDLP`: the yt-dlp program, as a path or as a name to find on
     /// `PATH`. Audio is fetched from YouTube Music only when it is set.
@@ -153,6 +155,15 @@ impl Config {
             None => Some(DEFAULT_LISTENBRAINZ_API_URL.to_owned()),
         };
 
+        let contact = match get("MODULO_CONTACT") {
+            Some(text) => crate::contact::tidy(&text).map_err(|why| ConfigError {
+                name: "MODULO_CONTACT",
+                value: text.clone(),
+                reason: format!("it {why}"),
+            })?,
+            None => None,
+        };
+
         let lrclib_url = match get("MODULO_LRCLIB_URL") {
             Some(off) if off.eq_ignore_ascii_case("off") => None,
             Some(url) => Some(url),
@@ -174,7 +185,7 @@ impl Config {
             web_dir: get("MODULO_WEB_DIR").map(PathBuf::from),
             musicbrainz_url: get("MODULO_MUSICBRAINZ_URL")
                 .unwrap_or_else(|| DEFAULT_MUSICBRAINZ_URL.to_owned()),
-            contact: get("MODULO_CONTACT"),
+            contact,
             ytdlp: get("MODULO_YTDLP").map(PathBuf::from),
             ffmpeg: get("MODULO_FFMPEG")
                 .unwrap_or_else(|| DEFAULT_FFMPEG.to_owned())
@@ -199,15 +210,6 @@ impl Config {
     /// Where songs being streamed are kept while they are.
     pub fn streaming_dir(&self) -> PathBuf {
         self.data_dir.join("streaming")
-    }
-
-    /// The User-Agent sent to metadata services.
-    pub fn user_agent(&self) -> String {
-        let name = concat!("modulo-server/", env!("CARGO_PKG_VERSION"));
-        match &self.contact {
-            Some(contact) => format!("{name} ( {contact} )"),
-            None => name.to_owned(),
-        }
     }
 }
 
@@ -386,17 +388,19 @@ mod tests {
     }
 
     #[test]
-    fn user_agent_includes_contact_when_set() {
-        let version = env!("CARGO_PKG_VERSION");
+    fn the_contact_is_checked_as_administration_checks_it() {
         assert_eq!(
-            config(&[]).unwrap().user_agent(),
-            format!("modulo-server/{version}")
-        );
-        assert_eq!(
-            config(&[("MODULO_CONTACT", "https://example.org/modulo")])
+            config(&[("MODULO_CONTACT", " https://example.org/modulo ")])
                 .unwrap()
-                .user_agent(),
-            format!("modulo-server/{version} ( https://example.org/modulo )"),
+                .contact
+                .as_deref(),
+            Some("https://example.org/modulo")
+        );
+        let error = config(&[("MODULO_CONTACT", "ops@example.org\u{7}")]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "MODULO_CONTACT is not valid (\"ops@example.org\\u{7}\"): \
+             it cannot hold control characters"
         );
     }
 }

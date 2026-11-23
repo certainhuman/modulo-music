@@ -14,12 +14,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use reqwest::header::USER_AGENT;
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::sync::{OnceCell, Semaphore};
 use uuid::Uuid;
 
+use crate::contact::UserAgent;
 use crate::local::{self, LocalLibrary};
 
 /// How long a lookup may take; LRCLIB looks further afield when it has
@@ -251,6 +253,8 @@ type KeptRow = (Option<String>, Option<String>, bool, Option<String>, i64);
 pub struct Lyrics {
     db: SqlitePool,
     http: reqwest::Client,
+    /// Sent with each request, so a new contact is sent at once.
+    user_agent: UserAgent,
     /// LRCLIB's root, or `None` to ask nobody.
     lrclib: Option<Url>,
     local: Option<Arc<LocalLibrary>>,
@@ -265,16 +269,16 @@ impl Lyrics {
     pub fn new(
         db: SqlitePool,
         lrclib: Option<Url>,
-        user_agent: &str,
+        user_agent: impl Into<UserAgent>,
         local: Option<Arc<LocalLibrary>>,
     ) -> Self {
         Self {
             db,
             http: reqwest::Client::builder()
-                .user_agent(user_agent)
                 .timeout(REQUEST_LIMIT)
                 .build()
                 .expect("a plain client can be built"),
+            user_agent: user_agent.into(),
             lrclib,
             local,
             permits: Semaphore::new(AT_ONCE),
@@ -520,6 +524,7 @@ impl Lyrics {
         let response = self
             .http
             .get(url)
+            .header(USER_AGENT, self.user_agent.header())
             .send()
             .await
             .map_err(|error| format!("could not reach LRCLIB: {error}"))?;

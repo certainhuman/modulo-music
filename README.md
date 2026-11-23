@@ -41,7 +41,7 @@ Configuration is by environment variable:
 | `MODULO_WEB_DIR` | none | The web app, as `flutter build web` leaves it (`app/build/web`), to serve at `/`. Without it, only the API is served. See Web app. |
 | `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See Fetching audio and Streaming. |
 | `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
-| `MODULO_CONTACT` | none | A URL or email address sent to MusicBrainz in the User-Agent. MusicBrainz asks every client for one and may throttle clients without it. |
+| `MODULO_CONTACT` | none | A URL or email address sent, in the User-Agent, to MusicBrainz and the other services the server asks for metadata, pictures and lyrics. They ask every client for one, and MusicBrainz may throttle clients without it. A contact set in Administration is sent instead; this is sent where none is, so it can be left unset. |
 | `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. |
 | `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See Recommendations. |
 | `MODULO_LISTENBRAINZ_API_URL` | `https://api.listenbrainz.org` | Where radio asks for songs by an artist and by artists like them. `off` asks nobody, and radio plays from the library alone; off too when `MODULO_LISTENBRAINZ_URL` is `off` and this is not set. See Radio. |
@@ -242,6 +242,8 @@ under `/api/v1`:
 | `GET /admin/tools` | Whether `ytdlp` and `ffmpeg` run, each `{"state", "version"}` with a state of `ready`, `not_set`, `not_found` or `failed`, and `checked_at`. Found by running them, at most every five minutes; `?refresh=true` runs them now. Administrators only. |
 | `GET /admin/storage` | Bytes taken: `database_bytes`, `fetched_bytes`, `pictures_bytes`, `streaming_bytes`, and `music_bytes` as last scanned (null without a music folder). And `disks`, the data folder's and the music folder's, each `{"holds", "free_bytes", "total_bytes", "low"}`, low being under 5 GiB free. Counted at most once a minute; `?refresh=true` counts now. Administrators only. |
 | `GET /admin/failures` | The last 20 fetches and upgrades that failed and have not worked since, as `{"items": [{"kind", "title", "artist", "error", "failed_at"}]}`. Every one names its song, copies of what streamed and favourites' fetches included, and never who asked. `artist` is null only for a song that credits nobody. `error` has secrets taken out: the sources' secret settings as they now are, whatever follows a name such as key, token or password given with `:` or `=`, and all of an address after its scheme. Administrators only. |
+| `GET /admin/contact` | Who outside services are told to contact about the server, in the User-Agent of every request to MusicBrainz, the Cover Art Archive, Wikimedia, ListenBrainz and LRCLIB: `{"value", "environment", "in_use", "from", "user_agent"}`. `value` is what Administration set and `environment` what `MODULO_CONTACT` says, each null if not set; `in_use` is `value` when it is set and `environment` otherwise, and `from` says which (`administration`, `environment` or null). Administrators only. |
+| `PUT /admin/contact` | Set the contact. Body: `{"contact": "..."}`, trimmed, at most 200 characters and no control characters; `null` or empty text clears it, so that `MODULO_CONTACT` is sent again. The field must be given. Sent from the next request on, without a restart, and kept in the database. Answers as `GET` does. Administrators only, and still one once the body has arrived. |
 | `GET /admin/sources` | Every source of audio: whether it is `enabled` and `available` (and if not, `unavailable_reason`), its `lane` (`fill` or `upgrade`) and its settings. Secret settings are only said to be set (`is_set`), never given. Administrators only. |
 | `PUT /admin/sources/{key}` | Turn a source on or off and change its settings. Body: `{"enabled", "settings": {"<setting>": "value" or null}}`; settings left out stay as they are. Administrators only, and still one once the body has arrived. |
 | `PUT /admin/sources/order` | The order sources are asked in. Body: `{"keys": [...]}`, naming every source once. Administrators only, and still one once the body has arrived. |
@@ -949,7 +951,8 @@ kept in the data folder's `art/` folder, and sent from there:
   wide. Their licences ask for their authors to be named,
   so each comes with a credit, such as "Photo: Raph_PH, CC BY 4.0, via
   Wikimedia Commons", which the app shows beside it. Requests carry the
-  User-Agent with `MODULO_CONTACT`, as Wikimedia asks.
+  server's contact in the User-Agent, as Wikimedia asks (see
+  Administration).
 
 Asking is gentle: at most four requests to the Cover Art Archive and two
 to Wikimedia at once, and one artist lookup waiting in MusicBrainz's queue
@@ -969,7 +972,7 @@ Tracks' lyrics come from, in order:
    them timed line by line. It is asked for the track by title, artist,
    album and length, and failing that searched by title and artist for a
    match within three seconds of the track's length, timed ones first.
-   Requests carry the User-Agent with `MODULO_CONTACT`, two at most at
+   Requests carry the server's contact in the User-Agent, two at most at
    once.
 
 What LRCLIB says is kept in the database: lyrics for good, that there are
@@ -1063,7 +1066,8 @@ column on a phone, in two in a wide window.
 
 - **Needs attention**, at the top, only while something is wrong: yt-dlp
   missing while YouTube Music is on, ffmpeg not running, YouTube Music
-  resting, a scan that stopped early, or a disk with less than 5 GB free.
+  resting, a scan that stopped early, a disk with less than 5 GB free, or
+  no contact set.
 - **Server:** its version and how long it has run, the versions of yt-dlp
   and ffmpeg with a way to check again, and how YouTube Music is doing
   when asked directly. It rests separately for streams and for searches,
@@ -1084,6 +1088,15 @@ column on a phone, in two in a wide window.
   private to them), or delete it.
 - **Where audio comes from:** the sources, switched on and off, set up,
   tried, and dragged into the order they are asked in.
+- **Contact:** a web or email address where whoever runs the server can
+  be reached. It is sent, in the User-Agent of every request, to
+  MusicBrainz, the Cover Art Archive, Wikimedia, ListenBrainz and LRCLIB,
+  and to nobody else: they ask every client for one, so that they can get
+  in touch about a server that misbehaves rather than block it, and
+  MusicBrainz may slow down a server that names nobody. One set here is
+  sent from the next request on, with no restart, and kept. Empty, what
+  `MODULO_CONTACT` says is sent, and the card says that is where it comes
+  from. It starts empty.
 
 While it is on screen it asks the server how it is every five seconds, and
 for the rest every minute. Under another page, in another section or with

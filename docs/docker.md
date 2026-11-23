@@ -27,7 +27,8 @@ compressed, and runs without privileges as an ordinary user: `modulo`
 ## Quick start
 
 First, say where your music is, and give MusicBrainz the contact it asks
-every client for, in a `.env` file beside `compose.yaml` (or in the shell):
+every client for, in a `.env` file beside `compose.yaml` (or in the shell).
+The contact can instead be set later, in the app's Administration:
 
 ```bash
 MODULO_MUSIC_FOLDER=/srv/music
@@ -161,9 +162,12 @@ Every other variable in the README's table can be set in `compose.yaml`'s
 `environment:` (or with `-e`), and keeps its default otherwise. The ones most
 worth setting:
 
-- `MODULO_CONTACT`: a URL or email address sent to MusicBrainz in the
-  User-Agent. Without it, the server logs a warning at start-up and
-  MusicBrainz may throttle it.
+- `MODULO_CONTACT`: a URL or email address sent, in the User-Agent, to
+  MusicBrainz and the other services the server asks for metadata,
+  pictures and lyrics. A contact set in the app's Administration is sent
+  instead, from the next request on, with no restart. Without either, the
+  server logs a warning at start-up, Administration says it needs
+  attention, and MusicBrainz may throttle it.
 - `MODULO_TRUSTED_PROXIES`: see Behind a reverse proxy.
 - `MODULO_SAVE_TO_MUSIC_DIR`: `on` saves fetched tracks into `/music` as
   `Artist/Album/01 Title.opus`, tagged, instead of into `/data`. The music

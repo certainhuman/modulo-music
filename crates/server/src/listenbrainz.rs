@@ -13,8 +13,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use reqwest::Url;
+use reqwest::header::USER_AGENT;
 use serde::Deserialize;
 use uuid::Uuid;
+
+use crate::contact::UserAgent;
 
 /// ListenBrainz Labs, where similar artists are served.
 pub const DEFAULT_URL: &str = "https://labs.api.listenbrainz.org";
@@ -49,19 +52,24 @@ pub enum Error {
 
 pub struct ListenBrainz {
     http: reqwest::Client,
+    /// Sent with each request, so a new contact is sent at once.
+    user_agent: UserAgent,
     base: Url,
 }
 
 impl ListenBrainz {
-    pub fn new(base: &str, user_agent: &str) -> Result<Self, String> {
+    pub fn new(base: &str, user_agent: impl Into<UserAgent>) -> Result<Self, String> {
         let base = Url::parse(&format!("{}/", base.trim_end_matches('/')))
             .map_err(|_| format!("{base} is not an address"))?;
         let http = reqwest::Client::builder()
-            .user_agent(user_agent)
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|error| error.to_string())?;
-        Ok(Self { http, base })
+        Ok(Self {
+            http,
+            user_agent: user_agent.into(),
+            base,
+        })
     }
 
     /// Artists like `artist`, most alike first. Empty when ListenBrainz
@@ -74,6 +82,7 @@ impl ListenBrainz {
         let response = self
             .http
             .get(url)
+            .header(USER_AGENT, self.user_agent.header())
             .query(&[
                 ("artist_mbids", artist.to_string()),
                 ("algorithm", ALGORITHM.to_owned()),
@@ -184,22 +193,24 @@ pub struct MetadataRelease {
 /// ListenBrainz's own API, for radio.
 pub struct ListenBrainzApi {
     http: reqwest::Client,
+    /// Sent with each request, so a new contact is sent at once.
+    user_agent: UserAgent,
     base: Url,
     /// Until when ListenBrainz asked not to be asked.
     busy_until: Mutex<Option<Instant>>,
 }
 
 impl ListenBrainzApi {
-    pub fn new(base: &str, user_agent: &str) -> Result<Self, String> {
+    pub fn new(base: &str, user_agent: impl Into<UserAgent>) -> Result<Self, String> {
         let base = Url::parse(&format!("{}/", base.trim_end_matches('/')))
             .map_err(|_| format!("{base} is not an address"))?;
         let http = reqwest::Client::builder()
-            .user_agent(user_agent)
             .timeout(API_TIMEOUT)
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self {
             http,
+            user_agent: user_agent.into(),
             base,
             busy_until: Mutex::new(None),
         })
@@ -278,6 +289,7 @@ impl ListenBrainzApi {
         let response = self
             .http
             .get(url)
+            .header(USER_AGENT, self.user_agent.header())
             .query(query)
             .send()
             .await

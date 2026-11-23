@@ -290,6 +290,21 @@ class ServerApi {
     }
   }
 
+  /// Who outside services are told to contact about the server.
+  Future<ServerContact> contact() async =>
+      ServerContact.fromJson(await _getAdmin('contact'));
+
+  /// Sets the contact: `null` or empty text clears it, and MODULO_CONTACT
+  /// is sent again where it is set.
+  Future<ServerContact> setContact(String? contact) async =>
+      ServerContact.fromJson(
+        await _send(
+          'PUT',
+          ['api', 'v1', 'admin', 'contact'],
+          body: {'contact': contact},
+        ),
+      );
+
   /// Starts a scan of the music folder, unless one is running.
   Future<void> startScan() => _post(['api', 'v1', 'library', 'scan'], null);
 

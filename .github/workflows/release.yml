@@ -10,6 +10,10 @@
 # building on the NAS stalled the other services that share its disk. Each
 # build has a job to itself, as a runner promises only 14 GB of disk.
 #
+# A tag's run cannot read the caches of another tag's, but it can read
+# master's: cache.yml fills those, and the jobs here restore them without
+# saving their own (flutter-action saves on a miss; it has no read-only mode).
+#
 # Only tags and people with write access can start it: it is given the
 # Android signing key, so it must never run code from pull requests.
 name: Release
@@ -39,6 +43,11 @@ jobs:
     name: Version and tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # No debug info, dependencies' included: most of what linking the test
+      # programs writes, and takes. A panic still names file and line. Set
+      # for the whole job, as rust-cache's key includes it (see cache.yml).
+      CARGO_PROFILE_DEV_DEBUG: "0"
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -59,16 +68,21 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version $version"
 
-      # Not cached, here or in the other Linux jobs: what one tag's run
-      # caches, the next tag's cannot read.
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+
+      # The dependencies' build, as cache.yml saved it on master.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: server-tests
+          save-if: false
 
       - name: What the tests need
         run: |
@@ -77,10 +91,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Server tests
-        env:
-          # No debug info, dependencies' included: most of what linking the
-          # test programs writes, and takes. A panic still names file and line.
-          CARGO_PROFILE_DEV_DEBUG: "0"
         run: cargo test --locked -p modulo-server -p modulo-core
 
       - name: App tests
@@ -100,9 +110,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Reuses the layers cache.yml saved on master; saves none of its own.
       - name: Server image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: modulo-server:${{ env.VERSION }}
+          cache-from: type=gha,scope=server-image
+
+      - name: Image archive
         run: |
-          docker build --progress plain --tag "modulo-server:$VERSION" .
           mkdir -p dist
           # An archive that `docker load` takes: the image needs no registry.
           docker save "modulo-server:$VERSION" | gzip -1 > "dist/modulo-server-$VERSION.tar.gz"
@@ -129,6 +152,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -141,6 +165,15 @@ jobs:
           # The app's own gradle.properties asks for 8 GB, all the runner has.
           mkdir -p "$HOME/.gradle"
           printf 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g\n' > "$HOME/.gradle/gradle.properties"
+
+      # Gradle's downloads, as cache.yml saved them on master. Same key.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/android/gradle.properties', 'app/pubspec.lock') }}
+          restore-keys: gradle-
 
       - name: Packages
         working-directory: app
@@ -207,6 +240,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          cache: true
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:

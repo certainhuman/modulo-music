@@ -46,6 +46,34 @@ says. The builds are kept for a day, against the 500 MB of artifact storage
 that comes with the plan, which counts by the hour.
 See [GitHub's billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
 
+**Caches.** Built from scratch, a release took about 30 minutes (59 billed
+minutes, about $0.38), most of it the server image. A tag's run cannot read
+what another tag's run cached, but it can read what runs on `master` cached.
+So `.github/workflows/cache.yml` ("Warm caches") runs on each push to
+`master` that touches the code, the app, the `Dockerfile` or itself, and
+saves what the release restores:
+
+| Cache | Saved by | Read by |
+|---|---|---|
+| The server image's Docker layers, every stage's (`gha`, scope `server-image`) | built again on every such push | the image job |
+| The dependencies the server's tests build (rust-cache, key `server-tests`) | only when `Cargo.lock` or Rust changes | the tests |
+| Flutter and the pub cache (flutter-action) | when Flutter's version changes | every app job |
+| Gradle's downloads | only when the Android build files or `pubspec.lock` change | the Android job |
+
+Each warming job but the image's looks its cache up first and stops if it is
+current, so most pushes cost a few minutes of the image job plus a minute
+for each of the others. The release jobs only read the caches, except
+flutter-action, which saves on a miss. The Rust that the apps build through
+cargokit is not cached. Together the caches stay well under the 10 GB that
+a repository gets; GitHub evicts the least recently used past that, and any
+not read for 7 days.
+
+So push `master` and wait for "Warm caches" to finish before pushing the
+tag: the image is then built entirely from the cache. To check it, open the
+release run's "Server image" step: its stages should say `CACHED`, and the
+"Server tests" step should compile only the workspace's own crates. To warm
+the caches by hand, open Actions → Warm caches → Run workflow on `master`.
+
 **When the app moves to another Flutter,** change `FLUTTER_VERSION` in the
 workflow and in the `Dockerfile`, which builds the web app.
 

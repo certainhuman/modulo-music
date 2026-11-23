@@ -1,0 +1,164 @@
+# Fills the build caches that the release workflow reads. See docs/releasing.md.
+#
+# A run on a tag can read the caches saved by runs on the default branch, but
+# not those of another tag. So this runs on pushes to master and saves what
+# release.yml restores: the server image's Docker layers, the dependencies the
+# server's tests build, Flutter and its packages, and Gradle's downloads.
+#
+# To stay cheap, it runs only when something a build reads has changed, and
+# each job first looks its cache up: one that is still current is not built
+# again. The image is the exception, since its last layers hold the
+# workspace's own code: building it again keeps a tag pushed on the same
+# commit from rebuilding anything.
+#
+# Runs on GitHub's runners only, never a machine of one's own, and is given
+# no secrets.
+name: Warm caches
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - app/**
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/cache.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-caches
+  cancel-in-progress: true
+
+env:
+  # The same as release.yml's: the caches' keys depend on it.
+  FLUTTER_VERSION: 3.50.0
+
+jobs:
+  image:
+    name: Server image layers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Every stage's layers (mode=max), so that the cargo-chef dependency
+      # layer and the Flutter SDK layer are kept, not only the final image's.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          outputs: type=cacheonly
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=server-image
+          cache-to: type=gha,scope=server-image,mode=max
+
+  rust:
+    name: Server test dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # As in release.yml: rust-cache's key includes CARGO_* variables.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      # Keyed on Cargo.lock and the toolchain: the workspace's own crates are
+      # never cached, so only a change to those builds anything here.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          shared-key: server-tests
+          lookup-only: true
+
+      - name: Build the tests' dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --locked -p modulo-server -p modulo-core --no-run
+
+  flutter:
+    name: Flutter (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Saves Flutter and the pub cache, if they were not cached already.
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Packages
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
+
+  gradle:
+    name: Gradle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The key must stay the same as release.yml's.
+      - name: Look the cache up
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/android/gradle.properties', 'app/pubspec.lock') }}
+          lookup-only: true
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: steps.lookup.outputs.cache-hit != 'true'
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: steps.lookup.outputs.cache-hit != 'true'
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      # As the release does, but with the debug key: no secrets here, and the
+      # APKs are thrown away. Only what Gradle downloads is kept.
+      - name: Android app
+        if: steps.lookup.outputs.cache-hit != 'true'
+        working-directory: app
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          mkdir -p "$HOME/.gradle"
+          printf 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g\n' > "$HOME/.gradle/gradle.properties"
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --split-per-abi \
+            --target-platform android-arm64,android-arm
+          (cd android && ./gradlew --stop) || true
+
+      - name: Save the cache
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.lookup.outputs.cache-primary-key }}

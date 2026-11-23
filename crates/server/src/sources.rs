@@ -95,7 +95,7 @@ pub const SOURCES: &[SourceSpec] = &[
                 key: "api_key",
                 label: "API key",
                 help: "A key from slskd's settings, under web, authentication, \
-                       api_keys, with read and write access.",
+                       api_keys. The role ReadWrite is enough.",
                 kind: FieldKind::Text,
                 secret: true,
                 required: true,

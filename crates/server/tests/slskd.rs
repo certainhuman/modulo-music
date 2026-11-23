@@ -305,32 +305,47 @@ async fn a_finished_file_that_cannot_be_found_is_not_taken_from_elsewhere() {
     assert!(error.0.contains("not in its downloads folder"), "{error}");
 }
 
+/// Checked against slskd's `application` state, which any key may read; the
+/// answer is shaped like slskd 0.26.2's State record. Its `server` endpoint
+/// is for Administrator keys only, so here it refuses, as it did a real
+/// ReadWrite key.
 #[tokio::test]
 async fn checking_slskd_says_whether_it_is_signed_in() {
     let downloads = tempfile::tempdir().unwrap();
     let (server, source) = slskd(downloads.path(), None).await;
     let state = |logged_in: bool| {
         ResponseTemplate::new(200).set_body_json(json!({
-            "isConnected": true, "isLoggedIn": logged_in, "username": "modulo",
-            "state": "Connected, LoggedIn"
+            "version": { "full": "0.26.2", "current": "0.26.2" },
+            "pendingReconnect": false, "pendingRestart": false,
+            "server": {
+                "address": "server.slsknet.org", "state": "Connected, LoggedIn",
+                "isConnected": true, "isLoggedIn": logged_in, "isTransitioning": false
+            },
+            "user": { "username": "modulo" },
+            "shares": {}, "rooms": [], "users": []
         }))
     };
     Mock::given(method("GET"))
         .and(path("/api/v0/server"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/application"))
         .respond_with(state(true))
         .up_to_n_times(1)
         .with_priority(1)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/api/v0/server"))
+        .and(path("/api/v0/application"))
         .respond_with(state(false))
         .up_to_n_times(1)
         .with_priority(2)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/api/v0/server"))
+        .and(path("/api/v0/application"))
         .respond_with(ResponseTemplate::new(401))
         .with_priority(3)
         .mount(&server)

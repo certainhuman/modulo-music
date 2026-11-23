@@ -296,12 +296,15 @@ impl Source for Slskd {
         Lane::Upgrade
     }
 
+    /// Asks slskd what state it is in, which a key of any role may: slskd
+    /// 0.26 lets only Administrator keys read `api/v0/server`, while searching
+    /// and downloading take any key.
     fn check(&self) -> BoxFuture<'_, Result<String, SourceError>> {
         Box::pin(async {
-            let server: ServerState = self
-                .call(self.request(reqwest::Method::GET, "api/v0/server")?)
+            let state: ApplicationState = self
+                .call(self.request(reqwest::Method::GET, "api/v0/application")?)
                 .await?;
-            if !server.is_logged_in {
+            if !state.server.is_logged_in {
                 return Err(SourceError(
                     "slskd answers, but is not signed in to Soulseek.".into(),
                 ));
@@ -312,7 +315,7 @@ impl Source for Slskd {
                     self.downloads.display()
                 )));
             }
-            Ok(match server.username {
+            Ok(match state.user.username {
                 Some(username) => format!("slskd is signed in to Soulseek as {username}."),
                 None => "slskd is signed in to Soulseek.".to_owned(),
             })
@@ -500,10 +503,23 @@ impl Transfer {
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// What slskd says of itself (`api/v0/application`), as much as checking it
+/// needs.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ApplicationState {
+    server: ServerState,
+    user: UserState,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 struct ServerState {
-    #[serde(default)]
     is_logged_in: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct UserState {
     username: Option<String>,
 }

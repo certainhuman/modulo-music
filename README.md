@@ -472,8 +472,10 @@ everyone. It is an upgrade source, off until an administrator sets it up
 with:
 
 - slskd's address, such as `http://localhost:5030`;
-- an API key from slskd's configuration (`web.authentication.api_keys`),
-  with read and write access;
+- an API key from slskd's configuration (`web.authentication.api_keys`).
+  `role: ReadWrite` is enough: the server only searches, downloads and asks
+  slskd whether it is signed in, none of which slskd keeps for
+  Administrator keys;
 - slskd's downloads folder as the server sees it, which must be readable by
   the server: on the same machine, or a shared or mounted folder;
 - optionally, how long one download may take before it is given up (an

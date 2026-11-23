@@ -57,21 +57,26 @@ saves what the release restores:
 |---|---|---|
 | The server image's Docker layers, every stage's (`gha`, scope `server-image`) | built again on every such push | the image job |
 | The dependencies the server's tests build (rust-cache, key `server-tests`) | only when `Cargo.lock` or Rust changes | the tests |
+| The Rust that cargokit builds for each app, in its folder under `app/build` (rust-cache, keys `app-linux`, `app-windows`, `app-android`) | only when `Cargo.lock` or Rust changes, by building that app | the Linux, Windows and Android jobs |
 | Flutter and the pub cache (flutter-action) | when Flutter's version changes | every app job |
 | Gradle's downloads | only when the Android build files or `pubspec.lock` change | the Android job |
 
 Each warming job but the image's looks its cache up first and stops if it is
 current, so most pushes cost a few minutes of the image job plus a minute
 for each of the others. The release jobs only read the caches, except
-flutter-action, which saves on a miss. The Rust that the apps build through
-cargokit is not cached. Together the caches stay well under the 10 GB that
-a repository gets; GitHub evicts the least recently used past that, and any
-not read for 7 days.
+flutter-action, which saves on a miss. The workspace's own crates
+(`modulo-core`, `modulo_bridge`, the server) are never cached and always
+build. If cargokit's folders move (a new cargokit or Flutter), change the
+paths in both workflows, or the app jobs quietly stop finding their caches.
+Together the caches should come to about 6–9 GB, under the 10 GB that a
+repository gets; GitHub evicts the least recently used past that, and any
+not read for 7 days. Settings → Actions → Caches shows their sizes.
 
 So push `master` and wait for "Warm caches" to finish before pushing the
 tag: the image is then built entirely from the cache. To check it, open the
 release run's "Server image" step: its stages should say `CACHED`, and the
-"Server tests" step should compile only the workspace's own crates. To warm
+"Server tests" step and each app's build should compile only the
+workspace's own crates. To warm
 the caches by hand, open Actions → Warm caches → Run workflow on `master`.
 
 **When the app moves to another Flutter,** change `FLUTTER_VERSION` in the

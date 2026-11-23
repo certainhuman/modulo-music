@@ -3,7 +3,8 @@
 # A run on a tag can read the caches saved by runs on the default branch, but
 # not those of another tag. So this runs on pushes to master and saves what
 # release.yml restores: the server image's Docker layers, the dependencies the
-# server's tests build, Flutter and its packages, and Gradle's downloads.
+# server's tests build, the Rust cargokit builds for each app, Flutter and its
+# packages, and Gradle's downloads.
 #
 # To stay cheap, it runs only when something a build reads has changed, and
 # each job first looks its cache up: one that is still current is not built
@@ -87,13 +88,23 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo test --locked -p modulo-server -p modulo-core --no-run
 
-  flutter:
-    name: Flutter (${{ matrix.os }})
+  # Flutter and pub, and the Rust that cargokit builds for the app. The
+  # Rust is keyed on Cargo.lock and the toolchain, so the app is built only
+  # when one of those changed.
+  app:
+    name: App (${{ matrix.os }})
     strategy:
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        include:
+          - os: ubuntu-24.04
+            rust-key: app-linux
+            # cargokit's --target-dir, under the app's build folder.
+            rust-target: app/build/linux/x64/release/plugins/modulo_bridge/cargokit_build
+          - os: windows-latest
+            rust-key: app-windows
+            rust-target: app/build/windows/x64/plugins/modulo_bridge/cargokit_build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -104,20 +115,62 @@ jobs:
           channel: stable
           cache: true
 
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      # The key and target must stay the same as release.yml's.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: rust
+        with:
+          shared-key: ${{ matrix.rust-key }}
+          workspaces: ". -> ${{ matrix.rust-target }}"
+          lookup-only: true
+
       - name: Packages
         working-directory: app
         run: flutter pub get --enforce-lockfile
 
-  gradle:
-    name: Gradle
+      - name: What the Linux app needs
+        if: runner.os == 'Linux' && steps.rust.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             build-essential clang lld cmake ninja-build pkg-config             libgtk-3-dev libmpv-dev libsecret-1-dev liblzma-dev
+
+      - name: Linux app
+        if: runner.os == 'Linux' && steps.rust.outputs.cache-hit != 'true'
+        working-directory: app
+        run: flutter build linux --release
+
+      - name: Windows app
+        if: runner.os == 'Windows' && steps.rust.outputs.cache-hit != 'true'
+        working-directory: app
+        run: flutter build windows --release
+
+  # Gradle's downloads and the Rust that cargokit builds for Android: the
+  # app is built when either is missing.
+  android:
+    name: Android app
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The key must stay the same as release.yml's.
-      - name: Look the cache up
-        id: lookup
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      # The keys and paths must stay the same as release.yml's.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: rust
+        with:
+          shared-key: app-android
+          workspaces: ". -> app/build/modulo_bridge"
+          lookup-only: true
+
+      - name: Look the Gradle cache up
+        id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -127,38 +180,31 @@ jobs:
           lookup-only: true
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        if: steps.lookup.outputs.cache-hit != 'true'
+        if: steps.rust.outputs.cache-hit != 'true' || steps.gradle.outputs.cache-hit != 'true'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
 
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        if: steps.lookup.outputs.cache-hit != 'true'
-        with:
-          toolchain: stable
-          targets: aarch64-linux-android,armv7-linux-androideabi
-
       # As the release does, but with the debug key: no secrets here, and the
-      # APKs are thrown away. Only what Gradle downloads is kept.
+      # APKs are thrown away.
       - name: Android app
-        if: steps.lookup.outputs.cache-hit != 'true'
+        if: steps.rust.outputs.cache-hit != 'true' || steps.gradle.outputs.cache-hit != 'true'
         working-directory: app
         run: |
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           export JAVA_HOME="$JAVA_HOME_21_X64"
           mkdir -p "$HOME/.gradle"
-          printf 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g\n' > "$HOME/.gradle/gradle.properties"
+          printf 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g
+' > "$HOME/.gradle/gradle.properties"
           flutter pub get --enforce-lockfile
-          flutter build apk --release --split-per-abi \
-            --target-platform android-arm64,android-arm
+          flutter build apk --release --split-per-abi             --target-platform android-arm64,android-arm
           (cd android && ./gradlew --stop) || true
 
-      - name: Save the cache
-        if: steps.lookup.outputs.cache-hit != 'true'
+      - name: Save the Gradle cache
+        if: steps.gradle.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.lookup.outputs.cache-primary-key }}
+          key: ${{ steps.gradle.outputs.cache-primary-key }}

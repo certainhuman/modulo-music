@@ -159,6 +159,13 @@ jobs:
           toolchain: stable
           targets: aarch64-linux-android,armv7-linux-androideabi
 
+      # The Rust cargokit builds, as cache.yml saved it on master.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: app-android
+          workspaces: ". -> app/build/modulo_bridge"
+          save-if: false
+
       - name: Java and Gradle
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
@@ -246,6 +253,13 @@ jobs:
         with:
           toolchain: stable
 
+      # The Rust cargokit builds, as cache.yml saved it on master.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: app-linux
+          workspaces: ". -> app/build/linux/x64/release/plugins/modulo_bridge/cargokit_build"
+          save-if: false
+
       - name: Linux app
         working-directory: app
         run: |
@@ -283,6 +297,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+
+      # The Rust cargokit builds, as cache.yml saved it on master.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: app-windows
+          workspaces: ". -> app/build/windows/x64/plugins/modulo_bridge/cargokit_build"
+          save-if: false
 
       - name: Windows app
         working-directory: app

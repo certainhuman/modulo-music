@@ -115,6 +115,9 @@ jobs:
       # Reuses the layers cache.yml saved on master; saves none of its own.
       - name: Server image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          # No build record artifact, which holds the whole build log.
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
         with:
           context: .
           load: true
@@ -333,8 +336,11 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
+      # The builds by name: any other artifact of the run, such as a build
+      # record, must not end up in the release.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: "{server-image,android-app,linux-app,windows-build}"
           path: dist
           merge-multiple: true
 

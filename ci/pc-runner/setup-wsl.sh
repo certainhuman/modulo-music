@@ -58,7 +58,13 @@ if [ ! -f "$dir/.runner" ]; then
 fi
 
 # The jobs' PATH: Linux's own, without the Windows folders WSL appends, whose
-# Flutter, Java and the like would otherwise be found.
-echo "$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" > "$dir/.path"
+# Flutter, Java and the like would otherwise be found, and some of which
+# can't be searched, so that a program that isn't there is "permission
+# denied" rather than "not found". In .env, which the runner reads when it
+# starts (.path is read only when it runs as a service).
+path="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+{ grep -v '^PATH=' "$dir/.env" 2>/dev/null || true; echo "PATH=$path"; } > "$dir/.env.new"
+mv "$dir/.env.new" "$dir/.env"
+rm -f "$dir/.path"
 
 echo "The WSL runner is set up in $dir."

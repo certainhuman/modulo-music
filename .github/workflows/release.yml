@@ -12,7 +12,8 @@
 #
 # A tag's run cannot read the caches of another tag's, but it can read
 # master's: cache.yml fills those, and the jobs here restore them without
-# saving their own (flutter-action saves on a miss; it has no read-only mode).
+# saving their own. Flutter is not cached: downloading it takes about as
+# long as restoring it would.
 #
 # Only tags and people with write access can start it: it is given the
 # Android signing key, so it must never run code from pull requests.
@@ -72,7 +73,6 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -82,6 +82,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: server-tests
+          cache-bin: false
           save-if: false
 
       - name: What the tests need
@@ -126,6 +127,10 @@ jobs:
           sbom: false
           tags: modulo-server:${{ env.VERSION }}
           cache-from: type=gha,scope=server-image
+          # The stage that ships is built afresh, so that its apt packages
+          # (ca-certificates, tini) have Debian's latest fixes. It takes
+          # about a minute; the stages it copies from still come cached.
+          no-cache-filters: runtime
 
       - name: Image archive
         run: |
@@ -155,7 +160,6 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -166,7 +170,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: app-android
-          workspaces: ". -> app/build/modulo_bridge"
+          # cargokit's --target-dir: the plugin's Gradle build folder + /build.
+          workspaces: ". -> app/build/modulo_bridge/build"
+          # Part of the key, as in cache.yml.
+          env-vars: FLUTTER_VERSION
+          cache-bin: false
           save-if: false
 
       - name: Java and Gradle
@@ -182,7 +190,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/android/gradle.properties', 'app/pubspec.lock') }}
+          key: gradle-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/android/gradle.properties', 'app/pubspec.lock') }}
           restore-keys: gradle-
 
       - name: Packages
@@ -250,7 +258,6 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -261,6 +268,8 @@ jobs:
         with:
           shared-key: app-linux
           workspaces: ". -> app/build/linux/x64/release/plugins/modulo_bridge/cargokit_build"
+          env-vars: FLUTTER_VERSION
+          cache-bin: false
           save-if: false
 
       - name: Linux app
@@ -295,7 +304,6 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -306,6 +314,8 @@ jobs:
         with:
           shared-key: app-windows
           workspaces: ". -> app/build/windows/x64/plugins/modulo_bridge/cargokit_build"
+          env-vars: FLUTTER_VERSION
+          cache-bin: false
           save-if: false
 
       - name: Windows app

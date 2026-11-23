@@ -57,8 +57,11 @@ cannot read what another tag's run cached, but it can read what runs on
 | The server image's Docker layers, every stage's (`gha`, scope `server-image`) | the image job |
 | The dependencies the server's tests build (rust-cache, key `server-tests`) | the tests |
 | The Rust that cargokit builds for each app, in its folder under `app/build` (rust-cache, keys `app-linux`, `app-windows`, `app-android`) | the Linux, Windows and Android jobs |
-| Flutter and the pub cache (flutter-action) | every app job |
 | Gradle's downloads | the Android job |
+
+Flutter itself isn't cached: downloading it takes about a minute, about as
+long as restoring it from a cache would, and it would take some 4 GB of the
+cache space.
 
 It runs only when what the dependencies are built from changes, not for
 ordinary code changes:
@@ -89,8 +92,10 @@ the tag. To check that it worked, open the release run's "Server image"
 step: its stages should say `CACHED`, and the "Server tests" step and each
 app's build should compile only the workspace's own crates.
 
-The release jobs only read the caches, except flutter-action, which saves
-on a miss. If cargokit's folders move (a new cargokit or Flutter), change
+The release jobs only read the caches. The image's last stage, the one that
+ships, is always built afresh, so that its Debian packages have the latest
+fixes. The app caches' keys include `FLUTTER_VERSION`, since a new Flutter
+can change how cargokit builds. If cargokit's folders move (a new cargokit or Flutter), change
 the paths in both workflows, or the app jobs quietly stop finding their
 caches. A repository gets 10 GB of caches; past that GitHub evicts the
 least recently used, and it removes any not used for 7 days. If the caches

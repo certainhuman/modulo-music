@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,8 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -64,6 +67,109 @@ Future<TestGesture> _mouse(WidgetTester tester) async {
 Future<void> _open(WidgetTester tester, String album) async {
   await tester.tap(find.text(album));
   await tester.pumpAndSettle();
+}
+
+/// The grey a lone row is shown on by [_pumpLoneRow].
+const _tile = Color(0xFF404040);
+
+/// A row for the track playing, or being readied if [busy], on its own:
+/// its cover is plain white, and it is on [_tile], so wherever the mark on
+/// the cover misses it shows, as white or as a darkened tile.
+Future<void> _pumpLoneRow(WidgetTester tester, {bool busy = false}) async {
+  final theme = moduloTheme();
+  await tester.pumpWidget(
+    ProviderScope(
+      child: MaterialApp(
+        // The placeholder a cover is until its picture comes, all white.
+        theme: theme.copyWith(
+          colorScheme: theme.colorScheme.copyWith(
+            surfaceContainerHighest: const Color(0xFFFFFFFF),
+            onSurfaceVariant: const Color(0xFFFFFFFF),
+          ),
+        ),
+        home: Center(
+          child: RepaintBoundary(
+            child: Material(
+              color: _tile,
+              child: SizedBox(
+                width: 600,
+                child: TrackRow(
+                  title: 'Airbag',
+                  leading: const TrackCover(null),
+                  current: true,
+                  playing: true,
+                  busy: busy,
+                  onTap: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  // Not settled: the bars and the spinner go on moving.
+  await tester.pump();
+}
+
+/// Where, near its corners, the mark on the lone row's cover does not sit
+/// on the cover: a pixel left white, or the tile darkened round it.
+Future<List<String>> _markMisses(WidgetTester tester) async {
+  const scale = 4.0;
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+    find.byType(RepaintBoundary).first,
+  );
+  final origin = boundary.localToGlobal(Offset.zero);
+  final cover = tester.getRect(find.byType(ArtImage)).shift(-origin);
+  final pixels = (await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: scale);
+    try {
+      final rgba = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      return (rgba!, image.width);
+    } finally {
+      image.dispose();
+    }
+  }))!;
+  int greyAt(Offset at) {
+    final (rgba, width) = pixels;
+    final i = ((at.dy * scale).floor() * width + (at.dx * scale).floor()) * 4;
+    final (r, g, b) = (
+      rgba.getUint8(i),
+      rgba.getUint8(i + 1),
+      rgba.getUint8(i + 2),
+    );
+    return (r + g + b) ~/ 3;
+  }
+
+  final tile = greyAt(cover.centerLeft - const Offset(4, 0));
+  expect(tile, closeTo((_tile.r * 255).round(), 2), reason: 'the tile');
+  final misses = <String>[];
+  // The bars and the spinner are in the middle; the corners are clear.
+  const corner = 8.0;
+  const step = 1 / scale;
+  for (final (name, point, inward) in [
+    ('top left', cover.topLeft, const Offset(1, 1)),
+    ('top right', cover.topRight, const Offset(-1, 1)),
+    ('bottom left', cover.bottomLeft, const Offset(1, -1)),
+    ('bottom right', cover.bottomRight, const Offset(-1, -1)),
+  ]) {
+    Offset inside(double x, double y) =>
+        point + Offset(x * inward.dx, y * inward.dy);
+    for (var y = step / 2; y < corner; y += step) {
+      for (var x = step / 2; x < corner; x += step) {
+        final grey = greyAt(inside(x, y));
+        // White dimmed by the mark is 102; the tile, 64; their blend at
+        // the cover's edge, between. Undimmed white is 255.
+        if (grey > 160) misses.add('$name: white at ($x, $y), $grey');
+      }
+    }
+    // The very corner is outside the cover's rounding: the tile, as is.
+    final outside = greyAt(inside(step / 2, step / 2));
+    if ((outside - tile).abs() > 2) {
+      misses.add('$name: the tile is $outside past the corner, not $tile');
+    }
+  }
+  return misses;
 }
 
 void main() {
@@ -197,6 +303,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Add to queue'), findsOneWidget);
     });
+
+    // Once rounded apart from the cover, and more, the mark let the cover's
+    // corners show round its own; the spinner's was square, over the tile.
+    for (final busy in [false, true]) {
+      testWidgets('mark the cover of the track '
+          '${busy ? 'being readied' : 'playing'} exactly over it', (
+        tester,
+      ) async {
+        await _pumpLoneRow(tester, busy: busy);
+
+        expect(find.byType(CoverMark), findsOneWidget);
+        final cover = tester.getRect(find.byType(ArtImage));
+        expect(cover.size, const Size.square(TrackCover.size));
+        expect(tester.getRect(find.byType(CoverMark)), cover);
+        expect(await _markMisses(tester), isEmpty);
+      });
+    }
   });
 
   testWidgets('a cover plays its album from the button that comes up on it', (

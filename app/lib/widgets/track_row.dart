@@ -24,6 +24,24 @@ final class TrackCover extends TrackLeading {
   const TrackCover(this.art);
 
   final ArtSource? art;
+
+  /// How wide it is shown.
+  static const size = 44.0;
+}
+
+/// What is over a row's cover while its track plays or is readied: the
+/// cover dimmed, with [child] on it. Given to the cover as its overlay, so
+/// it is the cover's size and shape.
+class CoverMark extends StatelessWidget {
+  const CoverMark({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: const Color(0x99000000),
+    child: Center(child: child),
+  );
 }
 
 /// Whether the pointer is over the row a widget is in. Rows hide what is
@@ -192,35 +210,15 @@ class _TrackRowState extends State<TrackRow> {
                 ),
         ),
       ),
-      TrackCover(:final art) => SizedBox.square(
-        dimension: 44,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            ArtImage(source: art, size: 44, icon: Icons.music_note),
-            if (widget.busy)
-              DecoratedBox(
-                decoration: BoxDecoration(color: Color(0x99000000)),
-                child: SizedBox.square(
-                  dimension: 44,
-                  child: Center(
-                    child: SmallSpinner(size: 18, label: widget.busyLabel),
-                  ),
-                ),
-              )
-            else if (current)
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: const Color(0x99000000),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: SizedBox.square(
-                  dimension: 44,
-                  child: Center(child: PlayingBars(playing: widget.playing)),
-                ),
-              ),
-          ],
-        ),
+      TrackCover(:final art) => ArtImage(
+        source: art,
+        size: TrackCover.size,
+        icon: Icons.music_note,
+        overlay: widget.busy
+            ? CoverMark(child: SmallSpinner(size: 18, label: widget.busyLabel))
+            : current
+            ? CoverMark(child: PlayingBars(playing: widget.playing))
+            : null,
       ),
     };
   }
@@ -428,7 +426,7 @@ class TrackListHeader extends StatelessWidget {
                 Row(
                   children: [
                     if (album)
-                      const SizedBox(width: 44)
+                      const SizedBox(width: TrackCover.size)
                     else
                       SizedBox(
                         width: 28,

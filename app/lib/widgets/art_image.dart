@@ -116,6 +116,7 @@ class ArtImage extends ConsumerStatefulWidget {
     this.circle = false,
     this.radius,
     this.standIn,
+    this.overlay,
   });
 
   /// `null` for something with no picture to look for.
@@ -134,6 +135,11 @@ class ArtImage extends ConsumerStatefulWidget {
   /// is when the full player's comes out of it: that one, which is ready,
   /// stands in for this until it is, rather than the placeholder.
   final double? standIn;
+
+  /// Drawn over the picture and cut to the same shape, such as the mark on
+  /// the cover of the track playing. Its own corners, rounded apart from
+  /// the picture's, let the picture's show round them.
+  final Widget? overlay;
 
   @override
   ConsumerState<ArtImage> createState() => _ArtImageState();
@@ -263,28 +269,34 @@ class _ArtImageState extends ConsumerState<ArtImage> {
       ),
     );
     final waiting = _waiting(placeholder);
+    final picture = bytes == null
+        ? waiting
+        : Image(
+            image: ShrunkImage(
+              bytes,
+              (size * MediaQuery.devicePixelRatioOf(context)).round(),
+            ),
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            // Decoding takes a moment, in which there would otherwise be
+            // nothing where the picture goes.
+            frameBuilder: (context, child, frame, synchronous) =>
+                frame == null && !synchronous ? waiting : child,
+            errorBuilder: (context, error, stackTrace) => placeholder,
+          );
     return ClipRRect(
       borderRadius: radius,
       child: SizedBox.square(
         dimension: size,
-        child: bytes == null
-            ? waiting
-            : Image(
-                image: ShrunkImage(
-                  bytes,
-                  (size * MediaQuery.devicePixelRatioOf(context)).round(),
-                ),
-                width: size,
-                height: size,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                excludeFromSemantics: true,
-                // Decoding takes a moment, in which there would otherwise be
-                // nothing where the picture goes.
-                frameBuilder: (context, child, frame, synchronous) =>
-                    frame == null && !synchronous ? waiting : child,
-                errorBuilder: (context, error, stackTrace) => placeholder,
-              ),
+        // A stack whether or not there is an overlay, so the picture stays
+        // where it is in the tree as one comes and goes.
+        child: Stack(
+          fit: StackFit.expand,
+          children: [picture, ?widget.overlay],
+        ),
       ),
     );
   }

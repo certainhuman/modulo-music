@@ -102,6 +102,20 @@ least recently used, and it removes any not used for 7 days. If the caches
 were evicted or expired, run Warm caches by hand before tagging.
 Settings → Actions → Caches shows what is there.
 
+**BuildKit**, which builds the server image, is pinned by digest in both
+workflows (`driver-opts` on `setup-buildx-action`), so that a new image on
+Docker Hub can't change how a release is built. Move it once or twice a
+year, or sooner if image builds or the `gha` cache start failing: GitHub has
+changed its cache service before, and old BuildKits stopped working with it.
+Take the newest release from https://github.com/moby/buildkit/releases;
+the `Digest:` line of this is its digest:
+
+```bash
+docker buildx imagetools inspect moby/buildkit:v0.35.1
+```
+
+Then change `image=moby/buildkit:<version>@<digest>` in both workflows.
+
 **When the app moves to another Flutter,** change `FLUTTER_VERSION` in both
 workflows, `release.yml` and `cache.yml`, and in the `Dockerfile`, which
 builds the web app.

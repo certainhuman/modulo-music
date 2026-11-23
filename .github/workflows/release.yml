@@ -111,7 +111,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # BuildKit pinned by digest, the same as cache.yml's, rather than the
+      # movable tag setup-buildx would pull: see docs/releasing.md.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 
       # Reuses the layers cache.yml saved on master; saves none of its own.
       - name: Server image

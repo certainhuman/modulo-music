@@ -141,13 +141,28 @@ powershell -ExecutionPolicy Bypass -File ci\pc-runner\setup-windows.ps1
 ```
 
 It registers both runners and makes two scheduled tasks, "Modulo release
-runner (Windows)" and "(WSL)", that start them whenever that user logs on.
-They run as that user, not as services, since the Windows jobs use that
-user's Flutter, Rust, Android SDK and `JAVA_HOME`; and the WSL runner's
-`wsl.exe` keeps the distribution running, which WSL would otherwise shut
-down when idle. The Windows jobs build with the PC's own `stable` Rust (keep
-it current with `rustup update`); the WSL jobs install the latest stable
-each run.
+runner (Windows)" and "(WSL)", that start them in the background whenever
+that user logs on. They run as that user, not as services, since the
+Windows jobs use that user's Flutter, Rust, Android SDK and `JAVA_HOME`; and
+the WSL runner's `wsl.exe` keeps the distribution running, which WSL would
+otherwise shut down when idle. The Windows jobs build with the PC's own
+`stable` Rust (keep it current with `rustup update`); the WSL jobs install
+the latest stable each run.
+
+The runners have no window: each runs in `conhost --headless`, since with
+Windows Terminal as the default terminal `powershell -WindowStyle Hidden`
+still opens one, and closing it stops the runner. Their logs are in
+`C:\ghr\_diag` and, in WSL, `~/actions-runner/_diag`. To restart them, or
+re-create the tasks, run this; it refuses while a job is running, and ending
+a task in Task Scheduler leaves its runner running:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ci\pc-runner\start-at-logon.ps1
+```
+
+The WSL runner is back at once. The Windows one is killed, so it can't end
+its session with GitHub, and its successor takes a few minutes to pick up
+jobs, until GitHub drops the old session.
 
 **What stays on the PC between releases:** Docker's build cache, so that
 the image usually rebuilds only the workspace's own code; the server tests'
@@ -162,8 +177,8 @@ as the PC's user, and the Android job is given the signing key. Only people
 with write access can push a tag or start a run. Never give the workflow a
 `pull_request` trigger, which would run other people's code on the PC.
 
-**To retire a runner,** remove it under Settings → Actions → Runners, then
-delete its scheduled task and its folder.
+**To retire a runner,** remove it under Settings → Actions → Runners, delete
+its scheduled task, end its `Runner.Listener` process, and delete its folder.
 
 ## Never build on the NAS
 

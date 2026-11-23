@@ -9,10 +9,11 @@
 #
 #   powershell -ExecutionPolicy Bypass -File ci\pc-runner\setup-windows.ps1
 #
-# WSL's sudo asks for its password on the way. Both runners then start
-# whenever that user logs on, as scheduled tasks, so the PC must be on and
-# logged on for a release to run: until then its jobs wait, for up to a day.
-# Running it again leaves registered runners as they are.
+# WSL's sudo asks for its password on the way. Both runners then start in
+# the background whenever that user logs on, as scheduled tasks
+# (start-at-logon.ps1), so the PC must be on and logged on for a release to
+# run: until then its jobs wait, for up to a day. Running it again leaves
+# registered runners as they are, and restarts them.
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -59,26 +60,6 @@ if (-not (Test-Path (Join-Path $Dir '.runner'))) {
 wsl.exe -d $Distro --cd $PSScriptRoot -- bash ./setup-wsl.sh $repo (Get-RegistrationToken)
 if ($LASTEXITCODE -ne 0) { throw 'Setting up the WSL runner failed.' }
 
-# --- Starting them at logon ---------------------------------------------------
+# --- Starting them at logon, in the background --------------------------------
 
-# As this user, not as a service: the Windows jobs use this user's Flutter,
-# Rust, Android SDK and JAVA_HOME. The WSL runner's wsl.exe also keeps the
-# distribution running, which WSL would otherwise shut down when idle.
-$user = "$env:USERDOMAIN\$env:USERNAME"
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
-    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-$tasks = @{
-    'Modulo release runner (Windows)' = "& '$Dir\run.cmd'"
-    'Modulo release runner (WSL)'     = "wsl.exe -d $Distro --cd ~ -- ./actions-runner/run.sh"
-}
-foreach ($name in $tasks.Keys) {
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-        -Argument "-NoProfile -WindowStyle Hidden -Command `"$($tasks[$name])`""
-    Register-ScheduledTask -TaskName $name -Trigger $trigger -Action $action `
-        -Settings $settings -User $user -Force | Out-Null
-    Start-ScheduledTask -TaskName $name
-}
-
-Write-Output 'Both runners are set up and started. Check them under Settings > Actions > Runners.'
+& (Join-Path $PSScriptRoot 'start-at-logon.ps1')

@@ -4,9 +4,11 @@
 //! written from its documentation, not recorded from a running slskd.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use modulo_server::fetch::slskd::{Polling, Slskd};
+use modulo_server::fetch::progress::{Report, Transfer};
+use modulo_server::fetch::slskd::{self, Polling, Slskd};
 use modulo_server::fetch::{Candidate, Lane, Source, Wanted};
 use serde_json::json;
 use wiremock::matchers::{body_json, header, method, path};
@@ -374,4 +376,168 @@ async fn slskd_that_cannot_be_reached_says_so() {
     assert_eq!(error.0, "slskd could not be reached.");
     // Nothing about the key leaks into what people are told.
     assert!(!format!("{error:?}").contains(KEY));
+}
+
+/// What slskd says of a download, with more about it than [`transfers`].
+fn transfer_with(state: &str, more: serde_json::Value) -> ResponseTemplate {
+    let mut file = json!({
+        "id": "transfer-1", "username": "lossless_lover",
+        "filename": FLAC, "size": 40_000, "state": state,
+        "requestedAt": "2026-11-17T20:00:00"
+    });
+    for (key, value) in more.as_object().unwrap() {
+        file[key] = value.clone();
+    }
+    ResponseTemplate::new(200).set_body_json(json!({
+        "username": "lossless_lover",
+        "directories": [{ "directory": r"@@music\Radiohead\OK Computer", "files": [file] }]
+    }))
+}
+
+/// A report that keeps what it is told, each change once.
+fn listening() -> (Report, Arc<Mutex<Vec<Transfer>>>) {
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let report = Report::new({
+        let heard = Arc::clone(&heard);
+        move |transfer| {
+            let mut heard = heard.lock().unwrap();
+            if heard.last() != Some(&transfer) {
+                heard.push(transfer);
+            }
+        }
+    });
+    (report, heard)
+}
+
+#[tokio::test]
+async fn a_download_says_its_place_in_line_and_how_far_it_has_got() {
+    let downloads = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(downloads.path().join("OK Computer")).unwrap();
+    std::fs::write(
+        downloads
+            .path()
+            .join("OK Computer/02 Paranoid Android.flac"),
+        vec![7u8; 40_000],
+    )
+    .unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    let candidate = found_flac(&source, &server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(ResponseTemplate::new(404))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(transfer_with("Requested", json!({})))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(transfer_with(
+            "Queued, Remotely",
+            json!({ "placeInQueue": 12 }),
+        ))
+        .up_to_n_times(2)
+        .with_priority(3)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(transfer_with(
+            "InProgress",
+            json!({ "bytesTransferred": 10_000, "averageSpeed": 2500.7, "placeInQueue": null }),
+        ))
+        .up_to_n_times(1)
+        .with_priority(4)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(transfer_with(
+            "Completed, Succeeded",
+            json!({ "bytesTransferred": 40_000 }),
+        ))
+        .with_priority(5)
+        .mount(&server)
+        .await;
+    let (report, heard) = listening();
+
+    let work = tempfile::tempdir().unwrap();
+    source
+        .fetch_reporting(&candidate, work.path(), &report)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [
+            Transfer::Starting,
+            Transfer::Queued {
+                place: Some(12),
+                remote: true
+            },
+            Transfer::Downloading {
+                done_bytes: 10_000,
+                total_bytes: Some(40_000),
+                bytes_per_second: Some(2500),
+                peers: None
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn files_one_person_shares_are_fetched_together_and_a_stop_drops_them() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    let candidate = found_flac(&source, &server).await;
+    assert_eq!(
+        source.batch_key(&candidate).as_deref(),
+        Some("lossless_lover")
+    );
+    assert_eq!(source.time_limit(), Some(slskd::DEFAULT_TIME_LIMIT));
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(transfers("Queued, Remotely"))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(
+            "/api/v0/transfers/downloads/lossless_lover/transfer-1",
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    source.cancel(&candidate).await;
+}
+
+#[tokio::test]
+async fn a_finished_download_is_not_dropped_when_stopped() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    let candidate = found_flac(&source, &server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(transfers("Completed, Succeeded"))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    source.cancel(&candidate).await;
 }

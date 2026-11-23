@@ -4,6 +4,9 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/upgrade.dart';
+import 'package:modulo/features/upgrades/upgrade_parts.dart';
+import 'package:modulo/features/upgrades/upgrade_words.dart';
+import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -127,7 +130,11 @@ class TrackMenu extends ConsumerWidget {
       PopupMenuItem(
         enabled: online,
         value: () => showUpgradeSheet(context, track),
-        child: const Text('Find better audio'),
+        child: Text(
+          ref.read(myUpgradeProvider(track.track.id))?.isBusy ?? false
+              ? 'See how the upgrade is going'
+              : 'Find better audio',
+        ),
       ),
       for (final action in more)
         PopupMenuItem(
@@ -193,10 +200,22 @@ class ListedTrackTile extends ConsumerWidget {
     final online = ref.watch(onlineProvider);
     final streaming = ref.watch(canStreamProvider);
     final duration = track.duration;
+    // Where an upgrade this person asked for has got to, or how it ended
+    // lately: said in place of who made it and the album.
+    final upgrade = online ? ref.watch(myUpgradeProvider(track.id)) : null;
+    final upgradeLine = upgrade == null || !track.isPlayable
+        ? null
+        : upgradeWords(
+            upgrade,
+            now: ref.read(clockProvider)(),
+            audio: track.renditions.firstOrNull?.description,
+            endedFor: endedShownOnRows,
+          );
     final availability = switch (track.isPlayable) {
       _ when saved => Availability.downloaded,
       // Offline, audio that is only on the server cannot be played.
       _ when !online => Availability.notDownloaded,
+      true when upgrade?.isBusy ?? false => Availability.upgrading,
       true => Availability.onServer,
       false when streaming => Availability.streams,
       false => Availability.none,
@@ -210,17 +229,19 @@ class ListedTrackTile extends ConsumerWidget {
       playing: isCurrent && playing,
       leading: TrackCover(listed.art),
       title: track.title,
-      subtitle: LinkedText(
-        joinParts([
-          creditParts(track.artists, printed: track.artist),
-          if (listed.albumLink case (final title, final place)?)
-            [LinkPart(title, place)],
-        ]),
-      ),
+      subtitle: upgradeLine != null
+          ? UpgradeWordsText(upgradeLine)
+          : LinkedText(
+              joinParts([
+                creditParts(track.artists, printed: track.artist),
+                if (listed.albumLink case (final title, final place)?)
+                  [LinkPart(title, place)],
+              ]),
+            ),
       // On a wide screen, the album has a column of its own.
-      wideSubtitle: LinkedText(
-        creditParts(track.artists, printed: track.artist),
-      ),
+      wideSubtitle: upgradeLine != null
+          ? UpgradeWordsText(upgradeLine)
+          : LinkedText(creditParts(track.artists, printed: track.artist)),
       album: switch (listed.albumLink) {
         (final title, final place)? => LinkedText([
           LinkPart(title, place),

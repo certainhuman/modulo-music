@@ -389,7 +389,7 @@ pub async fn failures(db: &SqlitePool, secrets: &[String]) -> sqlx::Result<Vec<F
         "SELECT j.track_id, j.kind, COALESCE(j.error, '') AS error, j.finished_at, t.title
          FROM fetch_job j
          JOIN track t ON t.id = j.track_id
-         WHERE j.state = 'failed'
+         WHERE j.state = 'failed' AND j.stopped = 0
            AND j.rowid = (SELECT MAX(rowid) FROM fetch_job
                           WHERE track_id = j.track_id AND kind = j.kind)
            AND (j.kind = 'upgrade'

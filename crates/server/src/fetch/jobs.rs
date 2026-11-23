@@ -177,9 +177,45 @@ pub struct UpgradeJob {
     pub candidates: Option<String>,
     /// JSON: which offer is being, or was, fetched.
     pub chosen: Option<String>,
+    /// JSON: the copies given up on, and why.
+    pub tries: Option<String>,
+    /// JSON: how good the audio was that the upgrade replaced.
+    pub replaced: Option<String>,
+    /// Someone stopped it; its state is then `failed`.
+    pub stopped: bool,
+    pub requested_by: Option<Uuid>,
     /// Unix seconds.
     pub created_at: i64,
     pub finished_at: Option<i64>,
+}
+
+impl UpgradeJob {
+    pub fn job(&self) -> Job {
+        Job {
+            id: self.id,
+            track_id: self.track_id,
+        }
+    }
+
+    /// Waiting or under way.
+    pub fn is_active(&self) -> bool {
+        matches!(self.state.as_str(), "queued" | "running")
+    }
+
+    /// Its state as people are told it: `stopped` rather than `failed` for
+    /// one someone stopped.
+    pub fn shown_state(&self) -> &str {
+        if self.stopped { "stopped" } else { &self.state }
+    }
+}
+
+/// The columns an [`UpgradeJob`] is read from, for `concat!`: queries must
+/// be literal.
+macro_rules! upgrade_columns {
+    () => {
+        "id, track_id, state, error, candidates, chosen, tries, replaced, \
+         stopped, requested_by, created_at, finished_at"
+    };
 }
 
 /// Queues an upgrade of a track, unless one is already waiting or under
@@ -234,22 +270,24 @@ pub async fn enqueue_album_upgrades(
 
 /// The most recent upgrade of a track, if there has been one.
 pub async fn latest_upgrade(db: &SqlitePool, track_id: Uuid) -> sqlx::Result<Option<UpgradeJob>> {
-    sqlx::query_as(
-        "SELECT id, track_id, state, error, candidates, chosen, created_at, finished_at
-         FROM fetch_job
+    sqlx::query_as(concat!(
+        "SELECT ",
+        upgrade_columns!(),
+        " FROM fetch_job
          WHERE track_id = ? AND kind = 'upgrade'
-         ORDER BY rowid DESC LIMIT 1",
-    )
+         ORDER BY rowid DESC LIMIT 1"
+    ))
     .bind(track_id)
     .fetch_optional(db)
     .await
 }
 
 pub async fn upgrade_job(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<UpgradeJob>> {
-    sqlx::query_as(
-        "SELECT id, track_id, state, error, candidates, chosen, created_at, finished_at
-         FROM fetch_job WHERE id = ?",
-    )
+    sqlx::query_as(concat!(
+        "SELECT ",
+        upgrade_columns!(),
+        " FROM fetch_job WHERE id = ?"
+    ))
     .bind(id)
     .fetch_optional(db)
     .await
@@ -273,11 +311,117 @@ pub async fn record_chosen(db: &SqlitePool, job: Uuid, chosen: &str) -> sqlx::Re
     Ok(())
 }
 
-/// The latest upgrade of each track of the album that is waiting, under
-/// way or failed, in album order.
-pub async fn album_upgrades(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Vec<TrackFetch>> {
+/// Upgrades waiting for the sources to be asked, oldest first.
+pub async fn unsearched_upgrades(db: &SqlitePool, most: u32) -> sqlx::Result<Vec<Job>> {
     sqlx::query_as(
-        "SELECT j.track_id, j.state, j.error
+        "SELECT id, track_id FROM fetch_job
+         WHERE kind = 'upgrade' AND state = 'queued' AND candidates IS NULL
+         ORDER BY rowid LIMIT ?",
+    )
+    .bind(most)
+    .fetch_all(db)
+    .await
+}
+
+/// Upgrades the sources have been asked for, waiting to be downloaded,
+/// oldest first.
+pub async fn searched_upgrades(db: &SqlitePool, most: u32) -> sqlx::Result<Vec<UpgradeJob>> {
+    sqlx::query_as(concat!(
+        "SELECT ",
+        upgrade_columns!(),
+        " FROM fetch_job
+         WHERE kind = 'upgrade' AND state = 'queued' AND candidates IS NOT NULL
+         ORDER BY rowid LIMIT ?"
+    ))
+    .bind(most)
+    .fetch_all(db)
+    .await
+}
+
+/// Marks a waiting request as being worked on. Returns `false` if it was
+/// no longer waiting, as when someone stopped it.
+pub async fn claim(db: &SqlitePool, job: Uuid) -> sqlx::Result<bool> {
+    let claimed =
+        sqlx::query("UPDATE fetch_job SET state = 'running' WHERE id = ? AND state = 'queued'")
+            .bind(job)
+            .execute(db)
+            .await?;
+    Ok(claimed.rows_affected() > 0)
+}
+
+/// How an upgrade ended.
+#[derive(Debug, Clone, Default)]
+pub struct UpgradeEnding {
+    /// Why it failed, in words fit to show a person; `None` if it worked.
+    pub error: Option<String>,
+    /// JSON: the copies given up on.
+    pub tries: Option<String>,
+    /// JSON: how good the audio was that it replaced.
+    pub replaced: Option<String>,
+    pub stopped: bool,
+}
+
+/// Records how an upgrade ended, unless it already has, as one someone
+/// stopped while it waited. Returns whether it was recorded.
+pub async fn finish_upgrade(
+    db: &SqlitePool,
+    job: Uuid,
+    ending: &UpgradeEnding,
+) -> sqlx::Result<bool> {
+    let finished = sqlx::query(
+        "UPDATE fetch_job
+         SET state = ?, error = ?, tries = ?, replaced = ?, stopped = ?, finished_at = ?
+         WHERE id = ? AND state IN ('queued', 'running')",
+    )
+    .bind(if ending.error.is_some() {
+        "failed"
+    } else {
+        "done"
+    })
+    .bind(&ending.error)
+    .bind(&ending.tries)
+    .bind(&ending.replaced)
+    .bind(ending.stopped)
+    .bind(unix_now())
+    .bind(job)
+    .execute(db)
+    .await?;
+    Ok(finished.rows_affected() > 0)
+}
+
+/// Stops a request that is still waiting. Returns `false` if it was no
+/// longer waiting.
+pub async fn stop_waiting(db: &SqlitePool, job: Uuid) -> sqlx::Result<bool> {
+    let stopped = sqlx::query(
+        "UPDATE fetch_job SET state = 'failed', error = 'Stopped.', stopped = 1, finished_at = ?
+         WHERE id = ? AND state = 'queued'",
+    )
+    .bind(unix_now())
+    .bind(job)
+    .execute(db)
+    .await?;
+    Ok(stopped.rows_affected() > 0)
+}
+
+/// The upgrades waiting, in the order they were asked for, each with
+/// whether the sources have been asked: what places in line are counted
+/// from.
+pub async fn upgrade_line(db: &SqlitePool) -> sqlx::Result<Vec<(Uuid, bool)>> {
+    sqlx::query_as(
+        "SELECT id, candidates IS NOT NULL FROM fetch_job
+         WHERE kind = 'upgrade' AND state = 'queued'
+         ORDER BY rowid",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// The latest upgrade of each track of the album that is waiting, under
+/// way, failed or stopped, in album order.
+pub async fn album_upgrades(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Vec<UpgradeJob>> {
+    sqlx::query_as(
+        "SELECT j.id, j.track_id, j.state, j.error, j.candidates, j.chosen, j.tries, j.replaced,
+                j.stopped, j.requested_by, j.created_at, j.finished_at
          FROM fetch_job j
          JOIN album_track at ON at.track_id = j.track_id AND at.album_id = ?
          WHERE j.kind = 'upgrade'
@@ -289,6 +433,34 @@ pub async fn album_upgrades(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Vec
          ORDER BY MIN(at.disc), MIN(at.position)",
     )
     .bind(album_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The upgrades `account` asked for that are waiting or under way, or
+/// ended at `since` or later: the latest for each track, newest first.
+pub async fn upgrades_of(
+    db: &SqlitePool,
+    account: Uuid,
+    since: i64,
+    most: u32,
+) -> sqlx::Result<Vec<UpgradeJob>> {
+    sqlx::query_as(concat!(
+        "SELECT ",
+        upgrade_columns!(),
+        " FROM fetch_job j
+         WHERE kind = 'upgrade' AND requested_by = ?
+           AND (state IN ('queued', 'running') OR finished_at >= ?)
+           AND rowid = (
+               SELECT MAX(rowid) FROM fetch_job
+               WHERE track_id = j.track_id AND kind = 'upgrade'
+                 AND requested_by = j.requested_by
+           )
+         ORDER BY rowid DESC LIMIT ?"
+    ))
+    .bind(account)
+    .bind(since)
+    .bind(most)
     .fetch_all(db)
     .await
 }

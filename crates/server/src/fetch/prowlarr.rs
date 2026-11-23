@@ -9,7 +9,9 @@
 //! another track of the same album is wanted later, the same torrent has
 //! that file turned on rather than being added again.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::header::LOCATION;
@@ -18,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use super::downloaded::{audio_kind, copy_into, find_finished, last_part};
-use super::qbittorrent::{QBittorrent, Torrent, TorrentFile};
+use super::progress::{Report, Transfer};
+use super::qbittorrent::{QBittorrent, Torrent, TorrentFile, TorrentInfo};
 use super::torrent::{info_hash, magnet_hash};
 use super::{BoxFuture, Candidate, Lane, Quality, Source, SourceError, Wanted, words};
 
@@ -31,6 +34,9 @@ const AUDIO: &str = "3000";
 /// Results looked at for one search.
 const MOST_RESULTS: &str = "100";
 pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(3 * 60 * 60);
+/// How long what a search found is used again for the same search. The
+/// tracks of an album upgraded together all search for the album.
+const SEARCH_KEPT: Duration = Duration::from_secs(10 * 60);
 
 /// How often qBittorrent is asked how things are going.
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +56,11 @@ pub struct Prowlarr {
     downloads: PathBuf,
     time_limit: Duration,
     polling: Polling,
+    /// What searches found lately, by what was searched for.
+    searched: Mutex<HashMap<String, (Instant, Vec<Found>)>>,
+    /// Held while a torrent is added and its file picked, by info hash, so
+    /// that two tracks of one torrent do not turn each other's files off.
+    setting_up: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// What a candidate's ID holds: how to get the torrent, and the track to
@@ -95,6 +106,8 @@ impl Prowlarr {
             downloads: settings.downloads,
             time_limit: settings.time_limit.unwrap_or(DEFAULT_TIME_LIMIT),
             polling: Polling::default(),
+            searched: Mutex::default(),
+            setting_up: Mutex::default(),
         })
     }
 
@@ -106,6 +119,29 @@ impl Prowlarr {
     fn prowlarr(&self, path: &str) -> reqwest::RequestBuilder {
         let url = self.base.join(path).unwrap_or_else(|_| self.base.clone());
         self.http.get(url).header("X-Api-Key", &self.api_key)
+    }
+
+    /// What a search finds, from the last few minutes' searches if one was
+    /// the same.
+    async fn search_again(&self, text: &str) -> Result<Vec<Found>, SourceError> {
+        let lately = self
+            .searched
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(text)
+            .filter(|(at, _)| at.elapsed() < SEARCH_KEPT)
+            .map(|(_, found)| found.clone());
+        if let Some(found) = lately {
+            return Ok(found);
+        }
+        let found = self.search(text).await?;
+        let mut searched = self
+            .searched
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        searched.retain(|_, (at, _)| at.elapsed() < SEARCH_KEPT);
+        searched.insert(text.to_owned(), (Instant::now(), found.clone()));
+        Ok(found)
     }
 
     async fn search(&self, text: &str) -> Result<Vec<Found>, SourceError> {
@@ -166,46 +202,70 @@ impl Prowlarr {
         Ok((hash, Torrent::File(bytes)))
     }
 
-    async fn download(&self, release: &Release, into: &Path) -> Result<PathBuf, SourceError> {
+    fn setting_up(&self, hash: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut setting_up = self
+            .setting_up
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(setting_up.entry(hash.to_owned()).or_default())
+    }
+
+    async fn download(
+        &self,
+        release: &Release,
+        into: &Path,
+        report: &Report,
+    ) -> Result<PathBuf, SourceError> {
         let deadline = Instant::now() + self.time_limit;
+        report.say(Transfer::Starting);
         let (hash, torrent) = self.torrent(release).await?;
         let qbittorrent = &self.qbittorrent;
-        let new = qbittorrent.torrent(&hash).await?.is_none();
-        if new {
-            qbittorrent.add(&torrent).await?;
-        }
+        let (index, wanted) = {
+            // Tracks of one album often come for the same torrent at once:
+            // one adds it and picks its file before the next looks.
+            let setting_up = self.setting_up(&hash);
+            let _held = setting_up.lock().await;
+            let new = qbittorrent.torrent(&hash).await?.is_none();
+            if new {
+                qbittorrent.add(&torrent).await?;
+            }
 
-        // A magnet link has no file list until qBittorrent has fetched it.
-        let files = loop {
-            let files = qbittorrent.files(&hash).await?;
-            if !files.is_empty() {
-                break files;
+            // A magnet link has no file list until qBittorrent has fetched it.
+            let files = loop {
+                let files = qbittorrent.files(&hash).await?;
+                if !files.is_empty() {
+                    break files;
+                }
+                report.say(Transfer::Metadata);
+                if Instant::now() >= deadline {
+                    return Err(SourceError(
+                        "qBittorrent could not find out what the torrent holds in time.".into(),
+                    ));
+                }
+                tokio::time::sleep(self.polling.0).await;
+            };
+            let wanted = pick_file(&files, &release.track)
+                .ok_or_else(|| {
+                    SourceError("The torrent has no file that looks like this track.".into())
+                })?
+                .clone();
+            let index = wanted.index.unwrap_or_default();
+            if new {
+                // Only this track: the rest of the album stays unfetched until
+                // it is wanted too.
+                let others: Vec<usize> = files
+                    .iter()
+                    .filter_map(|file| file.index)
+                    .filter(|&other| other != index)
+                    .collect();
+                qbittorrent.set_priority(&hash, &others, 0).await?;
             }
-            if Instant::now() >= deadline {
-                return Err(SourceError(
-                    "qBittorrent could not find out what the torrent holds in time.".into(),
-                ));
+            if wanted.priority == 0 || new {
+                qbittorrent.set_priority(&hash, &[index], 1).await?;
             }
-            tokio::time::sleep(self.polling.0).await;
+            qbittorrent.start(&hash).await?;
+            (index, wanted)
         };
-        let wanted = pick_file(&files, &release.track).ok_or_else(|| {
-            SourceError("The torrent has no file that looks like this track.".into())
-        })?;
-        let index = wanted.index.unwrap_or_default();
-        if new {
-            // Only this track: the rest of the album stays unfetched until
-            // it is wanted too.
-            let others: Vec<usize> = files
-                .iter()
-                .filter_map(|file| file.index)
-                .filter(|&other| other != index)
-                .collect();
-            qbittorrent.set_priority(&hash, &others, 0).await?;
-        }
-        if wanted.priority == 0 || new {
-            qbittorrent.set_priority(&hash, &[index], 1).await?;
-        }
-        qbittorrent.start(&hash).await?;
 
         loop {
             let files = qbittorrent.files(&hash).await?;
@@ -216,6 +276,16 @@ impl Prowlarr {
             if file.progress >= 1.0 {
                 break;
             }
+            let info = qbittorrent.torrent(&hash).await?;
+            if let Some(info) = &info
+                && matches!(info.state.as_str(), "error" | "missingFiles")
+            {
+                return Err(SourceError(format!(
+                    "qBittorrent has a problem with the torrent ({}); it is left there.",
+                    info.state
+                )));
+            }
+            say_where(report, info.as_ref(), file);
             if Instant::now() >= deadline {
                 return Err(SourceError(
                     "The torrent took too long; it is left in qBittorrent.".into(),
@@ -290,7 +360,9 @@ impl Source for Prowlarr {
     ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
         Box::pin(async move {
             let what = wanted.album.as_deref().unwrap_or(&wanted.title);
-            let found = self.search(&format!("{} {what}", wanted.artist)).await?;
+            let found = self
+                .search_again(&format!("{} {what}", wanted.artist))
+                .await?;
             let mut candidates: Vec<(Rank, Candidate)> = found
                 .into_iter()
                 .filter(|release| release.protocol.eq_ignore_ascii_case("torrent"))
@@ -310,12 +382,88 @@ impl Source for Prowlarr {
         candidate: &'a Candidate,
         into: &'a Path,
     ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        Box::pin(async move { self.fetch_reporting(candidate, into, &Report::none()).await })
+    }
+
+    fn fetch_reporting<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+        into: &'a Path,
+        report: &'a Report,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
         Box::pin(async move {
             let release: Release = serde_json::from_str(&candidate.id)
                 .map_err(|_| SourceError("That is not a release from Prowlarr.".into()))?;
-            self.download(&release, into).await
+            self.download(&release, into, report).await
         })
     }
+
+    /// The torrent: its files download side by side.
+    fn batch_key(&self, candidate: &Candidate) -> Option<String> {
+        let release: Release = serde_json::from_str(&candidate.id).ok()?;
+        release
+            .magnet_url
+            .as_deref()
+            .and_then(magnet_hash)
+            .or_else(|| release.info_hash.map(|hash| hash.to_lowercase()))
+            .or(release.download_url)
+    }
+
+    /// Has qBittorrent stop downloading the track's file. The torrent stays,
+    /// with whatever else was wanted of it.
+    fn cancel<'a>(&'a self, candidate: &'a Candidate) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let Ok(release) = serde_json::from_str::<Release>(&candidate.id) else {
+                return;
+            };
+            let hash = match release.magnet_url.as_deref().and_then(magnet_hash) {
+                Some(hash) => hash,
+                None => match self.torrent(&release).await {
+                    Ok((hash, _)) => hash,
+                    Err(_) => return,
+                },
+            };
+            let Ok(files) = self.qbittorrent.files(&hash).await else {
+                return;
+            };
+            if let Some(file) = pick_file(&files, &release.track)
+                && file.progress < 1.0
+                && let Some(index) = file.index
+            {
+                let _ = self.qbittorrent.set_priority(&hash, &[index], 0).await;
+            }
+        })
+    }
+
+    fn time_limit(&self) -> Option<Duration> {
+        Some(self.time_limit)
+    }
+}
+
+/// Tells `report` where qBittorrent says the track's file stands.
+fn say_where(report: &Report, torrent: Option<&TorrentInfo>, file: &TorrentFile) {
+    let done_bytes = (file.progress.clamp(0.0, 1.0) * file.size as f64) as u64;
+    report.say(match torrent.map_or("", |torrent| torrent.state.as_str()) {
+        "metaDL" | "forcedMetaDL" => Transfer::Metadata,
+        "stalledDL" => Transfer::Stalled {
+            done_bytes: Some(done_bytes),
+            total_bytes: Some(file.size),
+        },
+        "queuedDL" => Transfer::Queued {
+            place: None,
+            remote: false,
+        },
+        "checkingDL" | "checkingResumeData" | "allocating" | "moving" | "pausedDL"
+        | "stoppedDL" => Transfer::Starting,
+        _ => Transfer::Downloading {
+            done_bytes,
+            total_bytes: Some(file.size),
+            bytes_per_second: torrent
+                .map(|torrent| torrent.dlspeed)
+                .filter(|speed| *speed > 0),
+            peers: torrent.and_then(|torrent| torrent.num_seeds),
+        },
+    });
 }
 
 type Rank = (bool, u32, u32, u32, u32);
@@ -470,7 +618,7 @@ fn prowlarr_status(response: &reqwest::Response) -> Result<(), SourceError> {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Found {
     title: String,

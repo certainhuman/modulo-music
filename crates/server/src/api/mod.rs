@@ -112,6 +112,8 @@ pub fn router(state: AppState) -> Router {
             get(upgrade::track).post(upgrade::request_track),
         )
         .route("/catalog/tracks/{id}/upgrade/choose", post(upgrade::choose))
+        .route("/catalog/tracks/{id}/upgrade/stop", post(upgrade::stop))
+        .route("/upgrades", get(upgrade::mine))
         .route("/catalog/tracks/{id}", get(catalog::get_track))
         .route("/catalog/tracks/{id}/lyrics", get(catalog::lyrics))
         .route("/catalog/tracks/{id}/levels", get(library::track_levels))

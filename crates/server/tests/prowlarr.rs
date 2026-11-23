@@ -6,13 +6,15 @@
 //! from running programs.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use modulo_server::fetch::progress::{Report, Transfer};
 use modulo_server::fetch::prowlarr::{Polling, Prowlarr, Settings};
 use modulo_server::fetch::{Candidate, Lane, Source, Wanted};
 use serde_json::json;
 use wiremock::matchers::{body_string_contains, header, method, path, query_param};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Respond, ResponseTemplate};
 
 const PROWLARR_KEY: &str = "prowlarr-test-key";
 /// A magnet link to the FLAC release below.
@@ -406,13 +408,10 @@ async fn qbittorrent_5_session_cookie_is_kept_and_sent_back() {
     let qbittorrent = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/v2/auth/login"))
-        .respond_with(
-            ResponseTemplate::new(204)
-                .insert_header(
-                    "set-cookie",
-                    "QBT_SID_30084=session-5; HttpOnly; SameSite=Strict; path=/",
-                ),
-        )
+        .respond_with(ResponseTemplate::new(204).insert_header(
+            "set-cookie",
+            "QBT_SID_30084=session-5; HttpOnly; SameSite=Strict; path=/",
+        ))
         .mount(&qbittorrent)
         .await;
     Mock::given(method("GET"))
@@ -467,4 +466,301 @@ async fn checking_says_both_programs_answer() {
         programs.source.check().await.unwrap(),
         "Prowlarr 2.0.5 and qBittorrent v5.1.2 answer."
     );
+}
+
+/// A report that keeps what it is told, each change once.
+fn listening() -> (Report, Arc<Mutex<Vec<Transfer>>>) {
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let report = Report::new({
+        let heard = Arc::clone(&heard);
+        move |transfer| {
+            let mut heard = heard.lock().unwrap();
+            if heard.last() != Some(&transfer) {
+                heard.push(transfer);
+            }
+        }
+    });
+    (report, heard)
+}
+
+#[tokio::test]
+async fn a_torrent_download_says_how_it_is_going() {
+    let downloads = tempfile::tempdir().unwrap();
+    saved(downloads.path());
+    let programs = programs(downloads.path()).await;
+    let candidate = found_flac(&programs).await;
+    let qb = &programs.qbittorrent;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(qb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "hash": HASH, "name": "OK Computer", "state": "stalledDL", "dlspeed": 0, "num_seeds": 0 }
+        ])))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(qb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "hash": HASH, "name": "OK Computer", "state": "downloading", "dlspeed": 2048, "num_seeds": 3 }
+        ])))
+        .with_priority(3)
+        .mount(qb)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/add"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("Ok."))
+        .mount(qb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(qb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/files"))
+        .respond_with(files(0.25, 1))
+        .up_to_n_times(3)
+        .with_priority(2)
+        .mount(qb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/files"))
+        .respond_with(files(1.0, 1))
+        .with_priority(3)
+        .mount(qb)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/filePrio"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(qb)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/start"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(qb)
+        .await;
+    let (report, heard) = listening();
+
+    let work = tempfile::tempdir().unwrap();
+    programs
+        .source
+        .fetch_reporting(&candidate, work.path(), &report)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [
+            Transfer::Starting,
+            // Waiting for the magnet link's metadata.
+            Transfer::Metadata,
+            Transfer::Stalled {
+                done_bytes: Some(10),
+                total_bytes: Some(40)
+            },
+            Transfer::Downloading {
+                done_bytes: 10,
+                total_bytes: Some(40),
+                bytes_per_second: Some(2048),
+                peers: Some(3)
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_torrent_qbittorrent_has_trouble_with_fails_at_once() {
+    let downloads = tempfile::tempdir().unwrap();
+    let programs = programs(downloads.path()).await;
+    let candidate = found_flac(&programs).await;
+    let qb = &programs.qbittorrent;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "hash": HASH, "name": "OK Computer", "state": "missingFiles" }
+        ])))
+        .mount(qb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/files"))
+        .respond_with(files(0.5, 1))
+        .mount(qb)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/start"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(qb)
+        .await;
+
+    let work = tempfile::tempdir().unwrap();
+    let error = programs
+        .source
+        .fetch(&candidate, work.path())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.0,
+        "qBittorrent has a problem with the torrent (missingFiles); it is left there."
+    );
+}
+
+/// A qBittorrent that remembers: whether it has the torrent, how many times
+/// it was added, and which files are wanted. A wanted file downloads at
+/// once.
+#[derive(Default)]
+struct Remembering {
+    added: usize,
+    priorities: [u8; 3],
+}
+
+#[derive(Clone)]
+struct Answering(Arc<Mutex<Remembering>>, &'static str);
+
+impl Respond for Answering {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let mut qb = self.0.lock().unwrap();
+        match self.1 {
+            "info" if qb.added > 0 => ResponseTemplate::new(200).set_body_json(json!([
+                { "hash": HASH, "name": "OK Computer", "state": "downloading" }
+            ])),
+            "info" => ResponseTemplate::new(200).set_body_json(json!([])),
+            "add" => {
+                qb.added += 1;
+                ResponseTemplate::new(200).set_body_string("Ok.")
+            }
+            "files" => {
+                let names = [
+                    "OK Computer/01 Airbag.flac",
+                    "OK Computer/02 Paranoid Android.flac",
+                    "OK Computer/cover.jpg",
+                ];
+                let sizes = [30, 40, 5];
+                let files: Vec<_> = (0..3)
+                    .map(|index| {
+                        json!({
+                            "index": index, "name": names[index], "size": sizes[index],
+                            "priority": qb.priorities[index],
+                            "progress": if qb.priorities[index] > 0 { 1.0 } else { 0.0 },
+                        })
+                    })
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(files)
+            }
+            _ => {
+                let body = String::from_utf8_lossy(&request.body).into_owned();
+                let field = |name: &str| {
+                    body.split('&')
+                        .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                let priority: u8 = field("priority").parse().unwrap();
+                for index in field("id").split("%7C") {
+                    qb.priorities[index.parse::<usize>().unwrap()] = priority;
+                }
+                ResponseTemplate::new(200)
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn two_tracks_of_one_torrent_fetched_at_once_add_it_once_and_keep_both_files() {
+    let downloads = tempfile::tempdir().unwrap();
+    saved(downloads.path());
+    std::fs::write(
+        downloads.path().join("OK Computer/01 Airbag.flac"),
+        [8u8; 30],
+    )
+    .unwrap();
+    let programs = programs(downloads.path()).await;
+    mount_search(&programs.prowlarr, None).await;
+    let paranoid = programs.source.find(&wanted()).await.unwrap().remove(0);
+    let airbag = programs
+        .source
+        .find(&Wanted {
+            title: "Airbag".into(),
+            duration_ms: Some(284_000),
+            ..wanted()
+        })
+        .await
+        .unwrap()
+        .remove(0);
+    // One torrent, so one batch.
+    assert_eq!(programs.source.batch_key(&paranoid), Some(HASH.to_owned()));
+    assert_eq!(
+        programs.source.batch_key(&airbag),
+        programs.source.batch_key(&paranoid)
+    );
+    let qb = &programs.qbittorrent;
+    let remembering = Arc::new(Mutex::new(Remembering::default()));
+    for (verb, route, answer) in [
+        ("GET", "/api/v2/torrents/info", "info"),
+        ("POST", "/api/v2/torrents/add", "add"),
+        ("GET", "/api/v2/torrents/files", "files"),
+        ("POST", "/api/v2/torrents/filePrio", "priority"),
+    ] {
+        Mock::given(method(verb))
+            .and(path(route))
+            .respond_with(Answering(Arc::clone(&remembering), answer))
+            .mount(qb)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/start"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(qb)
+        .await;
+
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (paranoid, airbag) = tokio::join!(
+        programs.source.fetch(&paranoid, one.path()),
+        programs.source.fetch(&airbag, two.path()),
+    );
+
+    assert!(paranoid.is_ok(), "{paranoid:?}");
+    assert!(airbag.is_ok(), "{airbag:?}");
+    let qb = remembering.lock().unwrap();
+    assert_eq!(qb.added, 1);
+    assert_eq!(qb.priorities, [1, 1, 0]);
+}
+
+#[tokio::test]
+async fn stopping_a_torrent_download_turns_its_file_off_and_keeps_the_torrent() {
+    let downloads = tempfile::tempdir().unwrap();
+    let programs = programs(downloads.path()).await;
+    let candidate = found_flac(&programs).await;
+    let qb = &programs.qbittorrent;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/files"))
+        .respond_with(files(0.5, 1))
+        .mount(qb)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/filePrio"))
+        .and(body_string_contains("id=1&"))
+        .and(body_string_contains("priority=0"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(qb)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/delete"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(qb)
+        .await;
+
+    programs.source.cancel(&candidate).await;
 }

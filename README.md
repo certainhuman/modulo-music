@@ -276,9 +276,11 @@ under `/api/v1`:
 | `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 503 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
 | `GET /catalog/tracks/{id}/levels` | How loud the track is from moment to moment, in 16 bands from 40 Hz to 16 kHz, for drawing bars that move with the music: its best rendition's, or with `?rendition=<id>` that one's, or for a track streamed from a source, the stream's. Binary (`application/octet-stream`), little-endian: `MLVL`, a format version (1), the number of bands, the frame length in ms (u16) and the number of frames (u32), then each frame's bands, lowest first, a byte each, from 0 for the band's quiet floor to 255 for its loudest. Frame *k* is centred at (*k* + ½) × the frame length. `X-Modulo-Rendition` names the rendition, or `X-Modulo-Levels-Source` the stream; an `ETag` lets a client ask again cheaply (304). 404 `levels_pending` while they are being worked out, `no_levels` when they cannot be. A rendition's `levels` says whether its are ready. See Loudness. |
 | `POST /catalog/tracks/{id}/upgrade` | Look for better audio for the track, in the background. 409 `upgrades_disabled` without an upgrade source. |
-| `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done` or `failed`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. An offer's `id` is opaque: the source's own can hold secrets, such as Prowlarr's API key in a download link, and is never sent. |
+| `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done`, `failed` or `stopped`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. An offer's `id` is opaque: the source's own can hold secrets, such as Prowlarr's API key in a download link, and is never sent. Also where it has got to (`stage`, below), the copies given up on (`tried`: each copy's `source`, `source_name`, `title`, `quality`, `size_bytes`, `detail`, and the `reason`), once done the `quality` of the audio it `replaced`, `requested_at` and `finished_at` (Unix seconds), and `can_stop`: whether the one asking may stop it. |
 | `POST /catalog/tracks/{id}/upgrade/choose` | Fetch one of the offers and keep it whatever the server thinks of it. Body: `{"source", "id"}`, as the offer gave them. 409 `upgrade_in_progress` while the server is still busy with the track. |
-| `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting or failed to get better audio; ask for every track of it. |
+| `POST /catalog/tracks/{id}/upgrade/stop` | Stop the track's upgrade: one still waiting is dropped, and a download under way is cancelled at its source (slskd drops it; qBittorrent stops fetching the track's file and keeps the torrent). Waits up to five seconds for it to end, then answers as `GET` does. Only whoever asked for it, or an administrator: 403 `not_allowed` otherwise. Stopping what is not waiting or under way changes nothing. A stopped upgrade is no failure in `GET /admin/failures`. |
+| `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting, failed to get or stopped getting better audio, each with its `state`, `error`, `stage` and `finished_at`; ask for every track of it. |
+| `GET /upgrades` | The upgrades the one asking asked for that wait or are under way, and those that ended in the last week: the latest for each track, newest first, at most 100. Each item is the track as favourites list it, with `upgrade`: its `state`, `error`, `stage`, `tried`, `replaced`, `requested_at`, `finished_at` and `can_stop`, as above. Also `available`, as in `GET /capabilities`. |
 | `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 503 `stream_failed` if that fails. |
 | `GET /capabilities` | What the server can do: `{"streaming", "upgrades"}`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
@@ -864,6 +866,40 @@ request fails and says so.
 A person can also choose any of the offers themselves; that one is fetched
 and kept even if the server would not have ranked it best, or it is not as
 long as the track.
+
+Asking the sources takes seconds and downloading can take hours, so the two
+are done apart. Requests are searched for three at a time as soon as they
+are made, so a track with nothing better hears so at once, and downloads run
+side by side, three at a time: a copy sitting in someone's Soulseek queue
+holds up nothing else. Downloads a source does together count as one: files
+of one torrent (the tracks of an album upgraded together usually pick the
+same torrent, and are added to qBittorrent once, each turning its own file
+on), or files one person shares on Soulseek. Prowlarr's answer to a search
+is used again for ten minutes, as each track of an album searches for the
+album.
+
+Where an upgrade has got to is its `stage`, while it waits or is under way:
+
+| `step` | Means | With |
+|---|---|---|
+| `waiting` | Waiting for the sources to be asked | `ahead`: how many wait before it |
+| `searching` | Asking them | `since` |
+| `found` | Something better was found; waiting its turn to download | `ahead` |
+| `fetching` | A source is downloading a copy | `copy`, `attempt` of `attempts` (at most three), `since`, `gives_up_at`, `transfer` |
+| `checking` | Reading what arrived, and putting it in place of the old audio | `copy`, `since` |
+
+`transfer` is what the source last said, once it has: `starting`; `queued`,
+with its `place` where known and whether it waits in the sharer's queue
+(`remote`, Soulseek) or the source's own (qBittorrent's queue, slskd's
+slots); `metadata`, a torrent finding out what it holds; `stalled`, nobody
+sharing it reachable, with `done_bytes` and `total_bytes`; or `downloading`,
+with `done_bytes`, `total_bytes`, `bytes_per_second` and, for torrents,
+`peers`. slskd is asked every three seconds and qBittorrent every five.
+These are held in memory only: after a restart an upgrade begins its step
+again, from where slskd or qBittorrent left it. A torrent qBittorrent says
+has an error or missing files fails that copy at once.
+
+Whoever asked for an upgrade, or an administrator, can stop it.
 
 Once better audio has arrived, audio fetched for the track before is deleted
 along with its file. Files in the music folder are never touched. When the
@@ -1476,14 +1512,38 @@ said, so Home shows offline too. Pull down to refresh it.
 
 ### Better audio
 
-The menu at the end of a track's row has **Find better audio**. It shows the
-audio the track has now (such as "Opus · 130 kbps"), asks the server to look
-for better, and follows it as the server works: what each source offered,
-which the server chose, and whether it was better. Once the server is done,
-any other offer can be chosen with **Use this one**. An album's own menu
-asks for better audio for all of its tracks, and its rows say "Upgrading"
-while they wait. A copy saved on the device is replaced too, the next time
-the album is opened.
+The menu at the end of a track's row (held, on a phone) has **Find better
+audio**, or **See how the upgrade is going** while it is. Its sheet shows
+the audio the track has now (such as "Opus · 130 kbps"), asks the server to
+look for better, and follows it step by step: waiting its turn to search
+and its place in line; searching, and how many copies were found; the copy
+being downloaded, with its quality, size, source and sharer, how far along
+and how fast, which try it is, and when the source gives up on it, or where
+it waits instead (in the sharer's queue and its place there, for a free
+slot, for a torrent's metadata, or stalled with nobody sharing it); then
+checking it and putting it in place; and at the end "MP3 · 320 kbps → FLAC
+· 16-bit, 44.1 kHz", or why not. Copies given up on are listed with why.
+**Stop** stops it, for whoever asked or an administrator. **Copies found**
+lists what the sources offered; once the server is done, any other can be
+chosen with **Use this one**. An album's own menu asks for better audio for
+all of its tracks.
+
+While an upgrade waits or is under way, the track's row says where it is in
+place of its artist, as "Waiting to search · 3rd in line", "In the sharer's
+queue · #12" or "Downloading · 42% · 1.2 MB/s", and for an hour after it
+ends, "Upgraded to FLAC · 16-bit, 44.1 kHz" or "Not upgraded" and why. On
+an album's page that is anyone's upgrade; elsewhere (favourites,
+playlists), the ones you asked for.
+
+While any upgrade you asked for waits or is under way, a line by the player
+(above the mini player on a phone, where a thumb rests) says how many and
+how the one furthest along is going: "Upgrading 4 · Airbag 42%". It opens
+the list of them, under way, waiting and ended this week, each opening its
+sheet; the account menu has **Upgrades** too. When they have all ended, a
+note says so, once: one by name, several counted, never one you stopped.
+The app asks the server every three seconds while any is under way, and
+every minute otherwise. A copy saved on the device is replaced too, the
+next time the album is opened.
 
 ### Favourites and playlists
 

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/upgrades/upgrades_line.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/destination.dart';
@@ -76,17 +77,25 @@ class _OverTabs extends ConsumerWidget {
         MediaQuery.sizeOf(context).height < _short &&
         ref.watch(playbackProvider.select((state) => state.current != null)) &&
         PlayingElsewhere.shown(ref);
+    // Says nothing on a phone on its side, but still notes upgrades ending.
+    const upgrades = UpgradesLine();
     if (beside) {
-      return const Row(
+      return const Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(child: line),
-          Expanded(child: player),
+          upgrades,
+          Row(
+            children: [
+              Expanded(child: line),
+              Expanded(child: player),
+            ],
+          ),
         ],
       );
     }
     return const Column(
       mainAxisSize: MainAxisSize.min,
-      children: [line, player],
+      children: [line, upgrades, player],
     );
   }
 }

@@ -8,6 +8,9 @@ import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/upgrade.dart';
+import 'package:modulo/features/upgrades/upgrade_parts.dart';
+import 'package:modulo/features/upgrades/upgrade_words.dart';
+import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -461,15 +464,16 @@ class _TrackTile extends ConsumerWidget {
                 .select((fetch) => fetch.value?.tracks[track.id]),
           );
     final streaming = ref.watch(canStreamProvider);
-    // Whether the server is looking for better audio for it.
-    final upgrading =
-        online &&
-        (ref.watch(
-              albumUpgradeProvider(
-                album.album.id,
-              ).select((upgrade) => upgrade.value?.tracks[track.id]?.isWaiting),
-            ) ??
-            false);
+    // How looking for better audio for it stands: anyone's request, as the
+    // album's tracks are everyone's, or else this person's own lately.
+    final upgrade = !online
+        ? null
+        : ref.watch(
+                albumUpgradeProvider(album.album.id)
+                    .select((upgrade) => upgrade.value?.tracks[track.id]),
+              ) ??
+              ref.watch(myUpgradeProvider(track.id));
+    final upgrading = upgrade?.isBusy ?? false;
     // Whether the album is on its way to this device.
     final downloading = ref.watch(
       downloadsProvider.select(
@@ -499,10 +503,19 @@ class _TrackTile extends ConsumerWidget {
         FetchState.running => 'Getting audio',
         FetchState.failed || null => streaming ? null : 'No audio',
       },
-      _ when upgrading => 'Upgrading',
       _ => null,
     };
     final failure = fetch?.state == FetchState.failed ? fetch?.error : null;
+    // Where an upgrade has got to, or how it ended lately, in place of the
+    // artist.
+    final upgradeLine = upgrade == null || best == null
+        ? null
+        : upgradeWords(
+            upgrade,
+            now: ref.read(clockProvider)(),
+            audio: best.description,
+            endedFor: endedShownOnRows,
+          );
     // The track as favourites and playlists hold one: with its album.
     final listed = ListedTrack(
       track: track,
@@ -523,6 +536,7 @@ class _TrackTile extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: theme.colorScheme.error),
         ),
+        _ when upgradeLine != null => UpgradeWordsText(upgradeLine),
         // The artist is only worth a line when it differs from the album's.
         _ when track.artist != album.album.artist => LinkedText(
           creditParts(track.artists, printed: track.artist),

@@ -361,12 +361,78 @@ class FakeServer {
   /// Whether the server has anywhere to look for better audio.
   bool upgradesAvailable = true;
 
-  /// The latest upgrade request for each track: its `state`, `error` and
-  /// `offers`, as the server describes them.
+  /// The latest upgrade request for each track: its `state`, `error`,
+  /// `offers`, and where it has got to (`stage`, `tried`, `replaced`,
+  /// `finished_at`), as the server describes them.
   final upgrades = <String, Map<String, dynamic>>{};
 
   /// Every offer chosen by hand, as `track: offer`.
   final upgradeChoices = <String>[];
+
+  /// Every track whose upgrade was stopped.
+  final upgradeStops = <String>[];
+
+  /// Whether asking about someone's own upgrades fails, as when the server
+  /// is older than that.
+  bool upgradesListBroken = false;
+
+  /// How many times someone's own upgrades were asked about.
+  int upgradesListed = 0;
+
+  /// Has [trackId]'s upgrade under way say it is downloading: [fraction] of
+  /// it there, through Soulseek.
+  void upgradeDownloads(String trackId, double fraction, {int? place}) {
+    final upgrade = upgrades.putIfAbsent(
+      trackId,
+      () => {'error': null, 'offers': <Object>[]},
+    );
+    upgrade['state'] = 'running';
+    upgrade['stage'] = {
+      'step': 'fetching',
+      'since': 1700000000,
+      'attempt': 1,
+      'attempts': 2,
+      'gives_up_at': 1700003600,
+      'copy': {
+        'source': 'soulseek',
+        'source_name': 'Soulseek',
+        'title': 'Night Drive.flac',
+        'quality': {
+          'codec': 'flac',
+          'lossless': true,
+          'bit_depth': 24,
+          'sample_rate_hz': 96000,
+        },
+        'size_bytes': 42000000,
+        'detail': 'someone, a free slot',
+      },
+      'transfer': place != null
+          ? {'state': 'queued', 'place': place, 'remote': true}
+          : {
+              'state': 'downloading',
+              'done_bytes': (42000000 * fraction).round(),
+              'total_bytes': 42000000,
+              'bytes_per_second': 1258291,
+            },
+    };
+  }
+
+  /// Ends [trackId]'s upgrade: with better audio, or failing with [error].
+  void upgradeEnds(String trackId, {String? error}) {
+    final upgrade = upgrades[trackId]!;
+    upgrade
+      ..['state'] = error == null ? 'done' : 'failed'
+      ..['error'] = error
+      ..['stage'] = null
+      ..['finished_at'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (error == null) {
+      upgrade['replaced'] = {
+        'codec': 'mp3',
+        'lossless': false,
+        'bitrate_kbps': 320,
+      };
+    }
+  }
 
   /// Has the server found [offers] for [trackId], the first of them being
   /// fetched.
@@ -381,17 +447,42 @@ class FakeServer {
     };
   }
 
+  /// How a track's upgrade stands, as every view of it has it.
+  Map<String, dynamic> _upgradeStatus(String trackId) {
+    final upgrade = upgrades[trackId];
+    final state = upgrade?['state'];
+    return {
+      'state': state,
+      'error': upgrade?['error'],
+      'stage': upgrade?['stage'],
+      'tried': upgrade?['tried'] ?? const [],
+      'replaced': upgrade?['replaced'],
+      'requested_at': upgrade == null ? null : 1700000000,
+      'finished_at': upgrade?['finished_at'],
+      'can_stop': state == 'queued' || state == 'running',
+    };
+  }
+
   Map<String, dynamic> _trackUpgrade(String trackId) {
     final track = _trackById(trackId);
     final upgrade = upgrades[trackId];
     return {
       'available': upgradesAvailable,
       'current': (track?['renditions'] as List<dynamic>?)?.firstOrNull,
-      'state': upgrade?['state'],
-      'error': upgrade?['error'],
       'offers': upgrade?['offers'] ?? const [],
+      ..._upgradeStatus(trackId),
     };
   }
+
+  /// Someone's own upgrades, newest first: here, every one there is.
+  Map<String, dynamic> _myUpgrades() => {
+    'available': upgradesAvailable,
+    'items': [
+      for (final id in upgrades.keys.toList().reversed)
+        if (_listed(id) case final listed?)
+          {...listed, 'upgrade': _upgradeStatus(id)},
+    ],
+  };
 
   Map<String, dynamic> _albumUpgrade(String albumId) {
     final album = _album(albumId);
@@ -405,7 +496,13 @@ class FakeServer {
         for (final id in ids)
           if (upgrades[id] case {'state': final String state}
               when state != 'done')
-            {'track_id': id, 'state': state, 'error': upgrades[id]!['error']},
+            {
+              'track_id': id,
+              'state': state,
+              'error': upgrades[id]!['error'],
+              'stage': upgrades[id]!['stage'],
+              'finished_at': upgrades[id]!['finished_at'],
+            },
       ],
     };
   }
@@ -1882,8 +1979,35 @@ class FakeServer {
         ['api', 'v1', 'catalog', 'tracks', final trackId, 'upgrade'],
       ):
         if (!upgradesAvailable) return _noUpgrades;
-        upgrades[trackId] = {'state': 'queued', 'error': null, 'offers': []};
+        upgrades.remove(trackId);
+        upgrades[trackId] = {
+          'state': 'queued',
+          'error': null,
+          'offers': <Object>[],
+          'stage': {'step': 'waiting', 'ahead': 0},
+        };
         return _json(_trackUpgrade(trackId));
+      case (
+        'POST',
+        ['api', 'v1', 'catalog', 'tracks', final trackId, 'upgrade', 'stop'],
+      ):
+        final upgrade = upgrades[trackId];
+        if (upgrade != null &&
+            (upgrade['state'] == 'queued' || upgrade['state'] == 'running')) {
+          upgradeStops.add(trackId);
+          upgrade
+            ..['state'] = 'stopped'
+            ..['error'] = 'Stopped.'
+            ..['stage'] = null
+            ..['finished_at'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        }
+        return _json(_trackUpgrade(trackId));
+      case ('GET', ['api', 'v1', 'upgrades']):
+        upgradesListed++;
+        if (upgradesListBroken) {
+          return _error(404, 'not_found', 'no such route');
+        }
+        return _json(_myUpgrades());
       case (
         'POST',
         ['api', 'v1', 'catalog', 'tracks', final trackId, 'upgrade', 'choose'],
@@ -1910,10 +2034,15 @@ class FakeServer {
         ['api', 'v1', 'catalog', 'albums', final albumId, 'upgrade'],
       ):
         if (!upgradesAvailable) return _noUpgrades;
-        for (final track
-            in _album(albumId)?['tracks'] as List<dynamic>? ?? []) {
+        for (final (place, track)
+            in (_album(albumId)?['tracks'] as List<dynamic>? ?? []).indexed) {
           final id = (track as Map<String, dynamic>)['id'] as String;
-          upgrades[id] = {'state': 'queued', 'error': null, 'offers': []};
+          upgrades[id] = {
+            'state': 'queued',
+            'error': null,
+            'offers': <Object>[],
+            'stage': {'step': 'waiting', 'ahead': place},
+          };
         }
         return _json(_albumUpgrade(albumId));
       case ('GET', ['api', 'v1', 'catalog', 'tracks', final trackId, 'levels']):

@@ -3,22 +3,25 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use common::{ALBUM, MusicFolder, audio_fixture, get, mount_album, post, send_raw};
+use common::{ALBUM, MusicFolder, audio_fixture, get, mount_album, post, send, send_raw};
 use modulo_server::fetch::jobs;
+use modulo_server::fetch::progress::{Report, Transfer};
 use modulo_server::fetch::prowlarr::{Polling, Prowlarr, Settings};
+use modulo_server::fetch::upgrade::MOST_DOWNLOADS;
 use modulo_server::fetch::{
     BoxFuture, Candidate, Fetcher, Lane, Quality, Source, SourceError, Wanted,
 };
 use modulo_server::storage::AudioStore;
 use modulo_server::{AppState, api, auth};
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use wiremock::matchers::{body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -744,4 +747,484 @@ async fn an_offer_is_chosen_without_anyone_being_sent_what_is_secret_in_it() {
     let (_, failed) = ask(Method::GET, upgrade, json!({})).await;
     assert_eq!(failed["state"], "failed", "{failed}");
     ask(Method::GET, format!("{album}/upgrade"), json!({})).await;
+}
+
+// --- Where upgrades have got to ----------------------------------------------
+
+/// An upgrade source with a lossless copy of every track, whose downloads
+/// wait to be let through, saying meanwhile that they are 12th in line.
+struct Slow {
+    /// The batch each offer is fetched in, by its ID.
+    batch: fn(&str) -> Option<String>,
+    let_through: Semaphore,
+    under_way: AtomicUsize,
+    most_at_once: AtomicUsize,
+    cancelled: Mutex<Vec<String>>,
+}
+
+impl Slow {
+    fn new(batch: fn(&str) -> Option<String>) -> Arc<Self> {
+        Arc::new(Self {
+            batch,
+            let_through: Semaphore::new(0),
+            under_way: AtomicUsize::new(0),
+            most_at_once: AtomicUsize::new(0),
+            cancelled: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn let_through(&self, downloads: usize) {
+        self.let_through.add_permits(downloads);
+    }
+
+    fn under_way(&self) -> usize {
+        self.under_way.load(Ordering::SeqCst)
+    }
+
+    fn most_at_once(&self) -> usize {
+        self.most_at_once.load(Ordering::SeqCst)
+    }
+}
+
+impl Source for Slow {
+    fn key(&self) -> &'static str {
+        "slow"
+    }
+    fn name(&self) -> &'static str {
+        "Slow"
+    }
+    fn lane(&self) -> Lane {
+        Lane::Upgrade
+    }
+    fn find<'a>(
+        &'a self,
+        wanted: &'a Wanted,
+    ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
+        Box::pin(async move {
+            Ok(vec![Candidate {
+                // The length goes with it, for the file fetched.
+                id: format!("{}|{}", wanted.title, wanted.duration_ms.unwrap_or(0)),
+                title: format!("{} (flac)", wanted.title),
+                duration_ms: wanted.duration_ms,
+                quality: flac(),
+                size_bytes: Some(30_000_000),
+                detail: Some("shared by someone".into()),
+            }])
+        })
+    }
+    fn fetch<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+        into: &'a Path,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        Box::pin(async move { unreachable!("{candidate:?} {into:?} fetched without a report") })
+    }
+    fn fetch_reporting<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+        into: &'a Path,
+        report: &'a Report,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        Box::pin(async move {
+            report.say(Transfer::Queued {
+                place: Some(12),
+                remote: true,
+            });
+            let now = self.under_way.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most_at_once.fetch_max(now, Ordering::SeqCst);
+            self.let_through.acquire().await.unwrap().forget();
+            self.under_way.fetch_sub(1, Ordering::SeqCst);
+            let length: i64 = candidate.id.rsplit('|').next().unwrap().parse().unwrap();
+            let file = into.join("audio.wav");
+            std::fs::write(&file, wav(length)).unwrap();
+            Ok(file)
+        })
+    }
+    fn batch_key(&self, candidate: &Candidate) -> Option<String> {
+        (self.batch)(&candidate.id)
+    }
+    fn cancel<'a>(&'a self, candidate: &'a Candidate) -> BoxFuture<'a, ()> {
+        Box::pin(async move { self.cancelled.lock().unwrap().push(candidate.id.clone()) })
+    }
+    fn time_limit(&self) -> Option<Duration> {
+        Some(Duration::from_secs(60 * 60))
+    }
+}
+
+/// Asks `check` until it has an answer, for up to five seconds.
+async fn eventually<T, F, Fut>(what: &str, mut check: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    for _ in 0..500 {
+        if let Some(answer) = check().await {
+            return answer;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("waited too long for {what}");
+}
+
+impl Setup {
+    async fn album_upgrades(&self) -> Vec<Value> {
+        let (_, body) = get(
+            &self.app,
+            &format!("/api/v1/catalog/albums/{}/upgrade", self.album),
+        )
+        .await;
+        body["tracks"].as_array().unwrap().clone()
+    }
+
+    async fn upgrade_album(&self) {
+        let (status, body) = post(
+            &self.app,
+            &format!("/api/v1/catalog/albums/{}/upgrade", self.album),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// Every track of the album with audio, as a fetch gives it.
+    async fn fill_album(&self) {
+        while self.fetcher.run_next().await.unwrap() {}
+    }
+
+    /// Someone else, who is no administrator; returns their token.
+    async fn person(&self, username: &str) -> String {
+        let user = auth::store::create_user(&self.state.db, username, "!", false)
+            .await
+            .unwrap();
+        let token = format!("{username}-token");
+        auth::store::create_session(
+            &self.state.db,
+            user.id,
+            &auth::hash_token(&token),
+            "test harness",
+        )
+        .await
+        .unwrap();
+        token
+    }
+
+    async fn track_id(&self, place: usize) -> String {
+        let (_, album) = get(&self.app, &format!("/api/v1/catalog/albums/{}", self.album)).await;
+        album["tracks"][place]["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn stop(&self, token: Option<&str>) -> (StatusCode, Value) {
+        let mut request = Request::post(format!(
+            "/api/v1/catalog/tracks/{}/upgrade/stop",
+            self.airbag
+        ));
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        send(&self.app, request.body(Body::empty()).unwrap()).await
+    }
+}
+
+async fn as_person(app: &Router, method: Method, uri: &str, token: &str) -> (StatusCode, Value) {
+    send(
+        app,
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_upgrade_says_where_it_waits_and_what_it_went_through() {
+    let source = Offering::new(vec![
+        offer("too-long", flac(), Delivers::TooLong),
+        offer("says-flac", flac(), Delivers::Lossy),
+        offer("real-flac", flac(), Delivers::Lossless),
+    ]);
+    let setup = setup(vec![source.clone()]).await;
+
+    let asked = setup.request().await;
+
+    assert_eq!(asked["stage"]["step"], "waiting", "{asked}");
+    assert_eq!(asked["stage"]["ahead"], 0);
+    assert_eq!(asked["can_stop"], true);
+    assert!(asked["requested_at"].is_i64());
+    assert!(asked["finished_at"].is_null());
+
+    setup.fetcher.run_next_upgrade().await.unwrap();
+
+    let status = setup.status().await;
+    assert_eq!(status["state"], "done", "{status}");
+    assert!(status["stage"].is_null());
+    assert_eq!(status["can_stop"], false);
+    assert!(status["finished_at"].is_i64());
+    // The copies given up on, each with why, and never their source's ID.
+    let tried = status["tried"].as_array().unwrap();
+    assert_eq!(tried.len(), 2, "{tried:?}");
+    assert_eq!(tried[0]["title"], "Airbag (too-long)");
+    assert_eq!(tried[0]["source_name"], "offering");
+    assert_eq!(
+        tried[0]["reason"],
+        "What arrived is not as long as the track."
+    );
+    // Said to be FLAC, it was the lossy file, a different length too.
+    assert_eq!(tried[1]["title"], "Airbag (says-flac)");
+    assert_eq!(
+        tried[1]["reason"],
+        "What arrived is not as long as the track."
+    );
+    assert!(tried.iter().all(|copy| copy.get("id").is_none()));
+    // What the track had before.
+    assert_eq!(status["replaced"]["codec"], "opus");
+    assert_eq!(status["replaced"]["lossless"], false);
+}
+
+#[tokio::test]
+async fn places_in_line_are_counted_among_those_at_the_same_step() {
+    let source = Offering::new(vec![offer("flac", flac(), Delivers::Lossless)]);
+    let setup = setup(vec![source.clone()]).await;
+    setup.upgrade_album().await;
+
+    let tracks = setup.album_upgrades().await;
+    assert_eq!(tracks.len(), 12);
+    for (place, track) in tracks.iter().enumerate() {
+        assert_eq!(track["stage"]["step"], "waiting", "{track}");
+        assert_eq!(track["stage"]["ahead"], place);
+    }
+
+    // As if the sources had been asked about the first two.
+    for track in &tracks[..2] {
+        let job = jobs::latest_upgrade(
+            &setup.state.db,
+            track["track_id"].as_str().unwrap().parse().unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        jobs::record_candidates(&setup.state.db, job.id, "[]")
+            .await
+            .unwrap();
+    }
+
+    let places: Vec<(String, i64)> = setup
+        .album_upgrades()
+        .await
+        .iter()
+        .take(4)
+        .map(|track| {
+            (
+                track["stage"]["step"].as_str().unwrap().to_owned(),
+                track["stage"]["ahead"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("found".to_owned(), 0),
+            ("found".to_owned(), 1),
+            ("waiting".to_owned(), 0),
+            ("waiting".to_owned(), 1),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn upgrades_are_all_searched_at_once_and_a_few_download_side_by_side() {
+    let source = Slow::new(|_| None);
+    let setup = setup(vec![source.clone()]).await;
+    setup.fill_album().await;
+    setup.fetcher.start();
+
+    setup.upgrade_album().await;
+
+    let tracks = eventually("the album to be searched", || async {
+        let tracks = setup.album_upgrades().await;
+        let fetching = tracks
+            .iter()
+            .filter(|track| track["stage"]["transfer"]["state"] == "queued")
+            .count();
+        let found = tracks
+            .iter()
+            .filter(|track| track["stage"]["step"] == "found")
+            .count();
+        (fetching == MOST_DOWNLOADS && found == 12 - MOST_DOWNLOADS).then_some(tracks)
+    })
+    .await;
+    assert_eq!(source.most_at_once(), MOST_DOWNLOADS);
+    // A download says where it is, as its source said.
+    let stage = &tracks
+        .iter()
+        .find(|track| track["stage"]["step"] == "fetching")
+        .unwrap()["stage"];
+    assert_eq!(
+        stage["transfer"],
+        json!({ "state": "queued", "place": 12, "remote": true })
+    );
+    assert_eq!(
+        (stage["attempt"].as_i64(), stage["attempts"].as_i64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(stage["copy"]["source_name"], "slow");
+    assert_eq!(stage["copy"]["detail"], "shared by someone");
+    assert!(stage["copy"].get("id").is_none());
+    assert_eq!(
+        stage["gives_up_at"].as_i64().unwrap() - stage["since"].as_i64().unwrap(),
+        60 * 60
+    );
+    // The rest wait their turn to download, in order.
+    let mut ahead: Vec<i64> = tracks
+        .iter()
+        .filter(|track| track["stage"]["step"] == "found")
+        .map(|track| track["stage"]["ahead"].as_i64().unwrap())
+        .collect();
+    ahead.sort_unstable();
+    assert_eq!(ahead, (0..9).collect::<Vec<i64>>());
+
+    source.let_through(12);
+
+    eventually("every upgrade to end", || async {
+        setup.album_upgrades().await.is_empty().then_some(())
+    })
+    .await;
+    let (_, album) = get(
+        &setup.app,
+        &format!("/api/v1/catalog/albums/{}", setup.album),
+    )
+    .await;
+    for track in album["tracks"].as_array().unwrap() {
+        assert_eq!(track["renditions"][0]["lossless"], true, "{track}");
+    }
+    assert_eq!(source.most_at_once(), MOST_DOWNLOADS);
+}
+
+#[tokio::test]
+async fn downloads_a_source_does_together_run_together() {
+    let source = Slow::new(|_| Some("one torrent".into()));
+    let setup = setup(vec![source.clone()]).await;
+    setup.fill_album().await;
+    setup.fetcher.start();
+
+    setup.upgrade_album().await;
+
+    // The whole album at once, though no more than three batches are.
+    eventually("the whole album to download at once", || async {
+        (source.under_way() == 12).then_some(())
+    })
+    .await;
+    source.let_through(12);
+    eventually("every upgrade to end", || async {
+        setup.album_upgrades().await.is_empty().then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn stopping_an_upgrade_under_way_cancels_it_at_its_source() {
+    let source = Slow::new(|_| None);
+    let setup = setup(vec![source.clone()]).await;
+    setup.fetcher.start();
+    setup.request().await;
+    eventually("the download to start", || async {
+        (setup.status().await["stage"]["step"] == "fetching").then_some(())
+    })
+    .await;
+
+    let (status, body) = setup.stop(None).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "stopped");
+    assert_eq!(body["error"], "Stopped.");
+    assert_eq!(body["can_stop"], false);
+    assert!(body["stage"].is_null());
+    assert_eq!(source.cancelled.lock().unwrap().len(), 1);
+    assert_eq!(setup.renditions().await[0]["codec"], "opus");
+    // Stopping is nobody's failure.
+    let (_, failures) = get(&setup.app, "/api/v1/admin/failures").await;
+    assert_eq!(failures["items"], json!([]), "{failures}");
+    // Stopping again changes nothing.
+    let (status, body) = setup.stop(None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["state"], "stopped");
+}
+
+#[tokio::test]
+async fn stopping_a_waiting_upgrade_drops_it_and_it_can_be_asked_for_again() {
+    let source = Offering::new(vec![offer("flac", flac(), Delivers::Lossless)]);
+    let setup = setup(vec![source.clone()]).await;
+    setup.request().await;
+
+    let (status, body) = setup.stop(None).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "stopped");
+    assert!(!setup.fetcher.run_next_upgrade().await.unwrap());
+    assert!(source.fetched().is_empty());
+    assert_eq!(setup.request().await["state"], "queued");
+}
+
+#[tokio::test]
+async fn only_whoever_asked_or_an_administrator_can_stop_an_upgrade() {
+    let source = Offering::new(vec![offer("flac", flac(), Delivers::Lossless)]);
+    let setup = setup(vec![source.clone()]).await;
+    let sam = setup.person("sam").await;
+    setup.request().await;
+    let airbag = format!("/api/v1/catalog/tracks/{}/upgrade", setup.airbag);
+
+    let (status, body) = setup.stop(Some(&sam)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "not_allowed");
+    let (_, seen) = as_person(&setup.app, Method::GET, &airbag, &sam).await;
+    assert_eq!(seen["can_stop"], false);
+    assert_eq!(seen["state"], "queued");
+
+    // What Sam asks for, Sam and an administrator can stop.
+    let second = format!("/api/v1/catalog/tracks/{}/upgrade", setup.track_id(1).await);
+    let (_, asked) = as_person(&setup.app, Method::POST, &second, &sam).await;
+    assert_eq!(asked["can_stop"], true, "{asked}");
+    let (status, stopped) = post(&setup.app, &format!("{second}/stop"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{stopped}");
+    assert_eq!(stopped["state"], "stopped");
+}
+
+#[tokio::test]
+async fn someone_s_upgrades_are_listed_with_their_tracks() {
+    let source = Offering::new(vec![offer("flac", flac(), Delivers::Lossless)]);
+    let setup = setup(vec![source.clone()]).await;
+    let sam = setup.person("sam").await;
+    setup.request().await;
+    let second = format!("/api/v1/catalog/tracks/{}/upgrade", setup.track_id(1).await);
+    as_person(&setup.app, Method::POST, &second, &sam).await;
+
+    let (status, mine) = get(&setup.app, "/api/v1/upgrades").await;
+
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(mine["available"], true);
+    let items = mine["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["title"], "Airbag");
+    assert_eq!(items[0]["album"]["title"], "OK Computer");
+    assert_eq!(items[0]["renditions"][0]["codec"], "opus");
+    assert_eq!(items[0]["upgrade"]["state"], "queued");
+    assert_eq!(items[0]["upgrade"]["stage"]["step"], "waiting");
+    assert_eq!(items[0]["upgrade"]["can_stop"], true);
+    // Sam's is behind it in line, and only in Sam's list.
+    let (_, sams) = as_person(&setup.app, Method::GET, "/api/v1/upgrades", &sam).await;
+    let items = sams["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["title"], "Paranoid Android");
+    assert_eq!(items[0]["upgrade"]["stage"]["ahead"], 1);
+
+    setup.fetcher.run_next_upgrade().await.unwrap();
+
+    let (_, mine) = get(&setup.app, "/api/v1/upgrades").await;
+    let upgrade = &mine["items"][0]["upgrade"];
+    assert_eq!(upgrade["state"], "done", "{mine}");
+    assert_eq!(upgrade["replaced"]["codec"], "opus");
+    assert_eq!(mine["items"][0]["renditions"][0]["lossless"], true);
 }

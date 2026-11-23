@@ -808,7 +808,261 @@ String describeQuality({
 }
 
 /// Where looking for better audio for a track has got to.
-enum UpgradeState { queued, running, done, failed }
+enum UpgradeState {
+  queued,
+  running,
+  done,
+  failed,
+
+  /// Someone stopped it.
+  stopped;
+
+  /// Waiting or under way.
+  bool get isBusy => this == queued || this == running;
+}
+
+/// What the server is doing for an upgrade that waits or is under way.
+enum UpgradeStep {
+  /// Waiting for the sources to be asked what they have.
+  waiting,
+
+  /// Asking them.
+  searching,
+
+  /// Something better was found, and waits its turn to download.
+  found,
+
+  /// A source is downloading it.
+  fetching,
+
+  /// Reading what arrived, and putting it in place of the old audio.
+  checking,
+}
+
+/// Where a source says a download stands.
+enum TransferState {
+  /// Asked for; not started yet.
+  starting,
+
+  /// Waiting its turn, in the sharer's queue or the source's own.
+  queued,
+
+  /// A torrent finding out what it holds.
+  metadata,
+
+  /// Nobody sharing it can be reached right now.
+  stalled,
+  downloading,
+}
+
+DateTime? _unixTime(Object? seconds) =>
+    seconds is int ? DateTime.fromMillisecondsSinceEpoch(seconds * 1000) : null;
+
+String? _quality(Object? quality) => switch (quality) {
+  final Json quality => describeQuality(
+    codec: quality['codec'] as String,
+    lossless: quality['lossless'] as bool,
+    bitrateKbps: quality['bitrate_kbps'] as int?,
+    sampleRateHz: quality['sample_rate_hz'] as int?,
+    bitDepth: quality['bit_depth'] as int?,
+  ),
+  _ => null,
+};
+
+/// Where a source says a download stands, as far as it says.
+class UpgradeTransfer {
+  const UpgradeTransfer({
+    required this.state,
+    this.place,
+    this.remote = false,
+    this.doneBytes,
+    this.totalBytes,
+    this.bytesPerSecond,
+    this.peers,
+  });
+
+  /// `null` for a state this version of the app does not know.
+  static UpgradeTransfer? fromJson(Json json) {
+    final state = TransferState.values.asNameMap()[json['state']];
+    if (state == null) return null;
+    return UpgradeTransfer(
+      state: state,
+      place: json['place'] as int?,
+      remote: json['remote'] as bool? ?? false,
+      doneBytes: json['done_bytes'] as int?,
+      totalBytes: json['total_bytes'] as int?,
+      bytesPerSecond: json['bytes_per_second'] as int?,
+      peers: json['peers'] as int?,
+    );
+  }
+
+  final TransferState state;
+
+  /// While queued: its place, where the source says.
+  final int? place;
+
+  /// While queued: in the sharer's queue, rather than the source's own.
+  final bool remote;
+  final int? doneBytes;
+  final int? totalBytes;
+  final int? bytesPerSecond;
+
+  /// How many are sharing it, where the source says.
+  final int? peers;
+
+  /// How much has arrived, from 0 to 1, where that is known.
+  double? get fraction {
+    final done = doneBytes;
+    final total = totalBytes;
+    if (done == null || total == null || total <= 0) return null;
+    return (done / total).clamp(0.0, 1.0);
+  }
+}
+
+/// A copy being fetched, or given up on.
+class UpgradeCopy {
+  const UpgradeCopy({
+    required this.source,
+    required this.sourceName,
+    required this.title,
+    this.quality,
+    this.sizeBytes,
+    this.detail,
+  });
+
+  factory UpgradeCopy.fromJson(Json json) => UpgradeCopy(
+    source: json['source'] as String,
+    sourceName: json['source_name'] as String,
+    title: json['title'] as String,
+    quality: _quality(json['quality']),
+    sizeBytes: json['size_bytes'] as int?,
+    detail: json['detail'] as String?,
+  );
+
+  final String source;
+  final String sourceName;
+  final String title;
+
+  /// As [describeQuality] puts it, where the source said.
+  final String? quality;
+  final int? sizeBytes;
+
+  /// Who or what offers it: a Soulseek user, a torrent's indexer.
+  final String? detail;
+}
+
+/// A copy given up on, and why.
+class UpgradeTried {
+  const UpgradeTried({required this.copy, required this.reason});
+
+  factory UpgradeTried.fromJson(Json json) => UpgradeTried(
+    copy: UpgradeCopy.fromJson(json),
+    reason: json['reason'] as String,
+  );
+
+  final UpgradeCopy copy;
+  final String reason;
+}
+
+/// Where an upgrade that waits or is under way has got to.
+class UpgradeStage {
+  const UpgradeStage({
+    required this.step,
+    this.ahead,
+    this.since,
+    this.copy,
+    this.attempt,
+    this.attempts,
+    this.givesUpAt,
+    this.transfer,
+  });
+
+  /// `null` for a step this version of the app does not know.
+  static UpgradeStage? fromJson(Object? value) {
+    if (value is! Json) return null;
+    final step = UpgradeStep.values.asNameMap()[value['step']];
+    if (step == null) return null;
+    final copy = value['copy'] as Json?;
+    final transfer = value['transfer'] as Json?;
+    return UpgradeStage(
+      step: step,
+      ahead: value['ahead'] as int?,
+      since: _unixTime(value['since']),
+      copy: copy == null ? null : UpgradeCopy.fromJson(copy),
+      attempt: value['attempt'] as int?,
+      attempts: value['attempts'] as int?,
+      givesUpAt: _unixTime(value['gives_up_at']),
+      transfer: transfer == null ? null : UpgradeTransfer.fromJson(transfer),
+    );
+  }
+
+  final UpgradeStep step;
+
+  /// While waiting or found: how many requests are before it.
+  final int? ahead;
+
+  /// When the step began, where known.
+  final DateTime? since;
+
+  /// While fetching or checking: the copy, which try it is of how many at
+  /// most, and when its source gives up on it.
+  final UpgradeCopy? copy;
+  final int? attempt;
+  final int? attempts;
+  final DateTime? givesUpAt;
+
+  /// While fetching: where the source says the download stands.
+  final UpgradeTransfer? transfer;
+}
+
+/// How the latest request for better audio for a track stands.
+class UpgradeStatus {
+  const UpgradeStatus({
+    this.state,
+    this.error,
+    this.stage,
+    this.tried = const [],
+    this.replaced,
+    this.requestedAt,
+    this.finishedAt,
+    this.canStop = false,
+  });
+
+  factory UpgradeStatus.fromJson(Json json) => UpgradeStatus(
+    state: UpgradeState.values.asNameMap()[json['state']],
+    error: json['error'] as String?,
+    stage: UpgradeStage.fromJson(json['stage']),
+    // Older servers, and the album's view, say nothing of copies tried.
+    tried: _list(json['tried'] ?? const <Object>[], UpgradeTried.fromJson),
+    replaced: _quality(json['replaced']),
+    requestedAt: _unixTime(json['requested_at']),
+    finishedAt: _unixTime(json['finished_at']),
+    canStop: json['can_stop'] as bool? ?? false,
+  );
+
+  /// `null` if nobody has asked, or the server said a state this version
+  /// of the app does not know.
+  final UpgradeState? state;
+
+  /// Why it failed, in the server's words.
+  final String? error;
+
+  /// While it waits or is under way.
+  final UpgradeStage? stage;
+
+  /// The copies given up on, in order.
+  final List<UpgradeTried> tried;
+
+  /// Once done: the audio it replaced, as [describeQuality] puts it.
+  final String? replaced;
+  final DateTime? requestedAt;
+  final DateTime? finishedAt;
+
+  /// Whether this person may stop it.
+  final bool canStop;
+
+  bool get isBusy => state?.isBusy ?? false;
+}
 
 /// Something a source offered as better audio for a track.
 class UpgradeOffer {
@@ -824,28 +1078,17 @@ class UpgradeOffer {
     this.detail,
   });
 
-  factory UpgradeOffer.fromJson(Json json) {
-    final quality = json['quality'] as Json?;
-    return UpgradeOffer(
-      source: json['source'] as String,
-      sourceName: json['source_name'] as String,
-      id: json['id'] as String,
-      title: json['title'] as String,
-      better: json['better'] as bool,
-      chosen: json['chosen'] as bool,
-      sizeBytes: json['size_bytes'] as int?,
-      detail: json['detail'] as String?,
-      quality: quality == null
-          ? null
-          : describeQuality(
-              codec: quality['codec'] as String,
-              lossless: quality['lossless'] as bool,
-              bitrateKbps: quality['bitrate_kbps'] as int?,
-              sampleRateHz: quality['sample_rate_hz'] as int?,
-              bitDepth: quality['bit_depth'] as int?,
-            ),
-    );
-  }
+  factory UpgradeOffer.fromJson(Json json) => UpgradeOffer(
+    source: json['source'] as String,
+    sourceName: json['source_name'] as String,
+    id: json['id'] as String,
+    title: json['title'] as String,
+    better: json['better'] as bool,
+    chosen: json['chosen'] as bool,
+    sizeBytes: json['size_bytes'] as int?,
+    detail: json['detail'] as String?,
+    quality: _quality(json['quality']),
+  );
 
   final String source;
   final String sourceName;
@@ -872,8 +1115,7 @@ class TrackUpgrade {
     required this.isAvailable,
     required this.offers,
     this.current,
-    this.state,
-    this.error,
+    this.status = const UpgradeStatus(),
   });
 
   factory TrackUpgrade.fromJson(Json json) {
@@ -881,9 +1123,8 @@ class TrackUpgrade {
     return TrackUpgrade(
       isAvailable: json['available'] as bool,
       current: current == null ? null : Rendition.fromJson(current),
-      state: UpgradeState.values.asNameMap()[json['state']],
-      error: json['error'] as String?,
       offers: _list(json['offers'], UpgradeOffer.fromJson),
+      status: UpgradeStatus.fromJson(json),
     );
   }
 
@@ -892,14 +1133,80 @@ class TrackUpgrade {
 
   /// The track's best audio now.
   final Rendition? current;
+  final List<UpgradeOffer> offers;
+  final UpgradeStatus status;
 
   /// The latest request's state; `null` if nobody has asked.
-  final UpgradeState? state;
-  final String? error;
-  final List<UpgradeOffer> offers;
+  UpgradeState? get state => status.state;
+  String? get error => status.error;
+  bool get isBusy => status.isBusy;
+}
 
-  bool get isBusy =>
-      state == UpgradeState.queued || state == UpgradeState.running;
+/// How looking for better audio stands for an album's tracks.
+class AlbumUpgrade {
+  const AlbumUpgrade({required this.isAvailable, required this.tracks});
+
+  factory AlbumUpgrade.fromJson(Json json) {
+    final tracks = <String, UpgradeStatus>{};
+    for (final item in json['tracks'] as List<dynamic>) {
+      final track = item as Json;
+      final status = UpgradeStatus.fromJson(track);
+      // A state this version of the app does not know is not shown.
+      if (status.state == null) continue;
+      tracks[track['track_id'] as String] = status;
+    }
+    return AlbumUpgrade(isAvailable: json['available'] as bool, tracks: tracks);
+  }
+
+  final bool isAvailable;
+
+  /// By track ID: the tracks whose latest upgrade waits, is under way,
+  /// failed or was stopped.
+  final Map<String, UpgradeStatus> tracks;
+
+  /// How many are waiting or under way.
+  int get waiting => tracks.values.where((track) => track.isBusy).length;
+}
+
+/// An upgrade in someone's list: the track, and how its upgrade stands.
+class UpgradeItem {
+  const UpgradeItem({required this.listed, required this.status});
+
+  factory UpgradeItem.fromJson(Json json) => UpgradeItem(
+    listed: ListedTrack.fromJson(json),
+    status: UpgradeStatus.fromJson(json['upgrade'] as Json),
+  );
+
+  final ListedTrack listed;
+  final UpgradeStatus status;
+}
+
+/// The upgrades someone asked for that wait or are under way, and those
+/// that ended in the last week, newest first.
+class Upgrades {
+  const Upgrades({this.isAvailable = false, this.items = const []});
+
+  factory Upgrades.fromJson(Json json) => Upgrades(
+    isAvailable: json['available'] as bool? ?? false,
+    items: [
+      for (final item in _list(json['items'], UpgradeItem.fromJson))
+        if (item.status.state != null) item,
+    ],
+  );
+
+  final bool isAvailable;
+  final List<UpgradeItem> items;
+
+  /// Those waiting or under way.
+  Iterable<UpgradeItem> get busy => items.where((item) => item.status.isBusy);
+
+  /// The latest for each track, by its ID.
+  UpgradeItem? of(String trackId) {
+    for (final item in items) {
+      if (item.listed.track.id == trackId) return item;
+    }
+    return null;
+  }
 }
 
 /// An album to suggest: one in the library, or one from MusicBrainz that

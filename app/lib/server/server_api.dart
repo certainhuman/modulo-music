@@ -892,13 +892,25 @@ class ServerApi {
     ),
   );
 
-  /// Which of an album's tracks are waiting for better audio, being
-  /// upgraded, or were last tried without success.
-  Future<AlbumFetch> albumUpgrade(String albumId) async =>
-      AlbumFetch.fromJson(await _get(_upgradePath('albums', albumId)));
+  /// Stops looking for better audio for a track: a request still waiting
+  /// is dropped, and a download under way is cancelled at its source.
+  Future<TrackUpgrade> stopUpgrade(String trackId) async =>
+      TrackUpgrade.fromJson(
+        await _post([..._upgradePath('tracks', trackId), 'stop'], null),
+      );
 
-  Future<AlbumFetch> requestAlbumUpgrade(String albumId) async =>
-      AlbumFetch.fromJson(await _post(_upgradePath('albums', albumId), null));
+  /// Which of an album's tracks are waiting for better audio, being
+  /// upgraded, or were last tried without success, and where each is.
+  Future<AlbumUpgrade> albumUpgrade(String albumId) async =>
+      AlbumUpgrade.fromJson(await _get(_upgradePath('albums', albumId)));
+
+  Future<AlbumUpgrade> requestAlbumUpgrade(String albumId) async =>
+      AlbumUpgrade.fromJson(await _post(_upgradePath('albums', albumId), null));
+
+  /// The upgrades the signed-in person asked for that wait or are under
+  /// way, and those that ended in the last week, newest first.
+  Future<Upgrades> upgrades() async =>
+      Upgrades.fromJson(await _get(['api', 'v1', 'upgrades']));
 
   // --- Favourites and playlists --------------------------------------------
 

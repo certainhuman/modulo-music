@@ -18,6 +18,7 @@ use serde_json::json;
 use tokio::time::Instant;
 
 use super::downloaded::{copy_into, find_finished, last_part, quality_of};
+use super::progress::{self, Report};
 use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted};
 
 /// The provider key of audio fetched from Soulseek.
@@ -194,7 +195,7 @@ impl Slskd {
             .max_by(|a, b| a.requested_at.cmp(&b.requested_at)))
     }
 
-    async fn cancel(&self, file: &FileRef, transfer: &Transfer) {
+    async fn cancel_transfer(&self, file: &FileRef, transfer: &Transfer) {
         if let Ok(request) = self.request(
             reqwest::Method::DELETE,
             &format!(
@@ -207,7 +208,12 @@ impl Slskd {
         }
     }
 
-    async fn download(&self, file: &FileRef, into: &Path) -> Result<PathBuf, SourceError> {
+    async fn download(
+        &self,
+        file: &FileRef,
+        into: &Path,
+        report: &Report,
+    ) -> Result<PathBuf, SourceError> {
         // A download slskd already has, as after the server restarted, is
         // waited for rather than asked for again.
         let existing = self.transfer(file).await?;
@@ -229,7 +235,9 @@ impl Slskd {
 
         let deadline = Instant::now() + self.time_limit;
         loop {
-            match self.transfer(file).await? {
+            let transfer = self.transfer(file).await?;
+            say_where(report, transfer.as_ref());
+            match transfer {
                 Some(transfer) if transfer.succeeded() => break,
                 Some(transfer) if transfer.state.contains("Completed") => {
                     return Err(SourceError(format!(
@@ -241,7 +249,7 @@ impl Slskd {
                 transfer => {
                     if Instant::now() >= deadline {
                         if let Some(transfer) = transfer {
-                            self.cancel(file, &transfer).await;
+                            self.cancel_transfer(file, &transfer).await;
                         }
                         return Err(SourceError(format!(
                             "The download from {} took too long and was stopped.",
@@ -352,12 +360,78 @@ impl Source for Slskd {
         candidate: &'a Candidate,
         into: &'a Path,
     ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        Box::pin(async move { self.fetch_reporting(candidate, into, &Report::none()).await })
+    }
+
+    fn fetch_reporting<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+        into: &'a Path,
+        report: &'a Report,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
         Box::pin(async move {
             let file: FileRef = serde_json::from_str(&candidate.id)
                 .map_err(|_| SourceError("That is not a file on Soulseek.".into()))?;
-            self.download(&file, into).await
+            self.download(&file, into, report).await
         })
     }
+
+    /// Who shares it: files asked of the same person wait in their queue
+    /// together.
+    fn batch_key(&self, candidate: &Candidate) -> Option<String> {
+        serde_json::from_str::<FileRef>(&candidate.id)
+            .ok()
+            .map(|file| file.user)
+    }
+
+    fn cancel<'a>(&'a self, candidate: &'a Candidate) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let Ok(file) = serde_json::from_str::<FileRef>(&candidate.id) else {
+                return;
+            };
+            if let Ok(Some(transfer)) = self.transfer(&file).await
+                && !transfer.state.contains("Completed")
+            {
+                self.cancel_transfer(&file, &transfer).await;
+            }
+        })
+    }
+
+    fn time_limit(&self) -> Option<Duration> {
+        Some(self.time_limit)
+    }
+}
+
+/// Tells `report` where slskd says a download stands.
+fn say_where(report: &Report, transfer: Option<&Transfer>) {
+    let Some(transfer) = transfer else {
+        report.say(progress::Transfer::Starting);
+        return;
+    };
+    let state = transfer.state.as_str();
+    if state.contains("Completed") {
+        // Done, one way or the other: what follows says which.
+        return;
+    }
+    report.say(if state.contains("InProgress") {
+        progress::Transfer::Downloading {
+            done_bytes: transfer.bytes_transferred.unwrap_or(0),
+            total_bytes: transfer.size,
+            bytes_per_second: transfer
+                .average_speed
+                .filter(|speed| speed.is_finite() && *speed >= 1.0)
+                .map(|speed| speed as u64),
+            peers: None,
+        }
+    } else if state.contains("Queued") {
+        progress::Transfer::Queued {
+            place: transfer.place_in_queue.filter(|place| *place > 0),
+            remote: state.contains("Remotely"),
+        }
+    } else {
+        // Requested, or Initializing: being set up between the two.
+        progress::Transfer::Starting
+    });
 }
 
 /// How promising a file is before anything else is known, best highest:
@@ -495,6 +569,16 @@ struct Transfer {
     state: String,
     #[serde(default)]
     requested_at: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    bytes_transferred: Option<u64>,
+    /// Bytes a second.
+    #[serde(default)]
+    average_speed: Option<f64>,
+    /// Its place in the queue of whoever shares it, while it waits there.
+    #[serde(default)]
+    place_in_queue: Option<u32>,
 }
 
 impl Transfer {

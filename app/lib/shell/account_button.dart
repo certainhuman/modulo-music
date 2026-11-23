@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/features/upgrades/upgrades_sheet.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
@@ -45,6 +46,11 @@ class AccountButton extends ConsumerWidget {
         PopupMenuItem(
           value: () => showDevices(shell),
           child: const Text('Devices'),
+        ),
+        // Here as well as by the player, which says nothing once they end.
+        PopupMenuItem(
+          value: () => showUpgradesSheet(shell),
+          child: const Text('Upgrades'),
         ),
         if (user?.isAdmin ?? false)
           PopupMenuItem(

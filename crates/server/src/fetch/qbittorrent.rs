@@ -29,8 +29,15 @@ pub struct QBittorrent {
 pub struct TorrentInfo {
     pub hash: String,
     pub name: String,
+    /// Such as `downloading`, `stalledDL`, `metaDL`, `queuedDL`.
     #[serde(default)]
     pub state: String,
+    /// Bytes a second, for the whole torrent.
+    #[serde(default)]
+    pub dlspeed: u64,
+    /// Seeds connected.
+    #[serde(default)]
+    pub num_seeds: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

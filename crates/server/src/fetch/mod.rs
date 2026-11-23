@@ -15,6 +15,7 @@
 
 pub mod downloaded;
 pub mod jobs;
+pub mod progress;
 pub mod prowlarr;
 pub mod qbittorrent;
 pub mod slskd;
@@ -23,10 +24,11 @@ pub mod upgrade;
 pub mod youtube_music;
 pub mod ytdlp;
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use modulo_core::file::read_audio_file;
@@ -201,6 +203,38 @@ pub trait Source: Send + Sync {
         candidate: &'a Candidate,
         into: &'a Path,
     ) -> BoxFuture<'a, Result<PathBuf, SourceError>>;
+
+    /// As [`Self::fetch`], telling `report` where the download stands as it
+    /// goes. A source that takes a while, and can say how it is going,
+    /// does; the others fetch as they always do.
+    fn fetch_reporting<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+        into: &'a Path,
+        report: &'a progress::Report,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        let _ = report;
+        self.fetch(candidate, into)
+    }
+
+    /// What `candidate` is best fetched together with: candidates of the
+    /// same key download side by side as one, as the files of one torrent
+    /// do, or files one person shares on Soulseek, who queues them
+    /// together. `None` if it stands alone.
+    fn batch_key(&self, _candidate: &Candidate) -> Option<String> {
+        None
+    }
+
+    /// Has the source give up fetching `candidate`, as when someone stops
+    /// an upgrade, dropping what it has of it where it can.
+    fn cancel<'a>(&'a self, _candidate: &'a Candidate) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    /// How long one download may take before the source gives up on it.
+    fn time_limit(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// Picks the candidate to fetch for a track, if any is close enough.
@@ -347,8 +381,16 @@ pub struct Fetcher {
     sources: RwLock<Vec<Arc<dyn Source>>>,
     /// Signalled when something is queued, or sources change.
     wake: Notify,
-    /// The same, for the upgrade queue.
+    /// The same, for the upgrade queue: something is waiting to be
+    /// searched for.
     wake_upgrade: Notify,
+    /// Signalled when an upgrade has something to download, or a download
+    /// has ended.
+    wake_downloads: Notify,
+    /// Where each upgrade under way has got to.
+    board: Arc<progress::Board>,
+    /// What tells each upgrade under way to stop, by request.
+    stops: Mutex<HashMap<Uuid, Arc<upgrade::Stop>>>,
     /// Signalled when audio has been fetched.
     fetched: OnceLock<Arc<Notify>>,
     /// What streamed lately, to keep a copy of without fetching it again.
@@ -366,6 +408,9 @@ impl Fetcher {
             sources: RwLock::new(sources),
             wake: Notify::new(),
             wake_upgrade: Notify::new(),
+            wake_downloads: Notify::new(),
+            board: Arc::default(),
+            stops: Mutex::default(),
             fetched: OnceLock::new(),
             streamed: OnceLock::new(),
         }
@@ -396,6 +441,7 @@ impl Fetcher {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = sources;
         self.wake.notify_one();
         self.wake_upgrade.notify_one();
+        self.wake_downloads.notify_one();
     }
 
     /// The enabled sources that work in `lane`, in order.
@@ -440,19 +486,7 @@ impl Fetcher {
                 }
                 Err(error) => tracing::error!(%error, "could not look for stray audio files"),
             }
-            let upgrades = Arc::clone(&fetcher);
-            tokio::spawn(async move {
-                loop {
-                    match upgrades.run_next_upgrade().await {
-                        Ok(true) => {}
-                        Ok(false) => upgrades.wake_upgrade.notified().await,
-                        Err(error) => {
-                            tracing::error!(%error, "could not read the upgrade queue");
-                            tokio::time::sleep(PAUSE_AFTER_TROUBLE).await;
-                        }
-                    }
-                }
-            });
+            fetcher.start_upgrades();
             loop {
                 match fetcher.run_next().await {
                     Ok(true) => {}

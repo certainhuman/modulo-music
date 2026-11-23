@@ -396,6 +396,58 @@ async fn wrong_qbittorrent_credentials_are_explained() {
     );
 }
 
+/// qBittorrent 5.3 names its session cookie `QBT_SID_` and more, not `SID`.
+/// Seen on a real one: it logged every sign-in as a success while the
+/// server called them refused. Here signing in also answers with no text.
+#[tokio::test]
+async fn qbittorrent_5_session_cookie_is_kept_and_sent_back() {
+    let downloads = tempfile::tempdir().unwrap();
+    let prowlarr = MockServer::start().await;
+    let qbittorrent = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/auth/login"))
+        .respond_with(
+            ResponseTemplate::new(204)
+                .insert_header(
+                    "set-cookie",
+                    "QBT_SID_30084=session-5; HttpOnly; SameSite=Strict; path=/",
+                ),
+        )
+        .mount(&qbittorrent)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/app/version"))
+        .and(header("cookie", "QBT_SID_30084=session-5"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("v5.3.0"))
+        .mount(&qbittorrent)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/app/version"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&qbittorrent)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/system/status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "version": "2.0.5" })))
+        .mount(&prowlarr)
+        .await;
+    let source = Prowlarr::new(Settings {
+        prowlarr_url: &prowlarr.uri(),
+        prowlarr_api_key: PROWLARR_KEY,
+        qbittorrent_url: &qbittorrent.uri(),
+        qbittorrent_username: "modulo",
+        qbittorrent_password: "qbittorrent password",
+        downloads: downloads.path().to_owned(),
+        time_limit: None,
+    })
+    .unwrap();
+
+    assert_eq!(
+        source.check().await.unwrap(),
+        "Prowlarr 2.0.5 and qBittorrent v5.3.0 answer."
+    );
+}
+
 #[tokio::test]
 async fn checking_says_both_programs_answer() {
     let downloads = tempfile::tempdir().unwrap();

@@ -96,10 +96,7 @@ impl QBittorrent {
             .get_all(SET_COOKIE)
             .iter()
             .filter_map(|value| value.to_str().ok())
-            .find_map(|value| {
-                let pair = value.split(';').next()?.trim();
-                pair.starts_with("SID=").then(|| pair.to_owned())
-            });
+            .find_map(|value| session_cookie(value).map(str::to_owned));
         let text = response.text().await.unwrap_or_default();
         match cookie {
             Some(cookie) if text.trim() != "Fails." => Ok(cookie),
@@ -273,6 +270,17 @@ impl QBittorrent {
             "qBittorrent would not start the torrent.".into(),
         ))
     }
+}
+
+/// The session cookie in a `Set-Cookie` header, as the `name=value` to send
+/// back. qBittorrent called it `SID`; newer versions (5.3 among them) call it
+/// `QBT_SID_` followed by more, so that two of them on one machine keep
+/// their sessions apart.
+fn session_cookie(header: &str) -> Option<&str> {
+    let pair = header.split(';').next()?.trim();
+    let (name, value) = pair.split_once('=')?;
+    let session = name == "SID" || name.starts_with("QBT_SID_");
+    (session && !value.is_empty()).then_some(pair)
 }
 
 fn unreachable(error: reqwest::Error) -> SourceError {

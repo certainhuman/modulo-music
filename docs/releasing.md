@@ -14,8 +14,8 @@ one tag:
 
 The workflow is `.github/workflows/release.yml`. It runs the server's and the
 app's tests, then builds the server image and each app in a job of its own,
-all on GitHub's runners. Nothing is built on the NAS or any other machine of
-yours.
+on two self-hosted runners on the release PC: one in its WSL Ubuntu 24.04,
+one on Windows (see "The release PC" below). Nothing is built on the NAS.
 
 ## Cutting a release
 
@@ -30,95 +30,26 @@ yours.
    git push origin v0.2.0
    ```
 
-The workflow refuses a tag that does not match `Cargo.toml`. The release
-notes are GitHub's own, made from the commits and pull requests since the
-last release.
+The release PC must be on, with its user logged on: until it is, the run's
+jobs wait, for up to a day. The workflow refuses a tag that does not match
+`Cargo.toml`. The release notes are GitHub's own, made from the commits and
+pull requests since the last release.
 
 A **dry run** builds everything without releasing anything: on GitHub, open
 Actions → Release → Run workflow, and choose a branch. The builds can then be
 downloaded from the run's page for a day. Run on a tag, it can publish too.
 
-**What it costs.** The repository is private, so a run draws on the account's
-allowance: on GitHub Free, $12 of compute a month. A Linux runner costs
-$0.006 a minute and a Windows one $0.010, and each job rounds up to a whole
-minute. Past the allowance it costs money, or stops, as the account's budget
-says. The builds are kept for a day, against the 500 MB of artifact storage
-that comes with the plan, which counts by the hour.
-See [GitHub's billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+**What it costs.** Jobs on self-hosted runners don't draw on the $12 of
+GitHub-hosted compute that GitHub Free gives a private repository each
+month; [GitHub's billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+says whether it charges anything for self-hosted minutes. The builds are
+kept for a day, against the 500 MB of artifact storage that comes with the
+plan, which counts by the hour.
 
-**Caches.** Built from scratch, a release took about 30 minutes (59 billed
-minutes, about $0.38), most of it the server image (24 minutes). A tag's run
-cannot read what another tag's run cached, but it can read what runs on
-`master` cached. So `.github/workflows/cache.yml` ("Warm caches") saves on
-`master` what the release restores:
-
-| Cache | Read by |
-|---|---|
-| The server image's Docker layers, every stage's (`gha`, scope `server-image`) | the image job |
-| The dependencies the server's tests build (rust-cache, key `server-tests`) | the tests |
-| The Rust that cargokit builds for each app, in its folder under `app/build` (rust-cache, keys `app-linux`, `app-windows`, `app-android`) | the Linux, Windows and Android jobs |
-| Gradle's downloads | the Android job |
-
-Flutter itself isn't cached: downloading it takes about a minute, about as
-long as restoring it from a cache would, and it would take some 4 GB of the
-cache space.
-
-It runs only when what the dependencies are built from changes, not for
-ordinary code changes:
-
-- on a push to `master` that changes `Cargo.lock`, a `Cargo.toml`,
-  `app/pubspec.lock`, the Android Gradle files, the `Dockerfile` or either
-  workflow;
-- every Monday, which catches a new stable Rust (it changes every Rust
-  cache's key, and can't be pinned away: cargokit always builds the app
-  with the toolchain called `stable`) and new base images under the
-  `Dockerfile`'s tags;
-- by hand: Actions → Warm caches → Run workflow, on `master`.
-
-Each job but the image's looks its cache up first and builds nothing if it
-is current. The release still compiles the workspace's own crates
-(`modulo-core`, `modulo_bridge`, the server) and the web app, which takes
-about as long as the Android build it runs beside.
-
-Estimated, not yet measured: a run that has to build everything takes
-about 25–30 minutes (about 60 billed minutes, $0.40), as long as a release
-from scratch. One with little to do takes 5–8 minutes (about 13 billed
-minutes, $0.08). With the caches warm, a release should take 10–12 minutes.
-
-**Before a release.** Bumping the version changes `Cargo.toml` and
-`Cargo.lock`, so pushing that commit warms the caches for the very commit
-you tag, image and all. Wait for that "Warm caches" run to finish, then push
-the tag. To check that it worked, open the release run's "Server image"
-step: its stages should say `CACHED`, and the "Server tests" step and each
-app's build should compile only the workspace's own crates.
-
-The release jobs only read the caches. The image's last stage, the one that
-ships, is always built afresh, so that its Debian packages have the latest
-fixes. The app caches' keys include `FLUTTER_VERSION`, since a new Flutter
-can change how cargokit builds. If cargokit's folders move (a new cargokit or Flutter), change
-the paths in both workflows, or the app jobs quietly stop finding their
-caches. A repository gets 10 GB of caches; past that GitHub evicts the
-least recently used, and it removes any not used for 7 days. If the caches
-were evicted or expired, run Warm caches by hand before tagging.
-Settings → Actions → Caches shows what is there.
-
-**BuildKit**, which builds the server image, is pinned by digest in both
-workflows (`driver-opts` on `setup-buildx-action`), so that a new image on
-Docker Hub can't change how a release is built. Move it once or twice a
-year, or sooner if image builds or the `gha` cache start failing: GitHub has
-changed its cache service before, and old BuildKits stopped working with it.
-Take the newest release from https://github.com/moby/buildkit/releases;
-the `Digest:` line of this is its digest:
-
-```bash
-docker buildx imagetools inspect moby/buildkit:v0.35.1
-```
-
-Then change `image=moby/buildkit:<version>@<digest>` in both workflows.
-
-**When the app moves to another Flutter,** change `FLUTTER_VERSION` in both
-workflows, `release.yml` and `cache.yml`, and in the `Dockerfile`, which
-builds the web app.
+**When the app moves to another Flutter,** change `FLUTTER_VERSION` in the
+workflow and in the `Dockerfile`, which builds the web app, and move the
+release PC's own Flutter to it too: the Windows and Android jobs build with
+that one, and stop if its version differs.
 
 ### Putting a new server on the NAS
 
@@ -177,6 +108,63 @@ keyAlias=modulo
 keyPassword=...
 ```
 
+## The release PC
+
+Two runners on one Windows PC build releases, both set up by
+`ci/pc-runner/setup-windows.ps1`:
+
+| Runner | Where | Jobs |
+|---|---|---|
+| `modulo-pc-wsl` | WSL's `Ubuntu-24.04`, in `~/actions-runner` | the tests, the server image, the Linux app, the release |
+| `modulo-pc-windows` | Windows, in `C:\ghr` | the Windows app, the Android app |
+
+Each has only its own label, not GitHub's default `self-hosted`, `Linux` and
+the like, so no other workflow, and none of the old tags' (which ask for the
+NAS's `modulo-linux`), can reach them.
+
+**Before setting it up**, the PC needs:
+
+- in WSL, Docker Engine, usable without sudo (in the `docker` group). The
+  script installs the rest there with sudo: the Linux app's build tools and
+  libraries, ffmpeg for the server's tests, gh for the release, and rustup;
+- on Windows, what building the app by hand needs: Flutter at
+  `FLUTTER_VERSION` on the `PATH`, Visual Studio's C++ tools, the Android
+  SDK with its licences accepted, `JAVA_HOME` pointing at a JDK 21, rustup,
+  and Git;
+- gh, signed in as someone who administers the repository, to register the
+  runners.
+
+Then, from the checkout, in Windows PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ci\pc-runner\setup-windows.ps1
+```
+
+It registers both runners and makes two scheduled tasks, "Modulo release
+runner (Windows)" and "(WSL)", that start them whenever that user logs on.
+They run as that user, not as services, since the Windows jobs use that
+user's Flutter, Rust, Android SDK and `JAVA_HOME`; and the WSL runner's
+`wsl.exe` keeps the distribution running, which WSL would otherwise shut
+down when idle. The Windows jobs build with the PC's own `stable` Rust (keep
+it current with `rustup update`); the WSL jobs install the latest stable
+each run.
+
+**What stays on the PC between releases:** Docker's build cache, so that
+the image usually rebuilds only the workspace's own code; the server tests'
+build, in `~/.cache/modulo-release`; Flutter, in the WSL runner's tool cache;
+and Cargo's, pub's and Gradle's downloads. The checkout itself is cleaned
+for every job, so the apps' own Rust is built afresh each time. To reclaim
+the space, delete `~/.cache/modulo-release` or run `docker builder prune` in
+WSL; the next release is then slower.
+
+**Security.** The runners run whatever the workflow of the pushed tag says,
+as the PC's user, and the Android job is given the signing key. Only people
+with write access can push a tag or start a run. Never give the workflow a
+`pull_request` trigger, which would run other people's code on the PC.
+
+**To retire a runner,** remove it under Settings → Actions → Runners, then
+delete its scheduled task and its folder.
+
 ## Never build on the NAS
 
 Up to v0.1.5 the tests, the server image and the Android and Linux apps were
@@ -184,13 +172,10 @@ built by a self-hosted runner on the NAS, from `ci/runner/`. Its services
 share one SSD. Each kind of build stalled it enough that other apps' workers
 lost their leases and restarted, and so did the tests built from scratch
 with the lighter settings tried later (no debug info, four links at a time).
-So don't give the workflow a self-hosted `runs-on` again.
-Loading a finished image there is fine.
+So never register a runner on the NAS again. Loading a finished image there
+is fine.
 
-A run uses the workflow of the tag or branch it runs on. **Don't re-run the
-workflow on v0.1.5 or older:** those tags still ask for the NAS's runner.
-(v0.1.5 has no release: its run was cancelled for this.)
-
-To make that impossible, retire the runner: remove it under Settings →
-Actions → Runners, then remove its app (`modulo-runner` on TrueNAS) and that
-app's volumes. Those tags' runs would then wait for a runner that never comes.
+The NAS's runner was unregistered on 2026-11-22. Its app (`modulo-runner` on
+TrueNAS) and that app's volumes can go too. A run uses the workflow of the
+tag it runs on, so re-running v0.1.5 or older now waits for a runner that
+never comes: don't. (v0.1.5 has no release: its run was cancelled.)

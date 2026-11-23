@@ -6,17 +6,16 @@
 # from the Actions tab, it builds everything without publishing: the builds
 # can be downloaded from the run's page for a day.
 #
-# Every job runs on a runner of GitHub's, never on a machine of one's own:
-# building on the NAS stalled the other services that share its disk. Each
-# build has a job to itself, as a runner promises only 14 GB of disk.
+# Every job runs on one of two self-hosted runners on the release PC, set up
+# with ci/pc-runner/: "modulo-pc-wsl" in its WSL Ubuntu 24.04 (the tests, the
+# image, the Linux app, the release) and "modulo-pc-windows" on Windows (the
+# Windows and Android apps). They have no other labels, so nothing else
+# reaches them, and they keep their tools and build caches between runs.
+# Never the NAS: building there stalled the other services on its disk.
 #
-# A tag's run cannot read the caches of another tag's, but it can read
-# master's: cache.yml fills those, and the jobs here restore them without
-# saving their own. Flutter is not cached: downloading it takes about as
-# long as restoring it would.
-#
-# Only tags and people with write access can start it: it is given the
-# Android signing key, so it must never run code from pull requests.
+# Only tags and people with write access can start it: it runs on that PC and
+# is given the Android signing key, so it must never run code from pull
+# requests. Don't add a pull_request trigger.
 name: Release
 
 on:
@@ -42,17 +41,18 @@ env:
 jobs:
   check:
     name: Version and tests
-    runs-on: ubuntu-24.04
+    runs-on: modulo-pc-wsl
     timeout-minutes: 60
-    env:
-      # No debug info, dependencies' included: most of what linking the test
-      # programs writes, and takes. A panic still names file and line. Set
-      # for the whole job, as rust-cache's key includes it (see cache.yml).
-      CARGO_PROFILE_DEV_DEBUG: "0"
     outputs:
       version: ${{ steps.version.outputs.version }}
+    env:
+      # No debug info, dependencies' included: most of what linking the test
+      # programs writes, and takes. A panic still names file and line.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Read the version
         id: version
@@ -69,6 +69,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version $version"
 
+      # Downloaded once into the runner's tool cache, then reused.
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -78,21 +79,14 @@ jobs:
         with:
           toolchain: stable
 
-      # The dependencies' build, as cache.yml saved it on master.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: server-tests
-          cache-bin: false
-          save-if: false
-
-      - name: What the tests need
-        run: |
-          sudo apt-get update
-          # The server's tests decode Opus with it, to measure loudness.
-          sudo apt-get install -y --no-install-recommends ffmpeg
-
+      # ffmpeg, which the server's tests decode Opus with to measure
+      # loudness, is installed on the runner (ci/pc-runner/setup-wsl.sh).
       - name: Server tests
-        run: cargo test --locked -p modulo-server -p modulo-core
+        run: |
+          # Outside the checkout, which is cleaned for every run, so that the
+          # next release builds only what changed.
+          export CARGO_TARGET_DIR="$HOME/.cache/modulo-release/test-target"
+          cargo test --locked -p modulo-server -p modulo-core
 
       - name: App tests
         working-directory: app
@@ -104,43 +98,25 @@ jobs:
   image:
     name: Server image
     needs: check
-    runs-on: ubuntu-24.04
+    runs-on: modulo-pc-wsl
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # BuildKit pinned by digest, the same as cache.yml's, rather than the
-      # movable tag setup-buildx would pull: see docs/releasing.md.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          persist-credentials: false
 
-      # Reuses the layers cache.yml saved on master; saves none of its own.
+      # With WSL's Docker Engine, whose build cache keeps the layers between
+      # releases: usually only the workspace's own code is built again.
       - name: Server image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        env:
-          # No build record artifact, which holds the whole build log.
-          DOCKER_BUILD_RECORD_UPLOAD: "false"
-        with:
-          context: .
-          load: true
-          push: false
-          provenance: false
-          sbom: false
-          tags: modulo-server:${{ env.VERSION }}
-          cache-from: type=gha,scope=server-image
-          # The stage that ships is built afresh, so that its apt packages
-          # (ca-certificates, tini) have Debian's latest fixes. It takes
-          # about a minute; the stages it copies from still come cached.
-          no-cache-filters: runtime
-
-      - name: Image archive
         run: |
+          docker build --progress plain --tag "modulo-server:$VERSION" .
           mkdir -p dist
           # An archive that `docker load` takes: the image needs no registry.
           docker save "modulo-server:$VERSION" | gzip -1 > "dist/modulo-server-$VERSION.tar.gz"
+          # The archive is what is released. The layers stay in the build cache.
+          docker image rm "modulo-server:$VERSION"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -150,113 +126,19 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  android:
-    name: Android app
-    needs: check
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      VERSION: ${{ needs.check.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          targets: aarch64-linux-android,armv7-linux-androideabi
-
-      # The Rust cargokit builds, as cache.yml saved it on master.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: app-android
-          # cargokit's --target-dir: the plugin's Gradle build folder + /build.
-          workspaces: ". -> app/build/modulo_bridge/build"
-          # Part of the key, as in cache.yml.
-          env-vars: FLUTTER_VERSION
-          cache-bin: false
-          save-if: false
-
-      - name: Java and Gradle
-        run: |
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          # The app's own gradle.properties asks for 8 GB, all the runner has.
-          mkdir -p "$HOME/.gradle"
-          printf 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g\n' > "$HOME/.gradle/gradle.properties"
-
-      # Gradle's downloads, as cache.yml saved them on master. Same key.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/android/gradle.properties', 'app/pubspec.lock') }}
-          restore-keys: gradle-
-
-      - name: Packages
-        working-directory: app
-        run: flutter pub get --enforce-lockfile
-
-      - name: Android release key
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          if [ -z "$KEYSTORE" ]; then
-            echo "::warning::There is no ANDROID_KEYSTORE_BASE64 secret, so the APKs are signed with a debug key, and one will not install over another. See docs/releasing.md."
-            exit 0
-          fi
-          umask 077
-          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
-          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-            "$RUNNER_TEMP/release.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" \
-            > app/android/key.properties
-
-      - name: Android app
-        working-directory: app
-        run: |
-          flutter build apk --release --split-per-abi \
-            --target-platform android-arm64,android-arm \
-            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
-          mkdir -p ../dist
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../dist/Modulo-$VERSION-android-arm64.apk"
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../dist/Modulo-$VERSION-android-arm32.apk"
-
-      - name: Forget the release key
-        if: always()
-        run: rm -f app/android/key.properties "$RUNNER_TEMP/release.jks"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-app
-          path: dist/
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-
   linux:
     name: Linux app
     needs: check
-    # Not ubuntu-latest: what this runs decides the oldest Linux the app runs on.
-    runs-on: ubuntu-24.04
+    # WSL's Ubuntu 24.04 decides the oldest Linux the app runs on. Its build
+    # tools and libraries are installed by ci/pc-runner/setup-wsl.sh.
+    runs-on: modulo-pc-wsl
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: What the Linux app needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential clang lld cmake ninja-build pkg-config \
-            libgtk-3-dev libmpv-dev libsecret-1-dev liblzma-dev
+        with:
+          persist-credentials: false
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
@@ -266,15 +148,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-
-      # The Rust cargokit builds, as cache.yml saved it on master.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: app-linux
-          workspaces: ". -> app/build/linux/x64/release/plugins/modulo_bridge/cargokit_build"
-          env-vars: FLUTTER_VERSION
-          cache-bin: false
-          save-if: false
 
       - name: Linux app
         working-directory: app
@@ -294,40 +167,40 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # The Windows jobs use the PC's own Flutter, Rust (cargokit adds the
+  # Android targets itself), Android SDK and JAVA_HOME, as a build on that PC
+  # by hand would. Windows PowerShell 5.1 runs their steps: it stops on a
+  # cmdlet's error but not on a program's, hence the exit code checks.
   windows:
     name: Windows app
     needs: check
-    runs-on: windows-latest
+    runs-on: modulo-pc-windows
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-
-      # The Rust cargokit builds, as cache.yml saved it on master.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: app-windows
-          workspaces: ". -> app/build/windows/x64/plugins/modulo_bridge/cargokit_build"
-          env-vars: FLUTTER_VERSION
-          cache-bin: false
-          save-if: false
+      - name: Flutter's version
+        run: |
+          $v = (flutter --version --machine | Out-String | ConvertFrom-Json).frameworkVersion
+          if ($v -ne $env:FLUTTER_VERSION) {
+            Write-Output "::error::The PC has Flutter $v, and the release needs $env:FLUTTER_VERSION. Change the PC's Flutter, or FLUTTER_VERSION."
+            exit 1
+          }
 
       - name: Windows app
         working-directory: app
-        shell: pwsh
         run: |
           flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release --build-name $env:VERSION --build-number $env:GITHUB_RUN_NUMBER
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../dist | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* `
             -DestinationPath "../dist/Modulo-$env:VERSION-windows-x64.zip"
@@ -336,6 +209,83 @@ jobs:
         with:
           name: windows-build
           path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  android:
+    name: Android app
+    needs: check
+    runs-on: modulo-pc-windows
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Flutter's version
+        run: |
+          $v = (flutter --version --machine | Out-String | ConvertFrom-Json).frameworkVersion
+          if ($v -ne $env:FLUTTER_VERSION) {
+            Write-Output "::error::The PC has Flutter $v, and the release needs $env:FLUTTER_VERSION. Change the PC's Flutter, or FLUTTER_VERSION."
+            exit 1
+          }
+
+      - name: Packages
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Android release key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if (-not $env:KEYSTORE) {
+            Write-Output "::warning::There is no ANDROID_KEYSTORE_BASE64 secret, so the APKs are signed with a debug key, and one will not install over another. See docs/releasing.md."
+            exit 0
+          }
+          $jks = Join-Path $env:RUNNER_TEMP 'release.jks'
+          [IO.File]::WriteAllBytes($jks, [Convert]::FromBase64String($env:KEYSTORE))
+          # Forward slashes: a backslash starts an escape in a .properties file.
+          $lines = @(
+            "storeFile=$($jks -replace '\\', '/')",
+            "storePassword=$env:STORE_PASSWORD",
+            "keyAlias=$env:KEY_ALIAS",
+            "keyPassword=$env:KEY_PASSWORD"
+          )
+          [IO.File]::WriteAllLines((Join-Path $PWD 'app\android\key.properties'), $lines)
+
+      - name: Android app
+        working-directory: app
+        run: |
+          flutter build apk --release --split-per-abi `
+            --target-platform android-arm64,android-arm `
+            --build-name $env:VERSION --build-number $env:GITHUB_RUN_NUMBER
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          Copy-Item build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../dist/Modulo-$env:VERSION-android-arm64.apk"
+          Copy-Item build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../dist/Modulo-$env:VERSION-android-arm32.apk"
+
+      - name: Forget the release key
+        if: always()
+        run: |
+          Remove-Item -Force -ErrorAction SilentlyContinue app\android\key.properties
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'release.jks')
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-app
+          path: dist/
+          if-no-files-found: error
           retention-days: 1
           compression-level: 0
 
@@ -343,30 +293,33 @@ jobs:
     name: GitHub release
     needs: [check, image, android, linux, windows]
     if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
-    runs-on: ubuntu-24.04
+    runs-on: modulo-pc-wsl
     timeout-minutes: 30
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
-      # The builds by name: any other artifact of the run, such as a build
-      # record, must not end up in the release.
+      # The builds by name, so that no other artifact of the run ends up in
+      # the release; and into the job's temporary folder, which the runner
+      # empties after each job, unlike the workspace, which other jobs leave
+      # files in.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: "{server-image,android-app,linux-app,windows-build}"
-          path: dist
+          path: ${{ runner.temp }}/dist
           merge-multiple: true
 
       - name: Checksums
-        working-directory: dist
+        working-directory: ${{ runner.temp }}/dist
         run: sha256sum -- * > SHA256SUMS
 
+      # gh is installed on the runner (ci/pc-runner/setup-wsl.sh).
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Modulo $VERSION" \
             --generate-notes \

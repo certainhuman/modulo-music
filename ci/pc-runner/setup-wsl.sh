@@ -20,12 +20,12 @@ dir="$HOME/actions-runner"
 
 # What the jobs need and can't install themselves, having no sudo: the Linux
 # app's build tools and libraries, ffmpeg for the server's tests, gh for the
-# release, and what flutter-action unpacks Flutter with.
+# release, and what flutter-action finds and unpacks Flutter with (jq too).
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential clang lld cmake ninja-build pkg-config \
   libgtk-3-dev libmpv-dev libsecret-1-dev liblzma-dev \
-  ffmpeg gh ca-certificates curl git unzip xz-utils zip
+  ffmpeg gh ca-certificates curl git jq unzip xz-utils zip
 
 # The server image is built with Docker Engine, which is not installed here.
 if ! docker info >/dev/null 2>&1; then

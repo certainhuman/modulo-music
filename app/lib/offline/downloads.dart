@@ -6,9 +6,12 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_transport.dart';
+import 'package:modulo/offline/favourite_downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
+import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -25,6 +28,7 @@ class AlbumDownload {
     required this.inProgress,
     required this.failed,
     this.paused = false,
+    this.waitingForWiFi = false,
   });
 
   /// How many of the album's tracks the person asked to keep.
@@ -40,6 +44,9 @@ class AlbumDownload {
   /// Whether downloading waits for the server to be back.
   final bool paused;
 
+  /// Whether downloading waits for the device to be on Wi-Fi.
+  final bool waitingForWiFi;
+
   bool get isWanted => wanted > 0;
 
   bool get isComplete => wanted > 0 && saved == wanted;
@@ -50,11 +57,14 @@ class DownloadsState {
     this.saved = const {},
     this.renditions = const {},
     this.wanted = const {},
+    this.favourites = const {},
+    this.leaving = const {},
     this.active,
     this.progress,
     this.waiting = const [],
     this.failed = const {},
     this.paused = false,
+    this.waitingForWiFi = false,
   });
 
   /// Where the audio of each saved track can be played from.
@@ -65,6 +75,14 @@ class DownloadsState {
 
   /// The tracks the person asked to keep, by album.
   final Map<String, List<String>> wanted;
+
+  /// The tracks kept for being favourites, while the setting to download
+  /// them is on: see [downloadFavouritesProvider].
+  final Set<String> favourites;
+
+  /// Tracks kept for being favourites that no longer are, and when each is
+  /// removed, unless it becomes one again or an album has it meanwhile.
+  final Map<String, DateTime> leaving;
 
   /// What is being downloaded right now, if anything.
   final DownloadJob? active;
@@ -82,7 +100,20 @@ class DownloadsState {
   /// Whether downloading has stopped until the server is back.
   final bool paused;
 
+  /// Whether downloads wait for the device to be on Wi-Fi, as the setting
+  /// asks while it is on another network: see [waitingForWiFiProvider]. Said
+  /// whether or not anything is left to download.
+  final bool waitingForWiFi;
+
   bool isSaved(String trackId) => saved.containsKey(trackId);
+
+  /// Every track something keeps on the device: a downloaded album, or
+  /// being a favourite, now or until lately.
+  Set<String> get kept => {
+    for (final tracks in wanted.values) ...tracks,
+    ...favourites,
+    ...leaving.keys,
+  };
 
   /// The rendition that [trackId] plays from on this device: `null` if it
   /// is not saved here, or was saved before renditions were noted.
@@ -103,6 +134,7 @@ class DownloadsState {
       inProgress: inProgress,
       failed: tracks.any(failed.containsKey),
       paused: inProgress && paused,
+      waitingForWiFi: inProgress && waitingForWiFi,
     );
   }
 
@@ -110,18 +142,24 @@ class DownloadsState {
     Map<String, Uri>? saved,
     Map<String, String>? renditions,
     Map<String, List<String>>? wanted,
+    Set<String>? favourites,
+    Map<String, DateTime>? leaving,
     List<DownloadJob>? waiting,
     Map<String, String>? failed,
     bool? paused,
+    bool? waitingForWiFi,
   }) => DownloadsState(
     saved: saved ?? this.saved,
     renditions: renditions ?? this.renditions,
     wanted: wanted ?? this.wanted,
+    favourites: favourites ?? this.favourites,
+    leaving: leaving ?? this.leaving,
     active: active,
     progress: progress,
     waiting: waiting ?? this.waiting,
     failed: failed ?? this.failed,
     paused: paused ?? this.paused,
+    waitingForWiFi: waitingForWiFi ?? this.waitingForWiFi,
   );
 
   DownloadsState withActive(DownloadJob? active, [double? progress]) =>
@@ -129,11 +167,14 @@ class DownloadsState {
         saved: saved,
         renditions: renditions,
         wanted: wanted,
+        favourites: favourites,
+        leaving: leaving,
         active: active,
         progress: progress,
         waiting: waiting,
         failed: failed,
         paused: paused,
+        waitingForWiFi: waitingForWiFi,
       );
 }
 
@@ -142,16 +183,54 @@ final downloadsProvider = NotifierProvider<Downloads, DownloadsState>(
 );
 
 /// Saves albums' audio to this device, one track at a time, and remembers
-/// which albums the person asked to keep.
+/// which albums the person asked to keep. With the setting on, it keeps the
+/// person's favourite tracks too.
 ///
 /// Everything it is doing is saved as it goes, so a download interrupted by
 /// a lost connection or a closed app carries on, from where it stopped, as
 /// soon as the server can be reached again. When the server comes to have
 /// better audio for a saved track, the better audio is downloaded too, and
 /// replaces the old once it is complete.
+///
+/// It all belongs to the signed-in account. Signed out, it shows nothing
+/// and does nothing, while what was saved stays on the device for the same
+/// account to find again: see `OfflineOwner`.
 class Downloads extends Notifier<DownloadsState> {
   /// The saved document that lists what is wanted, saved and queued.
   static const _document = 'downloads';
+
+  /// Removes everything saved on the device but the downloads: their
+  /// audio, the list of them, and what they need to be shown and played
+  /// without the server (their albums, covers, lyrics and levels). The
+  /// rest, such as the copy of the library, recent searches and what the
+  /// server has not heard of yet, belongs to the account alone.
+  ///
+  /// For signing out, which leaves the downloads for the same account to
+  /// find again.
+  static Future<void> keepOnlyDownloads(OfflineStore store) async {
+    final document = await store.readDocument(_document);
+    final albums = document?['albums'];
+    final kept = {
+      _document,
+      if (albums is Json)
+        for (final MapEntry(key: albumId, value: tracks) in albums.entries) ...[
+          LibraryRepository.albumDocument(albumId),
+          for (final track in tracks as List<dynamic>)
+            LibraryRepository.lyricsDocument(track as String),
+        ],
+      if (document?['favourites'] case final List<dynamic> favourites)
+        for (final track in favourites)
+          LibraryRepository.lyricsDocument(track as String),
+      if (document?['leaving'] case final Json leaving)
+        for (final track in leaving.keys)
+          LibraryRepository.lyricsDocument(track),
+    };
+    // Levels are only ever kept for downloaded audio.
+    final levels = LevelsLibrary.documentFor('');
+    await store.removeAllBut(
+      (name) => kept.contains(name) || name.startsWith(levels),
+    );
+  }
 
   late OfflineStore _store;
   late DownloadTransport _transport;
@@ -171,6 +250,11 @@ class Downloads extends Notifier<DownloadsState> {
   /// Tracks whose download should be abandoned.
   final _cancelled = <String>{};
 
+  /// Goes off when the first of [DownloadsState.leaving] is due to go.
+  Timer? _leavingTimer;
+
+  DateTime _now() => ref.read(clockProvider)();
+
   @override
   DownloadsState build() {
     _store = ref.watch(offlineStoreProvider);
@@ -184,18 +268,55 @@ class Downloads extends Notifier<DownloadsState> {
     // that, and must not stop what went on while the app was closed.)
     if (_signIn != null && signIn != _signIn) unawaited(_transport.reset());
     _signIn = signIn;
+    final era = ++_era;
+    // Work begun in this era stops when the provider goes, too.
+    ref.onDispose(() {
+      _era++;
+      _leavingTimer?.cancel();
+    });
+    // Whoever is signed in, if anyone: it is the device's setting, and a
+    // transport may hold downloads the app left it.
+    ref.listen(
+      downloadOnlyOnWiFiProvider,
+      (_, on) => unawaited(_transport.onlyOnWiFi(on)),
+      fireImmediately: true,
+    );
+    if (signIn == null) {
+      // What is on the device stays there, for whoever saved it.
+      _ready = Future.value();
+      return const DownloadsState();
+    }
     ref.listen(onlineProvider, (_, online) {
       if (online && state.paused) {
         state = state.copyWith(paused: false);
         unawaited(_work());
       }
     });
-    final era = ++_era;
-    // Work begun in this era stops when the provider goes, too.
-    ref.onDispose(() => _era++);
+    final wifi = ref.listen(waitingForWiFiProvider, (_, waiting) {
+      if (waiting == state.waitingForWiFi) return;
+      state = state.copyWith(waitingForWiFi: waiting);
+      if (!waiting) unawaited(_work());
+    });
     _ready = _load(era);
-    return const DownloadsState();
+    ref.listen(
+      favouritesToKeepProvider,
+      (_, wish) => unawaited(_keepFavourites(wish, era)),
+      fireImmediately: true,
+    );
+    return DownloadsState(waitingForWiFi: wifi.read());
   }
+
+  /// Whether work begun in [era] may go on.
+  bool _current(int era) => ref.mounted && era == _era && _signIn != null;
+
+  /// Whether downloads are held back here until the device is on Wi-Fi: as
+  /// the setting asks, where the transport cannot see to that itself. One
+  /// already under way finishes.
+  ///
+  /// A transport that can is handed every download as usual, and has them
+  /// wait: that way they go on once the device is on Wi-Fi even if the app
+  /// is closed by then.
+  bool get _heldForWiFi => state.waitingForWiFi && !_transport.waitsForWiFi;
 
   Future<void> _load(int era) async {
     final finished = await _transport.collectFinished();
@@ -222,6 +343,15 @@ class Downloads extends Notifier<DownloadsState> {
           for (final MapEntry(key: albumId, value: tracks) in albums.entries)
             albumId: [...(tracks as List<dynamic>).cast<String>()],
       },
+      favourites: {
+        if (document?['favourites'] case final List<dynamic> favourites)
+          ...favourites.cast<String>(),
+      },
+      leaving: {
+        if (document?['leaving'] case final Json leaving)
+          for (final MapEntry(:key, :value) in leaving.entries)
+            key: DateTime.fromMillisecondsSinceEpoch(value as int, isUtc: true),
+      },
       waiting: [
         if (document?['queue'] case final List<dynamic> queue)
           for (final item in queue)
@@ -237,11 +367,17 @@ class Downloads extends Notifier<DownloadsState> {
       },
     );
     if (finished.isNotEmpty) await _save();
+    _watchLeaving();
     unawaited(_work());
   }
 
   Future<void> _save() => _store.writeDocument(_document, {
     'albums': state.wanted,
+    'favourites': [...state.favourites],
+    'leaving': {
+      for (final MapEntry(:key, :value) in state.leaving.entries)
+        key: value.millisecondsSinceEpoch,
+    },
     'renditions': state.renditions,
     'queue': [
       if (state.active case final active?) active.toJson(),
@@ -261,8 +397,9 @@ class Downloads extends Notifier<DownloadsState> {
     unawaited(
       ref.read(artCacheProvider).keep(ArtSource.album(album.album.id), 500),
     );
-    unawaited(_keepLyrics(album));
+    unawaited(_keepLyrics([for (final entry in album.tracks) entry.track.id]));
     await _ready;
+    if (_signIn == null) return;
 
     final tracks = [for (final job in jobs) job.trackId];
     _cancelled.removeAll(tracks);
@@ -300,12 +437,12 @@ class Downloads extends Notifier<DownloadsState> {
 
   /// Has each track's lyrics looked up, which keeps them on the device.
   /// Tracks without any, or that cannot be asked about now, are passed by.
-  Future<void> _keepLyrics(AlbumDetail album) async {
+  Future<void> _keepLyrics(List<String> trackIds) async {
     final library = ref.read(libraryRepositoryProvider);
-    for (final entry in album.tracks) {
+    for (final trackId in trackIds) {
       if (!ref.mounted) return;
       try {
-        await library.lyrics(entry.track.id);
+        await library.lyrics(trackId);
       } on ServerException catch (error) {
         log(
           'Could not keep the lyrics of a track',
@@ -321,7 +458,7 @@ class Downloads extends Notifier<DownloadsState> {
   /// saved audio stays playable until the better audio has arrived.
   Future<void> checkForNewer(AlbumDetail album) async {
     await _ready;
-    if (!ref.mounted) return;
+    if (!ref.mounted || _signIn == null) return;
     final kept = state.wanted[album.album.id];
     if (kept == null) return;
     final newer = [
@@ -342,14 +479,25 @@ class Downloads extends Notifier<DownloadsState> {
   }
 
   /// Removes an album's audio from this device. A track that another kept
-  /// album also has stays.
+  /// album also has stays, as does one kept for being a favourite.
   Future<void> removeAlbum(String albumId) async {
-    final levels = ref.read(levelsLibraryProvider);
     await _ready;
+    if (_signIn == null) return;
     final tracks = state.wanted[albumId] ?? const <String>[];
-    final wanted = {...state.wanted}..remove(albumId);
-    final stillWanted = wanted.values.expand((ids) => ids).toSet();
+    state = state.copyWith(wanted: {...state.wanted}..remove(albumId));
+    await _forget(tracks.toSet());
+  }
+
+  /// Removes those of [tracks] that nothing keeps any longer: their audio,
+  /// or their download if it has not finished, and their levels.
+  Future<void> _forget(Set<String> tracks) async {
+    final levels = ref.read(levelsLibraryProvider);
+    final stillWanted = state.kept;
     final unwanted = tracks.where((id) => !stillWanted.contains(id)).toSet();
+    if (unwanted.isEmpty) {
+      await _save();
+      return;
+    }
 
     _cancelled.addAll(unwanted);
     final unwantedLevels = {
@@ -358,7 +506,6 @@ class Downloads extends Notifier<DownloadsState> {
         if (unwanted.contains(job.trackId)) job.renditionId,
     };
     state = state.copyWith(
-      wanted: wanted,
       waiting: [
         for (final job in state.waiting)
           if (!unwanted.contains(job.trackId)) job,
@@ -386,22 +533,154 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
-  /// Removes all saved audio.
+  /// Removes all saved audio. Downloading favourites is turned off too, or
+  /// they would come straight back.
   Future<void> removeAll() async {
     await _ready;
+    if (_signIn == null) return;
+    await ref.read(downloadFavouritesProvider.notifier).set(false);
     for (final albumId in state.wanted.keys.toList()) {
       await removeAlbum(albumId);
     }
+    await _letGoOfFavourites();
+  }
+
+  /// Brings what is kept for being a favourite in line with [wish]: the
+  /// favourites' audio downloaded, or the best audio of each once the
+  /// server has better, and tracks that are no longer favourites let go.
+  ///
+  /// A favourite's audio already on the device stays for [favouriteGrace]
+  /// once it is no longer one; one still to download is dropped at once.
+  /// Turning the setting off removes them all at once. Either way, a track
+  /// on an album that was downloaded stays.
+  Future<void> _keepFavourites(FavouritesToKeep wish, int era) async {
+    await _ready;
+    if (!_current(era)) return;
+    if (!wish.on) return _letGoOfFavourites();
+    final tracks = wish.tracks;
+    if (tracks == null) return _removeLeaving();
+
+    final best = {
+      for (final listed in tracks)
+        listed.track.id: DownloadJob.best(listed.track),
+    };
+    final now = best.keys.toSet();
+    final added = now.difference(state.favourites);
+    final gone = state.favourites.difference(now);
+    final goneSaved = gone.where(state.isSaved).toSet();
+    final due = _now().add(favouriteGrace);
+    final queue = <DownloadJob>[];
+    for (final MapEntry(key: id, value: job) in best.entries) {
+      if (job == null || state.isQueued(id)) continue;
+      if (!state.isSaved(id)) {
+        // One that failed is tried again only when it is hearted again.
+        if (added.contains(id) || !state.failed.containsKey(id)) queue.add(job);
+      } else if (state.renditions[id] case final saved?
+          when saved != job.renditionId) {
+        // Better audio than what was saved. Audio saved before renditions
+        // were noted is left alone.
+        queue.add(job);
+      }
+    }
+    if (added.isEmpty && gone.isEmpty && queue.isEmpty) {
+      return _removeLeaving();
+    }
+    _cancelled.removeAll(added);
+    state = state.copyWith(
+      favourites: now,
+      leaving: {
+        for (final MapEntry(:key, :value) in state.leaving.entries)
+          if (!now.contains(key)) key: value,
+        for (final id in goneSaved) id: state.leaving[id] ?? due,
+      },
+      waiting: [...state.waiting, ...queue],
+      failed: {
+        for (final MapEntry(:key, :value) in state.failed.entries)
+          if (!added.contains(key)) key: value,
+      },
+    );
+    await _forget(gone.difference(goneSaved));
+    if (!_current(era)) return;
+    _watchLeaving();
+    unawaited(_work());
+    final keeping = [
+      for (final listed in tracks)
+        if (added.contains(listed.track.id)) listed,
+    ];
+    unawaited(_keepLevels(queue));
+    unawaited(_keepCovers(keeping));
+    unawaited(_keepLyrics([for (final listed in keeping) listed.track.id]));
+    await _removeLeaving();
+  }
+
+  /// Keeps the cover of each track's album on the device, as for a
+  /// downloaded album, so the track looks the same offline.
+  Future<void> _keepCovers(List<ListedTrack> tracks) async {
+    final art = ref.read(artCacheProvider);
+    final covers = {
+      for (final listed in tracks)
+        if (listed.album case final album?)
+          ArtSource.album(album.id)
+        else if (listed.releaseGroup case final group?)
+          ArtSource.releaseGroup(group.musicbrainzId),
+    };
+    for (final cover in covers) {
+      if (!ref.mounted) return;
+      await art.keep(cover, 500);
+    }
+  }
+
+  /// Removes every track kept only for being a favourite, now or lately.
+  Future<void> _letGoOfFavourites() async {
+    final kept = {...state.favourites, ...state.leaving.keys};
+    if (kept.isEmpty) return;
+    state = state.copyWith(favourites: const {}, leaving: const {});
+    _watchLeaving();
+    await _forget(kept);
+  }
+
+  /// Removes the tracks whose time in [DownloadsState.leaving] is up.
+  Future<void> _removeLeaving() async {
+    final now = _now();
+    final due = {
+      for (final MapEntry(:key, :value) in state.leaving.entries)
+        if (!value.isAfter(now)) key,
+    };
+    if (due.isEmpty) return;
+    state = state.copyWith(
+      leaving: {
+        for (final MapEntry(:key, :value) in state.leaving.entries)
+          if (!due.contains(key)) key: value,
+      },
+    );
+    _watchLeaving();
+    await _forget(due);
+  }
+
+  /// Sets [_leavingTimer] for the first track due to leave, if any.
+  void _watchLeaving() {
+    _leavingTimer?.cancel();
+    _leavingTimer = null;
+    if (state.leaving.isEmpty) return;
+    final first = state.leaving.values.reduce((a, b) => a.isBefore(b) ? a : b);
+    final era = _era;
+    _leavingTimer = Timer(first.difference(_now()), () {
+      if (_current(era)) unawaited(_removeLeaving());
+    });
   }
 
   /// Downloads whatever is waiting, one track after another, until the
-  /// queue is empty or the server cannot be reached.
+  /// queue is empty, the server cannot be reached, or downloads are to wait
+  /// for Wi-Fi.
   Future<void> _work() async {
     if (_working) return;
     _working = true;
     final era = _era;
     try {
-      while (era == _era && !state.paused && state.waiting.isNotEmpty) {
+      while (_current(era) &&
+          !state.paused &&
+          !_heldForWiFi &&
+          state.waiting.isNotEmpty) {
         final job = state.waiting.first;
         state = state
             .copyWith(waiting: state.waiting.sublist(1))

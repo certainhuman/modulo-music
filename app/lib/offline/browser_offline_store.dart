@@ -49,6 +49,14 @@ class BrowserOfflineStore extends MemoryOfflineStore {
     }
   }
 
+  @override
+  Future<void> removeAllBut(bool Function(String name) keepDocument) async {
+    await super.removeAllBut(keepDocument);
+    for (final key in [..._addresses.keys]) {
+      if (!art.containsKey(key)) _forget(key);
+    }
+  }
+
   /// Lets the browser free the picture behind [key]'s address.
   void _forget(String key) {
     final address = _addresses.remove(key);

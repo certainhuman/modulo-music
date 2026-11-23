@@ -1,6 +1,7 @@
 // The on-disk store, against a real temporary folder.
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:modulo/offline/file_offline_store.dart';
@@ -220,5 +221,27 @@ void main() {
     // And it can be used again afterwards.
     await store.writeDocument('albums', {'version': 2});
     expect(await store.readDocument('albums'), {'version': 2});
+  });
+
+  test('can remove all but the documents asked for, and audio', () async {
+    await store.writeDocument('downloads', {'version': 1});
+    await store.writeDocument('album-../a', {'version': 1});
+    await store.writeDocument('recent-searches', {'version': 1});
+    await store.saveAudio('track-1', Stream.value([1]), extension: 'flac');
+    await store.writePart('track-2', 'r', Stream.value([2]), append: false);
+    await store.writeArt('kept', Uint8List.fromList([1]), kept: true);
+    await store.writeArt('seen', Uint8List.fromList([2]));
+
+    await store.removeAllBut(
+      (name) => name == 'downloads' || name.startsWith('album-'),
+    );
+
+    expect(await store.readDocument('downloads'), {'version': 1});
+    expect(await store.readDocument('album-../a'), {'version': 1});
+    expect(await store.readDocument('recent-searches'), isNull);
+    expect((await store.savedTracks()).keys, ['track-1']);
+    expect(await store.partSize('track-2', 'r'), 1);
+    expect(await store.readArt('kept'), [1]);
+    expect(await store.readArt('seen'), isNull);
   });
 }

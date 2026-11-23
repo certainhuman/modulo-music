@@ -75,12 +75,18 @@ void main() {
       final saved = app.tokens.tokens[defaultServer];
       expect(app.server.sessions, contains(saved));
       expect(saved, isNot(contains(FakeServer.adminPassword)));
-      // Preferences only hold who signed in, which is no secret.
-      expect(app.preferences.getKeys(), {'user:$defaultServer'});
-      final remembered = app.preferences.getString('user:$defaultServer')!;
-      expect(remembered, contains('"username":"admin"'));
-      expect(remembered, isNot(contains(saved!)));
-      expect(remembered, isNot(contains(FakeServer.adminPassword)));
+      // Preferences only hold who signed in, and so whose the downloads
+      // are, which is no secret.
+      expect(app.preferences.getKeys(), {
+        'user:$defaultServer',
+        'offline_owner',
+      });
+      for (final key in app.preferences.getKeys()) {
+        final remembered = app.preferences.getString(key)!;
+        expect(remembered, contains('admin'));
+        expect(remembered, isNot(contains(saved!)));
+        expect(remembered, isNot(contains(FakeServer.adminPassword)));
+      }
       expect(app.server.deviceNames, ['test device']);
     });
 

@@ -5,7 +5,10 @@ import 'package:http/http.dart' as http;
 import 'package:modulo/auth/device_name.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/offline_owner.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -48,6 +51,9 @@ final needsSetupProvider = FutureProvider<bool>(
 /// the saved sign-in is taken on trust, so the app opens offline. It is in
 /// error only when that is not possible because this device has never
 /// completed a sign-in to remember.
+///
+/// The music downloaded to the device outlasts a sign-out, for the same
+/// account to find again: see [OfflineOwner].
 final sessionProvider = AsyncNotifierProvider<SessionController, Session?>(
   SessionController.new,
 );
@@ -64,6 +70,8 @@ typedef _Tools = ({
   http.Client client,
   String deviceName,
   bool cookie,
+  bool keepsDownloads,
+  DateTime Function() now,
 });
 
 class SessionController extends AsyncNotifier<Session?> {
@@ -75,21 +83,26 @@ class SessionController extends AsyncNotifier<Session?> {
     // A browser's cookie, if it has one, goes with the request by itself,
     // so only the server can say whether it is signed in.
     final token = tools.cookie ? null : await tools.tokens.read(tools.server);
-    if (token == null && !tools.cookie) return null;
+    if (token == null && !tools.cookie) {
+      await _dropWhatWasLeftLongAgo(tools);
+      return null;
+    }
 
     try {
       final user = await _api(tools, token).me();
+      await _claimSaved(tools, user);
       await _rememberUser(tools, user);
       tools.online.set(online: true);
       return Session(user: user, token: token);
     } on SignedOutException {
-      // The server has forgotten this sign-in, so the token is useless, and
-      // so is everything saved for the account it belonged to.
-      await _forgetEverything(tools);
+      // The server has forgotten this sign-in, so the token is useless.
+      // The account's downloads wait for it, as after signing out.
+      await _leave(tools);
       return null;
     } on ServerUnreachableException {
       final user = _rememberedUser(tools);
       if (user == null) rethrow;
+      await _claimSaved(tools, user);
       tools.online.set(online: false);
       return Session(user: user, token: token);
     }
@@ -104,6 +117,8 @@ class SessionController extends AsyncNotifier<Session?> {
     client: ref.read(httpClientProvider),
     deviceName: ref.read(deviceNameProvider),
     cookie: ref.read(cookieSessionProvider),
+    keepsDownloads: ref.read(downloadsAvailableProvider),
+    now: ref.read(clockProvider),
   );
 
   static ServerApi _api(_Tools tools, String? token) =>
@@ -161,6 +176,8 @@ class SessionController extends AsyncNotifier<Session?> {
     if (signedIn.token case final token?) {
       await tools.tokens.write(tools.server, token);
     }
+    // Before anything is shown, so nobody sees what another account saved.
+    await _claimSaved(tools, signedIn.user);
     await _rememberUser(tools, signedIn.user);
     if (!ref.mounted) return;
     tools.online.set(online: true);
@@ -198,12 +215,16 @@ class SessionController extends AsyncNotifier<Session?> {
     await _rememberUser(tools, user);
   }
 
-  /// Signs out here and tells the server to forget this sign-in. Everything
-  /// saved on this device for the account goes with it.
-  Future<void> signOut() async {
+  /// Signs out here and tells the server to forget this sign-in.
+  ///
+  /// What is downloaded to this device for the account stays for
+  /// [keptAfterSigningOut], in case it signs in here again, unless
+  /// [removeDownloads]. Everything else saved for it goes at once, as does
+  /// everything in a web browser, which keeps no downloads.
+  Future<void> signOut({bool removeDownloads = false}) async {
     final tools = _tools();
     final session = state.value;
-    await _forgetEverything(tools);
+    await _leave(tools, removeSaved: removeDownloads);
     if (ref.mounted) state = const AsyncData(null);
     if (session == null) return;
     try {
@@ -216,19 +237,61 @@ class SessionController extends AsyncNotifier<Session?> {
   }
 
   /// Called when the server rejects the token: there is nothing left to
-  /// sign out of, only a dead token and its saved data to drop.
+  /// sign out of, only a dead token to drop. The account's downloads stay
+  /// as when signing out, since it is most often the same person who signs
+  /// in again, as after changing their password elsewhere.
   Future<void> expire() async {
     final tools = _tools();
-    await _forgetEverything(tools);
+    await _leave(tools);
     // The app may have been closed, or the server changed, in the meantime.
     if (ref.mounted) state = const AsyncData(null);
   }
 
-  /// Drops the token, the remembered user, and the saved library and audio,
-  /// so the next person to sign in on this device starts clean.
-  static Future<void> _forgetEverything(_Tools tools) async {
+  /// Drops the token, the remembered user, and what is saved for the
+  /// account but its downloads, which are noted as left. They go as well if
+  /// [removeSaved], if this device keeps no downloads, or if it is not
+  /// known whose they are.
+  static Future<void> _leave(_Tools tools, {bool removeSaved = false}) async {
     await tools.tokens.delete(tools.server);
     await tools.preferences.remove(_userKey(tools.server));
+    final owner = OfflineOwner.read(tools.preferences);
+    if (removeSaved || !tools.keepsDownloads || owner == null) {
+      await _removeSaved(tools);
+      return;
+    }
+    // A request from before signing out can still come back refused.
+    if (owner.leftAt != null) return;
+    await Downloads.keepOnlyDownloads(tools.offline);
+    final tracks = (await tools.offline.savedTracks()).length;
+    await owner.signedOut(tools.now(), tracks: tracks).write(tools.preferences);
+  }
+
+  /// Makes what is saved on this device [user]'s, removing first whatever
+  /// another account left.
+  static Future<void> _claimSaved(_Tools tools, User user) async {
+    // Nothing outlasts signing out where nothing is downloaded.
+    if (!tools.keepsDownloads) return;
+    final owner = OfflineOwner.read(tools.preferences);
+    final theirs = owner?.isOf(tools.server, user) ?? false;
+    // With nobody noted, what is saved dates from before the app noted
+    // whose it is, so it can only be the signed-in account's: signing out
+    // used to remove everything.
+    if (owner != null && !theirs) await tools.offline.clear();
+    if (!theirs || owner?.leftAt != null) {
+      await OfflineOwner.of(tools.server, user).write(tools.preferences);
+    }
+  }
+
+  /// Removes what an account left once it has been kept long enough.
+  static Future<void> _dropWhatWasLeftLongAgo(_Tools tools) async {
+    final until = OfflineOwner.read(tools.preferences)?.keptUntil;
+    if (until != null && !tools.now().isBefore(until)) {
+      await _removeSaved(tools);
+    }
+  }
+
+  static Future<void> _removeSaved(_Tools tools) async {
     await tools.offline.clear();
+    await OfflineOwner.forget(tools.preferences);
   }
 }

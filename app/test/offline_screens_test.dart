@@ -1,8 +1,11 @@
 // Downloading albums and using the app without the server, driven through
 // the real screens against the fake server and an in-memory store.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/shell/account_button.dart';
@@ -227,7 +230,10 @@ void main() {
       await tester.pumpAndSettle();
       await _downloadOkComputer(tester);
       await openSettings(tester);
-      expect(find.text('1 track'), findsOneWidget);
+      expect(
+        find.text('1 track. Signing out keeps it for 30 days.'),
+        findsOneWidget,
+      );
 
       await scrollTo(tester, find.text('Remove all'));
       await tester.tap(find.text('Remove all'));
@@ -237,20 +243,265 @@ void main() {
       expect(find.textContaining('Nothing yet.'), findsOneWidget);
     });
 
-    testWidgets('signing out removes everything saved', (tester) async {
+    testWidgets('download favourites, once asked to', (tester) async {
+      final server = FakeServer()..favourites.add(_paranoidAndroid);
+      final app = await pumpApp(tester, desktop, server: server);
+      await openSettings(tester);
+      final setting = find.widgetWithText(
+        SwitchListTile,
+        'Download favourites',
+      );
+      await scrollTo(tester, setting);
+      expect(tester.widget<SwitchListTile>(setting).value, isFalse);
+      expect(app.offline.audio, isEmpty);
+
+      await tester.tap(setting);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(setting).value, isTrue);
+      expect(app.offline.audio.keys, [_paranoidAndroid]);
+
+      // And let them go again.
+      await tester.tap(setting);
+      await tester.pumpAndSettle();
+      expect(app.offline.audio, isEmpty);
+    });
+
+    testWidgets('a favourite no longer one goes from the device a day later', (
+      tester,
+    ) async {
+      final server = FakeServer()..favourites.add(_paranoidAndroid);
+      final app = await pumpApp(tester, desktop, server: server);
+      await openSettings(tester);
+      final setting = find.widgetWithText(
+        SwitchListTile,
+        'Download favourites',
+      );
+      await scrollTo(tester, setting);
+      await tester.tap(setting);
+      await tester.pumpAndSettle();
+      await tester.tap(inNavigation('Library'));
+      await tester.pumpAndSettle();
+      await _open(tester, 'OK Computer');
+
+      await tester.tap(find.byTooltip('Remove from favourites'));
+      await tester.pumpAndSettle();
+
+      // Still here for now, should the heart come back.
+      expect(app.offline.audio.keys, [_paranoidAndroid]);
+      expect(_downloadedTracks, findsOneWidget);
+
+      await tester.pump(const Duration(days: 1));
+      await tester.pumpAndSettle();
+
+      expect(app.offline.audio, isEmpty);
+      expect(_downloadedTracks, findsNothing);
+    });
+
+    group('on a phone', () {
+      late StreamController<bool> network;
+
+      /// Starts the app as on a phone, on mobile data, where downloads can
+      /// be asked to wait for Wi-Fi.
+      Future<TestApp> pumpPhone(WidgetTester tester) {
+        network = StreamController<bool>()..add(false);
+        addTearDown(network.close);
+        return pumpApp(
+          tester,
+          phone,
+          overrides: [
+            wifiOnlyAvailableProvider.overrideWithValue(true),
+            onWiFiProvider.overrideWith((ref) => network.stream),
+          ],
+        );
+      }
+
+      final setting = find.widgetWithText(
+        SwitchListTile,
+        'Download only on Wi-Fi',
+      );
+
+      testWidgets('downloads wait for Wi-Fi, and say so', (tester) async {
+        final app = await pumpPhone(tester);
+
+        await _downloadOkComputer(tester);
+
+        expect(app.offline.audio, isEmpty);
+        expect(find.text('Saved 0 of 1, the rest on Wi-Fi'), findsOneWidget);
+        expect(find.byIcon(Icons.wifi_off), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        await openSettings(tester);
+        expect(
+          find.text(
+            'Nothing yet, 1 waiting for Wi-Fi. Signing out keeps it for '
+            '30 days.',
+          ),
+          findsOneWidget,
+        );
+        await scrollTo(tester, setting);
+        expect(tester.widget<SwitchListTile>(setting).value, isTrue);
+
+        // On Wi-Fi again.
+        network.add(true);
+        await tester.pumpAndSettle();
+
+        expect(app.offline.audio.keys, [_paranoidAndroid]);
+        expect(
+          find.text('1 track. Signing out keeps it for 30 days.'),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('downloads go on mobile data with the setting off', (
+        tester,
+      ) async {
+        final app = await pumpPhone(tester);
+        await _downloadOkComputer(tester);
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        await openSettings(tester);
+        await scrollTo(tester, setting);
+
+        await tester.tap(setting);
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<SwitchListTile>(setting).value, isFalse);
+        expect(app.offline.audio.keys, [_paranoidAndroid]);
+      });
+    });
+
+    testWidgets('a computer is not asked to wait for Wi-Fi', (tester) async {
+      await pumpApp(tester, desktop);
+      await openSettings(tester);
+      await scrollTo(tester, find.text('Download favourites'));
+
+      expect(find.text('Download only on Wi-Fi'), findsNothing);
+    });
+  });
+
+  group('signing out', () {
+    Future<void> signOutFromSettings(WidgetTester tester) async {
+      await openSettings(tester);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+      await tester.pumpAndSettle();
+    }
+
+    Finder dialogButton(String label) => find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.ancestor(
+        of: find.text(label),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is ButtonStyleButton,
+        ),
+      ),
+    );
+
+    testWidgets('says the downloads stay, and keeps them', (tester) async {
       final app = await pumpApp(tester, desktop);
       await _downloadOkComputer(tester);
-      expect(app.offline.audio, isNotEmpty);
-      expect(app.offline.documents, isNotEmpty);
 
-      await openSettings(tester);
-      await tester.tap(find.text('Sign out'));
+      await signOutFromSettings(tester);
+      expect(
+        find.text(
+          'The track downloaded to this device stays here for 30 days, '
+          'ready for when you sign in again. If anyone else signs in here '
+          'first, it is removed.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(dialogButton('Sign out'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+      expect(
+        find.textContaining(
+          '1 track downloaded by admin stays on this device until ',
+        ),
+        findsOneWidget,
+      );
+      expect(app.offline.audio.keys, [_paranoidAndroid]);
+      // Only what the download needs is left of what was saved.
+      expect(app.offline.documents.keys, isNot(contains('me-albums')));
+      expect(app.tokens.tokens, isEmpty);
+    });
+
+    testWidgets('and signing in again finds them', (tester) async {
+      final app = await pumpApp(tester, desktop);
+      await _downloadOkComputer(tester);
+      await signOutFromSettings(tester);
+      await tester.tap(dialogButton('Sign out'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(field('Username'), 'admin');
+      await tester.enterText(field('Password'), FakeServer.adminPassword);
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.pumpAndSettle();
+      await _open(tester, 'OK Computer');
+
+      expect(find.byTooltip('Remove download'), findsOneWidget);
+      expect(_downloadedTracks, findsOneWidget);
+      expect(app.server.audioRequests, [_paranoidAndroid]);
+    });
+
+    testWidgets('can be put off', (tester) async {
+      final app = await pumpApp(tester, desktop);
+      await _downloadOkComputer(tester);
+
+      await signOutFromSettings(tester);
+      await tester.tap(dialogButton('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(app.tokens.tokens, isNotEmpty);
+    });
+
+    testWidgets('can remove the downloads as well', (tester) async {
+      final app = await pumpApp(tester, desktop);
+      await _downloadOkComputer(tester);
+
+      await signOutFromSettings(tester);
+      await tester.tap(find.text('Remove downloads now'));
+      await tester.pump();
+      await tester.tap(dialogButton('Sign out'));
       await tester.pumpAndSettle();
 
       // The next person to sign in here finds none of it.
       expect(app.offline.audio, isEmpty);
       expect(app.offline.documents, isEmpty);
       expect(app.preferences.getKeys(), isEmpty);
+      expect(find.textContaining('downloaded by admin'), findsNothing);
+    });
+
+    testWidgets('leaves the sign-in page a way to remove the downloads', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop);
+      await _downloadOkComputer(tester);
+      await signOutFromSettings(tester);
+      await tester.tap(dialogButton('Sign out'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Remove downloads now'));
+      await tester.pumpAndSettle();
+
+      expect(app.offline.audio, isEmpty);
+      expect(find.textContaining('downloaded by admin'), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+    });
+
+    testWidgets('from the account menu asks too', (tester) async {
+      await pumpApp(tester, desktop);
+      await _downloadOkComputer(tester);
+
+      await tester.tap(find.byTooltip('Account').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign out').last);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('Remove downloads now'), findsOneWidget);
     });
   });
 }

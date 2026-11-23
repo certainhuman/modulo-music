@@ -404,15 +404,23 @@ class _DownloadControl extends ConsumerWidget {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            status.paused
-                ? 'Saved ${status.saved} of ${status.wanted}, '
-                      'the rest when the server is back'
-                : 'Saving ${status.saved + 1} of ${status.wanted}',
-            style: theme.textTheme.bodySmall,
+          // Wraps rather than runs off a phone's screen.
+          Flexible(
+            child: Text(
+              status.waitingForWiFi
+                  ? 'Saved ${status.saved} of ${status.wanted}, '
+                        'the rest on Wi-Fi'
+                  : status.paused
+                  ? 'Saved ${status.saved} of ${status.wanted}, '
+                        'the rest when the server is back'
+                  : 'Saving ${status.saved + 1} of ${status.wanted}',
+              style: theme.textTheme.bodySmall,
+            ),
           ),
           const SizedBox(width: 12),
-          if (status.paused)
+          if (status.waitingForWiFi)
+            const Icon(Icons.wifi_off, size: 20)
+          else if (status.paused)
             const Icon(Icons.cloud_off, size: 20)
           else
             SmallSpinner(value: downloads.progress),

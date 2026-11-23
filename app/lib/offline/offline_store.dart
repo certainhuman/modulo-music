@@ -70,6 +70,10 @@ abstract interface class OfflineStore {
   /// Removes everything: documents, audio and pictures alike.
   Future<void> clear();
 
+  /// Removes every document but those [keepDocument] accepts, and every
+  /// picture but kept ones. Saved audio and its parts stay.
+  Future<void> removeAllBut(bool Function(String name) keepDocument);
+
   /// A picture kept under [key], or `null`.
   Future<Uint8List?> readArt(String key);
 
@@ -196,6 +200,12 @@ class MemoryOfflineStore implements OfflineStore {
     _locations.clear();
     art.clear();
     keptArt.clear();
+  }
+
+  @override
+  Future<void> removeAllBut(bool Function(String name) keepDocument) async {
+    documents.removeWhere((name, _) => !keepDocument(name));
+    art.removeWhere((key, _) => !keptArt.contains(key));
   }
 
   @override

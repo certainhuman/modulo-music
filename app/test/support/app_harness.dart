@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
@@ -56,7 +57,8 @@ const rememberedAdmin = '{"id":"user-1","username":"admin","is_admin":true}';
 /// things into the app's stores before it starts.
 ///
 /// With [browser] it runs as the web app does, with the token in the
-/// browser's cookie rather than in the app's token store.
+/// browser's cookie rather than in the app's token store. [overrides] go
+/// last, for what else a test needs of the device it runs on.
 Future<TestApp> pumpApp(
   WidgetTester tester,
   Size size, {
@@ -70,6 +72,7 @@ Future<TestApp> pumpApp(
   bool browser = false,
   bool motion = false,
   String deviceName = 'test device',
+  List<Override> overrides = const [],
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -136,6 +139,7 @@ Future<TestApp> pumpApp(
           cookieSessionProvider.overrideWithValue(true),
           downloadsAvailableProvider.overrideWithValue(false),
         ],
+        ...overrides,
       ],
       child: const ModuloApp(),
     ),

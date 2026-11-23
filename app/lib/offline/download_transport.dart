@@ -108,6 +108,16 @@ abstract interface class DownloadTransport {
   /// Stops and forgets every download, as when signing out: what a
   /// different account asked for is not to arrive in the next one's store.
   Future<void> reset();
+
+  /// Whether this transport can have downloads wait for Wi-Fi itself, by
+  /// [onlyOnWiFi], even while the app is closed. Where it cannot, the app
+  /// holds them back instead, while it runs.
+  bool get waitsForWiFi;
+
+  /// Has downloads run only on Wi-Fi from now on, those already under way
+  /// included, or on any network again. Does nothing where [waitsForWiFi]
+  /// is false.
+  Future<void> onlyOnWiFi(bool on);
 }
 
 /// Fetches audio over the app's own HTTP client, while the app runs.
@@ -238,6 +248,13 @@ class HttpTransport implements DownloadTransport {
 
   @override
   Future<void> reset() async {}
+
+  /// It only fetches what it is asked for, when it is asked.
+  @override
+  bool get waitsForWiFi => false;
+
+  @override
+  Future<void> onlyOnWiFi(bool on) async {}
 }
 
 /// How the app downloads audio. `main` replaces it on platforms where

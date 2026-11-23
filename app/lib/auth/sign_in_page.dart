@@ -2,12 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/address_safety.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/offline/offline_owner.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/wordmark.dart';
 
 /// Shown while signed out: choose the server, then sign in to it, or create
@@ -62,6 +64,7 @@ class SignInPage extends ConsumerWidget {
           )
         else
           const _Account(),
+        const _KeptDownloads(),
       ],
     );
     return Scaffold(
@@ -220,6 +223,63 @@ class _InTheClearWarning extends ConsumerWidget {
                         'read them. Use an https:// address for a server '
                         'outside your own network.',
               style: theme.textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Says what an account that signed out left downloaded on this device,
+/// how long it stays and who can have it, with a way to remove it now.
+class _KeptDownloads extends ConsumerWidget {
+  const _KeptDownloads();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final kept = ref.watch(keptDownloadsProvider);
+    final until = kept?.keptUntil?.toLocal();
+    if (kept == null || until == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final (tracks, stay, them) = kept.tracks == 1
+        ? ('1 track', 'stays', 'it')
+        : ('${kept.tracks} tracks', 'stay', 'them');
+    // Named only when it is not the server chosen above.
+    final server = ref.watch(serverUrlProvider).toString() == kept.server
+        ? ''
+        : ' on ${Uri.tryParse(kept.server)?.host ?? kept.server}';
+    final day = formatReleaseDate('${until.year}-${until.month}-${until.day}');
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.xl),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.download_done, size: 20, color: colors.textSecondary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$tracks downloaded by ${kept.username}$server $stay on '
+                  'this device until $day, for when that account signs in '
+                  'again. Signing in as anyone else removes $them.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () =>
+                      ref.read(keptDownloadsProvider.notifier).remove(),
+                  child: const Text('Remove downloads now'),
+                ),
+              ],
             ),
           ),
         ],

@@ -1,9 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/auth/sign_out.dart';
 import 'package:modulo/devices/devices_sheet.dart';
 import 'package:modulo/features/upgrades/upgrades_sheet.dart';
-import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 
@@ -62,11 +62,7 @@ class AccountButton extends ConsumerWidget {
           child: const Text('Settings'),
         ),
         PopupMenuItem(
-          value: () async {
-            // Stop the music first: it belongs to the account being left.
-            await ref.read(playbackProvider.notifier).stop();
-            await ref.read(sessionProvider.notifier).signOut();
-          },
+          value: () => signOutHere(shell, ref),
           child: const Text('Sign out'),
         ),
       ],

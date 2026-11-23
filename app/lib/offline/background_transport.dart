@@ -222,4 +222,26 @@ class BackgroundTransport implements DownloadTransport {
     await _downloader.cancelTasksWithIds(ids);
     await _downloader.database.deleteRecordsWithIds(ids);
   }
+
+  /// The system holds the downloads until the phone is on Wi-Fi, and runs
+  /// them then, whether the app is open or not.
+  @override
+  bool get waitsForWiFi => true;
+
+  /// Applies to every download handed to the system, those waiting and the
+  /// one running too: a download running on mobile data is paused, and goes
+  /// on from there once the phone is on Wi-Fi. One that loses Wi-Fi
+  /// part-way is stopped by the system, and tried again on Wi-Fi, which
+  /// takes one of its retries.
+  ///
+  /// Not waiting on [_start], so that a phone still signed out is not asked
+  /// about notifications for it.
+  @override
+  Future<void> onlyOnWiFi(bool on) async {
+    final wanted = on ? RequireWiFi.forAllTasks : RequireWiFi.asSetByTask;
+    // The downloader remembers this across runs of the app, and a change
+    // goes through every download it has, so it is only told of one.
+    if (await _downloader.getRequireWiFiSetting() == wanted) return;
+    await _downloader.requireWiFi(wanted);
+  }
 }

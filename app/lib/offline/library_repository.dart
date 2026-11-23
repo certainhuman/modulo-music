@@ -27,12 +27,17 @@ class LibraryRepository {
   static const _albums = 'me-albums';
   static const _songs = 'me-songs';
   static const _artists = 'me-artists';
-  static String _album(String id) => 'album-$id';
+  static String _album(String id) => albumDocument(id);
   static const _favourites = 'favourites';
   static const _recommendations = 'recommendations';
   static const _capabilities = 'capabilities';
   static const _playlists = 'playlists';
   static String _playlist(String id) => 'playlist-$id';
+
+  /// The names the saved copies of an album, and of a track's lyrics, go
+  /// by: what a download keeps of them for use without the server.
+  static String albumDocument(String id) => 'album-$id';
+  static String lyricsDocument(String trackId) => 'lyrics-$trackId';
 
   /// The signed-in person's albums, most recently added first.
   Future<List<Album>> albums() async =>
@@ -84,7 +89,7 @@ class LibraryRepository {
   /// saved too, so it is known offline.
   Future<Lyrics?> lyrics(String trackId) async {
     final document = await _document(
-      'lyrics-$trackId',
+      lyricsDocument(trackId),
       () async => await _api.lyricsDocument(trackId) ?? const {'none': true},
     );
     return document['none'] == true ? null : Lyrics.fromJson(document);

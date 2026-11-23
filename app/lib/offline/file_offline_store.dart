@@ -203,6 +203,29 @@ class FileOfflineStore implements OfflineStore {
     }
   }
 
+  @override
+  Future<void> removeAllBut(bool Function(String name) keepDocument) async {
+    if (await _documents.exists()) {
+      await for (final entry in _documents.list()) {
+        if (entry is! File) continue;
+        final file = entry.uri.pathSegments.last;
+        // Leftovers of writes cut short go too.
+        if (file.endsWith('.json') &&
+            keepDocument(
+              Uri.decodeComponent(file.substring(0, file.length - 5)),
+            )) {
+          continue;
+        }
+        await _delete(entry);
+      }
+    }
+    try {
+      if (await _art.exists()) await _art.delete(recursive: true);
+    } on FileSystemException {
+      // A picture still open elsewhere; the rest are gone.
+    }
+  }
+
   static Future<void> _delete(File file) async {
     try {
       await file.delete();

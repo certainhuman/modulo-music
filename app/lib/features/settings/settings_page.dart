@@ -2,15 +2,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/auth/sign_out.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/devices/device_name_tile.dart';
 import 'package:modulo/features/settings/password_dialog.dart';
 import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/favourite_downloads.dart';
+import 'package:modulo/offline/offline_owner.dart';
+import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/loudness.dart';
-import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -75,9 +78,14 @@ class SettingsPage extends ConsumerWidget {
                         ],
                       ),
                       if (ref.watch(downloadsAvailableProvider))
-                        const SettingsGroup(
+                        SettingsGroup(
                           title: 'On this device',
-                          children: [_DownloadsTile()],
+                          children: [
+                            const _DownloadsTile(),
+                            const _FavouritesTile(),
+                            if (ref.watch(wifiOnlyAvailableProvider))
+                              const _WiFiOnlyTile(),
+                          ],
                         ),
                       if (keyboard) const _KeyboardGroup(),
                       if (ref.watch(coreVersionProvider) case final core?)
@@ -149,11 +157,7 @@ class _AccountTile extends ConsumerWidget {
           title: Text(name),
           subtitle: Text(user.isAdmin ? 'Administrator' : 'Signed in'),
           trailing: OutlinedButton(
-            onPressed: () async {
-              // Stop the music first: it belongs to the account being left.
-              await ref.read(playbackProvider.notifier).stop();
-              await ref.read(sessionProvider.notifier).signOut();
-            },
+            onPressed: () => signOutHere(context, ref),
             child: const Text('Sign out'),
           ),
         ),
@@ -170,24 +174,44 @@ class _AccountTile extends ConsumerWidget {
   }
 }
 
-/// How much audio is downloaded to this device, with a way to free the
+/// How much audio is downloaded to this device, how much more is on the
+/// way or waits for Wi-Fi, and how long it stays, with a way to free the
 /// space.
 class _DownloadsTile extends ConsumerWidget {
   const _DownloadsTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final count = ref.watch(
-      downloadsProvider.select((downloads) => downloads.saved.length),
+    final (count, coming, wifi) = ref.watch(
+      downloadsProvider.select(
+        (downloads) => (
+          downloads.saved.length,
+          downloads.waiting.length + (downloads.active == null ? 0 : 1),
+          downloads.waitingForWiFi,
+        ),
+      ),
     );
+    final saved = switch (count) {
+      0 => 'Nothing yet',
+      1 => '1 track',
+      _ => '$count tracks',
+    };
+    final how = wifi ? 'waiting for Wi-Fi' : 'on the way';
+    final more = switch (coming) {
+      0 => '',
+      _ when count == 0 => ', $coming $how',
+      _ => ', $coming more $how',
+    };
     return ListTile(
       leading: const Icon(Icons.download_done),
       title: const Text('Downloaded to this device'),
-      subtitle: Text(switch (count) {
-        0 => 'Nothing yet. Download an album to play it without the server.',
-        1 => '1 track',
-        _ => '$count tracks',
-      }),
+      subtitle: Text(
+        count == 0 && coming == 0
+            ? 'Nothing yet. Download an album to play it without the server.'
+            : '$saved$more. Signing out keeps '
+                  '${count + coming == 1 ? 'it' : 'them'} for '
+                  '${keptAfterSigningOut.inDays} days.',
+      ),
       trailing: count == 0
           ? null
           : TextButton(
@@ -196,6 +220,41 @@ class _DownloadsTile extends ConsumerWidget {
             ),
     );
   }
+}
+
+/// Whether every favourite is downloaded to this device as well.
+class _FavouritesTile extends ConsumerWidget {
+  const _FavouritesTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
+    secondary: const Icon(Icons.favorite_border),
+    title: const Text('Download favourites'),
+    subtitle: const Text(
+      'Every song you heart is downloaded here too. One you unheart goes a '
+      'day later, and turning this off removes them all, except songs on '
+      'albums you downloaded.',
+    ),
+    value: ref.watch(downloadFavouritesProvider),
+    onChanged: ref.read(downloadFavouritesProvider.notifier).set,
+  );
+}
+
+/// Whether downloads wait for Wi-Fi rather than use mobile data.
+class _WiFiOnlyTile extends ConsumerWidget {
+  const _WiFiOnlyTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
+    secondary: const Icon(Icons.wifi),
+    title: const Text('Download only on Wi-Fi'),
+    subtitle: const Text(
+      'On mobile data, downloads wait until this device is on Wi-Fi again. '
+      'Songs you play still stream on any network.',
+    ),
+    value: ref.watch(downloadOnlyOnWiFiProvider),
+    onChanged: ref.read(downloadOnlyOnWiFiProvider.notifier).set,
+  );
 }
 
 /// Whether tracks are played at an even loudness, and which.

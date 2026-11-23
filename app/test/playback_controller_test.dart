@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
@@ -67,6 +68,7 @@ void main() {
           (ref, notifier) => Uri.parse('http://server.test:4650'),
         ),
         // Signed in, as playback always is in the app.
+        sessionProvider.overrideWith(_SignedIn.new),
         serverApiProvider.overrideWithValue(
           ServerApi(
             baseUrl: Uri.parse('http://server.test:4650'),
@@ -77,6 +79,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
+    await container.read(sessionProvider.future);
     // Create the controller so it is listening before anything plays.
     container.listen(playbackProvider, (_, _) {});
   });
@@ -714,4 +717,14 @@ void main() {
       expect(system.published.last!.title, 'Track b');
     });
   });
+}
+
+/// Signed in as the fake server's administrator, with the token the
+/// requests carry.
+class _SignedIn extends SessionController {
+  @override
+  Future<Session?> build() async => const Session(
+    user: User(id: 'user-1', username: 'admin', isAdmin: true),
+    token: 'abc123',
+  );
 }

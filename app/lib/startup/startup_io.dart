@@ -8,6 +8,7 @@ import 'package:modulo/offline/background_transport.dart';
 import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/file_offline_store.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/src/rust/frb_generated.dart';
@@ -18,8 +19,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Sets up what the app needs from a computer or phone, and returns the
 /// overrides that hand it to the app: the Rust bridge, the system's media
-/// controls and credential store, a folder to keep downloads in, and what
-/// the device is called.
+/// controls and credential store, a folder to keep downloads in, what the
+/// device is called, and on a phone, how downloads go and what network it
+/// is on.
 Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
   // A phone is asked what it is called while the rest is set up.
   final name = loadDeviceName();
@@ -40,14 +42,18 @@ Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
     offlineStoreProvider.overrideWithValue(
       FileOfflineStore(Directory('${dataFolder.path}/offline')),
     ),
-    // On a phone the app is often in the background or closed, and the
-    // system can download for it meanwhile. On a computer it stays open.
-    if (Platform.isAndroid)
+    if (Platform.isAndroid) ...[
+      // On a phone the app is often in the background or closed, and the
+      // system can download for it meanwhile. On a computer it stays open.
       downloadTransportProvider.overrideWith(
         (ref) => BackgroundTransport(
           api: () => ref.read(serverApiProvider),
           store: () => ref.read(offlineStoreProvider),
         ),
       ),
+      // And it is often on mobile data, where downloads may wait for Wi-Fi.
+      wifiOnlyAvailableProvider.overrideWithValue(true),
+      onWiFiProvider.overrideWith((ref) => watchWiFi()),
+    ],
   ];
 }

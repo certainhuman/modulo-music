@@ -47,6 +47,9 @@ dependencies:
   audio_service_mpris: ^0.2.1
   path_provider: ^2.1.6
   background_downloader: 9.6.5
+  # Whether a phone is on Wi-Fi, for downloads that wait for it. Already in
+  # the build through background_downloader.
+  connectivity_plus: ^7.3.1
   # The colour of each cover, for tinting what shows it. Flutter itself
   # depends on this version.
   material_color_utilities: ^0.13.0

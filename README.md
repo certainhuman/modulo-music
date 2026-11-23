@@ -1559,6 +1559,14 @@ Playback goes through media_kit (libmpv). Windows, macOS and Android builds
 bundle it. On Linux, install it first, for example
 `sudo apt install libmpv-dev mpv`.
 
+The Linux app loads the system's unwinder, `libgcc_s`, before Flutter's
+engine, which exports an unwinder of its own (`app/linux/runner/CMakeLists.txt`).
+A distribution's libmpv may run its built-in Lua scripts on LuaJIT, and
+LuaJIT crashes in Flutter's unwinder the first time a script raises an
+error: on Arch, the app crashed at random, at start or after signing in.
+Builds up to 0.1.7 don't have this. For them,
+`LD_PRELOAD=/usr/lib/libgcc_s.so.1 ./modulo` does the same.
+
 Outside a web browser, libmpv fetches the server's audio through a small
 proxy inside the app, on the device's loopback
 (`app/lib/playback/stream_proxy.dart`). libmpv opens a new connection for

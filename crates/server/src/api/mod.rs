@@ -95,6 +95,10 @@ pub fn router(state: AppState) -> Router {
         .route("/catalog/artists", get(catalog::list_artists))
         .route("/catalog/artists/{id}", get(catalog::get_artist))
         .route(
+            "/catalog/artists/{id}/youtube-music",
+            get(metadata::artist_on_youtube_music),
+        )
+        .route(
             "/catalog/albums",
             get(catalog::list_albums).post(catalog::import_album),
         )

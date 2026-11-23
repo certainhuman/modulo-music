@@ -11,12 +11,12 @@ use uuid::Uuid;
 use super::Items;
 use super::error::ApiError;
 use crate::AppState;
-use crate::artists::{ArtistPage, PageError};
+use crate::artists::{ArtistPage, OnYoutubeMusic, PageError, YoutubeMusicError};
 use crate::auth::CurrentSession;
 use crate::catalog::import::best_album;
 use crate::catalog::store;
-use crate::listen;
 use crate::fetch::youtube_music::Direct;
+use crate::listen;
 use crate::music_search::{self, Known, KnownAlbum, Offered, OfferedAlbum, OfferedPlaylist};
 use crate::musicbrainz::model::{Credit, credits, display_credit};
 use crate::musicbrainz::{Found, Matching};
@@ -262,6 +262,32 @@ pub async fn artist(
             PageError::MusicBrainz(error) => ApiError::MusicBrainz(error),
             PageError::Database(error) => ApiError::Database(error),
         })
+}
+
+/// What YouTube Music has of a catalog artist's that MusicBrainz does not
+/// list, for an artist some of whose songs came from YouTube Music.
+pub async fn artist_on_youtube_music(
+    State(state): State<AppState>,
+    Path(artist): Path<Uuid>,
+) -> Result<Json<OnYoutubeMusic>, ApiError> {
+    let Some(direct) = youtube_music(&state) else {
+        return Err(ApiError::YoutubeMusicUnavailable(
+            "YouTube Music cannot be asked just now".to_owned(),
+        ));
+    };
+    state
+        .artists
+        .on_youtube_music(&state.db, &state.musicbrainz, direct, artist)
+        .await
+        .map_err(|error| match error {
+            YoutubeMusicError::YoutubeMusic(error) => {
+                tracing::info!(%error, "could not ask YouTube Music about an artist");
+                ApiError::YoutubeMusicUnavailable(error.to_string())
+            }
+            YoutubeMusicError::Database(error) => ApiError::Database(error),
+        })?
+        .map(Json)
+        .ok_or(ApiError::NotFound("artist"))
 }
 
 /// An album (a release group) as adding it would bring it in, its tracks

@@ -1767,6 +1767,7 @@ class YoutubeMusicAlbum {
     this.kind = 'Album',
     this.year,
     this.picture,
+    this.catalogId,
   });
 
   factory YoutubeMusicAlbum.fromJson(Json json) => YoutubeMusicAlbum(
@@ -1776,6 +1777,7 @@ class YoutubeMusicAlbum {
     kind: json['kind'] as String? ?? 'Album',
     year: json['year'] as String?,
     picture: json['picture'] as String?,
+    catalogId: json['catalog_id'] as String?,
   );
 
   /// Its page, which [ServerApi.previewLink] reads and [ServerApi.addLink]
@@ -1790,6 +1792,28 @@ class YoutubeMusicAlbum {
 
   /// Its cover's address on YouTube's own sites.
   final String? picture;
+
+  /// The album's ID in the catalog, where it was added from YouTube Music
+  /// already. Only an artist's page says.
+  final String? catalogId;
+}
+
+/// What YouTube Music has of an artist's that MusicBrainz does not list:
+/// for an artist some of whose songs came from YouTube Music.
+class ArtistOnYoutubeMusic {
+  const ArtistOnYoutubeMusic({this.page, this.albums = const []});
+
+  factory ArtistOnYoutubeMusic.fromJson(Json json) => ArtistOnYoutubeMusic(
+    page: json['page'] as String?,
+    albums: _list(json['albums'], YoutubeMusicAlbum.fromJson),
+  );
+
+  /// Their page on YouTube Music, if they were found there.
+  final String? page;
+
+  /// Their albums, then their singles and EPs, as YouTube Music orders
+  /// them.
+  final List<YoutubeMusicAlbum> albums;
 }
 
 /// A playlist on YouTube Music, as a search offers it.

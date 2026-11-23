@@ -4,6 +4,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/search/search_page.dart';
+import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -26,6 +27,27 @@ final artistPageProvider = FutureProvider.family<ArtistPage, String>(
   (ref, musicbrainzId) =>
       ref.watch(serverApiProvider).artistPage(musicbrainzId),
 );
+
+/// What YouTube Music has of an artist's that MusicBrainz does not list, by
+/// their ID in the catalog.
+final artistOnYoutubeMusicProvider =
+    FutureProvider.family<ArtistOnYoutubeMusic, String>(
+      (ref, artistId) =>
+          ref.watch(serverApiProvider).artistOnYoutubeMusic(artistId),
+    );
+
+/// What YouTube Music has of the catalog artist [artistId]'s, while online:
+/// nothing until the server says, or if it cannot.
+({List<YoutubeMusicAlbum> albums, bool asking}) _onYoutubeMusic(
+  WidgetRef ref,
+  String? artistId,
+) {
+  if (artistId == null || !ref.watch(onlineProvider)) {
+    return (albums: const [], asking: false);
+  }
+  final found = ref.watch(artistOnYoutubeMusicProvider(artistId));
+  return (albums: found.value?.albums ?? const [], asking: found.isLoading);
+}
 
 /// The sections an artist's releases are shown in, in order.
 enum ReleaseSection {
@@ -144,6 +166,7 @@ class _DiscographyState extends ConsumerState<_Discography> {
         ? const <ArtistRelease>[]
         : sections[section]!;
     final popular = page.popular.take(_morePopular ? 10 : 5).toList();
+    final youtubeMusic = _onYoutubeMusic(ref, page.catalogId);
     final player = ref.read(playbackProvider.notifier);
     void playPopular(int index) => player.playList([
       for (final listed in popular) QueueItem.listed(listed),
@@ -227,7 +250,11 @@ class _DiscographyState extends ConsumerState<_Discography> {
                     ReleaseTile(release: releases[index], titleLines: 1),
               ),
             ),
-        if (page.releases.isEmpty)
+        if (youtubeMusic.albums.isNotEmpty)
+          _OnYoutubeMusic(albums: youtubeMusic.albums),
+        if (page.releases.isEmpty &&
+            youtubeMusic.albums.isEmpty &&
+            !youtubeMusic.asking)
           const SliverFillRemaining(
             hasScrollBody: false,
             child: EmptyState(
@@ -269,14 +296,28 @@ class _FromLibrary extends ConsumerWidget {
       (place.musicbrainzId != null &&
           credit.musicbrainzId == place.musicbrainzId);
 
-  List<Widget> _albums(List<Album> library) {
+  List<Widget> _albums(
+    List<Album> library,
+    List<YoutubeMusicAlbum> fromYoutubeMusic,
+  ) {
     final theirs = [
       for (final album in library)
         if (album.artists.any(_theirs)) album,
     ];
+    final inLibrary = {for (final album in theirs) album.id};
+    final elsewhere = [
+      for (final album in fromYoutubeMusic)
+        if (!inLibrary.contains(album.catalogId)) album,
+    ];
     return [
-      const _SectionTitle('In your library'),
-      if (theirs.isEmpty)
+      if (theirs.isNotEmpty) ...[
+        const _SectionTitle('In your library'),
+        CoverGrid(
+          count: theirs.length,
+          tile: (index) => _AlbumTile(album: theirs[index]),
+        ),
+      ] else if (elsewhere.isEmpty) ...[
+        const _SectionTitle('In your library'),
         const SliverFillRemaining(
           hasScrollBody: false,
           child: EmptyState(
@@ -284,24 +325,22 @@ class _FromLibrary extends ConsumerWidget {
             title: 'No albums of theirs',
             message: 'The library has their songs only on others\' albums.',
           ),
-        )
-      else
-        CoverGrid(
-          count: theirs.length,
-          tile: (index) => _AlbumTile(album: theirs[index]),
         ),
+      ],
+      if (elsewhere.isNotEmpty) _OnYoutubeMusic(albums: elsewhere),
     ];
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final albums = ref.watch(albumsProvider);
+    final youtubeMusic = _onYoutubeMusic(ref, place.catalogId);
     return _Scaffold(
       name: place.name,
       musicbrainzId: place.musicbrainzId,
       heading: _Heading(name: place.name, musicbrainzId: place.musicbrainzId),
       slivers: switch (albums) {
-        AsyncData(:final value) => _albums(value),
+        AsyncData(:final value) => _albums(value, youtubeMusic.albums),
         AsyncError(:final error) => [
           SliverFillRemaining(
             hasScrollBody: false,
@@ -313,6 +352,49 @@ class _FromLibrary extends ConsumerWidget {
         ],
         _ => const [SliverToBoxAdapter(child: SkeletonGrid(count: 6))],
       },
+    );
+  }
+}
+
+/// What YouTube Music has of an artist's: a shelf, or all of them.
+class _OnYoutubeMusic extends StatefulWidget {
+  const _OnYoutubeMusic({required this.albums});
+
+  final List<YoutubeMusicAlbum> albums;
+
+  @override
+  State<_OnYoutubeMusic> createState() => _OnYoutubeMusicState();
+}
+
+class _OnYoutubeMusicState extends State<_OnYoutubeMusic> {
+  /// Whether all of them are shown, rather than a shelf.
+  bool _all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final albums = widget.albums;
+    Widget cover(int index) =>
+        YoutubeMusicAlbumCover(album: albums[index], onArtistsPage: true);
+    final showAll = TextButton(
+      onPressed: () => setState(() => _all = !_all),
+      child: Text(_all ? 'Show less' : 'Show all'),
+    );
+    const title = 'On YouTube Music';
+    if (_all) {
+      return SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(child: SectionTitle(title, trailing: showAll)),
+          CoverGrid(count: albums.length, tile: cover),
+        ],
+      );
+    }
+    return SliverToBoxAdapter(
+      child: Shelf(
+        title: title,
+        action: albums.length > 4 ? showAll : null,
+        count: albums.length,
+        tile: cover,
+      ),
     );
   }
 }

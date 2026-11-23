@@ -1,10 +1,12 @@
 //! Artists' pages: who they are and everything they have released, from
 //! MusicBrainz, with what the catalog has of it marked, and their songs most
-//! played on this server.
+//! played on this server. For an artist some of whose songs came from
+//! YouTube Music, what their page there has too.
 //!
 //! What MusicBrainz says is kept for an hour: an artist's page is often
 //! opened several times in a row, and it costs two or more of MusicBrainz's
-//! one-a-second requests.
+//! one-a-second requests. What YouTube Music has of an artist is kept as
+//! long.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -16,9 +18,12 @@ use uuid::Uuid;
 
 use crate::catalog::store;
 use crate::collections::{self, ListedTrack};
+use crate::fetch::youtube_music::{Direct, DirectError, ListKind};
+use crate::fetch::ytdlp::is_video_id;
 use crate::library;
 use crate::musicbrainz::model::{ArtistLookup, ReleaseGroup};
 use crate::musicbrainz::{self, MusicBrainz};
+use crate::names;
 
 /// How long what MusicBrainz said about an artist is kept.
 const KEEP_FOR: Duration = Duration::from_secs(60 * 60);
@@ -26,6 +31,9 @@ const KEEP_FOR: Duration = Duration::from_secs(60 * 60);
 const MOST_RELEASES: u32 = 300;
 /// Songs shown as most played here.
 const POPULAR: u32 = 10;
+/// How many of an artist's songs from YouTube Music are searched for, at
+/// most, to find which artist on YouTube Music they are.
+const SONGS_TRIED: usize = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PageError {
@@ -33,6 +41,41 @@ pub enum PageError {
     MusicBrainz(#[from] musicbrainz::Error),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum YoutubeMusicError {
+    #[error(transparent)]
+    YoutubeMusic(#[from] DirectError),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// What YouTube Music has of a catalog artist's.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct OnYoutubeMusic {
+    /// Their page on YouTube Music, if they were found there.
+    pub page: Option<String>,
+    /// Their albums, then their singles and EPs, as YouTube Music orders
+    /// them, without those MusicBrainz lists for them.
+    pub albums: Vec<YoutubeMusicRelease>,
+}
+
+/// An album, single or EP of an artist's on YouTube Music.
+#[derive(Debug, Clone, Serialize)]
+pub struct YoutubeMusicRelease {
+    /// Its page: pass it to `POST /links/preview` to see its songs, and to
+    /// `POST /links` to play or add it.
+    pub link: String,
+    pub title: String,
+    pub artist: String,
+    /// Album, Single or EP.
+    pub kind: String,
+    pub year: Option<String>,
+    /// Its cover's address, for `GET /art/remote`.
+    pub picture: Option<String>,
+    /// The album's ID in the catalog, where it was added from YouTube Music.
+    pub catalog_id: Option<Uuid>,
 }
 
 /// An artist's page.
@@ -79,15 +122,38 @@ struct Kept {
     releases: Vec<ReleaseGroup>,
 }
 
-/// Builds artists' pages, and keeps what MusicBrainz said for a while.
+/// Builds artists' pages, and keeps what MusicBrainz and YouTube Music said
+/// for a while.
 #[derive(Default)]
 pub struct ArtistPages {
     kept: Mutex<HashMap<Uuid, (Kept, Instant)>>,
+    /// What YouTube Music has, by catalog artist.
+    on_youtube_music: Mutex<HashMap<Uuid, (OnYoutubeMusic, Instant)>>,
 }
 
 impl ArtistPages {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// What MusicBrainz says of the artist `mbid`, kept for an hour.
+    async fn musicbrainz(
+        &self,
+        musicbrainz: &MusicBrainz,
+        mbid: Uuid,
+    ) -> Result<Kept, musicbrainz::Error> {
+        if let Some(kept) = self.kept(mbid) {
+            return Ok(kept);
+        }
+        let artist = musicbrainz.artist(mbid).await?;
+        let releases = musicbrainz
+            .release_groups_by_artist(mbid, MOST_RELEASES)
+            .await?;
+        let kept = Kept { artist, releases };
+        let mut all = self.kept.lock().unwrap_or_else(|p| p.into_inner());
+        all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
+        all.insert(mbid, (kept.clone(), Instant::now()));
+        Ok(kept)
     }
 
     /// The page of the MusicBrainz artist `mbid`, as `account` sees it.
@@ -98,20 +164,7 @@ impl ArtistPages {
         mbid: Uuid,
         account: Uuid,
     ) -> Result<ArtistPage, PageError> {
-        let kept = match self.kept(mbid) {
-            Some(kept) => kept,
-            None => {
-                let artist = musicbrainz.artist(mbid).await?;
-                let releases = musicbrainz
-                    .release_groups_by_artist(mbid, MOST_RELEASES)
-                    .await?;
-                let kept = Kept { artist, releases };
-                let mut all = self.kept.lock().unwrap_or_else(|p| p.into_inner());
-                all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
-                all.insert(mbid, (kept.clone(), Instant::now()));
-                kept
-            }
-        };
+        let kept = self.musicbrainz(musicbrainz, mbid).await?;
 
         let ids: Vec<Uuid> = kept.releases.iter().map(|release| release.id).collect();
         let in_catalog = store::albums_by_musicbrainz_id(db, &ids).await?;
@@ -175,6 +228,123 @@ impl ArtistPages {
         all.get(&mbid)
             .filter(|(_, at)| at.elapsed() < KEEP_FOR)
             .map(|(kept, _)| kept.clone())
+    }
+
+    /// What YouTube Music has of the catalog artist `artist`'s: found
+    /// through their songs that came from YouTube, which say which artist on
+    /// YouTube Music they are, so that another of the same name is not
+    /// taken for them. Nothing for an artist none of whose songs did. `None`
+    /// if the catalog has no such artist.
+    pub async fn on_youtube_music(
+        &self,
+        db: &SqlitePool,
+        musicbrainz: &MusicBrainz,
+        direct: &Direct,
+        artist: Uuid,
+    ) -> Result<Option<OnYoutubeMusic>, YoutubeMusicError> {
+        {
+            let all = self
+                .on_youtube_music
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if let Some((kept, at)) = all.get(&artist)
+                && at.elapsed() < KEEP_FOR
+            {
+                return Ok(Some(kept.clone()));
+            }
+        }
+        let Some((name, mbid)): Option<(String, Option<Uuid>)> =
+            sqlx::query_as("SELECT name, mb_artist_id FROM artist WHERE id = ?")
+                .bind(artist)
+                .fetch_optional(db)
+                .await?
+        else {
+            return Ok(None);
+        };
+        // Songs where they come first, before those they only appear on.
+        let songs: Vec<(String, String)> = sqlx::query_as(
+            "SELECT t.title, ts.source FROM track_artist ta
+             JOIN track t ON t.id = ta.track_id
+             JOIN track_source ts ON ts.track_id = ta.track_id
+             WHERE ta.artist_id = ?
+             ORDER BY ta.position, t.title",
+        )
+        .bind(artist)
+        .fetch_all(db)
+        .await?;
+        let mut channel = None;
+        for (title, video) in songs
+            .iter()
+            .filter(|(_, source)| is_video_id(source))
+            .take(SONGS_TRIED)
+        {
+            channel = direct
+                .artist_of(video, &format!("{name} {title}"), &name)
+                .await?;
+            if channel.is_some() {
+                break;
+            }
+        }
+
+        let mut found = OnYoutubeMusic::default();
+        if let Some(channel) = channel {
+            let releases = direct.artist_releases(&channel).await?;
+            // What MusicBrainz lists is on their page already.
+            let listed: Vec<String> = match mbid {
+                Some(mbid) => match self.musicbrainz(musicbrainz, mbid).await {
+                    Ok(kept) => kept
+                        .releases
+                        .iter()
+                        .map(|release| names::key(&release.title))
+                        .collect(),
+                    Err(error) => {
+                        tracing::info!(%error, "could not ask MusicBrainz what it lists of an artist");
+                        Vec::new()
+                    }
+                },
+                None => Vec::new(),
+            };
+            let pages: Vec<(Uuid, String)> = sqlx::query_as("SELECT album_id, url FROM album_page")
+                .fetch_all(db)
+                .await?;
+            found.page = Some(format!("https://music.youtube.com/channel/{channel}"));
+            found.albums = releases
+                .into_iter()
+                .filter(|release| {
+                    release.list.kind == ListKind::Album
+                        && !release.list.premium
+                        && !listed.contains(&names::key(&release.list.title))
+                })
+                .map(|release| {
+                    let catalog_id = pages
+                        .iter()
+                        .find(|(_, url)| {
+                            url.contains(&release.list.id)
+                                || release
+                                    .playlist
+                                    .as_deref()
+                                    .is_some_and(|playlist| url.contains(playlist))
+                        })
+                        .map(|(album, _)| *album);
+                    YoutubeMusicRelease {
+                        link: release.list.link(),
+                        artist: names::unique_artists(&release.list.by).join(", "),
+                        title: release.list.title,
+                        kind: release.list.label,
+                        year: release.list.year,
+                        picture: release.list.picture,
+                        catalog_id,
+                    }
+                })
+                .collect();
+        }
+        let mut all = self
+            .on_youtube_music
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
+        all.insert(artist, (found.clone(), Instant::now()));
+        Ok(Some(found))
     }
 }
 

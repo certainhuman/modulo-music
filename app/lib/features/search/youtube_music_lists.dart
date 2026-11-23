@@ -271,25 +271,44 @@ class YoutubeMusicAlbumTile extends ConsumerWidget {
   }
 }
 
-/// An album from YouTube Music, as a cover on a shelf.
+/// An album from YouTube Music, as a cover on a shelf. One the catalog has
+/// already opens as the catalog has it.
 class YoutubeMusicAlbumCover extends ConsumerWidget {
-  const YoutubeMusicAlbumCover({super.key, required this.album});
+  const YoutubeMusicAlbumCover({
+    super.key,
+    required this.album,
+    this.onArtistsPage = false,
+  });
 
   final YoutubeMusicAlbum album;
+
+  /// On the artist's own page, where what kind it is says more than whose.
+  final bool onArtistsPage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final picture = album.picture;
+    final catalogId = album.catalogId;
     final added = ref.watch(
       linkAddsProvider.select((adds) => adds[album.link] is AlbumAdded),
     );
+    final inLibrary =
+        catalogId != null && ref.watch(inLibraryProvider).contains(catalogId);
     return CoverTile(
       art: picture == null ? null : ArtSource.remote(picture),
       title: album.title,
       titleLines: 1,
-      detail: [?album.year, album.artist].join(' · '),
-      badge: added ? inLibraryBadge : null,
-      onTap: () => openPlace(ref, albumPlace(album)),
+      detail: [
+        ?album.year,
+        onArtistsPage ? album.kind : album.artist,
+      ].join(' · '),
+      badge: added || inLibrary ? inLibraryBadge : null,
+      onTap: () => openPlace(
+        ref,
+        catalogId == null
+            ? albumPlace(album)
+            : AlbumPlace(catalogId: catalogId),
+      ),
     );
   }
 }

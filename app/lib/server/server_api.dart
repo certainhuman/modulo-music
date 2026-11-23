@@ -90,6 +90,10 @@ class ServerApi {
   /// longer.
   static const _linkTimeout = Duration(seconds: 100);
 
+  /// To say what YouTube Music has of an artist's, the server may search it
+  /// a few times, read the artist's page there, and ask MusicBrainz.
+  static const _youtubeMusicTimeout = Duration(seconds: 60);
+
   /// The most albums the server returns for one request.
   static const _pageSize = 500;
 
@@ -628,6 +632,20 @@ class ServerApi {
           'artists',
           musicbrainzId,
         ], timeout: _musicBrainzTimeout),
+      );
+
+  /// What YouTube Music has of the catalog artist [artistId]'s that
+  /// MusicBrainz does not list.
+  Future<ArtistOnYoutubeMusic> artistOnYoutubeMusic(String artistId) async =>
+      ArtistOnYoutubeMusic.fromJson(
+        await _get([
+          'api',
+          'v1',
+          'catalog',
+          'artists',
+          artistId,
+          'youtube-music',
+        ], timeout: _youtubeMusicTimeout),
       );
 
   /// Searches MusicBrainz for songs. [text] is as for [searchAlbums].

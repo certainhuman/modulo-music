@@ -717,3 +717,206 @@ async fn a_playlist_search_says_when_the_server_does_not_ask_youtube_music() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "youtube_music_off");
 }
+
+/// YouTube Music's page of the artist `channel`, as `answer` has it, asked
+/// for once only.
+async fn mount_artist_page(server: &MockServer, channel: &str, answer: &str) {
+    Mock::given(method("POST"))
+        .and(path("/youtubei/v1/browse"))
+        .and(body_partial_json(json!({ "browseId": channel })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(fixture("youtube_music", answer), "application/json"),
+        )
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+/// The catalog ID of the first artist of the first song `added` has.
+fn first_artist(added: &Value) -> String {
+    added["tracks"][0]["artists"][0]["artist_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn an_artist_from_youtube_music_has_what_else_is_there() {
+    let setup = setup("link_album_a_new_beginning.json", true).await;
+    let (status, added) = post(
+        &setup.app,
+        "/api/v1/links",
+        json!({ "url": "https://music.youtube.com/playlist?list=OLAK5uy_nduU49_B1xdFffl9Odyq2UB414HRAoatE" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    // Their song DEMISE says which of the artists called bookworm they are.
+    mount_youtube_music(
+        &setup._server,
+        &[("EgWKAQIIAWoMEA4QChADEAQQCRAF", "search_bookworm_songs.json")],
+    )
+    .await;
+    mount_artist_page(
+        &setup._server,
+        "UCwq4KnUVZ3SR2NHaZ8GShDA",
+        "browse_bookworm_artist.json",
+    )
+    .await;
+    let artist = first_artist(&added);
+    let uri = format!("/api/v1/catalog/artists/{artist}/youtube-music");
+
+    let (status, found) = get(&setup.app, &uri).await;
+
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(
+        found["page"],
+        "https://music.youtube.com/channel/UCwq4KnUVZ3SR2NHaZ8GShDA"
+    );
+    let albums = found["albums"].as_array().unwrap();
+    assert_eq!(albums.len(), 10);
+    // The album already added, by the playlist it was added from.
+    assert_eq!(albums[0]["title"], "A New Beginning");
+    assert_eq!(albums[0]["kind"], "Album");
+    assert_eq!(albums[0]["artist"], "bookworm");
+    assert_eq!(albums[0]["year"], "2026");
+    assert_eq!(
+        albums[0]["link"],
+        "https://music.youtube.com/browse/MPREb_ZLw7oUkRWXD"
+    );
+    assert_eq!(albums[0]["catalog_id"], added["album_id"]);
+    assert_eq!(albums[1]["title"], "Detachment");
+    assert_eq!(albums[1]["kind"], "Single");
+    assert_eq!(albums[1]["catalog_id"], Value::Null);
+    assert!(
+        albums[1]["picture"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://")
+    );
+
+    // Asked again, it answers from what it kept: the page was asked for once.
+    let (again, kept) = get(&setup.app, &uri).await;
+    assert_eq!(again, StatusCode::OK);
+    assert_eq!(kept, found);
+}
+
+#[tokio::test]
+async fn an_artist_with_no_songs_from_youtube_music_has_nothing_there() {
+    let setup = setup("link_album_a_new_beginning.json", true).await;
+    let artist: uuid::Uuid = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO artist (id, name, sort_name) VALUES (?, 'Nobody Online', 'Nobody Online')",
+    )
+    .bind(artist)
+    .execute(&setup.state.db)
+    .await
+    .unwrap();
+
+    let (status, found) = get(
+        &setup.app,
+        &format!("/api/v1/catalog/artists/{artist}/youtube-music"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found, json!({ "page": null, "albums": [] }));
+    let (missing, _) = get(
+        &setup.app,
+        &format!(
+            "/api/v1/catalog/artists/{}/youtube-music",
+            uuid::Uuid::now_v7()
+        ),
+    )
+    .await;
+    assert_eq!(missing, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_artists_releases_on_youtube_music_need_youtube_music_asked_directly() {
+    let setup = setup("link_album_a_new_beginning.json", false).await;
+    let (_, added) = post(
+        &setup.app,
+        "/api/v1/links",
+        json!({ "url": "https://music.youtube.com/playlist?list=OLAK5uy_nduU49_B1xdFffl9Odyq2UB414HRAoatE" }),
+    )
+    .await;
+
+    let (status, body) = get(
+        &setup.app,
+        &format!(
+            "/api/v1/catalog/artists/{}/youtube-music",
+            first_artist(&added)
+        ),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"]["code"], "youtube_music_unavailable");
+}
+
+#[tokio::test]
+async fn what_musicbrainz_lists_of_the_artist_is_left_to_their_page() {
+    let setup = setup("link_album_a_new_beginning.json", true).await;
+    let (_, added) = post(
+        &setup.app,
+        "/api/v1/links",
+        json!({ "url": "https://music.youtube.com/playlist?list=OLAK5uy_nduU49_B1xdFffl9Odyq2UB414HRAoatE" }),
+    )
+    .await;
+    let artist = first_artist(&added);
+    // MusicBrainz knows them, with one of their singles.
+    let mbid = "adcea371-d9a1-4b0a-beed-d44a0e3d2689";
+    sqlx::query("UPDATE artist SET mb_artist_id = ? WHERE id = ?")
+        .bind(uuid::Uuid::parse_str(mbid).unwrap())
+        .bind(uuid::Uuid::parse_str(&artist).unwrap())
+        .execute(&setup.state.db)
+        .await
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path(format!("/ws/2/artist/{mbid}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": mbid, "name": "Bookworm", "sort-name": "Bookworm", "type": "Person"
+        })))
+        .mount(&setup._server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/ws/2/release-group"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "release-group-count": 1,
+            "release-groups": [{
+                "id": "0b8f7a8e-4c8a-4cb2-9a43-2f5f3c0a9d11", "title": "DETACHMENT",
+                "primary-type": "Single", "secondary-types": [], "first-release-date": "2026-02-13"
+            }]
+        })))
+        .mount(&setup._server)
+        .await;
+    mount_youtube_music(
+        &setup._server,
+        &[("EgWKAQIIAWoMEA4QChADEAQQCRAF", "search_bookworm_songs.json")],
+    )
+    .await;
+    mount_artist_page(
+        &setup._server,
+        "UCwq4KnUVZ3SR2NHaZ8GShDA",
+        "browse_bookworm_artist.json",
+    )
+    .await;
+
+    let (status, found) = get(
+        &setup.app,
+        &format!("/api/v1/catalog/artists/{artist}/youtube-music"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{found}");
+    let titles: Vec<&str> = found["albums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|album| album["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles.len(), 9);
+    assert!(!titles.contains(&"Detachment"), "{titles:?}");
+    assert!(titles.contains(&"A New Beginning"));
+}

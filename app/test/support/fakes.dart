@@ -952,6 +952,18 @@ class FakeServer {
   /// The artists' pages asked for, in order, by MusicBrainz ID.
   final artistPages = <String>[];
 
+  /// By catalog artist, what YouTube Music has of theirs that MusicBrainz
+  /// does not list; nothing for any other.
+  final onYoutubeMusic = <String, Map<String, dynamic>>{};
+
+  /// The catalog artists whose releases on YouTube Music were asked for,
+  /// in order.
+  final youtubeMusicArtists = <String>[];
+
+  /// When set, MusicBrainz lists nothing of Radiohead's, as it lists
+  /// nothing of some artists'.
+  bool musicBrainzListsNothing = false;
+
   /// By catalog track ID, how often each has been played here, for the
   /// "Popular here" of its artists' pages.
   final playCounts = <String, int>{};
@@ -962,6 +974,7 @@ class FakeServer {
     final page =
         jsonDecode(fixture('artist_radiohead.json')) as Map<String, dynamic>;
     page['following'] = followingOf(me.username).contains(radioheadArtistId);
+    if (musicBrainzListsNothing) page['releases'] = <dynamic>[];
     for (final item in page['releases'] as List<dynamic>) {
       final release = item as Map<String, dynamic>;
       if (imports.contains(release['musicbrainz_id'])) {
@@ -2178,6 +2191,19 @@ class FakeServer {
           );
         }
         return _json({'items': youtubeMusicPlaylists, 'partial': false});
+      case (
+        'GET',
+        ['api', 'v1', 'catalog', 'artists', final artistId, 'youtube-music'],
+      ):
+        youtubeMusicArtists.add(artistId);
+        if (youtubeMusicOff) {
+          return _error(
+            503,
+            'youtube_music_unavailable',
+            'YouTube Music cannot be asked just now',
+          );
+        }
+        return _json(onYoutubeMusic[artistId] ?? {'page': null, 'albums': []});
       case ('GET', ['api', 'v1', 'metadata', 'artists', final musicbrainzId]):
         artistPages.add(musicbrainzId);
         if (musicBrainzBusy) return _busy;

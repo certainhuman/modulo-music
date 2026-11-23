@@ -51,6 +51,9 @@ const CANDIDATES: usize = 4;
 /// How many videos: all of one answer, about twenty. A song may be uploaded
 /// many times, and the upload of the right take need not come first.
 const VIDEO_CANDIDATES: usize = 40;
+/// The most albums, and the most singles and EPs, read of an artist: the
+/// first page of all of them, where YouTube Music has one.
+const MOST_OF_A_KIND: usize = 100;
 /// Opus at around 130 to 160 kbps: what yt-dlp's `bestaudio` picks.
 const OPUS: i64 = 251;
 
@@ -346,6 +349,110 @@ impl Direct {
         };
         self.note(&result);
         result
+    }
+
+    /// The YouTube Music artist (`UC…`) the song `video_id` is credited
+    /// to, found by searching its songs for `words` (its artist and title):
+    /// the one named `name` where it names several, else the first. `None`
+    /// if no song found is that video, or it names no artist with a page.
+    pub async fn artist_of(
+        &self,
+        video_id: &str,
+        words: &str,
+        name: &str,
+    ) -> Result<Option<String>, DirectError> {
+        let result = self.search_with(words, SONGS).await.map(|answer| {
+            let mut items = Vec::new();
+            collect(&answer, "musicResponsiveListItemRenderer", &mut items);
+            let item = items
+                .into_iter()
+                .find(|item| item["playlistItemData"]["videoId"] == video_id)?;
+            let artists = row_artists(item);
+            let wanted = crate::names::key(name);
+            artists
+                .iter()
+                .find(|(credited, _)| crate::names::key(credited) == wanted)
+                .or(artists.first())
+                .map(|(_, id)| id.clone())
+        });
+        self.note(&result);
+        result
+    }
+
+    /// The albums, singles and EPs on the YouTube Music page of the artist
+    /// `artist` (`UC…`): its albums, then its singles and EPs, each in its
+    /// order. Where a shelf of them leads to a page of all of them, that
+    /// page's, at most a hundred of each.
+    pub async fn artist_releases(&self, artist: &str) -> Result<Vec<Release>, DirectError> {
+        let result = self.read_artist_releases(artist).await;
+        self.note(&result);
+        result
+    }
+
+    async fn read_artist_releases(&self, artist: &str) -> Result<Vec<Release>, DirectError> {
+        if !is_artist_id(artist) {
+            return Err(DirectError::Unavailable(
+                "that is not a YouTube Music artist".to_owned(),
+            ));
+        }
+        let page = self.browse(artist, None).await?;
+        let name = page["header"]
+            .as_object()
+            .and_then(|header| header.values().next())
+            .map(|header| title_runs(&header["title"]))
+            .unwrap_or_default();
+        let mut shelves = Vec::new();
+        collect(&page, "musicCarouselShelfRenderer", &mut shelves);
+        let mut releases: Vec<Release> = Vec::new();
+        for shelf in shelves {
+            let header = &shelf["header"]["musicCarouselShelfBasicHeaderRenderer"];
+            let label = match title_runs(&header["title"]).as_str() {
+                "Albums" => "Album",
+                "Singles" | "EPs" | "Singles & EPs" | "Singles and EPs" => "Single",
+                _ => continue,
+            };
+            let all = &header["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]["browseEndpoint"];
+            let more = match all["browseId"].as_str() {
+                Some(id) => Some(self.browse(id, all["params"].as_str()).await?),
+                None => None,
+            };
+            let mut items = Vec::new();
+            match &more {
+                Some(more) => collect(more, "musicTwoRowItemRenderer", &mut items),
+                None => collect(&shelf["contents"], "musicTwoRowItemRenderer", &mut items),
+            }
+            for release in items
+                .into_iter()
+                .filter_map(|item| release(item, &name, label))
+                .take(MOST_OF_A_KIND)
+            {
+                if !releases.iter().any(|kept| kept.list.id == release.list.id) {
+                    releases.push(release);
+                }
+            }
+        }
+        Ok(releases)
+    }
+
+    async fn browse(&self, id: &str, params: Option<&str>) -> Result<Value, DirectError> {
+        let mut body = json!({
+            "context": { "client": {
+                "clientName": MUSIC_CLIENT,
+                "clientVersion": MUSIC_CLIENT_VERSION,
+                "hl": "en",
+            } },
+            "browseId": id,
+        });
+        if let Some(params) = params {
+            body["params"] = json!(params);
+        }
+        self.call(
+            endpoint(&self.music, "youtubei/v1/browse?prettyPrint=false"),
+            Client::Music,
+            None,
+            body,
+        )
+        .await
     }
 
     /// Where `video_id`'s audio streams from, asked as YouTube's visionOS
@@ -751,8 +858,8 @@ fn music_list(item: &Value, featured: bool) -> Option<MusicList> {
     let mut parts = parts.into_iter().peekable();
     if kind == ListKind::Album {
         list.label = "Album".to_owned();
-        if let Some(label) = parts
-            .next_if(|part| matches!(part.concat().as_str(), "Album" | "Single" | "EP"))
+        if let Some(label) =
+            parts.next_if(|part| matches!(part.concat().as_str(), "Album" | "Single" | "EP"))
         {
             list.label = label.concat();
         }
@@ -761,7 +868,10 @@ fn music_list(item: &Value, featured: bool) -> Option<MusicList> {
         let text = part.concat();
         if text.len() == 4 && text.chars().all(|c| c.is_ascii_digit()) {
             list.year = Some(text);
-        } else if [" views", " view", " plays"].iter().any(|end| text.ends_with(end)) {
+        } else if [" views", " view", " plays"]
+            .iter()
+            .any(|end| text.ends_with(end))
+        {
             list.views = crate::names::count(&text);
         } else if text.ends_with(" songs") || text.ends_with(" song") {
             list.songs = crate::names::count(&text);
@@ -770,6 +880,124 @@ fn music_list(item: &Value, featured: bool) -> Option<MusicList> {
         }
     }
     Some(list)
+}
+
+/// An album, single or EP on an artist's YouTube Music page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub list: MusicList,
+    /// The playlist its songs play as (`OLAK5uy_…`), which a link to it may
+    /// name instead of the album.
+    pub playlist: Option<String>,
+}
+
+/// One cover of an artist's page: its title, then "Single • 2026" (or just
+/// "2026" on the albums' shelf), opening the album. `by` is the artist
+/// whose page it is, and `label` what the shelf holds where the cover does
+/// not say.
+fn release(item: &Value, by: &str, label: &str) -> Option<Release> {
+    let browse = &item["navigationEndpoint"]["browseEndpoint"];
+    let id = browse["browseId"]
+        .as_str()
+        .filter(|id| id.starts_with("MPREb_") && is_video_id(id))?;
+    if browse["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"]
+        != "MUSIC_PAGE_TYPE_ALBUM"
+    {
+        return None;
+    }
+    let title = title_runs(&item["title"]).trim().to_owned();
+    if title.is_empty() {
+        return None;
+    }
+    let mut list = MusicList {
+        kind: ListKind::Album,
+        id: id.to_owned(),
+        title,
+        label: label.to_owned(),
+        by: [by.trim()]
+            .into_iter()
+            .filter(|by| !by.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        year: None,
+        songs: None,
+        views: None,
+        featured: false,
+        premium: false,
+        picture: item["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
+            .as_array()
+            .and_then(|pictures| pictures.last())
+            .and_then(|picture| picture["url"].as_str())
+            .map(str::to_owned),
+    };
+    for part in title_runs(&item["subtitle"]).split('•').map(str::trim) {
+        match part {
+            "Album" | "Single" | "EP" => list.label = part.to_owned(),
+            year if year.len() == 4 && year.chars().all(|c| c.is_ascii_digit()) => {
+                list.year = Some(year.to_owned());
+            }
+            _ => {}
+        }
+    }
+    let play = &item["thumbnailOverlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]
+        ["playNavigationEndpoint"];
+    list.premium = play["showDialogCommand"]["panelLoadingStrategy"]["requestTemplate"]["panelId"]
+        .as_str()
+        .is_some_and(|panel| panel.contains("premium"));
+    let playlist = play["watchPlaylistEndpoint"]["playlistId"]
+        .as_str()
+        .filter(|id| id.starts_with("OLAK5uy_") && (10..=64).contains(&id.len()))
+        .filter(|id| {
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+        .map(str::to_owned);
+    Some(Release { list, playlist })
+}
+
+/// The artists a song or video row credits that have a page, as each is
+/// credited and that page's ID (`UC…`), in order.
+fn row_artists(item: &Value) -> Vec<(String, String)> {
+    let mut artists = Vec::new();
+    for column in item["flexColumns"].as_array().into_iter().flatten().skip(1) {
+        for run in column["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let browse = &run["navigationEndpoint"]["browseEndpoint"];
+            let artist = browse["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]
+                ["pageType"]
+                == "MUSIC_PAGE_TYPE_ARTIST";
+            if let (true, Some(text), Some(id)) = (
+                artist,
+                run["text"].as_str().map(str::trim),
+                browse["browseId"].as_str().filter(|id| is_artist_id(id)),
+            ) {
+                artists.push((text.to_owned(), id.to_owned()));
+            }
+        }
+    }
+    artists
+}
+
+/// A YouTube channel's ID, as an artist's page has: "UC" and 22 more.
+fn is_artist_id(id: &str) -> bool {
+    id.len() == 24
+        && id.starts_with("UC")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// All the text of a `{"runs": [...]}`, as one.
+fn title_runs(text: &Value) -> String {
+    text["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|run| run["text"].as_str())
+        .collect()
 }
 
 /// The songs (or videos) in a YouTube Music search answer, at most `most`.
@@ -1331,8 +1559,9 @@ mod finding {
 
     const ALBUMS_ANSWER: &str =
         include_str!("../../tests/fixtures/youtube_music/search_wind_rises_albums.json");
-    const FEATURED_ANSWER: &str =
-        include_str!("../../tests/fixtures/youtube_music/search_wind_rises_featured_playlists.json");
+    const FEATURED_ANSWER: &str = include_str!(
+        "../../tests/fixtures/youtube_music/search_wind_rises_featured_playlists.json"
+    );
     const COMMUNITY_ANSWER: &str = include_str!(
         "../../tests/fixtures/youtube_music/search_wind_rises_community_playlists.json"
     );
@@ -1439,5 +1668,150 @@ mod finding {
         let playlists = direct.find_playlists("The Wind Rises").await.unwrap();
 
         assert_eq!(playlists.len(), 20);
+    }
+
+    #[tokio::test]
+    async fn a_songs_artist_is_the_one_its_row_links_to() {
+        let (_server, direct) = answering(&[(SONGS, SONGS_ANSWER)]).await;
+
+        // Two artists are called bookworm; the song says which.
+        let demise = direct
+            .artist_of("qj9kRCH6VY0", "bookworm DEMISE", "Bookworm")
+            .await
+            .unwrap();
+        assert_eq!(demise.as_deref(), Some("UCwq4KnUVZ3SR2NHaZ8GShDA"));
+        let due_time = direct
+            .artist_of("YWWOmNXE5P8", "bookworm Due Time", "bookworm.")
+            .await
+            .unwrap();
+        assert_eq!(due_time.as_deref(), Some("UCgMptNxSLZIrsJxq1ITzpCA"));
+        // A row that links to no artist.
+        let unlinked = direct
+            .artist_of("_SDRceAJ0a8", "Bubonic Sunshine", "Bubonic Sunshine")
+            .await
+            .unwrap();
+        assert_eq!(unlinked, None);
+        let missing = direct
+            .artist_of("aaaaaaaaaaa", "bookworm DEMISE", "Bookworm")
+            .await
+            .unwrap();
+        assert_eq!(missing, None);
+    }
+
+    const BOOKWORM_ARTIST: &str =
+        include_str!("../../tests/fixtures/youtube_music/browse_bookworm_artist.json");
+    const GNOD_IAD_ARTIST: &str =
+        include_str!("../../tests/fixtures/youtube_music/browse_gnod_iad_artist.json");
+    const GNOD_IAD_SINGLES: &str =
+        include_str!("../../tests/fixtures/youtube_music/browse_gnod_iad_singles.json");
+
+    async fn browsing(pages: &[(serde_json::Value, &'static str)]) -> (MockServer, Direct) {
+        let server = MockServer::start().await;
+        for (asked, answer) in pages {
+            Mock::given(method("POST"))
+                .and(path("/youtubei/v1/browse"))
+                .and(body_partial_json(asked))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(*answer, "application/json"))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let url = Url::parse(&server.uri()).unwrap();
+        (server, Direct::with_hosts(url.clone(), url))
+    }
+
+    #[tokio::test]
+    async fn an_artists_albums_then_singles_are_read_from_their_page() {
+        let (_server, direct) = browsing(&[(
+            serde_json::json!({ "browseId": "UCwq4KnUVZ3SR2NHaZ8GShDA" }),
+            BOOKWORM_ARTIST,
+        )])
+        .await;
+
+        let releases = direct
+            .artist_releases("UCwq4KnUVZ3SR2NHaZ8GShDA")
+            .await
+            .unwrap();
+
+        let album = &releases[0];
+        assert_eq!(album.list.id, "MPREb_ZLw7oUkRWXD");
+        assert_eq!(album.list.title, "A New Beginning");
+        assert_eq!(album.list.label, "Album");
+        assert_eq!(album.list.year.as_deref(), Some("2026"));
+        assert_eq!(album.list.by, ["bookworm"]);
+        assert!(!album.list.premium);
+        assert!(album.list.picture.as_deref().unwrap().contains("w544-h544"));
+        assert_eq!(
+            album.playlist.as_deref(),
+            Some("OLAK5uy_nduU49_B1xdFffl9Odyq2UB414HRAoatE")
+        );
+        let single = &releases[1];
+        assert_eq!(single.list.title, "Detachment");
+        assert_eq!(single.list.label, "Single");
+        assert_eq!(single.list.year.as_deref(), Some("2026"));
+        // Nine singles; not the playlists the artist made.
+        assert_eq!(releases.len(), 10);
+        assert!(
+            releases
+                .iter()
+                .all(|release| release.list.id.starts_with("MPREb_"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_shelf_that_leads_to_all_of_them_is_read_from_there() {
+        let (_server, direct) = browsing(&[
+            (
+                serde_json::json!({ "browseId": "UCGP94_hd1s1TMPhiSjPzpjg" }),
+                GNOD_IAD_ARTIST,
+            ),
+            (
+                serde_json::json!({
+                    "browseId": "MPADUCGP94_hd1s1TMPhiSjPzpjg",
+                    "params": "ggMIegYIAhoCAQI%3D",
+                }),
+                GNOD_IAD_SINGLES,
+            ),
+        ])
+        .await;
+
+        let releases = direct
+            .artist_releases("UCGP94_hd1s1TMPhiSjPzpjg")
+            .await
+            .unwrap();
+
+        let titles: Vec<(&str, &str)> = releases
+            .iter()
+            .map(|release| (release.list.title.as_str(), release.list.label.as_str()))
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                (
+                    "Tea for One: Cozy Solo Piano (Rain & Forest Stream)",
+                    "Album"
+                ),
+                ("Wildflower Path (Rain & Forest Stream)", "Album"),
+                ("September 25", "Album"),
+                ("Cat After Hours", "Single"),
+                ("Fading Summer (Rain & Forest Stream)", "Single"),
+                // Not on the shelf itself, only on the page of all of them.
+                ("Little Cat, Little Dream", "Single"),
+                ("Belong Together", "Single"),
+            ]
+        );
+        assert_eq!(releases[5].list.year.as_deref(), Some("2025"));
+    }
+
+    #[tokio::test]
+    async fn only_an_artists_page_is_asked_for() {
+        let (_server, direct) = browsing(&[]).await;
+
+        let error = direct
+            .artist_releases("MPREb_ZLw7oUkRWXD")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, DirectError::Unavailable(_)), "{error}");
     }
 }

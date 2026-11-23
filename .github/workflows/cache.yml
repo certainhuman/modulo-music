@@ -1,16 +1,22 @@
 # Fills the build caches that the release workflow reads. See docs/releasing.md.
 #
 # A run on a tag can read the caches saved by runs on the default branch, but
-# not those of another tag. So this runs on pushes to master and saves what
-# release.yml restores: the server image's Docker layers, the dependencies the
-# server's tests build, the Rust cargokit builds for each app, Flutter and its
+# not those of another tag. So this runs on master and saves what release.yml
+# restores: the server image's Docker layers, the dependencies the server's
+# tests build, the Rust cargokit builds for each app, Flutter and its
 # packages, and Gradle's downloads.
 #
-# To stay cheap, it runs only when something a build reads has changed, and
-# each job first looks its cache up: one that is still current is not built
-# again. The image is the exception, since its last layers hold the
-# workspace's own code: building it again keeps a tag pushed on the same
-# commit from rebuilding anything.
+# Only what the dependencies are built from starts it, not the workspace's
+# own code: a release compiles that itself, in about the time the Android app
+# takes anyway. The version bump before a release changes Cargo.toml and
+# Cargo.lock, so the commit that gets tagged is warmed too, image and all.
+# Each job but the image's looks its cache up first and builds nothing if it
+# is current.
+#
+# A new stable Rust changes every Rust cache's key without changing a file,
+# and can't be pinned away: cargokit always builds the app with the toolchain
+# named "stable". So it also runs once a week, which finds those, and a new
+# base image under the Dockerfile's tags.
 #
 # Runs on GitHub's runners only, never a machine of one's own, and is given
 # no secrets.
@@ -22,19 +28,30 @@ on:
     paths:
       - Cargo.toml
       - Cargo.lock
-      - crates/**
-      - app/**
+      - crates/*/Cargo.toml
+      - app/rust/Cargo.toml
+      - app/pubspec.lock
+      - app/android/**/*.gradle*
+      - app/android/gradle.properties
+      - app/android/gradle/wrapper/gradle-wrapper.properties
       - Dockerfile
       - .dockerignore
       - .github/workflows/cache.yml
+      # Its FLUTTER_VERSION and the caches' keys must match this file's.
+      - .github/workflows/release.yml
+  schedule:
+    # Mondays, 04:17 UTC.
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Never cancelled: a run cut short saves nothing, and the next pays for the
+# same build again. GitHub keeps one run going and the newest one waiting.
 concurrency:
-  group: warm-caches
-  cancel-in-progress: true
+  group: warm-caches-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   # The same as release.yml's: the caches' keys depend on it.

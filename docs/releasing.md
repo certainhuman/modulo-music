@@ -47,40 +47,59 @@ that comes with the plan, which counts by the hour.
 See [GitHub's billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
 
 **Caches.** Built from scratch, a release took about 30 minutes (59 billed
-minutes, about $0.38), most of it the server image. A tag's run cannot read
-what another tag's run cached, but it can read what runs on `master` cached.
-So `.github/workflows/cache.yml` ("Warm caches") runs on each push to
-`master` that touches the code, the app, the `Dockerfile` or itself, and
-saves what the release restores:
+minutes, about $0.38), most of it the server image (24 minutes). A tag's run
+cannot read what another tag's run cached, but it can read what runs on
+`master` cached. So `.github/workflows/cache.yml` ("Warm caches") saves on
+`master` what the release restores:
 
-| Cache | Saved by | Read by |
-|---|---|---|
-| The server image's Docker layers, every stage's (`gha`, scope `server-image`) | built again on every such push | the image job |
-| The dependencies the server's tests build (rust-cache, key `server-tests`) | only when `Cargo.lock` or Rust changes | the tests |
-| The Rust that cargokit builds for each app, in its folder under `app/build` (rust-cache, keys `app-linux`, `app-windows`, `app-android`) | only when `Cargo.lock` or Rust changes, by building that app | the Linux, Windows and Android jobs |
-| Flutter and the pub cache (flutter-action) | when Flutter's version changes | every app job |
-| Gradle's downloads | only when the Android build files or `pubspec.lock` change | the Android job |
+| Cache | Read by |
+|---|---|
+| The server image's Docker layers, every stage's (`gha`, scope `server-image`) | the image job |
+| The dependencies the server's tests build (rust-cache, key `server-tests`) | the tests |
+| The Rust that cargokit builds for each app, in its folder under `app/build` (rust-cache, keys `app-linux`, `app-windows`, `app-android`) | the Linux, Windows and Android jobs |
+| Flutter and the pub cache (flutter-action) | every app job |
+| Gradle's downloads | the Android job |
 
-Each warming job but the image's looks its cache up first and stops if it is
-current, so most pushes cost a few minutes of the image job plus a minute
-for each of the others. The release jobs only read the caches, except
-flutter-action, which saves on a miss. The workspace's own crates
-(`modulo-core`, `modulo_bridge`, the server) are never cached and always
-build. If cargokit's folders move (a new cargokit or Flutter), change the
-paths in both workflows, or the app jobs quietly stop finding their caches.
-Together the caches should come to about 6–9 GB, under the 10 GB that a
-repository gets; GitHub evicts the least recently used past that, and any
-not read for 7 days. Settings → Actions → Caches shows their sizes.
+It runs only when what the dependencies are built from changes, not for
+ordinary code changes:
 
-So push `master` and wait for "Warm caches" to finish before pushing the
-tag: the image is then built entirely from the cache. To check it, open the
-release run's "Server image" step: its stages should say `CACHED`, and the
-"Server tests" step and each app's build should compile only the
-workspace's own crates. To warm
-the caches by hand, open Actions → Warm caches → Run workflow on `master`.
+- on a push to `master` that changes `Cargo.lock`, a `Cargo.toml`,
+  `app/pubspec.lock`, the Android Gradle files, the `Dockerfile` or either
+  workflow;
+- every Monday, which catches a new stable Rust (it changes every Rust
+  cache's key, and can't be pinned away: cargokit always builds the app
+  with the toolchain called `stable`) and new base images under the
+  `Dockerfile`'s tags;
+- by hand: Actions → Warm caches → Run workflow, on `master`.
 
-**When the app moves to another Flutter,** change `FLUTTER_VERSION` in the
-workflow and in the `Dockerfile`, which builds the web app.
+Each job but the image's looks its cache up first and builds nothing if it
+is current. The release still compiles the workspace's own crates
+(`modulo-core`, `modulo_bridge`, the server) and the web app, which takes
+about as long as the Android build it runs beside.
+
+Estimated, not yet measured: a run that has to build everything takes
+about 25–30 minutes (about 60 billed minutes, $0.40), as long as a release
+from scratch. One with little to do takes 5–8 minutes (about 13 billed
+minutes, $0.08). With the caches warm, a release should take 10–12 minutes.
+
+**Before a release.** Bumping the version changes `Cargo.toml` and
+`Cargo.lock`, so pushing that commit warms the caches for the very commit
+you tag, image and all. Wait for that "Warm caches" run to finish, then push
+the tag. To check that it worked, open the release run's "Server image"
+step: its stages should say `CACHED`, and the "Server tests" step and each
+app's build should compile only the workspace's own crates.
+
+The release jobs only read the caches, except flutter-action, which saves
+on a miss. If cargokit's folders move (a new cargokit or Flutter), change
+the paths in both workflows, or the app jobs quietly stop finding their
+caches. A repository gets 10 GB of caches; past that GitHub evicts the
+least recently used, and it removes any not used for 7 days. If the caches
+were evicted or expired, run Warm caches by hand before tagging.
+Settings → Actions → Caches shows what is there.
+
+**When the app moves to another Flutter,** change `FLUTTER_VERSION` in both
+workflows, `release.yml` and `cache.yml`, and in the `Dockerfile`, which
+builds the web app.
 
 ### Putting a new server on the NAS
 

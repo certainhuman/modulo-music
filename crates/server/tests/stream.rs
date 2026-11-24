@@ -373,12 +373,65 @@ async fn a_streamed_track_is_kept_the_same_match_that_played() {
     let streamed = setup.source.streamed.lock().unwrap().clone();
     assert_eq!(*setup.source.fetched.lock().unwrap(), streamed);
     assert_eq!(setup.source.searched.lock().unwrap().len(), 1);
+    // Once nobody reads the download any more, the server's own copy.
+    setup.state.source_fetches.sweep(std::time::Duration::ZERO);
     let (status, headers, _) = setup.stream(None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         headers.get("x-modulo-streamed").is_none(),
         "now from the server's own copy"
     );
+}
+
+#[tokio::test]
+async fn a_player_still_reading_when_the_copy_is_kept_reads_the_same_file_on() {
+    let setup = setup().await;
+    mount_audio(&setup.audio_server).await;
+    // A player fetches a song a part at a time, and has the first of it...
+    let (status, headers, first) = setup.stream(Some("bytes=0-999")).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(headers[header::CONTENT_RANGE], "bytes 0-999/5000");
+
+    // ...when the server keeps its copy, which is another file: here, a
+    // short Opus one.
+    assert!(setup.fetcher.run_next().await.unwrap());
+    let track = uuid::Uuid::parse_str(&setup.airbag).unwrap();
+    let (rendition, _) = store::best_rendition(&setup.state.db, track)
+        .await
+        .unwrap()
+        .expect("a copy was kept");
+    let kept = std::fs::read(audio_fixture("opus.opus")).unwrap();
+
+    // The parts it goes on to ask for are of the file it began with: none
+    // of the copy's bytes follow the download's, which a player could not
+    // read and would take for the end of the song.
+    let (status, headers, rest) = setup.stream(Some("bytes=1000-")).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(headers[header::CONTENT_RANGE], "bytes 1000-4999/5000");
+    assert_eq!(headers["x-modulo-streamed"], "true");
+    assert_eq!([first.as_ref(), rest.as_ref()].concat(), audio());
+    // So is a player that starts now, while the download lasts.
+    let (_, headers, whole) = setup.stream(None).await;
+    assert_eq!(headers["x-modulo-streamed"], "true");
+    assert_eq!(whole, audio());
+
+    // The copy itself is there for whoever asks for it by name, as a
+    // download to a device does.
+    let request = Request::get(format!(
+        "/api/v1/catalog/tracks/{}/stream?rendition={}",
+        setup.airbag, rendition.id
+    ));
+    let (status, headers, body) = send_raw(&setup.app, request.body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("x-modulo-streamed"), "{headers:?}");
+    assert_eq!(body, kept);
+
+    // And it is what plays once nobody has read the download for a while.
+    setup.state.source_fetches.sweep(std::time::Duration::ZERO);
+    let (status, headers, body) = setup.stream(None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("x-modulo-streamed"), "{headers:?}");
+    assert_eq!(body, kept);
 }
 
 #[tokio::test]
@@ -579,7 +632,9 @@ async fn the_copy_kept_is_the_download_with_what_was_measured_of_it() {
     let (status, headers, _) = setup.levels().await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers.contains_key("x-modulo-rendition"), "{headers:?}");
-    // Played from the server's own copy from now on, as it came: Opus.
+    // Played from the server's own copy once the download has gone, as it
+    // came: Opus.
+    setup.state.source_fetches.sweep(std::time::Duration::ZERO);
     let (status, headers, _) = setup.stream(None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!headers.contains_key("x-modulo-streamed"), "{headers:?}");

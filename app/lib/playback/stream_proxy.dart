@@ -23,7 +23,11 @@ import 'dart:typed_data';
 /// What it keeps of a file is checked when the file is opened again: a song
 /// streamed from a source is kept by the server as it plays, and from then
 /// on the same address sends the server's own file, which is another file
-/// altogether.
+/// altogether. A part of one must never follow a part of the other, which
+/// libmpv cannot read and takes for the end of the song. So a song that is
+/// streamed from a source is asked for whole as soon as its first part
+/// comes, in one answer, which is of one file: the server keeps its copy
+/// seconds later, when a player fetching part by part is still at it.
 ///
 /// It listens on the loopback only, at a random path, and fetches only the
 /// addresses it was given: other apps on the device must not be able to use
@@ -62,6 +66,11 @@ class StreamProxy {
   /// How many bytes of finished parts are kept in all, before the parts of
   /// the files played longest ago are let go.
   static const kept = 48 * 1024 * 1024;
+
+  /// The most of a song streamed from a source that is asked for in one go
+  /// after its first part: a song, not a recording hours long, which is
+  /// still read part by part.
+  static const restOfStreamed = 24 * 1024 * 1024;
 
   final String _secret = _randomPath();
   final _byId = <String, _Resource>{};
@@ -341,10 +350,20 @@ class StreamProxy {
     if (resource.nextPieceAfter(start) case final next?) {
       end = math.min(end, next.start);
     }
-    final piece = _Piece(start, end);
+    final piece = _Piece(start, end, opening: resource.opening);
     resource.pieces.add(piece);
     unawaited(_fill(resource, piece, 'bytes=$start-${end - 1}'));
     return piece;
+  }
+
+  /// Asks for all of [resource] after [from] in one go, if it is a song the
+  /// server streams from a source and nothing is kept or arriving there.
+  void _fetchRestOfStreamed(_Resource resource, int from) {
+    final length = resource.length;
+    if (length == null || from >= length) return;
+    if (length - from > restOfStreamed) return;
+    if (resource.pieceAt(from) != null) return;
+    _startPiece(resource, from, length - from);
   }
 
   Future<_Piece> _fetchPiece(_Resource resource, int start, int size) async {
@@ -372,7 +391,7 @@ class StreamProxy {
       return _fetchPiece(resource, start, length - start);
     }
     if (resource.endPiece case final arriving?) return arriving;
-    final piece = _Piece.atEnd(size);
+    final piece = _Piece.atEnd(size, opening: resource.opening);
     resource
       ..endPiece = piece
       ..pieces.add(piece);
@@ -452,6 +471,10 @@ class StreamProxy {
       if (resource.stored && resource.endPiece == null) {
         // Now that it is known where the end is.
         _fetchEnd(resource).ignore();
+      }
+      if (answer.headers.value('x-modulo-streamed') != null) {
+        // Before the server keeps a copy of it, which is another file.
+        _fetchRestOfStreamed(resource, piece.end);
       }
     } else if (answer.statusCode >= 400) {
       final body = await answer.fold<BytesBuilder>(
@@ -538,6 +561,10 @@ class _Resource {
   static int _clock = 0;
   void touch() => touched = ++_clock;
 
+  /// How many times it has been opened afresh: a part asked for before the
+  /// last of them may be of the file as it was.
+  int opening = 0;
+
   /// Notes what the server said of the file in answer to a part, and if it
   /// is another file than the one kept, lets go of what was kept of that.
   void answered({
@@ -546,8 +573,13 @@ class _Resource {
     required String? contentType,
   }) {
     if (this.identity case final kept? when kept != identity) {
-      // Parts still arriving were asked for since, of the file as it is.
-      pieces.removeWhere((piece) => piece.isDone && piece.readers == 0);
+      // Parts still arriving that were asked for since it was opened
+      // afresh are of the file as it is; those asked for before, as the
+      // rest of a song that was streaming, are of the file as it was.
+      pieces.removeWhere(
+        (piece) =>
+            piece.readers == 0 && (piece.isDone || piece.opening < opening),
+      );
     }
     this.identity = identity;
     this.length = length;
@@ -569,6 +601,7 @@ class _Resource {
     if (stale.isEmpty) return;
     pieces.removeWhere(stale.toList().contains);
     length = null;
+    opening++;
   }
 
   _Piece? pieceAt(int position) {
@@ -657,14 +690,22 @@ class _NotRanged implements Exception {
 
 /// Bytes `[start, end)` of a file, as they arrive.
 class _Piece {
-  _Piece(this.start, this.end) : _placed = true;
+  _Piece(this.start, this.end, {required this.opening}) : _placed = true;
+
+  /// Which opening of its file it was asked for in: see
+  /// [_Resource.opening].
+  final int opening;
 
   /// When it was asked for.
   final _asked = Stopwatch()..start();
   Duration get age => _asked.elapsed;
 
   /// The last [size] bytes of a file whose length is not known yet.
-  _Piece.atEnd(int size) : start = -1, end = -1, _placed = false, _size = size;
+  _Piece.atEnd(int size, {required this.opening})
+    : start = -1,
+      end = -1,
+      _placed = false,
+      _size = size;
 
   int start;
   int end;

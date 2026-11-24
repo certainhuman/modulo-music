@@ -13,6 +13,12 @@
 //! answered straight from the source, so that it does not wait for the rest.
 //! A file goes once nobody has used it for a while, and whatever an
 //! interrupted server left behind is cleared away when it starts.
+//!
+//! Until it goes, it is what a song plays from, also once the server has
+//! kept a copy of it: the copy is another file, and a player that began
+//! with the download is still reading it, a part at a time, when the copy
+//! is made. A part of the copy after a part of the download is noise to a
+//! player, which gives the song up there.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -210,6 +216,15 @@ impl SourceFetches {
     /// The download of `id` from `source`, if it streamed lately.
     pub fn of(&self, source: &str, id: &str) -> Option<Arc<SourceFetch>> {
         self.fetches().get(&format!("{source}:{id}")).cloned()
+    }
+
+    /// The download called `name`, as [`SourceFetch::name`] has it, if all
+    /// of it arrived and it has not been let go of.
+    pub fn finished(&self, name: &str) -> Option<Arc<SourceFetch>> {
+        self.fetches()
+            .get(name)
+            .filter(|fetch| fetch.progress().state == Fetching::Done)
+            .cloned()
     }
 
     fn fetches(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<SourceFetch>>> {

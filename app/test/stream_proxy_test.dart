@@ -44,6 +44,10 @@ class _Upstream {
   /// What to refuse with, instead of sending anything.
   (int, String)? refusal;
 
+  /// What the server says of a file besides sending it, by its path: that
+  /// it is streamed from a source, or which rendition it is.
+  final says = <String, Map<String, String>>{};
+
   Uri url(String path) => Uri.parse('http://127.0.0.1:${_server.port}/$path');
 
   Future<void> close() => _server.close(force: true);
@@ -79,6 +83,7 @@ class _Upstream {
         }
       }
     }
+    final said = says[request.uri.path.substring(1)] ?? const {};
     final head = [
       if (partial) 'HTTP/1.1 206 Partial Content' else 'HTTP/1.1 200 OK',
       'Content-Type: audio/ogg',
@@ -106,6 +111,7 @@ class _Upstream {
     if (partial) {
       response.headers.set('content-range', 'bytes $start-$end/${file.length}');
     }
+    said.forEach(response.headers.set);
     response.add(Uint8List.sublistView(file, start, end + 1));
     await response.close();
   }
@@ -386,6 +392,51 @@ void main() {
       expect(again[3].bytes, after.sublist(8294));
     },
   );
+
+  test('a song the server keeps while it is still being read is read to '
+      'its end as it began', () async {
+    // A song streamed for the first time: a few seconds in, the server
+    // keeps a copy of its own, and from then on the same address sends
+    // that copy, which is another file altogether.
+    final streamed = _file(6000000);
+    final kept = Uint8List.fromList([
+      for (final byte in _file(5200000)) byte ^ 0x5a,
+    ]);
+    upstream
+      ..files['song'] = streamed
+      ..says['song'] = {'x-modulo-streamed': 'true'};
+    final local = await proxy.address(upstream.url('song'), headers: signedIn);
+
+    // libmpv reads on from the start, and has the first of it...
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final request = await client.getUrl(local);
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+    final response = await request.close();
+    final read = BytesBuilder(copy: false);
+    final chunks = StreamIterator(response);
+    while (read.length < 300000 && await chunks.moveNext()) {
+      read.add(chunks.current);
+    }
+    // ...when the server keeps its copy.
+    upstream
+      ..files['song'] = kept
+      ..says['song'] = {'x-modulo-rendition': 'kept'};
+    while (await chunks.moveNext()) {
+      read.add(chunks.current);
+    }
+
+    // Every byte of it is the stream's: no part of the copy follows.
+    final bytes = read.takeBytes();
+    expect(bytes.length, streamed.length);
+    expect(bytes, streamed);
+    // All of it after its first part was asked for in one go, as soon as
+    // that part's answer said it was streamed: one answer is of one file.
+    expect(upstream.asked, [
+      'song bytes=0-262143',
+      'song bytes=262144-${streamed.length - 1}',
+    ]);
+  });
 
   test('only what the proxy gave out can be fetched through it', () async {
     upstream.files['song.opus'] = _file(1000);

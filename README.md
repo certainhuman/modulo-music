@@ -826,6 +826,10 @@ under `streaming/` in the data folder:
   the server looks the song up again and carries on.
 - The file goes once nobody has used it for ten minutes. Whatever a server
   stopped part way through leaves there is deleted when it starts again.
+- Until it goes, it is what the song plays from, also once the server has
+  kept its copy (below). The copy is another file, and a player fetches a
+  song a part at a time: a part of the copy after a part of the download is
+  noise to it, at which it gave the song up and went on to the next.
 
 Asked directly (see above), YouTube Music finds a song and its address in
 under a second. yt-dlp, when it has to be asked instead, takes about five
@@ -847,8 +851,10 @@ waits up to 30 seconds for a track to start. So that a song starts at once:
 
 The first time a track streams, the server also keeps a copy of it, as a
 fetch would, made from the download it streamed from, with the loudness and
-levels worked out from that download. After that the track plays from that
-copy. Until its loudness is known it plays at the gain assumed for audio not
+levels worked out from that download. The track plays from that copy once
+the download has gone, ten minutes after it was last read, and at once for
+whoever asks for the copy by its rendition, as a download to a device does.
+Until its loudness is known it plays at the gain assumed for audio not
 yet measured. A copy asked for after the download has gone, as after the
 server restarts, is fetched from YouTube again, the same video.
 
@@ -1705,7 +1711,10 @@ connections to the server open and asks for bounded parts of a file, so each
 connection can be used again. It fetches the start and end of a song the
 server keeps a file of as soon as it is chosen, and keeps the starts and ends
 of recent songs. Songs streamed from a source are only fetched where libmpv
-asks. In tests with a 200 ms round trip, a song started in 0.8 s instead of
+asks, and then all of what follows in one go, up to 24 MB: the server keeps
+its own copy of such a song seconds after it starts, another file at the
+same address, and one answer is of one file. In tests with a 200 ms round
+trip, a song started in 0.8 s instead of
 2.7 s, and skipping to another in 0.3 s. The proxy only answers at a random
 path on the loopback, and only for the songs it was given, so other apps on
 the device cannot fetch through the person's sign-in. A web browser keeps its

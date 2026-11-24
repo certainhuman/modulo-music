@@ -108,7 +108,9 @@ pub async fn stream_track(
 }
 
 /// Streams track `id`: the rendition asked for, or else the best; or, with
-/// none at all, from a source that can stream it.
+/// none at all, from a source that can stream it. The best, where it is
+/// the copy kept of a song that streamed lately, is sent from the download
+/// that streamed while that lasts.
 pub async fn stream_by_id(
     state: &AppState,
     id: Uuid,
@@ -136,6 +138,28 @@ pub async fn stream_by_id(
             ApiError::NoAudio
         });
     };
+
+    // The copy kept of a song that streamed is another file than the
+    // download it was made from, and a player that began with the download
+    // is still asking for it, a part at a time, when the copy is made. For
+    // as long as the download lasts, whoever asks for the best audio is
+    // answered from it, so that no part of one file follows a part of the
+    // other; the copy takes over once nobody has read the download for a
+    // while.
+    if asked.is_none()
+        && let Some(origin) = store::rendition_origin(&state.db, rendition.id).await?
+        && let Some(download) = state
+            .source_fetches
+            .finished(&SourceLevels::key_of_rendition(
+                &rendition.provider,
+                &origin,
+            ))
+    {
+        let range = request.headers().get(RANGE);
+        if let Ok(Answer::Response(response)) = download.answer(range, range.is_some()).await {
+            return Ok(response);
+        }
+    }
 
     let path = rendition_file(
         state.local.as_deref(),

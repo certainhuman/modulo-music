@@ -29,6 +29,12 @@ import 'dart:typed_data';
 /// comes, in one answer, which is of one file: the server keeps its copy
 /// seconds later, when a player fetching part by part is still at it.
 ///
+/// A file the server keeps can change too, as when better audio replaces
+/// it. Once the server has said which of the track's renditions it is
+/// sending, the rest of the file is asked for of that rendition, until the
+/// file is opened afresh; and no answer to libmpv ever carries parts of two
+/// files, whatever the server sends.
+///
 /// It listens on the loopback only, at a random path, and fetches only the
 /// addresses it was given: other apps on the device must not be able to use
 /// it to fetch through the person's sign-in.
@@ -237,6 +243,9 @@ class StreamProxy {
       }
       length = resource.length!;
     }
+    // What the server said of the file whose length this answer gives: every
+    // part sent in it must be of that file.
+    final identity = resource.identity;
 
     final start = asked.start ?? math.max(0, length - asked.suffix!);
     final end = math.min(asked.end ?? length - 1, length - 1);
@@ -266,10 +275,21 @@ class StreamProxy {
     var size = firstPart;
     var sent = 0;
     while (position <= end) {
-      final piece =
-          resource.pieceAt(position) ?? _startPiece(resource, position, size);
+      var kept = resource.pieceAt(position);
+      if (kept != null &&
+          await kept.answered is! _Refused &&
+          kept.identity != identity) {
+        // Kept of the file as it was, while something still read it.
+        resource.pieces.remove(kept);
+        kept = null;
+      }
+      final piece = kept ?? _startPiece(resource, position, size);
       if (await piece.answered case final _Refused refused) {
         throw HttpException('The server refused a part: ${refused.status}');
+      }
+      if (piece.identity != identity) {
+        // Ended here, rather than go on with another file.
+        throw HttpException('The file changed while it was being sent');
       }
       final after = piece.end;
       piece.readers++;
@@ -434,7 +454,8 @@ class StreamProxy {
   }
 
   Future<void> _fillOnce(_Resource resource, _Piece piece, String range) async {
-    final upstream = await _client.getUrl(resource.upstream);
+    final pinned = resource.rendition;
+    final upstream = await _client.getUrl(resource.asked);
     _ask(upstream, resource, range);
     final answer = await upstream.close();
     final sent = answer.statusCode == HttpStatus.partialContent
@@ -442,10 +463,20 @@ class StreamProxy {
             answer.headers.value(HttpHeaders.contentRangeHeader),
           )
         : null;
+    final rendition = answer.headers.value('x-modulo-rendition');
+    final identity = [
+      sent?.length,
+      rendition,
+      answer.headers.value('x-modulo-streamed'),
+      answer.headers.value(HttpHeaders.lastModifiedHeader),
+    ].join(' ');
 
     if (piece.isAnswered) {
-      // A second attempt: the rest must follow on from what came.
-      if (sent == null || sent.start != piece.start + piece.received) {
+      // A second attempt: the rest must follow on from what came, of the
+      // same file.
+      if (sent == null ||
+          sent.start != piece.start + piece.received ||
+          identity != piece.identity) {
         await answer.drain<void>().catchError((_) {});
         throw HttpException('The server did not send the rest of a part');
       }
@@ -454,13 +485,10 @@ class StreamProxy {
         await answer.drain<void>().catchError((_) {});
         throw HttpException('The server sent another part than asked for');
       }
+      piece.identity = identity;
       resource.answered(
-        identity: [
-          sent.length,
-          answer.headers.value('x-modulo-rendition'),
-          answer.headers.value('x-modulo-streamed'),
-          answer.headers.value(HttpHeaders.lastModifiedHeader),
-        ].join(' '),
+        identity: identity,
+        rendition: rendition,
         length: sent.length!,
         contentType: answer.headers.value(HttpHeaders.contentTypeHeader),
       );
@@ -477,6 +505,11 @@ class StreamProxy {
         _fetchRestOfStreamed(resource, piece.end);
       }
     } else if (answer.statusCode >= 400) {
+      if (pinned != null && resource.rendition == pinned) {
+        // Gone, as when better audio replaced it: what the server has now
+        // is asked for next.
+        resource.rendition = null;
+      }
       final body = await answer.fold<BytesBuilder>(
         BytesBuilder(copy: false),
         (builder, bytes) => builder..add(bytes),
@@ -557,6 +590,19 @@ class _Resource {
   /// length, its rendition and when it changed.
   String? identity;
 
+  /// The rendition the server last said it was sending, which the rest of
+  /// the file is asked for of until it is opened afresh: the server's best
+  /// can change part way through, as when better audio replaces it.
+  String? rendition;
+
+  /// Where parts of it are asked for.
+  Uri get asked => switch (rendition) {
+    null => upstream,
+    final rendition => upstream.replace(
+      queryParameters: {...upstream.queryParameters, 'rendition': rendition},
+    ),
+  };
+
   int touched = 0;
   static int _clock = 0;
   void touch() => touched = ++_clock;
@@ -569,19 +615,25 @@ class _Resource {
   /// is another file than the one kept, lets go of what was kept of that.
   void answered({
     required String identity,
+    required String? rendition,
     required int length,
     required String? contentType,
   }) {
     if (this.identity case final kept? when kept != identity) {
-      // Parts still arriving that were asked for since it was opened
-      // afresh are of the file as it is; those asked for before, as the
-      // rest of a song that was streaming, are of the file as it was.
+      // Parts of another file go. Of those not answered yet, the ones asked
+      // for since it was opened afresh are taken to be of the file as it
+      // is; those asked for before, as the rest of a song that was
+      // streaming, of the file as it was.
       pieces.removeWhere(
         (piece) =>
-            piece.readers == 0 && (piece.isDone || piece.opening < opening),
+            piece.readers == 0 &&
+            (piece.isAnswered
+                ? piece.identity != identity
+                : piece.opening < opening),
       );
     }
     this.identity = identity;
+    this.rendition = rendition;
     this.length = length;
     this.contentType = contentType ?? this.contentType;
   }
@@ -601,6 +653,7 @@ class _Resource {
     if (stale.isEmpty) return;
     pieces.removeWhere(stale.toList().contains);
     length = null;
+    rendition = null;
     opening++;
   }
 
@@ -716,6 +769,10 @@ class _Piece {
   final _chunks = <Uint8List>[];
   int received = 0;
   int readers = 0;
+
+  /// What the server's answer said of the file this is part of: see
+  /// [_Resource.identity].
+  String? identity;
 
   final _answered = Completer<_Outcome>();
   Future<_Outcome> get answered => _answered.future;

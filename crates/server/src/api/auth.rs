@@ -283,13 +283,19 @@ pub async fn set_up(
 ) -> Result<Response, ApiError> {
     check_cookie_request(request.cookie, &headers)?;
     let username = validated(&request.username, &request.password)?;
+    let already_set_up = ApiError::Conflict {
+        code: "already_set_up",
+        message: "this server already has an account; sign in instead",
+    };
+    // Before the password is hashed, which anyone could otherwise have the
+    // server do over and over.
+    if store::has_users(&state.db).await? {
+        return Err(already_set_up);
+    }
     let password_hash = password::hash(request.password).await?;
     let user = store::create_first_user(&state.db, &username, &password_hash)
         .await?
-        .ok_or(ApiError::Conflict {
-            code: "already_set_up",
-            message: "this server already has an account; sign in instead",
-        })?;
+        .ok_or(already_set_up)?;
     tracing::info!(username = %user.username, "created the first account");
     library::welcome(&state.db, user.id).await?;
     let device_name = request.device_name.as_deref();
@@ -312,26 +318,34 @@ pub async fn sign_in(
 ) -> Result<Response, ApiError> {
     check_cookie_request(request.cookie, &headers)?;
     let username = request.username.trim();
-    let limiter = &state.sign_in_limiter;
-    limiter
-        .check(address, username)
+    let attempt = state
+        .sign_in_limiter
+        .attempt(address, username)
         .map_err(ApiError::TooManyAttempts)?;
     let found = store::find_for_sign_in(&state.db, username).await?;
-    let Some(found) = found else {
+    let right = match &found {
+        Some(found) => password::verify(request.password, found.password_hash.clone()).await,
         // Take as long as a real check would, and answer the same way, so
         // the reply does not give away whether the username exists.
-        password::verify_nothing(request.password).await;
-        limiter.failed(address, username);
-        tracing::info!(%address, "sign-in with a wrong username or password");
-        return Err(ApiError::InvalidCredentials);
+        None => password::verify_nothing(request.password)
+            .await
+            .map(|()| false),
+    };
+    let found = match (right, found) {
+        (Ok(true), Some(found)) => {
+            attempt.succeeded();
+            found
+        }
+        (Err(error), _) => {
+            attempt.unchecked();
+            return Err(error.into());
+        }
+        _ => {
+            tracing::info!(%address, "sign-in with a wrong username or password");
+            return Err(ApiError::InvalidCredentials);
+        }
     };
     let checked = found.password_hash;
-    if !password::verify(request.password, checked.clone()).await {
-        limiter.failed(address, username);
-        tracing::info!(%address, "sign-in with a wrong username or password");
-        return Err(ApiError::InvalidCredentials);
-    }
-    limiter.succeeded(address, username);
     // Only once the password is found right, so that it gives away nothing
     // to someone guessing.
     if found.disabled {
@@ -393,19 +407,21 @@ pub async fn change_password(
 ) -> Result<StatusCode, ApiError> {
     auth::validate_password(&request.new_password).map_err(ApiError::BadRequest)?;
     // A stolen token must not be a way to guess the password behind it.
-    let limiter = &state.sign_in_limiter;
-    let username = &session.user.username;
-    limiter
-        .check(address, username)
+    let attempt = state
+        .sign_in_limiter
+        .attempt(address, &session.user.username)
         .map_err(ApiError::TooManyAttempts)?;
     let stored_hash = store::password_hash(&state.db, session.user.id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    if !password::verify(request.current_password, stored_hash.clone()).await {
-        limiter.failed(address, username);
-        return Err(ApiError::InvalidCredentials);
+    match password::verify(request.current_password, stored_hash.clone()).await {
+        Ok(true) => attempt.succeeded(),
+        Ok(false) => return Err(ApiError::InvalidCredentials),
+        Err(error) => {
+            attempt.unchecked();
+            return Err(error.into());
+        }
     }
-    limiter.succeeded(address, username);
     let new_hash = password::hash(request.new_password).await?;
     let changed = store::set_password(
         &state.db,

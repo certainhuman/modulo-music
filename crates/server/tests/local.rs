@@ -457,6 +457,127 @@ async fn retagging_a_file_moves_its_rendition() {
     assert_eq!(codecs(&album["tracks"][0]), ["wav"]);
 }
 
+impl Harness {
+    /// Makes the track a favourite, puts it in a playlist and records a
+    /// play of it.
+    async fn keep(&self, track_id: &str) {
+        let request = Request::put(format!("/api/v1/favourites/{track_id}"))
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, _) = send_raw(&self.app, request).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, playlist) =
+            post(&self.app, "/api/v1/playlists", json!({ "name": "Kept" })).await;
+        assert_eq!(status, StatusCode::OK, "{playlist}");
+        let id = playlist["id"].as_str().unwrap();
+        let path = format!("/api/v1/playlists/{id}/tracks");
+        let (status, body) = post(&self.app, &path, json!({ "track_id": track_id })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let play = json!({ "track_id": track_id, "played_at": 1_000, "listened_ms": 60_000 });
+        let (status, body) = post(&self.app, "/api/v1/plays", json!({ "plays": [play] })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// How many favourites, playlist entries and plays `track_id` has.
+    async fn kept(&self, track_id: &str) -> (i64, i64, i64) {
+        let id = uuid::Uuid::parse_str(track_id).unwrap();
+        sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM favourite_track WHERE track_id = ?1),
+                    (SELECT COUNT(*) FROM playlist_entry WHERE track_id = ?1),
+                    (SELECT COUNT(*) FROM play WHERE track_id = ?1)",
+        )
+        .bind(id)
+        .fetch_one(&self.state.db)
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn correcting_a_files_tags_keeps_its_track_and_what_people_kept_of_it() {
+    let h = Harness::new().await;
+    h.folder.write_song("song.wav", NIGHT_DRIVE);
+    h.scan().await;
+    let album = h.only_album().await;
+    let track_id = album["tracks"][0]["id"].as_str().unwrap().to_owned();
+    h.keep(&track_id).await;
+
+    // Written again as it was, as a tagger saving levels in it would.
+    h.folder.write_song("song.wav", NIGHT_DRIVE);
+    assert_eq!(h.scan().await.updated, 1);
+    assert_eq!(h.only_album().await["tracks"][0]["id"], track_id.as_str());
+
+    h.folder.write_song(
+        "song.wav",
+        Song {
+            title: Some("Night Drive (Extended Mix)"),
+            artist: Some("The Placeholders & Friends"),
+            track: Some(4),
+            ..NIGHT_DRIVE
+        },
+    );
+    assert_eq!(h.scan().await.updated, 1);
+
+    let album = h.only_album().await;
+    assert_eq!(titles(&album), [(1, 4, "Night Drive (Extended Mix)")]);
+    let track = &album["tracks"][0];
+    assert_eq!(track["id"], track_id.as_str());
+    assert_eq!(track["artists"][0]["name"], "The Placeholders & Friends");
+    assert_eq!(codecs(track), ["wav"]);
+    assert_eq!(h.kept(&track_id).await, (1, 1, 1));
+    // The artist only the old tags named is gone.
+    let artists = h.items("artists").await;
+    assert_eq!(artists.len(), 1, "{artists:?}");
+
+    // Off its album, it is still the same track.
+    h.folder.write_song(
+        "song.wav",
+        Song {
+            album: None,
+            ..NIGHT_DRIVE
+        },
+    );
+    h.scan().await;
+    assert!(h.items("albums").await.is_empty());
+    assert_eq!(h.kept(&track_id).await, (1, 1, 1));
+}
+
+#[tokio::test]
+async fn retagging_a_file_as_a_musicbrainz_recording_brings_along_what_people_kept() {
+    let h = Harness::new().await;
+    let imported = h.import_ok_computer().await;
+    let demo = Song {
+        title: Some("Paranoid Android (demo)"),
+        artist: Some("Radiohead"),
+        album: Some("OK Computer"),
+        ..Song::default()
+    };
+    h.folder.write_song("demo.wav", demo);
+    h.scan().await;
+    let album = h.only_album().await;
+    assert_eq!(album["tracks"].as_array().unwrap().len(), 13);
+    let demo_id = album["tracks"][12]["id"].as_str().unwrap().to_owned();
+    h.keep(&demo_id).await;
+
+    h.folder.write_song(
+        "demo.wav",
+        Song {
+            title: Some("Paranoid Android"),
+            recording_mbid: Some(PARANOID_ANDROID),
+            ..demo
+        },
+    );
+    h.scan().await;
+
+    let album = h.only_album().await;
+    assert_eq!(album["tracks"].as_array().unwrap().len(), 12);
+    let paranoid_android = imported["tracks"][1]["id"].as_str().unwrap();
+    assert_eq!(album["tracks"][1]["id"], paranoid_android);
+    assert_eq!(codecs(&album["tracks"][1]), ["wav"]);
+    assert_eq!(h.kept(paranoid_android).await, (1, 1, 1));
+    assert_eq!(h.kept(&demo_id).await, (0, 0, 0));
+}
+
 #[tokio::test]
 async fn unreadable_hidden_and_non_audio_files_do_not_stop_a_scan() {
     let h = Harness::new().await;

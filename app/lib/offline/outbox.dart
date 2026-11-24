@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/features/library/collections.dart';
@@ -81,7 +82,9 @@ final class PlayReport extends Pending {
 /// Changes go here when they cannot reach the server, and plays always do,
 /// so none is lost to a dropped connection or a closed app. Everything is
 /// sent, in order, whenever the server can be reached: at once if it can be
-/// now, and otherwise when the app finds it again.
+/// now, and otherwise when the app finds it again. If the server fails in a
+/// way that may pass, as it does while it restarts behind a proxy, what is
+/// waiting is sent again a while later, after longer each time.
 ///
 /// It is kept with the rest of what is saved for the account, so signing
 /// out drops it.
@@ -91,12 +94,32 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   /// Plays the server takes in one request.
   static const _playsPerRequest = 500;
 
+  /// How long after the server failed what is waiting is sent again: the
+  /// first wait, then the next if it fails again, the last repeating.
+  static const retryAfter = [
+    Duration(seconds: 5),
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+  ];
+
+  /// The changes to what is waiting, one after another, so that each
+  /// starts from what the last left.
+  Future<void> _changes = Future.value();
+
   bool _sending = false;
+
+  /// Whether more was asked to be sent while sending.
+  bool _sendAgain = false;
+
+  Timer? _retry;
+  int _failedInARow = 0;
 
   @override
   Future<List<Pending>> build() async {
     // A different account has its own outbox.
     ref.watch(serverApiProvider);
+    ref.onDispose(() => _retry?.cancel());
     final saved = await ref.watch(offlineStoreProvider).readDocument(_document);
     final items = saved?['items'] as List<dynamic>? ?? const [];
     // Kinds this version does not know, from a newer one, are dropped.
@@ -115,83 +138,154 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   /// A favourite change replaces any change to the same track still
   /// waiting: only the last one matters.
   Future<void> add(Pending pending) async {
-    final now = await future;
-    await _save([
-      for (final other in now)
-        if (!(pending is FavouriteChange &&
-            other is FavouriteChange &&
-            other.trackId == pending.trackId))
-          other,
-      pending,
-    ]);
-    if (ref.read(onlineProvider)) unawaited(send());
+    await _change(
+      (now) => [
+        for (final other in now)
+          if (!(pending is FavouriteChange &&
+              other is FavouriteChange &&
+              other.trackId == pending.trackId))
+            other,
+        pending,
+      ],
+    );
+    if (ref.mounted && ref.read(onlineProvider)) unawaited(send());
   }
 
   /// Drops any change to [trackId]'s favourite that is waiting, because a
   /// newer one reached the server directly.
-  Future<void> forgetFavourite(String trackId) async {
-    final now = await future;
-    if (!now.any((p) => p is FavouriteChange && p.trackId == trackId)) return;
-    await _save([
+  Future<void> forgetFavourite(String trackId) => _change((now) {
+    if (!now.any((p) => p is FavouriteChange && p.trackId == trackId)) {
+      return null;
+    }
+    return [
       for (final other in now)
         if (!(other is FavouriteChange && other.trackId == trackId)) other,
-    ]);
-  }
+    ];
+  });
 
-  /// Sends everything waiting. Stops at the first sign that the server
-  /// cannot be reached, keeping the rest. Something the server refuses for
-  /// good, such as a favourite of a track it no longer has, is dropped.
+  /// Sends everything waiting, and whatever is added meanwhile. Stops at
+  /// the first sign that the server cannot be reached or has failed,
+  /// keeping the rest. Something the server refuses for good, such as a
+  /// favourite of a track it no longer has, is dropped.
   Future<void> send() async {
-    if (_sending) return;
+    if (_sending) {
+      // The send under way goes on to it.
+      _sendAgain = true;
+      return;
+    }
     _sending = true;
-    final api = ref.read(serverApiProvider);
+    _retry?.cancel();
     var favouritesChanged = false;
     try {
-      final waiting = await future;
-      final done = <Pending>{};
-      for (final change in waiting.whereType<FavouriteChange>()) {
-        try {
-          change.favourite
-              ? await api.addFavourite(change.trackId)
-              : await api.removeFavourite(change.trackId);
-          favouritesChanged = true;
-        } on ServerUnreachableException {
-          return;
-        } on SignedOutException {
-          return;
-        } on ServerException catch (error) {
-          _log('Dropped a favourite change the server refused', error);
-        }
-        done.add(change);
-      }
-      final plays = waiting.whereType<PlayReport>().toList();
-      for (var start = 0; start < plays.length; start += _playsPerRequest) {
-        final batch = plays.skip(start).take(_playsPerRequest).toList();
-        try {
-          await api.recordPlays([for (final play in batch) play.toServer()]);
-        } on ServerUnreachableException {
-          return;
-        } on SignedOutException {
-          return;
-        } on ServerException catch (error) {
-          _log('Dropped plays the server refused', error);
-        }
-        done.addAll(batch);
-      }
-      if (done.isNotEmpty && ref.mounted) {
-        // Anything added while sending stays.
-        final now = state.value ?? const <Pending>[];
-        await _save([
-          for (final pending in now)
-            if (!done.contains(pending)) pending,
-        ]);
-      }
+      do {
+        _sendAgain = false;
+        final (:sentAll, :favourites) = await _sendWaiting();
+        favouritesChanged |= favourites;
+        if (!sentAll) break;
+      } while (_sendAgain && ref.mounted);
     } finally {
       _sending = false;
       if (favouritesChanged && ref.mounted) {
         ref.invalidate(favouritesProvider);
       }
     }
+  }
+
+  /// Sends what is waiting now, once. Says whether all of it was dealt
+  /// with, and whether any favourite changed.
+  Future<({bool sentAll, bool favourites})> _sendWaiting() async {
+    if (!ref.mounted) return (sentAll: false, favourites: false);
+    final api = ref.read(serverApiProvider);
+    await future;
+    final waiting = state.value ?? const <Pending>[];
+    final done = <Pending>{};
+    var favourites = false;
+    try {
+      for (final change in waiting.whereType<FavouriteChange>()) {
+        final delivery = await _deliver(
+          () => change.favourite
+              ? api.addFavourite(change.trackId)
+              : api.removeFavourite(change.trackId),
+          refused: 'Dropped a favourite change the server refused',
+        );
+        if (delivery == _Delivery.later) {
+          return (sentAll: false, favourites: favourites);
+        }
+        favourites |= delivery == _Delivery.taken;
+        done.add(change);
+      }
+      final plays = waiting.whereType<PlayReport>().toList();
+      for (var start = 0; start < plays.length; start += _playsPerRequest) {
+        final batch = plays.skip(start).take(_playsPerRequest).toList();
+        final delivery = await _deliver(
+          () => api.recordPlays([for (final play in batch) play.toServer()]),
+          refused: 'Dropped plays the server refused',
+        );
+        if (delivery == _Delivery.later) {
+          return (sentAll: false, favourites: favourites);
+        }
+        done.addAll(batch);
+      }
+      return (sentAll: true, favourites: favourites);
+    } finally {
+      // Anything added while sending stays.
+      if (done.isNotEmpty) {
+        await _change(
+          (now) => [
+            for (final pending in now)
+              if (!done.contains(pending)) pending,
+          ],
+        );
+      }
+    }
+  }
+
+  /// Makes one request of the server, and says what became of it.
+  Future<_Delivery> _deliver(
+    Future<void> Function() request, {
+    required String refused,
+  }) async {
+    try {
+      await request();
+      _failedInARow = 0;
+      return _Delivery.taken;
+    } on ServerUnreachableException {
+      // Sent when the app finds the server again.
+      return _Delivery.later;
+    } on SignedOutException {
+      return _Delivery.later;
+    } on ServerException catch (error) {
+      if (error.temporary) {
+        _log('The server failed; sending again later', error);
+        _retryLater();
+        return _Delivery.later;
+      }
+      _log(refused, error);
+      return _Delivery.refused;
+    }
+  }
+
+  void _retryLater() {
+    final wait = retryAfter[math.min(_failedInARow, retryAfter.length - 1)];
+    _failedInARow++;
+    _retry?.cancel();
+    _retry = Timer(wait, () {
+      if (ref.mounted) unawaited(send());
+    });
+  }
+
+  /// Changes what is waiting to what [change] makes of it, once the
+  /// changes before have been made. A `null` from [change] changes nothing.
+  Future<void> _change(List<Pending>? Function(List<Pending> now) change) {
+    final changed = _changes.then((_) async {
+      if (!ref.mounted) return;
+      await future;
+      if (!ref.mounted) return;
+      final next = change(state.value ?? const <Pending>[]);
+      if (next != null) await _save(next);
+    });
+    _changes = changed.then<void>((_) {}, onError: (Object _) {});
+    return changed;
   }
 
   Future<void> _save(List<Pending> items) async {
@@ -204,6 +298,18 @@ class Outbox extends AsyncNotifier<List<Pending>> {
 
   static void _log(String message, Object error) =>
       log(message, name: 'modulo.outbox', error: error);
+}
+
+/// What became of a request to the server.
+enum _Delivery {
+  /// The server took it.
+  taken,
+
+  /// The server refused it for good: it is not sent again.
+  refused,
+
+  /// It is to be sent again later.
+  later,
 }
 
 final outboxProvider = AsyncNotifierProvider<Outbox, List<Pending>>(Outbox.new);

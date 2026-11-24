@@ -221,9 +221,25 @@ class SessionController extends AsyncNotifier<Session?> {
   /// [keptAfterSigningOut], in case it signs in here again, unless
   /// [removeDownloads]. Everything else saved for it goes at once, as does
   /// everything in a web browser, which keeps no downloads.
+  ///
+  /// A web browser is signed in by a cookie that only the server can make
+  /// it forget, so there the server is told first. If it cannot be, this
+  /// throws a [ServerException] and the browser stays signed in, to try
+  /// again: signed out on the page alone, it would be signed in again the
+  /// next time the app opened.
   Future<void> signOut({bool removeDownloads = false}) async {
     final tools = _tools();
     final session = state.value;
+    if (tools.cookie && session != null) {
+      try {
+        await _api(tools, session.token).signOut();
+      } on SignedOutException {
+        // The server had forgotten it already.
+      }
+      await _leave(tools, removeSaved: removeDownloads);
+      if (ref.mounted) state = const AsyncData(null);
+      return;
+    }
     await _leave(tools, removeSaved: removeDownloads);
     if (ref.mounted) state = const AsyncData(null);
     if (session == null) return;

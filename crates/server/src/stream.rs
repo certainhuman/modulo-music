@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::body::Bytes;
 use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use tokio::sync::{OnceCell, Semaphore};
 use uuid::Uuid;
@@ -31,6 +32,11 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
 const UNDATED_LIFETIME: Duration = Duration::from_secs(60 * 60);
 /// Waiting for the source to start sending.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a source may send nothing while more of its answer is waited
+/// for, its headers included, before it is taken to have stalled: a stalled
+/// stream would otherwise hold up the player, and the download that a copy
+/// of the track is kept from, for good.
+pub const READ_IDLE: Duration = Duration::from_secs(30);
 /// How long a lookup that failed is remembered: a player opening a track
 /// early and again when it is reached, and an app asking why it failed, all
 /// get the same answer at once instead of a lookup each.
@@ -82,6 +88,8 @@ pub struct StreamResolver {
     /// the first rather than starting another.
     looking: Mutex<HashMap<StreamKey, Lookup>>,
     permits: Semaphore,
+    /// See [`READ_IDLE`].
+    read_idle: Duration,
     /// Tracks a copy has been asked for since the server started.
     kept: Mutex<HashSet<Uuid>>,
     /// The very match of tracks added from a link: their own pages, which
@@ -101,9 +109,17 @@ impl StreamResolver {
             failed: Mutex::new(HashMap::new()),
             looking: Mutex::new(HashMap::new()),
             permits: Semaphore::new(LOOKUPS_AT_ONCE),
+            read_idle: READ_IDLE,
             kept: Mutex::new(HashSet::new()),
             pinned: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Takes a source to have stalled after `idle` without a byte, rather
+    /// than [`READ_IDLE`].
+    pub fn with_read_idle(mut self, idle: Duration) -> Self {
+        self.read_idle = idle;
+        self
     }
 
     /// Has `key` stream from `candidate`, its own page, rather than from
@@ -342,10 +358,48 @@ impl StreamResolver {
         if let Some(range) = range {
             request = request.header(RANGE, range);
         }
-        request
-            .send()
-            .await
-            .map_err(|_| "The source of the stream could not be reached.".to_owned())
+        match tokio::time::timeout(CONNECT_TIMEOUT + self.read_idle, request.send()).await {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(_)) => Err("The source of the stream could not be reached.".to_owned()),
+            Err(_) => Err("The source of the stream did not answer.".to_owned()),
+        }
+    }
+
+    /// The next part of an answer from [`Self::open`], `None` at its end,
+    /// or why there is none: the connection broke, or the source stalled.
+    pub async fn next_chunk(
+        &self,
+        answer: &mut reqwest::Response,
+    ) -> Result<Option<Bytes>, String> {
+        match tokio::time::timeout(self.read_idle, answer.chunk()).await {
+            Ok(chunk) => chunk.map_err(|error| format!("the stream broke off: {error}")),
+            Err(_) => Err(format!(
+                "the source sent nothing for {} seconds",
+                self.read_idle.as_secs_f32()
+            )),
+        }
+    }
+
+    /// The body of an answer from [`Self::open`], to pass on as it comes.
+    /// It ends in an error if the source stalls while more is waited for.
+    /// A client that stops reading for a while, as a paused player does,
+    /// does not count against the source.
+    pub fn body_of(
+        self: &Arc<Self>,
+        answer: reqwest::Response,
+    ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
+        let streams = Arc::clone(self);
+        futures_util::stream::unfold(Some(answer), move |answer| {
+            let streams = Arc::clone(&streams);
+            async move {
+                let mut answer = answer?;
+                match streams.next_chunk(&mut answer).await {
+                    Ok(Some(bytes)) => Some((Ok(bytes), Some(answer))),
+                    Ok(None) => None,
+                    Err(reason) => Some((Err(std::io::Error::other(reason)), None)),
+                }
+            }
+        })
     }
 
     /// Has the server keep its own copy of a track that streamed: the very

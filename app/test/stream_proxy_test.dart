@@ -48,13 +48,21 @@ class _Upstream {
   /// it is streamed from a source, or which rendition it is.
   final says = <String, Map<String, String>>{};
 
+  /// The renditions that can be asked for by name, by path and then name.
+  final renditions = <String, Map<String, Uint8List>>{};
+
   Uri url(String path) => Uri.parse('http://127.0.0.1:${_server.port}/$path');
 
   Future<void> close() => _server.close(force: true);
 
   Future<void> _answer(HttpRequest request) async {
     final range = request.headers.value(HttpHeaders.rangeHeader);
-    asked.add('${request.uri.path.substring(1)} ${range ?? 'all'}');
+    final path = request.uri.path.substring(1);
+    final rendition = request.uri.queryParameters['rendition'];
+    asked.add(
+      '$path${rendition == null ? '' : '?rendition=$rendition'} '
+      '${range ?? 'all'}',
+    );
     connections.add(request.connectionInfo!.remotePort);
     if (request.headers.value('authorization') != 'Bearer secret') {
       allSignedIn = false;
@@ -68,7 +76,19 @@ class _Upstream {
       await response.close();
       return;
     }
-    final file = files[request.uri.path.substring(1)]!;
+    if (rendition != null && renditions[path]?[rendition] == null) {
+      response
+        ..statusCode = 404
+        ..headers.contentType = ContentType.json
+        ..write(
+          '{"error": {"code": "not_found", "message": "no such rendition"}}',
+        );
+      await response.close();
+      return;
+    }
+    final file = rendition == null
+        ? files[path]!
+        : renditions[path]![rendition]!;
     var start = 0;
     var end = file.length - 1;
     final match = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(range ?? '');
@@ -83,7 +103,7 @@ class _Upstream {
         }
       }
     }
-    final said = says[request.uri.path.substring(1)] ?? const {};
+    final said = {...?says[path], 'x-modulo-rendition': ?rendition};
     final head = [
       if (partial) 'HTTP/1.1 206 Partial Content' else 'HTTP/1.1 200 OK',
       'Content-Type: audio/ogg',
@@ -436,6 +456,93 @@ void main() {
       'song bytes=0-262143',
       'song bytes=262144-${streamed.length - 1}',
     ]);
+  });
+
+  group('a stored song upgraded while it is read', () {
+    final first = _file(3000000);
+    final better = Uint8List.fromList([
+      for (final byte in _file(2500000)) byte ^ 0x5a,
+    ]);
+
+    /// libmpv reading on from the start of the song, which the server
+    /// replaces with [better] once 300000 bytes have been read, after which
+    /// [stillThere] says whether the first rendition can still be had.
+    Future<Uint8List> readWhileUpgraded(
+      Uri local, {
+      required bool stillThere,
+    }) async {
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(local);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+      final response = await request.close();
+      final read = BytesBuilder(copy: false);
+      final chunks = StreamIterator(response);
+      try {
+        while (read.length < 300000 && await chunks.moveNext()) {
+          read.add(chunks.current);
+        }
+        upstream
+          ..files['song'] = better
+          ..says['song'] = {'x-modulo-rendition': 'better'}
+          ..renditions['song'] = {
+            if (stillThere) 'first': first,
+            'better': better,
+          };
+        while (await chunks.moveNext()) {
+          read.add(chunks.current);
+        }
+      } on HttpException {
+        // Broken off.
+      }
+      return read.takeBytes();
+    }
+
+    setUp(() {
+      upstream
+        ..files['song'] = first
+        ..says['song'] = {'x-modulo-rendition': 'first'}
+        ..renditions['song'] = {'first': first};
+    });
+
+    test('is read to its end as it began', () async {
+      final local = await proxy.address(
+        upstream.url('song'),
+        headers: signedIn,
+        stored: true,
+      );
+
+      final bytes = await readWhileUpgraded(local, stillThere: true);
+
+      expect(bytes.length, first.length);
+      expect(bytes, first);
+      // After its first part, the rest was asked for of that rendition.
+      expect(upstream.asked.first, 'song bytes=0-262143');
+      expect(
+        upstream.asked.skip(1),
+        everyElement(startsWith('song?rendition=first ')),
+      );
+    });
+
+    test('ends where its rendition went, and plays the new one when opened '
+        'again', () async {
+      await proxy.close();
+      proxy = StreamProxy(freshFor: Duration.zero);
+      final local = await proxy.address(
+        upstream.url('song'),
+        headers: signedIn,
+        stored: true,
+      );
+
+      final bytes = await readWhileUpgraded(local, stillThere: false);
+
+      // Only the first rendition's bytes, as far as they went.
+      expect(bytes.length, lessThan(first.length));
+      expect(bytes, first.sublist(0, bytes.length));
+
+      final again = await _read(local, range: 'bytes=0-');
+      expect(again.bytes, better);
+    });
   });
 
   test('only what the proxy gave out can be fetched through it', () async {

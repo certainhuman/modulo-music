@@ -129,6 +129,26 @@ async fn after_a_few_wrong_passwords_even_the_right_one_must_wait() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_passwords_sent_all_at_once_are_not_all_checked() {
+    let (server, _) = server(None).await;
+    let server = Arc::new(server);
+    let guesses = (0..40).map(|n| {
+        let server = Arc::clone(&server);
+        tokio::spawn(async move { server.sign_in(&format!("guess number {n}"), None).await.0 })
+    });
+
+    let mut checked = 0;
+    for guess in guesses {
+        match guess.await.unwrap() {
+            StatusCode::UNAUTHORIZED => checked += 1,
+            status => assert_eq!(status, StatusCode::TOO_MANY_REQUESTS),
+        }
+    }
+
+    assert_eq!(checked, FREE_PER_ACCOUNT);
+}
+
 #[tokio::test]
 async fn unknown_usernames_count_too() {
     let (server, _) = server(None).await;

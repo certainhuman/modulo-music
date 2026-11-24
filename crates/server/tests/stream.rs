@@ -32,7 +32,7 @@ fn audio() -> Vec<u8> {
 /// A source that finds every track, streams it from `audio_server`, and
 /// fetches it as a short Opus file.
 struct Streaming {
-    audio_server: String,
+    audio_server: Mutex<String>,
     searched: Mutex<Vec<String>>,
     streamed: Mutex<Vec<String>>,
     fetched: Mutex<Vec<String>>,
@@ -76,7 +76,11 @@ impl Source for Streaming {
         Box::pin(async move {
             self.streamed.lock().unwrap().push(candidate.id.clone());
             Ok(StreamTarget {
-                url: format!("{}/videoplayback?id={}", self.audio_server, candidate.id),
+                url: format!(
+                    "{}/videoplayback?id={}",
+                    self.audio_server.lock().unwrap(),
+                    candidate.id
+                ),
                 expires_at: None,
             })
         })
@@ -146,7 +150,7 @@ async fn setup() -> Setup {
     let mut state = common::state(&musicbrainz).await;
     state.audio = Arc::new(AudioStore::new(audio_folder.path().to_owned()));
     let source = Arc::new(Streaming {
-        audio_server: audio_server.uri(),
+        audio_server: Mutex::new(audio_server.uri()),
         searched: Mutex::new(Vec::new()),
         streamed: Mutex::new(Vec::new()),
         fetched: Mutex::new(Vec::new()),
@@ -432,6 +436,91 @@ async fn a_player_still_reading_when_the_copy_is_kept_reads_the_same_file_on() {
     assert_eq!(status, StatusCode::OK);
     assert!(!headers.contains_key("x-modulo-streamed"), "{headers:?}");
     assert_eq!(body, kept);
+}
+
+/// A source with ten megabytes of audio that sends the first thousand bytes
+/// of whatever is asked for and then nothing more, keeping the connection
+/// open. Returns its address.
+async fn stalling_source() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut connection, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut request = [0; 4096];
+                let _ = connection.read(&mut request).await;
+                let head = concat!(
+                    "HTTP/1.1 206 Partial Content\r\n",
+                    "Content-Type: audio/webm\r\n",
+                    "Content-Range: bytes 0-9999999/10000000\r\n",
+                    "Content-Length: 10000000\r\n",
+                    "Accept-Ranges: bytes\r\n",
+                    "\r\n",
+                );
+                let _ = connection.write_all(head.as_bytes()).await;
+                let _ = connection.write_all(&audio()[..1000]).await;
+                tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+            });
+        }
+    });
+    format!("http://{address}")
+}
+
+#[tokio::test]
+async fn a_source_that_stops_sending_holds_up_nothing() {
+    let mut setup = setup().await;
+    *setup.source.audio_server.lock().unwrap() = stalling_source().await;
+    let idle = std::time::Duration::from_millis(300);
+    setup.state.streams =
+        Arc::new(StreamResolver::new(Some(Arc::clone(&setup.fetcher))).with_read_idle(idle));
+    setup.app = api::router(setup.state.clone());
+    let within = std::time::Duration::from_secs(10);
+
+    // A player jumping far ahead is answered straight from the source,
+    // and the answer ends.
+    let request = Request::get(format!("/api/v1/catalog/tracks/{}/stream", setup.airbag))
+        .header(header::RANGE, "bytes=5000000-")
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", common::ADMIN_TOKEN),
+        );
+    let response = tokio::time::timeout(
+        within,
+        tower::ServiceExt::oneshot(setup.app.clone(), request.body(Body::empty()).unwrap()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(response.headers()["x-modulo-streamed"], "true");
+    let body = tokio::time::timeout(
+        within,
+        http_body_util::BodyExt::collect(response.into_body()),
+    )
+    .await
+    .expect("the answer ended");
+    assert!(body.is_err(), "it ends as broken off");
+
+    // The start of it came before the source stalled.
+    let (status, _, first) = tokio::time::timeout(within, setup.stream(Some("bytes=0-999")))
+        .await
+        .expect("the start of the song came");
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(first, audio()[..1000]);
+
+    // The copy to keep is not waited for for ever: the download fails, and
+    // the track is fetched instead, so the fetch queue goes on.
+    let ran = tokio::time::timeout(within, setup.fetcher.run_next())
+        .await
+        .expect("the fetch queue went on");
+    assert!(ran.unwrap());
+    let track = uuid::Uuid::parse_str(&setup.airbag).unwrap();
+    assert!(
+        store::best_rendition(&setup.state.db, track)
+            .await
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[tokio::test]

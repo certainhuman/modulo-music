@@ -586,11 +586,7 @@ async fn download_into(
             });
         }
         let mut received: u64 = 0;
-        while let Some(chunk) = answer
-            .chunk()
-            .await
-            .map_err(|error| format!("the stream broke off: {error}"))?
-        {
+        while let Some(chunk) = streams.next_chunk(&mut answer).await? {
             file.write_all(&chunk)
                 .await
                 .map_err(|error| format!("could not write the stream down: {error}"))?;

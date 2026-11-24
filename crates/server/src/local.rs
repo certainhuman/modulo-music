@@ -18,7 +18,9 @@ use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use walkdir::WalkDir;
 
-use crate::catalog::resolve::{AlbumDescription, TrackDescription, resolve_track};
+use crate::catalog::resolve::{
+    AlbumDescription, TrackDescription, resolve_retagged, resolve_track,
+};
 use crate::catalog::store::{self, RenditionInput};
 use crate::storage::path_under;
 
@@ -390,15 +392,19 @@ impl LocalLibrary {
 
         let format = &audio.format;
         let mut tx = self.db.begin().await?;
-        // A changed file is matched from scratch. Its old rendition goes
-        // first, along with the track if only this file vouched for it, so
-        // that a retagged track finds its own place on the album free.
-        if let Some(old_track) =
-            store::delete_rendition(&mut tx, PROVIDER, &file.provider_ref).await?
-        {
-            store::prune_track(&mut tx, old_track).await?;
-        }
-        let track_id = resolve_track(&mut tx, &described).await?;
+        // A changed file is matched again. A track only this file vouched
+        // for is corrected rather than replaced, so that the favourites,
+        // playlists and plays it has stay with it.
+        let track_id = match store::delete_rendition(&mut tx, PROVIDER, &file.provider_ref).await? {
+            Some(previous) => {
+                let track_id = resolve_retagged(&mut tx, previous, &described).await?;
+                if track_id != previous {
+                    store::prune_track(&mut tx, previous).await?;
+                }
+                track_id
+            }
+            None => resolve_track(&mut tx, &described).await?,
+        };
         store::upsert_rendition(
             &mut tx,
             &RenditionInput {

@@ -91,6 +91,10 @@ pub enum ApiError {
     /// Nothing an album came from could be read again; says why.
     #[error("{0}")]
     RefreshFailed(String),
+    /// Too much is being asked of the server at once, such as passwords
+    /// to check: ask again in a moment.
+    #[error("{0}")]
+    Busy(String),
     #[error("internal error")]
     Database(#[from] sqlx::Error),
     /// Something went wrong that the caller cannot do anything about.
@@ -100,7 +104,10 @@ pub enum ApiError {
 
 impl From<HashError> for ApiError {
     fn from(error: HashError) -> Self {
-        Self::Internal(error.to_string())
+        match error {
+            HashError::Busy => Self::Busy(error.to_string()),
+            HashError::Failed(_) => Self::Internal(error.to_string()),
+        }
     }
 }
 
@@ -136,6 +143,7 @@ impl ApiError {
                 (StatusCode::SERVICE_UNAVAILABLE, "youtube_music_unavailable")
             }
             Self::RefreshFailed(_) => (StatusCode::SERVICE_UNAVAILABLE, "refresh_failed"),
+            Self::Busy(_) => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
             Self::Conflict { code, .. } => (StatusCode::CONFLICT, code),
             Self::Import(ImportError::NoTrackList) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "no_track_list")

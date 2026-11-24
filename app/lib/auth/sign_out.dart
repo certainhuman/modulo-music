@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_owner.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/tokens.dart';
 
 /// Signs out, from the account menu or Settings.
@@ -15,6 +18,7 @@ import 'package:modulo/theme/tokens.dart';
 Future<void> signOutHere(BuildContext context, WidgetRef ref) async {
   final playback = ref.read(playbackProvider.notifier);
   final session = ref.read(sessionProvider.notifier);
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final tracks = ref.read(downloadsAvailableProvider)
       ? ref.read(downloadsProvider).saved.length
       : 0;
@@ -29,7 +33,31 @@ Future<void> signOutHere(BuildContext context, WidgetRef ref) async {
   }
   // Stop the music first: it belongs to the account being left.
   await playback.stop();
-  await session.signOut(removeDownloads: removeDownloads);
+  await _signOut(session, messenger, removeDownloads: removeDownloads);
+}
+
+/// Signs out, or says why it could not, with a way to try again: a web
+/// browser stays signed in until the server has been told.
+Future<void> _signOut(
+  SessionController session,
+  ScaffoldMessengerState? messenger, {
+  required bool removeDownloads,
+}) async {
+  try {
+    await session.signOut(removeDownloads: removeDownloads);
+  } on ServerException catch (error) {
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text('Still signed in. ${error.message}'),
+        action: SnackBarAction(
+          label: 'Try again',
+          onPressed: () => unawaited(
+            _signOut(session, messenger, removeDownloads: removeDownloads),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Says what signing out keeps, with a way to remove it as well. Pops with

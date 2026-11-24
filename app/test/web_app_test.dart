@@ -111,6 +111,30 @@ void main() {
       expect(app.server.browserCookie, isNull);
       expect(app.server.sessions, isEmpty);
     });
+
+    testWidgets('the browser stays signed in until the server is told', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop, browser: true);
+      await openSettings(tester);
+      final cookie = app.server.browserCookie;
+
+      app.server.unreachable = true;
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsNothing);
+      expect(find.textContaining('Still signed in.'), findsOneWidget);
+      expect(app.server.sessions, contains(cookie));
+
+      app.server.unreachable = false;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+      expect(app.server.browserCookie, isNull);
+      expect(app.server.sessions, isEmpty);
+    });
   });
 
   test(

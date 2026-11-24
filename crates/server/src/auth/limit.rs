@@ -53,49 +53,30 @@ impl SignInLimiter {
     /// Whether a password may be checked for `username` from `address` now.
     /// If not, how long until it may.
     pub fn check(&self, address: IpAddr, username: &str) -> Result<(), Duration> {
+        wait_in(&self.lock(), address, username, Instant::now())
+    }
+
+    /// Starts checking a password for `username` from `address`, if one may
+    /// be checked now, and if not says how long until it may.
+    ///
+    /// The attempt counts as a failure from the start, so that many made at
+    /// once cannot all be let through before the first of them has failed.
+    /// The right password takes it back: see [`Attempt::succeeded`].
+    pub fn attempt(&self, address: IpAddr, username: &str) -> Result<Attempt<'_>, Duration> {
         let now = Instant::now();
-        let failures = self.lock();
-        let wait = [
-            (Key::Address(address), FREE_PER_ADDRESS),
-            (
-                Key::Account(address, normalised(username)),
-                FREE_PER_ACCOUNT,
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(key, free)| {
-            let entry = failures.get(&key)?;
-            let until = entry.last + wait_after(entry.count, free);
-            (until > now && now.duration_since(entry.last) < FORGET_AFTER).then(|| until - now)
+        let mut failures = self.lock();
+        wait_in(&failures, address, username, now)?;
+        count_failure(&mut failures, address, username, now);
+        Ok(Attempt {
+            limiter: self,
+            address,
+            username: normalised(username),
         })
-        .max();
-        match wait {
-            Some(wait) => Err(wait),
-            None => Ok(()),
-        }
     }
 
     /// Counts a wrong password for `username` from `address`.
     pub fn failed(&self, address: IpAddr, username: &str) {
-        let now = Instant::now();
-        let mut failures = self.lock();
-        if failures.len() > TIDY_ABOVE {
-            failures.retain(|_, entry| now.duration_since(entry.last) < FORGET_AFTER);
-        }
-        for key in [
-            Key::Address(address),
-            Key::Account(address, normalised(username)),
-        ] {
-            let entry = failures.entry(key).or_insert(Failures {
-                count: 0,
-                last: now,
-            });
-            if now.duration_since(entry.last) >= FORGET_AFTER {
-                entry.count = 0;
-            }
-            entry.count += 1;
-            entry.last = now;
-        }
+        count_failure(&mut self.lock(), address, username, Instant::now());
     }
 
     /// Forgets the failures for `username` from `address` after the right
@@ -110,6 +91,94 @@ impl SignInLimiter {
         self.failures
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A password being checked, counted as wrong unless it turns out right.
+#[must_use = "an attempt counts as a failure unless it succeeds"]
+pub struct Attempt<'a> {
+    limiter: &'a SignInLimiter,
+    address: IpAddr,
+    username: String,
+}
+
+impl Attempt<'_> {
+    /// The password was right: the account's failures from this address
+    /// are forgotten, and this attempt no longer counts against the
+    /// address. Its earlier failures still do.
+    pub fn succeeded(self) {
+        let mut failures = self.limiter.lock();
+        failures.remove(&Key::Account(self.address, self.username));
+        if let Some(entry) = failures.get_mut(&Key::Address(self.address)) {
+            entry.count = entry.count.saturating_sub(1);
+        }
+    }
+
+    /// The password could not be checked, as when the server was too busy:
+    /// the attempt is taken back.
+    pub fn unchecked(self) {
+        let mut failures = self.limiter.lock();
+        for key in [
+            Key::Address(self.address),
+            Key::Account(self.address, self.username),
+        ] {
+            if let Some(entry) = failures.get_mut(&key) {
+                entry.count = entry.count.saturating_sub(1);
+            }
+        }
+    }
+}
+
+/// How long until a password may be checked for `username` from `address`,
+/// if it may not be at `now`.
+fn wait_in(
+    failures: &HashMap<Key, Failures>,
+    address: IpAddr,
+    username: &str,
+    now: Instant,
+) -> Result<(), Duration> {
+    let wait = [
+        (Key::Address(address), FREE_PER_ADDRESS),
+        (
+            Key::Account(address, normalised(username)),
+            FREE_PER_ACCOUNT,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(key, free)| {
+        let entry = failures.get(&key)?;
+        let until = entry.last + wait_after(entry.count, free);
+        (until > now && now.duration_since(entry.last) < FORGET_AFTER).then(|| until - now)
+    })
+    .max();
+    match wait {
+        Some(wait) => Err(wait),
+        None => Ok(()),
+    }
+}
+
+fn count_failure(
+    failures: &mut HashMap<Key, Failures>,
+    address: IpAddr,
+    username: &str,
+    now: Instant,
+) {
+    if failures.len() > TIDY_ABOVE {
+        failures.retain(|_, entry| now.duration_since(entry.last) < FORGET_AFTER);
+    }
+    for key in [
+        Key::Address(address),
+        Key::Account(address, normalised(username)),
+    ] {
+        let entry = failures.entry(key).or_insert(Failures {
+            count: 0,
+            last: now,
+        });
+        if now.duration_since(entry.last) >= FORGET_AFTER {
+            entry.count = 0;
+        }
+        entry.count += 1;
+        entry.last = now;
     }
 }
 
@@ -186,6 +255,36 @@ mod tests {
         }
         assert!(limiter.check(ELSEWHERE, "someone-new").is_err());
         assert_eq!(limiter.check(HOME, "someone-new"), Ok(()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn attempts_under_way_count_before_their_passwords_are_checked() {
+        let limiter = SignInLimiter::new();
+        let under_way: Vec<_> = (0..FREE_PER_ACCOUNT)
+            .map(|_| limiter.attempt(HOME, "alex").unwrap())
+            .collect();
+        assert_eq!(
+            limiter.attempt(HOME, "alex").err(),
+            Some(Duration::from_secs(1))
+        );
+        // Given up on, as when the request goes away, they stay counted.
+        drop(under_way);
+        assert!(limiter.check(HOME, "alex").is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_that_succeeds_is_not_held_against_anyone() {
+        let limiter = SignInLimiter::new();
+        // One failure short of slowing the address down.
+        for n in 0..FREE_PER_ADDRESS - FREE_PER_ACCOUNT {
+            limiter.failed(ELSEWHERE, &format!("user{n}"));
+        }
+        fail(&limiter, ELSEWHERE, "alex", FREE_PER_ACCOUNT - 1);
+        for _ in 0..5 {
+            limiter.attempt(ELSEWHERE, "alex").unwrap().succeeded();
+        }
+        assert_eq!(limiter.check(ELSEWHERE, "alex"), Ok(()));
+        assert_eq!(limiter.check(ELSEWHERE, "someone"), Ok(()));
     }
 
     #[tokio::test(start_paused = true)]

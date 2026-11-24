@@ -45,6 +45,116 @@ pub async fn resolve_track(
     conn: &mut SqliteConnection,
     described: &TrackDescription<'_>,
 ) -> sqlx::Result<Uuid> {
+    match find_track(conn, described).await? {
+        Found::Recording(track_id)
+        | Found::ByName {
+            track: Some(track_id),
+            ..
+        } => Ok(track_id),
+        Found::ByName {
+            track: None,
+            artist_id,
+            album_id,
+        } => {
+            let track_id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO track (id, mb_recording_id, title, duration_ms) VALUES (?, ?, ?, ?)",
+            )
+            .bind(track_id)
+            .bind(described.recording_mbid)
+            .bind(described.title)
+            .bind(described.duration_ms)
+            .execute(&mut *conn)
+            .await?;
+            credit_and_place(conn, track_id, described, artist_id, album_id).await?;
+            Ok(track_id)
+        }
+    }
+}
+
+/// Resolves the new description of audio that belonged to `previous` until
+/// the caller took its rendition away, as when a file is retagged.
+///
+/// A track that only that audio vouched for, with no MusicBrainz ID and no
+/// other rendition, is the same track with its tags corrected. It keeps its
+/// ID, and with it everyone's favourites, playlists and plays, and takes on
+/// the description, unless the description is of another track the catalog
+/// has. Then what people kept of `previous` moves to that track, and the
+/// caller is to prune `previous`.
+pub async fn resolve_retagged(
+    conn: &mut SqliteConnection,
+    previous: Uuid,
+    described: &TrackDescription<'_>,
+) -> sqlx::Result<Uuid> {
+    let only_that_audio: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM track
+             WHERE id = ?1 AND mb_recording_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = ?1)
+         )",
+    )
+    .bind(previous)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !only_that_audio {
+        return resolve_track(conn, described).await;
+    }
+    // Its places on albums are free for the description to take.
+    sqlx::query("DELETE FROM album_track WHERE track_id = ?")
+        .bind(previous)
+        .execute(&mut *conn)
+        .await?;
+    let other = match find_track(conn, described).await? {
+        Found::Recording(track_id) => track_id,
+        Found::ByName {
+            track: Some(track_id),
+            ..
+        } if track_id != previous => track_id,
+        Found::ByName {
+            artist_id,
+            album_id,
+            ..
+        } => {
+            rewrite_track(conn, previous, described, artist_id, album_id).await?;
+            return Ok(previous);
+        }
+    };
+    // What a person kept of one is theirs of the other, unless they kept it
+    // of both already.
+    for statement in [
+        "UPDATE OR IGNORE favourite_track SET track_id = ?2 WHERE track_id = ?1",
+        "UPDATE playlist_entry SET track_id = ?2 WHERE track_id = ?1",
+        "UPDATE OR IGNORE play SET track_id = ?2 WHERE track_id = ?1",
+    ] {
+        sqlx::query(statement)
+            .bind(previous)
+            .bind(other)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(other)
+}
+
+/// What [`find_track`] found.
+enum Found {
+    /// The track with the described recording ID.
+    Recording(Uuid),
+    /// The track matching the description's names, if one does, and the
+    /// artist and album the description names, which are added if the
+    /// catalog has neither.
+    ByName {
+        track: Option<Uuid>,
+        artist_id: Uuid,
+        album_id: Option<Uuid>,
+    },
+}
+
+/// Finds the track matching the description by the rules of
+/// [`resolve_track`], adding the artist and album it names if needed.
+async fn find_track(
+    conn: &mut SqliteConnection,
+    described: &TrackDescription<'_>,
+) -> sqlx::Result<Found> {
     if let Some(mbid) = described.recording_mbid
         && let Some(track_id) = track_by_mbid(conn, mbid).await?
     {
@@ -52,7 +162,7 @@ pub async fn resolve_track(
             let album_id = resolve_album(conn, album).await?;
             ensure_on_album(conn, album_id, album, track_id).await?;
         }
-        return Ok(track_id);
+        return Ok(Found::Recording(track_id));
     }
 
     let artist_id = resolve_artist(conn, described.artist, described.artist_mbid).await?;
@@ -84,17 +194,66 @@ pub async fn resolve_track(
         .bind(track_id)
         .execute(&mut *conn)
         .await?;
-        return Ok(track_id);
     }
+    Ok(Found::ByName {
+        track: existing.map(|(track_id, _)| track_id),
+        artist_id,
+        album_id,
+    })
+}
 
-    let track_id = Uuid::now_v7();
-    sqlx::query("INSERT INTO track (id, mb_recording_id, title, duration_ms) VALUES (?, ?, ?, ?)")
+/// Makes `track_id`, which is on no album, the described track: its title,
+/// recording, length, artist and place on the album. Lyrics found for its
+/// old title or artist go, to be looked up again.
+async fn rewrite_track(
+    conn: &mut SqliteConnection,
+    track_id: Uuid,
+    described: &TrackDescription<'_>,
+    artist_id: Uuid,
+    album_id: Option<Uuid>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM lyrics
+         WHERE track_id = ?1 AND NOT EXISTS (
+             SELECT 1 FROM track t
+             JOIN track_artist c ON c.track_id = t.id AND c.position = 0
+             WHERE t.id = ?1 AND t.title = ?2 AND c.credited_name = ?3
+         )",
+    )
+    .bind(track_id)
+    .bind(described.title)
+    .bind(described.artist)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE track SET
+             title = ?,
+             mb_recording_id = coalesce(?, mb_recording_id),
+             duration_ms = coalesce(?, duration_ms)
+         WHERE id = ?",
+    )
+    .bind(described.title)
+    .bind(described.recording_mbid)
+    .bind(described.duration_ms)
+    .bind(track_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM track_artist WHERE track_id = ?")
         .bind(track_id)
-        .bind(described.recording_mbid)
-        .bind(described.title)
-        .bind(described.duration_ms)
         .execute(&mut *conn)
         .await?;
+    credit_and_place(conn, track_id, described, artist_id, album_id).await
+}
+
+/// Credits a track that has no artist to `artist_id`, under the described
+/// name, and puts it on the described album.
+async fn credit_and_place(
+    conn: &mut SqliteConnection,
+    track_id: Uuid,
+    described: &TrackDescription<'_>,
+    artist_id: Uuid,
+    album_id: Option<Uuid>,
+) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO track_artist (track_id, position, artist_id, credited_name, join_phrase)
          VALUES (?, 0, ?, ?, '')",
@@ -107,7 +266,7 @@ pub async fn resolve_track(
     if let (Some(album), Some(album_id)) = (&described.album, album_id) {
         place_on_album(conn, album_id, album, track_id).await?;
     }
-    Ok(track_id)
+    Ok(())
 }
 
 async fn track_by_mbid(conn: &mut SqliteConnection, mbid: Uuid) -> sqlx::Result<Option<Uuid>> {

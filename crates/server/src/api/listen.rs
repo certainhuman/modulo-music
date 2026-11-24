@@ -39,6 +39,9 @@ pub async fn listen(
 
 #[derive(Debug, Deserialize)]
 pub struct ListenStreamQuery {
+    /// A particular rendition, rather than the best, as a player reading
+    /// the rest of a file it began asks for.
+    rendition: Option<Uuid>,
     /// Played by radio, so kept only if wanted: see [`Keeping`].
     #[serde(default)]
     radio: bool,
@@ -52,7 +55,14 @@ pub async fn stream(
     request: Request,
 ) -> Result<Response, ApiError> {
     let id = track_for(&state, recording).await?;
-    stream_by_id(&state, id, None, Keeping::for_radio(query.radio), request).await
+    stream_by_id(
+        &state,
+        id,
+        query.rendition,
+        Keeping::for_radio(query.radio),
+        request,
+    )
+    .await
 }
 
 /// Whether a recording can be played now: 204 if the catalog has audio for

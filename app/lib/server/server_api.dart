@@ -9,13 +9,25 @@ import 'package:modulo/server/models.dart';
 
 /// A failure talking to the server, with a message fit to show to a person.
 class ServerException implements Exception {
-  const ServerException(this.message, {this.code});
+  const ServerException(this.message, {this.code, this.status});
 
   final String message;
 
   /// The server's code for the failure, such as `invalid_credentials`, when
   /// it gave one.
   final String? code;
+
+  /// The HTTP status of the answer, when there was one.
+  final int? status;
+
+  /// Whether the same request may well be taken if made again later: the
+  /// server, or a proxy in front of it, failed or was busy, or something
+  /// other than the server answered, rather than the server refusing it.
+  bool get temporary => switch (status) {
+    null => false,
+    final status =>
+      status >= 500 || status == 408 || status == 429 || code == null,
+  };
 
   @override
   String toString() => message;
@@ -1098,11 +1110,13 @@ class ServerApi {
         throw ServerException(
           'The server, or a proxy in front of it, failed without saying why '
           '(HTTP ${response.statusCode}).',
+          status: response.statusCode,
         );
       }
       throw ServerException(
         '$baseUrl answered, but not like a Modulo server '
         '(HTTP ${response.statusCode}).',
+        status: response.statusCode,
       );
     }
     // 202 is something started, such as a scan.
@@ -1119,10 +1133,14 @@ class ServerApi {
             ? _sentence(message)
             : 'The server answered with HTTP ${response.statusCode}.',
         code: code is String ? code : null,
+        status: response.statusCode,
       );
     }
     if (decoded is! Json) {
-      throw ServerException('$baseUrl answered, but not like a Modulo server.');
+      throw ServerException(
+        '$baseUrl answered, but not like a Modulo server.',
+        status: response.statusCode,
+      );
     }
     return decoded;
   }

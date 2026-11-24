@@ -309,7 +309,7 @@ async fn relay(
     }
     response
         .header(STREAMED_HEADER, "true")
-        .body(Body::from_stream(upstream.bytes_stream()))
+        .body(Body::from_stream(state.streams.body_of(upstream)))
         .map_err(|error| ApiError::Internal(error.to_string()))
 }
 

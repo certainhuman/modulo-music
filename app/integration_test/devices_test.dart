@@ -27,7 +27,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/devices/device_models.dart';
-import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -138,26 +138,30 @@ class _Copy {
   Future<void> settle([int ms = 600]) =>
       tester.pump(Duration(milliseconds: ms));
 
+  /// Shows the devices, unless they show already: beside the page in a
+  /// window, and in the full player on a phone.
   Future<void> openDevices() async {
+    if (shown(find.byType(DevicesList))) return;
     await tester.tap(find.byTooltip('Account').first);
     await until('the account menu', () => shown(find.text('Devices')));
     await settle(400);
     await tester.tap(find.text('Devices'));
-    await until('the devices', () => shown(find.byType(DevicesSheet)));
+    await until('the devices', () => shown(find.byType(DevicesList)));
     await settle();
   }
 
+  /// Closes what the devices show in: the panel, or the full player.
   Future<void> closeDevices() async {
-    await tester.tapAt(const Offset(8, 8));
-    await until(
-      'the devices to close',
-      () => !shown(find.byType(DevicesSheet)),
+    final panel = find.byTooltip('Close the panel');
+    await tester.tap(
+      shown(panel) ? panel.first : find.byTooltip('Close the player').first,
     );
+    await until('the devices to close', () => !shown(find.byType(DevicesList)));
     await settle();
   }
 
   Finder inDevices(Finder finder) =>
-      find.descendant(of: find.byType(DevicesSheet), matching: finder);
+      find.descendant(of: find.byType(DevicesList), matching: finder);
 
   /// In the player at the foot: the desktop's bar or a phone's mini player.
   Finder inPlayer(Finder finder) =>
@@ -201,8 +205,11 @@ class _Copy {
       () => playback.remote?.name == other?.name,
     );
     await settle();
-    expect(find.text('Playing on ${other!.name}'), findsOneWidget);
+    // The list is still there, and says so too.
+    expect(shown(find.byType(DevicesList)), isTrue);
+    expect(find.text('Playing on ${other!.name}'), findsWidgets);
     await saveScreenshot(tester, 'first-controlling');
+    await closeDevices();
     _say('controlling it; the player shows "${playback.current?.track.title}"');
 
     await tester.tap(inPlayer(find.byTooltip('Pause')));
@@ -213,9 +220,11 @@ class _Copy {
     await until('it to play on', () => other?.state?.playing ?? false);
     _say('played it on from here');
 
+    // With the devices showing, the player beside them is still the
+    // other copy's.
     await openDevices();
     await saveScreenshot(tester, 'first-devices-controlling');
-    await tester.tap(inDevices(find.byTooltip('Next')));
+    await tester.tap(find.byTooltip('Next').hitTestable().first);
     await until(
       'it to go on to the next track',
       () => other?.state?.index == 1,
@@ -283,7 +292,9 @@ class _Copy {
     await openDevices();
     await saveScreenshot(tester, 'second-devices');
     // Online devices come first, the first copy alone among them.
-    await tester.tap(inDevices(find.text('Play "${track.title}" here')).first);
+    await tester.tap(
+      inDevices(find.byTooltip('Play "${track.title}" here')).first,
+    );
     await until(
       'playback to carry on here',
       () =>

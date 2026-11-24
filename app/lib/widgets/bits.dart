@@ -28,6 +28,44 @@ class SmallSpinner extends StatelessWidget {
   );
 }
 
+/// That something is waited for: turning, or still where as little as can
+/// be is to move.
+class WaitingMark extends StatelessWidget {
+  const WaitingMark({
+    super.key,
+    required this.color,
+    this.label,
+    this.size = 16,
+  });
+
+  final Color color;
+  final double size;
+
+  /// What is waited for, where nothing beside it says.
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    if (Motion.reduced(context)) {
+      return Icon(
+        Icons.hourglass_top,
+        size: size,
+        color: color,
+        semanticLabel: label,
+      );
+    }
+    return Semantics(
+      label: label,
+      child: ExcludeSemantics(
+        child: SizedBox.square(
+          dimension: size,
+          child: CircularProgressIndicator(strokeWidth: 2, color: color),
+        ),
+      ),
+    );
+  }
+}
+
 /// What a row is dragged by, where rows can be put in another order.
 class DragHandle extends StatelessWidget {
   const DragHandle({super.key, required this.index});

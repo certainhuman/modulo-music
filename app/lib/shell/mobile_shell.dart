@@ -1,8 +1,6 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/features/upgrades/upgrades_line.dart';
+import 'package:modulo/features/upgrades/upgrades_status.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
-import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/theme/modulo_theme.dart';
@@ -61,41 +59,20 @@ class MobileShell extends StatelessWidget {
   }
 }
 
-/// The line about devices and the mini player: one over the other, or on a
-/// phone on its side, where there is no height to spare, side by side.
-class _OverTabs extends ConsumerWidget {
+/// What is over the tabs: the mini player, which says where the music is
+/// when that is not here. With nothing in the player there is no mini
+/// player, and a card in its place says what another device has.
+class _OverTabs extends StatelessWidget {
   const _OverTabs();
 
-  /// Shorter than this is a phone on its side.
-  static const _short = 480.0;
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    const line = PlayingElsewhere();
-    const player = NowPlayingBar(compact: true);
-    final beside =
-        MediaQuery.sizeOf(context).height < _short &&
-        ref.watch(playbackProvider.select((state) => state.current != null)) &&
-        PlayingElsewhere.shown(ref);
-    // Says nothing on a phone on its side, but still notes upgrades ending.
-    const upgrades = UpgradesLine();
-    if (beside) {
-      return const Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          upgrades,
-          Row(
-            children: [
-              Expanded(child: line),
-              Expanded(child: player),
-            ],
-          ),
-        ],
-      );
-    }
-    return const Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [line, upgrades, player],
-    );
-  }
+  Widget build(BuildContext context) => const Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      // Shows nothing: it notes upgrades ending.
+      UpgradesNotes(),
+      PlayingElsewhereCard(),
+      NowPlayingBar(compact: true),
+    ],
+  );
 }

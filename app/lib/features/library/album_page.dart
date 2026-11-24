@@ -273,7 +273,7 @@ class _AlbumMenu extends ConsumerWidget {
         PopupMenuItem(
           // Looking is the server's doing, as is changing the library.
           enabled: online,
-          value: () => upgradeAlbum(context, ref, album),
+          value: () => upgradeAlbum(context, album),
           child: const Text('Find better audio for the album'),
         ),
         refreshMenuItem(context, ref, album.album),

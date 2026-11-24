@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/device_parts.dart';
-import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
@@ -17,6 +17,7 @@ import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_morph.dart';
+import 'package:modulo/shell/player_showing.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
@@ -36,10 +37,21 @@ import 'package:modulo/playback/start_radio.dart';
 /// In a wide window it is the playing track large, over its cover blurred,
 /// with what is up next and the lyrics beside it. On a phone it is the
 /// mini player grown to fill the screen: the track in its cover's colour,
-/// every control at the foot within reach of the thumb, and the lyrics or
-/// what is up next in the cover's place.
-Future<void> showFullPlayer(BuildContext context) =>
-    Navigator.of(context).push(FullPlayerRoute());
+/// every control at the foot within reach of the thumb, and the lyrics,
+/// what is up next or the devices in the cover's place.
+///
+/// It opens on the cover unless [showing] says otherwise, as what leads to
+/// the devices does.
+Future<void> showFullPlayer(
+  BuildContext context, {
+  PlayerShowing showing = PlayerShowing.cover,
+}) {
+  ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(playerShowingProvider.notifier).show(showing);
+  return Navigator.of(context).push(FullPlayerRoute());
+}
 
 /// The full player over everything else. On a phone it grows out of the
 /// mini player, and goes back into it; a finger can take it either way,
@@ -203,6 +215,11 @@ class PlayerOpening with PlayerCarrying {
   /// what [context] is on.
   static PlayerOpening? start(BuildContext context) {
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return null;
+    // Dragged up, it is the cover that comes with the finger.
+    ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(playerShowingProvider.notifier).show(PlayerShowing.cover);
     return PlayerOpening._(Navigator.of(context));
   }
 
@@ -378,39 +395,47 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
   }
 }
 
-/// The player with nothing in it: on which device, and the way to the
-/// others.
+/// The player with nothing in it: on which device, and the devices
+/// themselves, to bring music from or to play on.
 class _NothingPlaying extends ConsumerWidget {
   const _NothingPlaying();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
     final remote = ref.watch(
       playbackProvider.select((state) => state.remote?.name),
     );
     return SafeArea(
       top: false,
-      child: Column(
-        children: [
-          Expanded(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(Space.xl),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.lg,
+                  Space.sm,
+                  Space.lg,
+                  Space.md,
+                ),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       remote == null
                           ? 'Nothing playing'
                           : 'Nothing playing on $remote',
-                      textAlign: TextAlign.center,
+                      style: theme.textTheme.titleLarge,
                     ),
                     if (remote != null) ...[
-                      const SizedBox(height: Space.sm),
+                      const SizedBox(height: Space.xs),
                       Text(
                         'What you play next plays there.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
+                        style: theme.textTheme.bodyMedium?.copyWith(
                           color: ModuloColors.of(context).textSecondary,
                         ),
                       ),
@@ -418,19 +443,16 @@ class _NothingPlaying extends ConsumerWidget {
                   ],
                 ),
               ),
-            ),
+              // On a phone, at the foot, where a thumb reaches them.
+              Expanded(
+                child: DevicesList(
+                  atFoot: MediaQuery.sizeOf(context).width < desktopBreakpoint,
+                ),
+              ),
+              const SizedBox(height: Space.sm),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.all(Space.lg),
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-              icon: const Icon(Icons.devices_other),
-              label: const Text('Choose a device'),
-              onPressed: () => showDevices(context),
-            ),
-          ),
-          const PlayingElsewhere(),
-        ],
+        ),
       ),
     );
   }
@@ -661,9 +683,9 @@ class _PlayerMenu extends ConsumerWidget {
   }
 }
 
-/// The least height with room for the line about devices at a player's
-/// foot. Shorter, as a phone on its side is, the line goes at the top, in
-/// the place of where what plays is from.
+/// The least height with room, on a phone's player, for the line about
+/// devices under the track's name. Shorter, as a phone on its side is, the
+/// line goes at the top, in the place of where what plays is from.
 const _tallEnoughForLine = 480.0;
 
 /// Whether a player has to say where its music is: on another device, or on
@@ -672,17 +694,62 @@ bool _aboutDevices(WidgetRef ref) =>
     ref.watch(playbackProvider.select((state) => state.remote != null)) ||
     ref.watch(devicesProvider.select((devices) => devices.moving != null));
 
-/// The player in a wide window: the cover large at the left, what is up
-/// next and the lyrics at the right, the controls along the foot.
-class _WidePlayer extends ConsumerWidget {
+/// The player in a wide window: the cover large at the left; what is up
+/// next, the lyrics and the devices at the right; the controls along the
+/// foot.
+class _WidePlayer extends ConsumerStatefulWidget {
   const _WidePlayer({required this.current, required this.onClose});
 
   final QueueItem current;
   final VoidCallback onClose;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final short = MediaQuery.sizeOf(context).height < _tallEnoughForLine;
+  ConsumerState<_WidePlayer> createState() => _WidePlayerState();
+}
+
+class _WidePlayerState extends ConsumerState<_WidePlayer>
+    with SingleTickerProviderStateMixin {
+  /// What the tabs at the right show, in their order. With the cover
+  /// always there, it is what is up next that stands for it.
+  static const _tabs = [
+    PlayerShowing.queue,
+    PlayerShowing.lyrics,
+    PlayerShowing.devices,
+  ];
+
+  static int _tabOf(PlayerShowing showing) =>
+      showing == PlayerShowing.cover ? 0 : _tabs.indexOf(showing);
+
+  late final _tab = TabController(
+    length: _tabs.length,
+    vsync: this,
+    initialIndex: _tabOf(ref.read(playerShowingProvider)),
+  )..addListener(_tabChosen);
+
+  /// A tab pressed, or swiped to, is what the player shows from then on.
+  void _tabChosen() {
+    if (_tabOf(ref.read(playerShowingProvider)) != _tab.index) {
+      ref.read(playerShowingProvider.notifier).show(_tabs[_tab.index]);
+    }
+  }
+
+  @override
+  void dispose() {
+    _tab.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = widget.current;
+    final onClose = widget.onClose;
+    // What leads to the devices from elsewhere in the player turns to
+    // their tab.
+    ref.listen(playerShowingProvider, (_, showing) {
+      final tab = _tabOf(showing);
+      if (_tab.index == tab) return;
+      Motion.reduced(context) ? _tab.index = tab : _tab.animateTo(tab);
+    });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -692,9 +759,13 @@ class _WidePlayer extends ConsumerWidget {
             children: [
               _CloseButton(onPressed: onClose),
               Expanded(
-                child: short && _aboutDevices(ref)
-                    ? const PlayingElsewhere(inPlayer: true)
-                    : Center(child: _PlayingFrom(current: current)),
+                child: Center(child: _PlayingFrom(current: current)),
+              ),
+              // Where it plays, when that is not here, by the way to the
+              // devices.
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: const PlayingElsewhere(inPlayer: true),
               ),
               const DevicesButton(size: 24),
               const _PlayerMenu(),
@@ -776,24 +847,29 @@ class _WidePlayer extends ConsumerWidget {
                     color: const Color(0x40000000),
                     borderRadius: BorderRadius.circular(Radii.panel),
                     clipBehavior: Clip.antiAlias,
-                    child: const DefaultTabController(
-                      // What is up next first; the lyrics a tab away.
-                      length: 2,
-                      child: Column(
-                        children: [
-                          TabBar(
-                            tabs: [
-                              Tab(text: 'Up next'),
-                              Tab(text: 'Lyrics'),
+                    // What is up next first; the lyrics and the devices
+                    // a tab away.
+                    child: Column(
+                      children: [
+                        TabBar(
+                          controller: _tab,
+                          tabs: const [
+                            Tab(text: 'Up next'),
+                            Tab(text: 'Lyrics'),
+                            Tab(text: 'Devices'),
+                          ],
+                        ),
+                        Expanded(
+                          child: TabBarView(
+                            controller: _tab,
+                            children: const [
+                              QueueView(),
+                              LyricsView(large: true),
+                              DevicesList(),
                             ],
                           ),
-                          Expanded(
-                            child: TabBarView(
-                              children: [QueueView(), LyricsView(large: true)],
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -825,14 +901,10 @@ class _WidePlayer extends ConsumerWidget {
             ),
           ),
         ),
-        if (!short) const PlayingElsewhere(inPlayer: true),
       ],
     );
   }
 }
-
-/// What the cover's place on a phone's player shows.
-enum _Showing { cover, lyrics, queue }
 
 /// What only the full player has comes in over the last half of its way
 /// out of the mini player, and what only the mini player has is gone at
@@ -895,10 +967,9 @@ class _PhonePlayer extends ConsumerStatefulWidget {
 
 class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     with WidgetsBindingObserver {
-  _Showing _showing = _Showing.cover;
-
-  void _show(_Showing showing) =>
-      setState(() => _showing = _showing == showing ? _Showing.cover : showing);
+  /// Shows [showing] in the cover's place, or the cover again.
+  void _show(PlayerShowing showing) =>
+      ref.read(playerShowingProvider.notifier).toggle(showing);
 
   final _places = MorphPlaces();
 
@@ -1030,8 +1101,9 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     final current = widget.current;
     final colors = ModuloColors.of(context);
     final morph = _morph;
-    Widget pill(String label, IconData icon, _Showing showing) {
-      final on = _showing == showing;
+    final shown = ref.watch(playerShowingProvider);
+    Widget pill(String label, IconData icon, PlayerShowing showing) {
+      final on = shown == showing;
       return Padding(
         padding: const EdgeInsets.only(left: Space.sm),
         child: Semantics(
@@ -1061,7 +1133,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       );
     }
 
-    final content = SafeArea(child: _content(context, current, pill));
+    final content = SafeArea(child: _content(context, current, shown, pill));
     // Dragged down by a finger, anywhere that does not scroll, the player
     // goes back down into the mini player, with the finger. The button at
     // its top does the same, and is what assistive technology is told
@@ -1095,7 +1167,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       morph: morph,
       places: _places,
       current: current,
-      coverTravels: _showing == _Showing.cover,
+      coverTravels: shown == PlayerShowing.cover,
       child: player,
     );
   }
@@ -1106,7 +1178,8 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
   Widget _content(
     BuildContext context,
     QueueItem current,
-    Widget Function(String label, IconData icon, _Showing showing) pill,
+    PlayerShowing shown,
+    Widget Function(String label, IconData icon, PlayerShowing showing) pill,
   ) {
     final morph = _morph;
     final text = Theme.of(context).textTheme;
@@ -1160,7 +1233,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                 _CloseButton(onPressed: widget.onClose),
                 Expanded(
                   child: short && aboutDevices
-                      ? const PlayingElsewhere(inPlayer: true)
+                      ? const Center(child: PlayingElsewhere(inPlayer: true))
                       : Center(child: _PlayingFrom(current: current)),
                 ),
                 const _PlayerMenu(),
@@ -1169,17 +1242,26 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
           ),
         ),
         Expanded(
-          // The lyrics, or what is up next, fade in over the cover.
+          // The lyrics, what is up next or the devices fade in over the
+          // cover.
           child: AnimatedSwitcher(
             duration: Motion.reduced(context) ? Duration.zero : Motion.page,
             layoutBuilder: (current, previous) =>
                 Stack(fit: StackFit.expand, children: [...previous, ?current]),
             child: KeyedSubtree(
-              key: ValueKey(_showing),
-              child: switch (_showing) {
-                _Showing.lyrics => arrives(const LyricsView()),
-                _Showing.queue => arrives(const QueueView()),
-                _Showing.cover => LayoutBuilder(
+              key: ValueKey(shown),
+              child: switch (shown) {
+                PlayerShowing.lyrics => arrives(const LyricsView()),
+                PlayerShowing.queue => arrives(const QueueView()),
+                PlayerShowing.devices => arrives(
+                  // Their volume is under the buttons where there is room
+                  // for it there.
+                  DevicesList(
+                    volume: height < _tallEnoughForVolume,
+                    atFoot: true,
+                  ),
+                ),
+                PlayerShowing.cover => LayoutBuilder(
                   builder: (context, constraints) {
                     final cover = math.max(
                       120.0,
@@ -1237,7 +1319,22 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: _Titles(current: current, around: names),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _Titles(current: current, around: names),
+                    // Where it plays, when that is not here.
+                    if (!short)
+                      arrives(
+                        const Padding(
+                          padding: EdgeInsets.only(top: Space.xs),
+                          child: PlayingElsewhere(inPlayer: true),
+                        ),
+                        byNames: true,
+                      ),
+                  ],
+                ),
               ),
               arrives(
                 FavouriteButton(track: current.listed, iconSize: 28),
@@ -1294,9 +1391,13 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                             pill(
                               'Lyrics',
                               Icons.lyrics_outlined,
-                              _Showing.lyrics,
+                              PlayerShowing.lyrics,
                             ),
-                            pill('Up next', Icons.queue_music, _Showing.queue),
+                            pill(
+                              'Up next',
+                              Icons.queue_music,
+                              PlayerShowing.queue,
+                            ),
                           ],
                         ),
                       ),
@@ -1307,7 +1408,6 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             ],
           ),
         ),
-        if (!short) arrives(const PlayingElsewhere(inPlayer: true)),
       ],
     );
   }
@@ -1473,6 +1573,7 @@ class _Likeness extends ConsumerWidget {
             summary: MiniPlayerSummary(
               item: current,
               error: error,
+              where: ref.watch(whereInPlayerProvider),
               art: (art) => MorphFlight(
                 progress: progress,
                 places: places,

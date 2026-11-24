@@ -1,6 +1,6 @@
-// What the app says of an upgrade: on a track's row, on the line by the
-// player, in the list of upgrades and in a track's sheet. Kept in one place
-// so that each stage is called the same everywhere.
+// What the app says of an upgrade: on a track's row, in the account menu
+// and on the Upgrades page. Kept in one place so that each stage is called
+// the same everywhere.
 
 import 'package:modulo/features/admin/admin_format.dart';
 import 'package:modulo/server/models.dart';
@@ -171,7 +171,7 @@ UpgradeWords? upgradeWords(
   };
 }
 
-/// How the line by the player sums up an upgrade under way, in a word or
+/// How the account menu sums up an upgrade under way, in a word or
 /// two: "42%", "in a queue (#12)", "searching".
 String briefly(UpgradeStage? stage) {
   if (stage == null) return 'upgrading';

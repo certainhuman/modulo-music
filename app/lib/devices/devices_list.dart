@@ -1,0 +1,609 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/device_choice.dart';
+import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/device_parts.dart';
+import 'package:modulo/devices/playback_sync.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/now_playing_panel.dart';
+import 'package:modulo/shell/player_showing.dart';
+import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/bits.dart';
+
+bool _inPlayer(BuildContext context) =>
+    context.findAncestorWidgetOfExactType<FullPlayer>() != null;
+
+/// Shows the account's devices where the player is, with nothing opened
+/// over it: in the panel at the right of a window wide enough for one, and
+/// otherwise in the full player, beside what is up next and the lyrics.
+/// From inside the full player, that is where they show.
+///
+/// With [toggle], as from their button, they go again if they are showing.
+void showDevices(BuildContext context, {bool toggle = false}) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (_inPlayer(context)) {
+    final showing = container.read(playerShowingProvider.notifier);
+    toggle
+        ? showing.toggle(PlayerShowing.devices)
+        : showing.show(PlayerShowing.devices);
+  } else if (MediaQuery.sizeOf(context).width >= DesktopPanels.from) {
+    final panel = container.read(rightPanelProvider.notifier);
+    toggle ? panel.toggle(RightPanel.devices) : panel.show(RightPanel.devices);
+  } else {
+    showFullPlayer(context, showing: PlayerShowing.devices);
+  }
+}
+
+/// Where the music is while the app controls [remote], in a few words.
+String whereItPlays(RemoteDevice remote) => switch (remote) {
+  _ when !remote.online => 'Reconnecting to ${remote.name}',
+  _ when !remote.hasQueue => 'Controlling ${remote.name}',
+  _ when remote.playing => 'Playing on ${remote.name}',
+  _ => 'Paused on ${remote.name}',
+};
+
+/// Shows the devices, and hides them again where they show beside it:
+/// highlighted while they show, and while the app controls another device.
+class DevicesButton extends ConsumerWidget {
+  const DevicesButton({super.key, this.size = 20, this.forThumb = false});
+
+  final double size;
+
+  /// On a phone: as large as a thumb needs.
+  final bool forThumb;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final remote = ref.watch(playbackProvider.select((state) => state.remote));
+    final scheme = Theme.of(context).colorScheme;
+    final colors = ModuloColors.of(context);
+    // Where pressing it shows the devices beside it, it says whether they
+    // show; where it opens the player on them, there is nothing to say.
+    final inPlayer = _inPlayer(context);
+    final beside =
+        inPlayer || MediaQuery.sizeOf(context).width >= DesktopPanels.from;
+    final open =
+        beside &&
+        (inPlayer
+            ? ref.watch(playerShowingProvider) == PlayerShowing.devices
+            : ref.watch(rightPanelProvider) == RightPanel.devices);
+    // At the foot of a phone's player it is one of the pills there, and
+    // filled as they are while what it shows is shown.
+    final filled = open && inPlayer && forThumb;
+    return IconButton(
+      tooltip: remote == null ? 'Devices' : whereItPlays(remote),
+      isSelected: beside ? open : null,
+      iconSize: size,
+      visualDensity: forThumb ? VisualDensity.standard : VisualDensity.compact,
+      constraints: forThumb
+          ? const BoxConstraints(minWidth: 48, minHeight: 48)
+          : null,
+      style: filled
+          ? IconButton.styleFrom(
+              backgroundColor: scheme.onSurface,
+              foregroundColor: colors.panel,
+            )
+          : null,
+      color: filled
+          ? colors.panel
+          : remote != null || open
+          ? scheme.primary
+          : forThumb
+          ? scheme.onSurface
+          : colors.textSecondary,
+      icon: Icon(remote == null ? Icons.devices_other : Icons.devices),
+      onPressed: () => showDevices(context, toggle: true),
+    );
+  }
+}
+
+/// The icon for a kind of device.
+IconData platformIcon(String? platform) => switch (platform) {
+  'android' || 'ios' => Icons.smartphone,
+  'windows' || 'linux' || 'macos' => Icons.computer,
+  'web' => Icons.language,
+  _ => Icons.devices_other,
+};
+
+/// How long ago, in a few words.
+String agoInWords(Duration ago) => switch (ago) {
+  _ when ago.inMinutes < 1 => 'just now',
+  _ when ago.inHours < 1 =>
+    '${ago.inMinutes} ${ago.inMinutes == 1 ? 'minute' : 'minutes'} ago',
+  _ when ago.inDays < 1 =>
+    '${ago.inHours} ${ago.inHours == 1 ? 'hour' : 'hours'} ago',
+  _ => '${ago.inDays} ${ago.inDays == 1 ? 'day' : 'days'} ago',
+};
+
+/// What a device plays, in a few words: its track and who made it.
+String? _what(QueueItem? current) => switch (current) {
+  null => null,
+  _ when current.track.artist.isEmpty => current.track.title,
+  _ => '${current.track.title} · ${current.track.artist}',
+};
+
+/// This device and the account's others: what each plays, and, by each,
+/// what tapping it does (see [tapDoes]): the music goes to it, or it is
+/// controlled. The other thing a device offers is beside that, in a word or
+/// two, and says the rest when pointed at or read out.
+///
+/// It is part of the player, not something opened over it: what is chosen
+/// happens with the list still there, which then shows it happening. And it
+/// is short: a device is its name, what it plays, and what can be done.
+class DevicesList extends ConsumerWidget {
+  const DevicesList({super.key, this.volume = true, this.atFoot = false});
+
+  /// Whether the device the player controls has its volume here, and this
+  /// one too while it is turned down: where the player around the list has
+  /// that itself, once is enough.
+  final bool volume;
+
+  /// On a phone: the devices are at the foot of the room they have, by the
+  /// player's controls, where a thumb reaches them, rather than at its top.
+  final bool atFoot;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = ModuloColors.of(context);
+    final devices = ref.watch(devicesProvider);
+    final online = ref.watch(onlineProvider);
+    final playback = ref.watch(playbackProvider);
+    final sync = ref.read(playbackSyncProvider);
+    final now = ref.watch(clockProvider)();
+
+    final remote = playback.remote;
+    // What this device itself plays, whichever device the app controls.
+    final local = playback.here ?? playback;
+    final here = holdingHere(local);
+    final from = musicSource(playback);
+    final source = from == null ? here : holdingOf(from);
+    final music = from == null ? local.current : from.state?.current;
+    final moving = devices.moving;
+
+    final Widget thisRow;
+    {
+      final waiting = moving != null && moving.to == null;
+      String? does;
+      VoidCallback? tap;
+      _Offer? offer;
+      if (remote != null && !waiting) {
+        final there = holdingOf(remote);
+        final tapped = tapDoes(
+          source: there,
+          target: here,
+          handedOver: devices.handedTo == remote.id,
+        );
+        if (tapped == TapDoes.move) {
+          does = 'Bring here';
+          tap = () => sync.moveHere(remote);
+          offer = _Offer(
+            'Switch back',
+            'Stop controlling',
+            sync.controlThisDevice,
+          );
+        } else {
+          does = 'Switch back';
+          tap = sync.controlThisDevice;
+          if (remote.state?.current case final theirs?) {
+            offer = _Offer(
+              'Bring here',
+              'Replace with "${theirs.track.title}"',
+              () => sync.moveHere(remote),
+            );
+          }
+        }
+      }
+      thisRow = _DeviceTile(
+        icon: platformIcon(thisPlatform),
+        name: 'This device',
+        what: _what(local.current),
+        mark: switch (local.current) {
+          null => null,
+          _ => local.playing ? _Mark.playing : _Mark.paused,
+        },
+        chosen: remote == null,
+        does: does,
+        waiting: waiting,
+        waitingFor: 'Moving music here',
+        onTap: tap,
+        offer: offer,
+        controls: volume && remote == null ? const DeviceVolume() : null,
+      );
+    }
+
+    Widget otherRow(RemoteDevice listed) {
+      final chosen = remote?.id == listed.id;
+      // The one controlled, as the player shows it.
+      final device = chosen ? remote! : listed;
+      final waiting = moving != null && moving.to == device.id;
+      final theirs = device.state?.current;
+      _Offer playItHere(QueueItem item) => _Offer(
+        'Play here',
+        'Play "${item.track.title}" here',
+        () => sync.moveHere(device, play: true),
+      );
+      String? does;
+      VoidCallback? tap;
+      _Offer? offer;
+      if (waiting) {
+        offer = _Offer('Cancel', 'Cancel moving', sync.cancelMove);
+      } else if (chosen) {
+        // It has nothing, and what waits here can go to it.
+        final mine = local.current;
+        if (device.online && !device.hasQueue && mine != null) {
+          offer = _Offer(
+            'Move to it',
+            'Move "${mine.track.title}" to it',
+            () => sync.moveTo(device),
+          );
+        }
+      } else if (!device.online) {
+        if (theirs != null) offer = playItHere(theirs);
+      } else {
+        final target = holdingOf(device);
+        if (tapDoes(source: source, target: target) == TapDoes.move) {
+          does = 'Move to it';
+          tap = () => sync.moveTo(device);
+        } else {
+          does = 'Control';
+          tap = () => sync.control(device);
+        }
+        offer = switch (rowOffers(source: source, target: target)) {
+          RowOffers.nothing => null,
+          RowOffers.controlOnly => _Offer(
+            'Control',
+            'Control without moving',
+            () => sync.control(device),
+          ),
+          RowOffers.playHere => playItHere(theirs!),
+          RowOffers.replace => _Offer(
+            'Move to it',
+            'Replace with "${music!.track.title}"',
+            () => sync.moveTo(device),
+          ),
+        };
+      }
+      final ago = agoInWords(now.difference(device.seenAt));
+      final (what, said) = switch (device) {
+        _ when device.online => (_what(theirs), null),
+        _ when chosen => (
+          devices.cantReach ? "Can't be reached" : 'Reconnecting',
+          null,
+        ),
+        // Gone, with something to carry on from.
+        _ => (
+          [?theirs?.track.title, ago].join(' · '),
+          [
+            'Last played $ago',
+            if (theirs != null) theirs.track.title,
+          ].join(': '),
+        ),
+      };
+      return _DeviceTile(
+        key: ValueKey(device.id),
+        icon: platformIcon(device.platform),
+        name: device.name,
+        what: what,
+        said: said,
+        mark: switch (theirs) {
+          _ when !device.online => null,
+          null => null,
+          _ => device.playing ? _Mark.playing : _Mark.paused,
+        },
+        offline: !device.online,
+        chosen: chosen,
+        does: does,
+        waiting: waiting,
+        waitingFor: 'Moving music to it',
+        onTap: tap,
+        offer: offer,
+        controls: volume && chosen ? const DeviceVolume() : null,
+      );
+    }
+
+    final others = devices.listed(remote);
+    final rows = [
+      thisRow,
+      for (final device in others) otherRow(device),
+      if (!online)
+        _Note(
+          'Your other devices show up here when the server can be '
+          'reached.',
+          color: colors.textSecondary,
+        )
+      else if (!devices.connected)
+        _Note('Looking for your other devices.', color: colors.textSecondary)
+      else if (others.isEmpty)
+        _Note(
+          'Open Modulo on another device signed in as you, and it shows '
+          'up here.',
+          color: colors.textSecondary,
+        ),
+    ];
+    const padding = EdgeInsets.symmetric(
+      horizontal: Space.sm,
+      vertical: Space.xs,
+    );
+    if (!atFoot) return ListView(padding: padding, children: rows);
+    // As far down as they go while there is room to spare, and scrolled,
+    // from the first of them, once there is not.
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        padding: padding,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: constraints.maxHeight - padding.vertical,
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: rows,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Note extends StatelessWidget {
+  const _Note(this.text, {required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color),
+    ),
+  );
+}
+
+/// The other thing a device offers, beside what tapping it does.
+class _Offer {
+  const _Offer(this.label, this.says, this.run);
+
+  /// On its button: a word or two.
+  final String label;
+
+  /// What it does, in full: said when it is pointed at, and to assistive
+  /// technology. What it replaces, or plays, is named here.
+  final String says;
+  final VoidCallback run;
+}
+
+/// How what a device has is marked: bars that move while it plays, and
+/// rest while it is paused.
+enum _Mark { playing, paused }
+
+/// A device, in a row: its name, what it has, and at the end what tapping
+/// it does, and the other thing it offers.
+class _DeviceTile extends StatelessWidget {
+  const _DeviceTile({
+    super.key,
+    required this.icon,
+    required this.name,
+    required this.chosen,
+    required this.waitingFor,
+    this.what,
+    this.said,
+    this.mark,
+    this.offline = false,
+    this.does,
+    this.waiting = false,
+    this.onTap,
+    this.offer,
+    this.controls,
+  });
+
+  final IconData icon;
+  final String name;
+
+  /// Under its name: what it plays, or how it is out of touch. `null` with
+  /// nothing to say, which is not said.
+  final String? what;
+
+  /// [what] as assistive technology is told it, where the few words shown
+  /// lean on how they look.
+  final String? said;
+  final _Mark? mark;
+
+  /// The device the app controls.
+  final bool chosen;
+  final bool offline;
+
+  /// What tapping it does, in a word or two.
+  final String? does;
+
+  /// Whether music is on its way to it, and how that is said.
+  final bool waiting;
+  final String waitingFor;
+
+  /// `null` where tapping makes no sense.
+  final VoidCallback? onTap;
+  final _Offer? offer;
+
+  /// The device's own controls, for the one the app controls.
+  final Widget? controls;
+
+  /// How far in what is under a row starts: under its name.
+  static const _inset = Space.sm + 24 + Space.md;
+
+  /// How much of a row what tapping it does may take, and the other thing
+  /// it offers: with large text they are made to fit, so that the name
+  /// keeps the rest.
+  static const _doesShare = 0.32;
+  static const _offerShare = 0.3;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final primary = theme.colorScheme.primary;
+    final quiet = offline ? colors.textMuted : colors.textSecondary;
+    final Widget? trailing;
+    if (waiting) {
+      trailing = WaitingMark(color: primary, label: waitingFor);
+    } else if (chosen) {
+      trailing = Icon(
+        Icons.check,
+        size: 20,
+        color: primary,
+        semanticLabel: 'Controlled',
+      );
+    } else if (does case final does?) {
+      // Shaped as something to press, as the whole row is.
+      trailing = DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: const StadiumBorder(),
+          color: primary.withValues(alpha: 0.16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          child: Text(
+            does,
+            maxLines: 1,
+            style: theme.textTheme.labelMedium?.copyWith(color: primary),
+          ),
+        ),
+      );
+    } else {
+      trailing = null;
+    }
+    final what = this.what;
+    final mark = this.mark;
+    final offer = this.offer;
+    final controls = this.controls;
+
+    /// No wider than [share] of a row [width] wide: smaller, if need be.
+    Widget fitted(Widget child, double width, double share) => ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: width * share),
+      child: FittedBox(fit: BoxFit.scaleDown, child: child),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        // The device is said as one thing, apart from what else it offers.
+        final device = Semantics(
+          container: true,
+          child: MergeSemantics(
+            child: Semantics(
+              selected: chosen,
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(Radii.card),
+                child: ConstrainedBox(
+                  // As high as a thumb needs.
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    // The other thing it offers, if any, is right beside.
+                    padding: EdgeInsets.fromLTRB(
+                      Space.sm,
+                      6,
+                      offer == null ? Space.sm : 6,
+                      6,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(icon, color: chosen ? primary : quiet),
+                        const SizedBox(width: Space.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                name,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  color: chosen ? primary : null,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (what != null)
+                                Row(
+                                  children: [
+                                    if (mark != null) ...[
+                                      PlayingBars(
+                                        playing: mark == _Mark.playing,
+                                        size: 12,
+                                        color: chosen ? primary : quiet,
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Expanded(
+                                      child: Text(
+                                        what,
+                                        semanticsLabel: said,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(color: quiet),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (trailing != null) ...[
+                          const SizedBox(width: 6),
+                          fitted(trailing, width, _doesShare),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (offer == null)
+              device
+            else
+              Row(
+                children: [
+                  Expanded(child: device),
+                  fitted(
+                    Tooltip(
+                      message: offer.says,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 28),
+                          padding: const EdgeInsets.symmetric(horizontal: 9),
+                          // Still as high as a thumb needs to press.
+                          tapTargetSize: MaterialTapTargetSize.padded,
+                          visualDensity: VisualDensity.standard,
+                          textStyle: theme.textTheme.labelMedium,
+                        ),
+                        onPressed: offer.run,
+                        child: Text(offer.label, maxLines: 1),
+                      ),
+                    ),
+                    width,
+                    _offerShare,
+                  ),
+                  const SizedBox(width: Space.xs),
+                ],
+              ),
+            if (controls != null)
+              Padding(
+                padding: const EdgeInsets.only(left: _inset, right: Space.sm),
+                child: controls,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}

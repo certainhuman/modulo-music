@@ -7,6 +7,7 @@ import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/features/upgrades/upgrade_parts.dart';
 import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
+import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -127,15 +128,24 @@ class TrackMenu extends ConsumerWidget {
         value: () => showAddToPlaylist(context, track: track),
         child: const Text('Add to playlist'),
       ),
-      PopupMenuItem(
-        enabled: online,
-        value: () => showUpgradeSheet(context, track),
-        child: Text(
-          ref.read(myUpgradeProvider(track.track.id))?.status.isBusy ?? false
-              ? 'See how the upgrade is going'
-              : 'Find better audio',
+      // Asked for there and then; one this person asked for lately leads
+      // to how it is going, or went, where it can be asked for again.
+      switch (ref.read(myUpgradeProvider(track.track.id))) {
+        null => PopupMenuItem(
+          enabled: online,
+          value: () => upgradeTrack(context, track),
+          child: const Text('Find better audio'),
         ),
-      ),
+        final mine => PopupMenuItem(
+          enabled: online,
+          value: () => openUpgrades(ref, trackId: track.track.id),
+          child: Text(
+            mine.status.isBusy
+                ? 'See how the upgrade is going'
+                : 'See how the upgrade went',
+          ),
+        ),
+      },
       for (final action in more)
         PopupMenuItem(
           enabled: online,

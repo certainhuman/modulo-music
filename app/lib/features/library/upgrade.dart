@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/features/admin/admin_format.dart';
-import 'package:modulo/features/upgrades/upgrade_parts.dart';
 import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -14,7 +13,6 @@ import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
-import 'package:modulo/widgets/skeleton.dart';
 
 /// How often the server is asked how an upgrade is going, while one is.
 const upgradePollInterval = Duration(seconds: 3);
@@ -44,50 +42,71 @@ final albumUpgradeProvider = FutureProvider.autoDispose
       return upgrade;
     });
 
-/// Asks the server to look for better audio for every track of an album.
-Future<void> upgradeAlbum(
-  BuildContext context,
-  WidgetRef ref,
-  AlbumDetail album,
-) async {
-  final messenger = ScaffoldMessenger.of(context);
-  try {
-    await ref.read(serverApiProvider).requestAlbumUpgrade(album.album.id);
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Looking for better audio for the album. This can take a while.',
-        ),
-      ),
-    );
-  } on ServerException catch (error) {
-    messenger.showSnackBar(SnackBar(content: Text(error.message)));
+//// What is said where the server has no source of better audio turned on.
+const nowhereToLook =
+    'This server has nowhere to look for better audio. An administrator can '
+    'turn on Soulseek or Prowlarr in Administration.';
+
+/// Why the server would not, as the app puts it.
+String _refusal(ServerException error) =>
+    error.code == 'upgrades_disabled' ? nowhereToLook : error.message;
+
+/// Has everything that follows upgrades ask the server again: the track's
+/// own, its album's, and the signed-in person's list of them.
+void _upgradesChanged(ProviderContainer container, ListedTrack listed) {
+  container
+    ..invalidate(trackUpgradeProvider(listed.track.id))
+    ..invalidate(upgradesProvider);
+  if (listed.album case final album?) {
+    container.invalidate(albumUpgradeProvider(album.id));
   }
-  ref
+}
+
+/// Asks the server to look for better audio for a track, there and then.
+/// How it goes is said where the track is listed, on the line by the
+/// player and on the Upgrades page; only a refusal is said here.
+Future<void> upgradeTrack(BuildContext context, ListedTrack listed) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final container = ProviderScope.containerOf(context, listen: false);
+  try {
+    await container
+        .read(serverApiProvider)
+        .requestTrackUpgrade(listed.track.id);
+  } on ServerException catch (error) {
+    messenger.showSnackBar(SnackBar(content: Text(_refusal(error))));
+  }
+  _upgradesChanged(container, listed);
+}
+
+/// Asks the server to look for better audio for every track of an album.
+/// Each of its rows then says where it is in line.
+Future<void> upgradeAlbum(BuildContext context, AlbumDetail album) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final container = ProviderScope.containerOf(context, listen: false);
+  try {
+    await container.read(serverApiProvider).requestAlbumUpgrade(album.album.id);
+  } on ServerException catch (error) {
+    messenger.showSnackBar(SnackBar(content: Text(_refusal(error))));
+  }
+  container
     ..invalidate(albumUpgradeProvider(album.album.id))
     ..invalidate(upgradesProvider);
 }
 
-/// Shows what audio a track has and how looking for better is going, and
-/// lets better be looked for or chosen, or the looking stopped.
-Future<void> showUpgradeSheet(BuildContext context, ListedTrack listed) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => UpgradeSheet(listed: listed),
-    );
-
-class UpgradeSheet extends ConsumerStatefulWidget {
-  const UpgradeSheet({super.key, required this.listed});
+/// What audio a track has and how looking for better is going, step by
+/// step, with a way to stop it, to look again, and to choose among the
+/// copies the sources offered: what a track's row on the Upgrades page
+/// unfolds into.
+class UpgradeDetail extends ConsumerStatefulWidget {
+  const UpgradeDetail({super.key, required this.listed});
 
   final ListedTrack listed;
 
   @override
-  ConsumerState<UpgradeSheet> createState() => _UpgradeSheetState();
+  ConsumerState<UpgradeDetail> createState() => _UpgradeDetailState();
 }
 
-class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
+class _UpgradeDetailState extends ConsumerState<UpgradeDetail> {
   bool _busy = false;
 
   /// Whether the copies the sources offered are shown, once someone has
@@ -100,24 +119,20 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
   Future<void> _ask(Future<void> Function(ServerApi api) request) async {
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
-      await request(ref.read(serverApiProvider));
+      await request(container.read(serverApiProvider));
     } on ServerException catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      messenger.showSnackBar(SnackBar(content: Text(_refusal(error))));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    ref
-      ..invalidate(trackUpgradeProvider(_trackId))
-      ..invalidate(upgradesProvider);
-    if (widget.listed.album case final album?) {
-      ref.invalidate(albumUpgradeProvider(album.id));
-    }
+    _upgradesChanged(container, widget.listed);
   }
 
   @override
   Widget build(BuildContext context) {
-    // When an upgrade lands, the album shown behind has new audio.
+    // When an upgrade lands, its album, if open under this, has new audio.
     ref.listen(trackUpgradeProvider(_trackId), (before, now) {
       final was = before?.value?.state;
       final is_ = now.value?.state;
@@ -127,28 +142,25 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
       }
     });
     final upgrade = ref.watch(trackUpgradeProvider(_trackId));
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-        ),
-        child: switch (upgrade) {
-          AsyncData(:final value) => _content(context, value),
-          AsyncError(:final error) => Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text('$error'),
-          ),
-          _ => const Padding(
-            padding: EdgeInsets.only(bottom: 24),
-            child: SkeletonRows(count: 3),
-          ),
-        },
+    return switch (upgrade) {
+      AsyncValue(:final value?) => _content(context, value),
+      AsyncError(:final error) => Text(
+        '$error',
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
       ),
-    );
+      _ => Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: WaitingMark(
+          color: Theme.of(context).colorScheme.primary,
+          label: 'Finding out how it is going',
+        ),
+      ),
+    };
   }
 
   Widget _content(BuildContext context, TrackUpgrade upgrade) {
     final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
     final current = upgrade.current;
     final status = upgrade.status;
     final canChoose =
@@ -157,34 +169,33 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
         _showOffers ??
         (upgrade.state == UpgradeState.failed ||
             upgrade.state == UpgradeState.stopped);
-    return ListView(
-      shrinkWrap: true,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+    final small = _smallButton(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Text(widget.listed.track.title, style: theme.textTheme.titleLarge),
-        const SizedBox(height: 4),
-        Text(
-          current == null ? 'No audio yet.' : 'Now: ${current.description}',
-          style: theme.textTheme.bodyMedium,
-        ),
-        if (status.state != null) ...[
-          const SizedBox(height: Space.md),
-          UpgradeTimeline(upgrade: upgrade),
-        ],
-        const SizedBox(height: Space.md),
-        if (!upgrade.isAvailable && !upgrade.isBusy)
+        // Once upgraded, the last step says what from and what to.
+        if (upgrade.state != UpgradeState.done)
           Text(
-            'This server has nowhere to look for better audio. An '
-            'administrator can turn on Soulseek or Prowlarr in Administration.',
-            style: theme.textTheme.bodySmall,
+            current == null ? 'No audio yet.' : 'Now: ${current.description}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.textSecondary,
+            ),
+          ),
+        if (status.state != null) UpgradeTimeline(upgrade: upgrade),
+        if (!upgrade.isAvailable && !upgrade.isBusy)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.xs),
+            child: Text(nowhereToLook, style: theme.textTheme.bodySmall),
           )
         else
           Wrap(
             spacing: Space.sm,
-            runSpacing: Space.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (upgrade.isBusy && status.canStop)
                 OutlinedButton.icon(
+                  style: small,
                   icon: const Icon(Icons.stop_circle_outlined),
                   label: const Text('Stop'),
                   onPressed: _busy
@@ -192,8 +203,9 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
                       : () => _ask((api) => api.stopUpgrade(_trackId)),
                 )
               else if (!upgrade.isBusy)
-                FilledButton.icon(
-                  icon: const Icon(Icons.high_quality),
+                FilledButton.tonalIcon(
+                  style: small,
+                  icon: const Icon(Icons.refresh),
                   label: Text(
                     status.state == null ? 'Find better audio' : 'Look again',
                   ),
@@ -203,6 +215,7 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
                 ),
               if (upgrade.offers.isNotEmpty)
                 TextButton.icon(
+                  style: small,
                   icon: Icon(
                     showOffers ? Icons.expand_less : Icons.expand_more,
                   ),
@@ -211,8 +224,7 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
                 ),
             ],
           ),
-        if (showOffers && upgrade.offers.isNotEmpty) ...[
-          const SizedBox(height: Space.sm),
+        if (showOffers)
           for (final offer in upgrade.offers)
             _OfferTile(
               offer: offer,
@@ -226,7 +238,6 @@ class _UpgradeSheetState extends ConsumerState<UpgradeSheet> {
                     )
                   : null,
             ),
-        ],
       ],
     );
   }
@@ -240,7 +251,7 @@ String megabytes(int size) =>
 /// How a step of an upgrade stands.
 enum StepMark { done, current, ahead, failed }
 
-/// One step of an upgrade, as its sheet shows it.
+/// One step of an upgrade, as its row on the Upgrades page shows it.
 class UpgradeStepView {
   const UpgradeStepView({
     required this.title,
@@ -264,7 +275,7 @@ class UpgradeStepView {
 }
 
 /// The steps of an upgrade, from searching to putting the new audio in
-/// place, each with how it stands: what the sheet shows.
+/// place, each with how it stands.
 List<UpgradeStepView> upgradeSteps(
   TrackUpgrade upgrade, {
   required DateTime now,
@@ -330,7 +341,7 @@ List<UpgradeStepView> upgradeSteps(
             ?copy.quality,
             if (copy.sizeBytes case final size?) megabytes(size),
           ].join(' · '),
-        if (copy != null) ['From ${copy.sourceName}', ?copy.detail].join(': '),
+        if (copy != null) [copy.sourceName, ?copy.detail].join(': '),
         if (transfer?.peers case final peers? when peers > 0)
           peers == 1 ? '1 sharing it' : '$peers sharing it',
         if (stage.attempts case final attempts? when attempts > 1)
@@ -381,8 +392,10 @@ List<UpgradeStepView> upgradeSteps(
   return [search, download, replace];
 }
 
-/// An upgrade's steps one under another, the one under way marked, then
-/// the copies given up on and why.
+/// An upgrade's steps so far, each in a line: what was done, the copy being
+/// fetched, how it ended, and the copies given up on and why. A step not
+/// reached yet is not listed, and the one under way is not named again
+/// where the row over it already says so: only what there is to add.
 class UpgradeTimeline extends ConsumerWidget {
   const UpgradeTimeline({super.key, required this.upgrade});
 
@@ -401,113 +414,92 @@ class UpgradeTimeline extends ConsumerWidget {
         alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
       ),
     );
-    final tried = upgrade.status.tried;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final step in steps)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.xs),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox.square(
-                  dimension: 20,
-                  child: switch (step.mark) {
-                    StepMark.current => SmallSpinner(
-                      size: 18,
-                      value: step.progress,
-                    ),
-                    StepMark.done => Icon(
-                      Icons.check_circle_outline,
-                      size: 20,
-                      color: colors.textSecondary,
-                    ),
-                    StepMark.failed => Icon(
-                      Icons.error_outline,
-                      size: 20,
-                      color: theme.colorScheme.error,
-                    ),
-                    StepMark.ahead => Icon(
-                      Icons.radio_button_unchecked,
-                      size: 20,
-                      color: colors.textMuted,
-                    ),
-                  },
-                ),
-                const SizedBox(width: Space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        step.title,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: switch (step.mark) {
-                            StepMark.ahead => colors.textMuted,
-                            StepMark.failed => theme.colorScheme.error,
-                            _ when step.tone != null => upgradeToneColor(
-                              context,
-                              step.tone!,
-                            ),
-                            _ => null,
-                          },
-                        ),
-                      ),
-                      for (final detail in step.details)
-                        Text(
-                          detail,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      if (step.progress case final progress?)
-                        Padding(
-                          padding: const EdgeInsets.only(top: Space.xs),
-                          child: LinearProgressIndicator(
-                            value: progress,
-                            minHeight: 4,
-                            borderRadius: BorderRadius.circular(Radii.pill),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
+    final small = theme.textTheme.bodySmall;
+    final quiet = small?.copyWith(color: colors.textSecondary);
+
+    Widget line(Widget mark, List<InlineSpan> words) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Level with the first line of what it marks.
+          SizedBox(width: 16, height: 18, child: Center(child: mark)),
+          const SizedBox(width: Space.sm),
+          Expanded(
+            child: Text.rich(
+              TextSpan(children: words),
+              style: quiet,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-        if (tried.isNotEmpty) ...[
-          const SizedBox(height: Space.sm),
-          Text('Copies given up on', style: theme.textTheme.titleSmall),
-          for (final copy in tried)
-            Padding(
-              padding: const EdgeInsets.only(top: Space.xs),
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: [
-                        copy.copy.sourceName,
-                        ?copy.copy.quality,
-                      ].join(' · '),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    TextSpan(
-                      text: ': ${copy.reason}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
         ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final step in steps)
+          if (step.mark != StepMark.ahead)
+            switch (step) {
+              // Under way: the row says what; this, the rest.
+              UpgradeStepView(mark: StepMark.current) =>
+                step.details.isEmpty
+                    ? const SizedBox.shrink()
+                    : line(
+                        step.progress == null
+                            ? WaitingMark(
+                                color: theme.colorScheme.primary,
+                                size: 12,
+                              )
+                            : SmallSpinner(size: 12, value: step.progress),
+                        [TextSpan(text: step.details.join(' · '))],
+                      ),
+              UpgradeStepView(mark: StepMark.failed) => line(
+                Icon(
+                  Icons.error_outline,
+                  size: 14,
+                  color: theme.colorScheme.error,
+                ),
+                [
+                  TextSpan(
+                    text: step.title,
+                    style: small?.copyWith(color: theme.colorScheme.error),
+                  ),
+                  // Why, unless the copies given up on, listed next, say.
+                  if (step.details.isNotEmpty && upgrade.status.tried.isEmpty)
+                    TextSpan(text: ' · ${step.details.join(' · ')}'),
+                ],
+              ),
+              // Better audio arrived: the row says so; this, from what.
+              UpgradeStepView(tone: UpgradeTone.done) => line(
+                Icon(Icons.check, size: 14, color: theme.colorScheme.primary),
+                [TextSpan(text: step.details.join(' · '))],
+              ),
+              _ => line(
+                Icon(Icons.check, size: 14, color: colors.textSecondary),
+                [
+                  TextSpan(text: [step.title, ...step.details].join(' · ')),
+                ],
+              ),
+            },
+        for (final copy in upgrade.status.tried)
+          line(Icon(Icons.close, size: 14, color: colors.textMuted), [
+            TextSpan(
+              text: [copy.copy.sourceName, ?copy.copy.quality].join(' · '),
+              style: small,
+            ),
+            TextSpan(text: ': ${copy.reason}'),
+          ]),
       ],
     );
   }
 }
 
+/// A copy a source offered, in a line or two: what it is called, then what
+/// it is and who has it.
 class _OfferTile extends StatelessWidget {
   const _OfferTile({required this.offer, required this.onChoose});
 
@@ -517,27 +509,81 @@ class _OfferTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
     final size = offer.sizeBytes;
     final facts = [
       offer.sourceName,
       ?offer.quality,
       if (size != null) megabytes(size),
       ?offer.detail,
+      if (!offer.better) 'not better than now',
     ];
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(
-        offer.chosen ? Icons.check_circle : Icons.music_note_outlined,
-        color: offer.chosen ? theme.colorScheme.primary : null,
-        semanticLabel: offer.chosen ? 'Chosen' : null,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 16,
+            child: offer.chosen
+                ? Icon(
+                    Icons.check_circle,
+                    size: 14,
+                    color: theme.colorScheme.primary,
+                    semanticLabel: 'Chosen',
+                  )
+                : null,
+          ),
+          const SizedBox(width: Space.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  offer.title,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  facts.join(' · '),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          if (onChoose != null) ...[
+            const SizedBox(width: Space.sm),
+            Tooltip(
+              message: 'Use this one',
+              child: OutlinedButton(
+                style: _smallButton(context),
+                onPressed: onChoose,
+                child: const Text('Use'),
+              ),
+            ),
+          ],
+        ],
       ),
-      title: Text(offer.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        [...facts, if (!offer.better) 'not better than now'].join(' · '),
-      ),
-      trailing: onChoose == null
-          ? null
-          : TextButton(onPressed: onChoose, child: const Text('Use this one')),
     );
   }
 }
+
+/// A button as small as the lines it is among, and still as high to press
+/// as a thumb needs.
+ButtonStyle _smallButton(BuildContext context) => ButtonStyle(
+  minimumSize: const WidgetStatePropertyAll(Size(0, 30)),
+  padding: const WidgetStatePropertyAll(
+    EdgeInsets.symmetric(horizontal: Space.md),
+  ),
+  tapTargetSize: MaterialTapTargetSize.padded,
+  visualDensity: VisualDensity.standard,
+  textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelMedium),
+  iconSize: const WidgetStatePropertyAll(16),
+);

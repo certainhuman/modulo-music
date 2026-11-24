@@ -4,7 +4,6 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/theme/modulo_theme.dart';
-import 'package:modulo/theme/tokens.dart';
 
 /// The volume of the device the app controls, or of this one while it is
 /// not full: a phone's own buttons are for the phone, and cannot undo
@@ -50,7 +49,8 @@ class _DeviceVolumeState extends ConsumerState<DeviceVolume> {
           Expanded(
             child: Semantics(
               label: 'Volume',
-              // In a sheet that slides in, as the seek bar can be.
+              // In something that moves into place, as the seek bar can
+              // be: the player coming up, or the devices fading in.
               child: SliderOverlay(
                 child: Slider(
                   value: volume,
@@ -62,39 +62,6 @@ class _DeviceVolumeState extends ConsumerState<DeviceVolume> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// That something is waited for: turning, or still where as little as can
-/// be is to move.
-class WaitingMark extends StatelessWidget {
-  const WaitingMark({super.key, required this.color, this.label});
-
-  final Color color;
-
-  /// What is waited for, where nothing beside it says.
-  final String? label;
-
-  @override
-  Widget build(BuildContext context) {
-    const size = 16.0;
-    if (Motion.reduced(context)) {
-      return Icon(
-        Icons.hourglass_top,
-        size: size,
-        color: color,
-        semanticLabel: label,
-      );
-    }
-    return Semantics(
-      label: label,
-      child: ExcludeSemantics(
-        child: SizedBox.square(
-          dimension: size,
-          child: CircularProgressIndicator(strokeWidth: 2, color: color),
-        ),
       ),
     );
   }

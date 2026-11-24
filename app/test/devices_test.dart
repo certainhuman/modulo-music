@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
-import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -36,9 +36,11 @@ Future<void> _playOkComputer(WidgetTester tester) async {
   await tester.pump(_told);
 }
 
-/// Opens the devices from the button by the player: "Devices", or while
-/// another device is controlled, "Playing on" it.
+/// Shows the devices, unless they show already, from the button by the
+/// player: "Devices", or while another device is controlled, "Playing on"
+/// it.
 Future<void> _openDevices(WidgetTester tester) async {
+  if (find.byType(DevicesList).evaluate().isNotEmpty) return;
   await tester.tap(find.byType(DevicesButton).first);
   await tester.pumpAndSettle();
 }
@@ -110,15 +112,48 @@ void main() {
     // Nothing plays here: what plays elsewhere is offered.
     expect(find.text('Galaxy S24 is playing Lucky'), findsOneWidget);
 
+    final semantics = tester.ensureSemantics();
     await _openDevices(tester);
-    expect(find.text('This device'), findsOneWidget);
-    expect(find.text('test device\nNothing playing'), findsOneWidget);
-    expect(find.text('Galaxy S24'), findsOneWidget);
-    expect(find.text('Playing: Lucky · Radiohead'), findsOneWidget);
-    expect(find.text('Kitchen tablet'), findsOneWidget);
-    expect(find.text('Last played 2 hours ago: The Tourist'), findsOneWidget);
-    expect(find.text('Play "Lucky" here'), findsOneWidget);
-    expect(find.text('Play "The Tourist" here'), findsOneWidget);
+    // In the panel beside the page, with nothing opened over it.
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('Your library'), findsOneWidget);
+    // Each is its name and what it has, in as few words as that takes:
+    // one with nothing says nothing.
+    Finder inList(Finder matching) =>
+        find.descendant(of: find.byType(DevicesList), matching: matching);
+    String said(String device) =>
+        tester.getSemantics(inList(find.text(device))).label;
+    expect(inList(find.text('This device')), findsOneWidget);
+    expect(inList(find.textContaining('Nothing playing')), findsNothing);
+    expect(inList(find.text('Galaxy S24')), findsOneWidget);
+    expect(inList(find.text('Lucky · Radiohead')), findsOneWidget);
+    // That it plays is shown by bars, and said in a word.
+    expect(said('Galaxy S24'), contains('Playing'));
+    expect(inList(find.text('Kitchen tablet')), findsOneWidget);
+    expect(inList(find.text('The Tourist · 2 hours ago')), findsOneWidget);
+    expect(
+      said('Kitchen tablet'),
+      contains('Last played 2 hours ago: The Tourist'),
+    );
+    // What else each offers is a word or two, and says the rest when
+    // pointed at.
+    expect(inList(find.text('Play here')), findsNWidgets(2));
+    expect(find.byTooltip('Play "Lucky" here'), findsOneWidget);
+    expect(find.byTooltip('Play "The Tourist" here'), findsOneWidget);
+    // A device is no higher than a thumb needs.
+    expect(
+      tester
+          .getSize(
+            find.ancestor(
+              of: find.text('Galaxy S24'),
+              matching: find.byType(InkWell),
+            ),
+          )
+          .height,
+      48,
+    );
+    semantics.dispose();
     // Nothing plays here, so there is nothing to move to them.
     expect(find.text('Move to it'), findsNothing);
     expect(find.text('Control'), findsOneWidget);
@@ -144,12 +179,12 @@ void main() {
     await _openDevices(tester);
     expect(
       find.descendant(
-        of: find.byType(DevicesSheet),
+        of: find.byType(DevicesList),
         matching: find.text('studio-pc'),
       ),
       findsOneWidget,
     );
-    expect(find.textContaining('Last played'), findsNothing);
+    expect(find.textContaining(' ago'), findsNothing);
   });
 
   testWidgets('playing it here carries on from where the other device is, '
@@ -163,7 +198,7 @@ void main() {
     );
     final app = await pumpApp(tester, desktop, server: server);
     await _openDevices(tester);
-    await tester.tap(find.text('Play "The Tourist" here'));
+    await tester.tap(find.byTooltip('Play "The Tourist" here'));
     await tester.pumpAndSettle();
     // It plays on there until this device has it open.
     expect(server.devices.commands, isEmpty);
@@ -256,7 +291,7 @@ void main() {
 
     // And back to this device.
     await _openDevices(tester);
-    await tester.tap(find.text('Stop controlling'));
+    await tester.tap(find.byTooltip('Stop controlling'));
     await tester.pumpAndSettle();
     expect(find.text('Playing on studio-pc'), findsNothing);
     expect(_playback(tester).remote, isNull);
@@ -500,66 +535,86 @@ void main() {
     final server = FakeServer();
     server.devices.setDevice('pc', name: 'studio-pc', state: fakePlayerState());
     await pumpApp(tester, phone, server: server);
-    expect(find.text('studio-pc is playing Lucky'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Account').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Devices'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('studio-pc'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Playing on studio-pc'), findsOneWidget);
-    // The mini player shows what it plays.
+    // Nothing plays here: where the mini player would be, what plays there.
     expect(
       find.descendant(
-        of: find.byType(NowPlayingBar),
-        matching: find.text('Lucky'),
-      ),
-      findsWidgets,
-    );
-
-    await tester.tap(find.text('Playing on studio-pc'));
-    await tester.pumpAndSettle();
-    // The device controlled has its own controls in the list, its volume
-    // among them: a phone's buttons are for the phone.
-    expect(find.byType(DevicesSheet), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(DevicesSheet),
-        matching: find.byType(Slider),
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.descendant(
-        of: find.byType(DevicesSheet),
-        matching: find.byTooltip('Next'),
-      ),
-    );
-    await tester.pump();
-    expect(server.devices.commands.last['action'], 'next');
-    await tester.tapAt(const Offset(200, 50));
-    await tester.pumpAndSettle();
-
-    // The full player has the devices too, and the line.
-    await tester.tap(find.byType(NowPlayingBar));
-    await tester.pumpAndSettle();
-    expect(find.byType(FullPlayer), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(FullPlayer),
-        matching: find.byType(DevicesButton),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byType(FullPlayer),
+        of: find.byType(PlayingElsewhereCard),
         matching: find.text('Playing on studio-pc'),
       ),
       findsOneWidget,
     );
+
+    Finder inPlayer(Finder matching) =>
+        find.descendant(of: find.byType(FullPlayer), matching: matching);
+
+    // From the account menu they are in the player, which has nothing in
+    // it yet, with nothing opened over that.
+    await tester.tap(find.byTooltip('Account').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Devices'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(inPlayer(find.byType(DevicesList)), findsOneWidget);
+    expect(inPlayer(find.text('Nothing playing')), findsOneWidget);
+    // At the foot, where a thumb reaches them.
+    expect(
+      tester.getCenter(inPlayer(find.text('studio-pc'))).dy,
+      greaterThan(phone.height * 0.75),
+    );
+
+    // Chosen, the player is that device's, and the list is still there
+    // to say so.
+    await tester.tap(inPlayer(find.text('studio-pc')));
+    await tester.pumpAndSettle();
+    expect(inPlayer(find.text('Playing on studio-pc')), findsOneWidget);
+    expect(inPlayer(find.byType(DevicesList)), findsOneWidget);
+    expect(inPlayer(find.byIcon(Icons.check)), findsOneWidget);
+    // The player's own controls are the device's, under the list: its
+    // volume too, as a phone's buttons are for the phone.
+    expect(inPlayer(find.byType(Slider)), findsWidgets);
+    await tester.tap(inPlayer(find.byTooltip('Next')));
+    await tester.pump();
+    expect(server.devices.commands.last['action'], 'next');
+
+    // Its button puts the cover back, and brings the devices again.
+    final button = inPlayer(find.byType(DevicesButton));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.byType(DevicesList), findsNothing);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(inPlayer(find.byType(DevicesList)), findsOneWidget);
+
+    // Closed, the mini player shows what it plays, and the line and the
+    // mini player's own button lead back to the devices.
+    await tester.tap(find.byTooltip('Close the player'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FullPlayer), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(NowPlayingBar),
+        // What it went on to.
+        matching: find.text('The Tourist'),
+      ),
+      findsWidgets,
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.byType(DevicesButton),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(inPlayer(find.byType(DevicesList)), findsOneWidget);
+    await tester.tap(find.byTooltip('Close the player'));
+    await tester.pumpAndSettle();
+
+    // Opened by tapping the mini player, it is the cover that shows.
+    await tester.tap(find.byType(NowPlayingBar));
+    await tester.pumpAndSettle();
+    expect(find.byType(FullPlayer), findsOneWidget);
+    expect(find.byType(DevicesList), findsNothing);
+    expect(inPlayer(find.byType(DevicesButton)), findsOneWidget);
   });
 
   testWidgets('pointing at the devices button and the line keeps the '

@@ -2,13 +2,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/sign_out.dart';
-import 'package:modulo/devices/devices_sheet.dart';
-import 'package:modulo/features/upgrades/upgrades_sheet.dart';
+import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/features/upgrades/upgrades_page.dart';
+import 'package:modulo/features/upgrades/upgrades_status.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 
 /// The signed-in person's initial, in a circle: opens Settings, and for
-/// administrators Administration, or signs them out.
+/// administrators Administration, or signs them out. While upgrades they
+/// asked for wait or are under way, it is marked with how many and how far
+/// along, and its menu's way to them says how they are going.
 class AccountButton extends ConsumerWidget {
   const AccountButton({super.key, this.size = 32});
 
@@ -47,10 +51,28 @@ class AccountButton extends ConsumerWidget {
           value: () => showDevices(shell),
           child: const Text('Devices'),
         ),
-        // Here as well as by the player, which says nothing once they end.
+        // With, while any waits or is under way, how they are going.
         PopupMenuItem(
-          value: () => showUpgradesSheet(shell),
-          child: const Text('Upgrades'),
+          value: () => openUpgrades(ref),
+          child: switch (ref.read(upgradesSummaryProvider)) {
+            null => const Text('Upgrades'),
+            final summary => Row(
+              children: [
+                const Text('Upgrades'),
+                const SizedBox(width: Space.lg),
+                Flexible(
+                  child: Text(
+                    summary.brief,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          },
         ),
         if (user?.isAdmin ?? false)
           PopupMenuItem(
@@ -66,15 +88,19 @@ class AccountButton extends ConsumerWidget {
           child: const Text('Sign out'),
         ),
       ],
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: CircleAvatar(
-          radius: size / 2,
-          backgroundColor: colors.accent,
-          foregroundColor: colors.onAccent,
-          child: Text(
-            name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-            style: theme.textTheme.labelLarge?.copyWith(color: colors.onAccent),
+      child: UpgradesMark(
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: CircleAvatar(
+            radius: size / 2,
+            backgroundColor: colors.accent,
+            foregroundColor: colors.onAccent,
+            child: Text(
+              name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: colors.onAccent,
+              ),
+            ),
           ),
         ),
       ),

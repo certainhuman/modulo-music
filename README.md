@@ -1166,9 +1166,10 @@ lit up if it is a row or a cover.
 
 The bar at the foot of the window has what is playing at its left, with
 its heart; shuffle, previous, play, next and repeat, over the seek bar, in
-the middle; and at its right, buttons for three panels beside the page
-(**Now playing**, with the cover large and an artist card; **Lyrics**; and
-**Up next**), the volume, and the full-screen player. On a phone, the mini
+the middle; and at its right, buttons for four panels beside the page
+(**Now playing**, with the cover large and an artist card; **Lyrics**;
+**Up next**; and **Devices**), the volume, and the full-screen player. On a
+phone, the mini
 player has the cover, the title, the heart and play, with how far along it
 is along its foot, and with other devices to play on, **Devices** (which on
 a screen narrower than 360 takes the heart's place); tapping it anywhere
@@ -1196,13 +1197,13 @@ player** in Settings turns them off.
 The full player says what it is playing from. In a window, it shows over
 the cover blurred: the cover large at the left with the title, the
 artist and album (each opening its page, the player making way), the heart
-and "Add to playlist"; Up next and Lyrics as tabs at the right; and the
-seek bar and controls along the foot. Esc closes it. On a phone, it takes
-the cover's colour; the cover is swiped sideways to go on a track or back
-one, the next cover coming with the finger; the title and heart, seek bar
-and controls are under it; **Devices** is at the foot, by the thumb, and
-the **Lyrics** and **Up next** buttons beside it show either in the
-cover's place, leaving the controls where they are. Dragged down, anywhere that does not scroll, it goes back into the
+and "Add to playlist"; Up next, Lyrics and Devices as tabs at the right;
+and the seek bar and controls along the foot. Esc closes it. On a phone, it
+takes the cover's colour; the cover is swiped sideways to go on a track or
+back one, the next cover coming with the finger; the title and heart, seek
+bar and controls are under it; and the **Devices**, **Lyrics** and **Up
+next** buttons at the foot, by the thumb, each show theirs in the cover's
+place, leaving the controls where they are. Dragged down, anywhere that does not scroll, it goes back into the
 mini player the way it came, with the finger, as the button at its top
 left and the system's back do; Android's back gesture shows it on its way
 before it is let go. A finger can catch it while it is still on its way up
@@ -1251,49 +1252,70 @@ so.
 Every device signed in as you tells the server what it plays, and hears
 what your other devices play. **Devices** is by the volume in the player
 bar, on the mini player and at the foot of the full player on a phone, and
-in the account menu. It lists this device first, then the others that are
-on, by name, then those that are off but have something to carry on with
-("Last played 2 hours ago"). Each says what tapping it does.
+in the account menu. The devices are part of the player, and nothing opens
+over it to show them: in a window they are a panel beside the page, like
+Up next and Lyrics, or a tab of the full-screen player where the window is
+too narrow for the panel; on a phone they show in the full player, in the
+cover's place, at its foot where a thumb reaches them, and the mini
+player's button opens the player on them. What is chosen happens with the
+list still there, which shows it happening.
 
-- **Tapping a device moves the music to it**, from where it is, and the
-  player becomes its remote. The music plays on where it was until it has
-  played for a second on the other device, and only then pauses there. If
-  it never does, as on a phone that is asleep or a browser page not
-  clicked since it loaded, nothing stops, and a message says why. While it
-  is on its way, **Cancel moving** calls it off. Called off, it is paused
+Each device is a row: its name, and what it plays, with bars that move
+while it does. This device is first, then the others that are on, by name,
+then those that are off but have something to carry on with ("The Tourist ·
+2 hours ago"). At the end of a row is what tapping it does, and beside
+that, in a word or two, the other thing it offers, which says the rest
+when pointed at.
+
+- **Move to it**: tapping a device moves the music to it, from where it
+  is, and the player becomes its remote. The music plays on where it was
+  until it has played for a second on the other device, and only then
+  pauses there. If it never does, as on a phone that is asleep or a browser
+  page not clicked since it loaded, nothing stops, and a message says why.
+  While it is on its way, **Cancel** calls it off. Called off, it is paused
   where it was sent, and again if it starts there late, as an older app
   can once it wakes.
-- **A device playing something of its own is only controlled**: nothing
-  stops, on either. **Replace with "Lucky"**, under it, is how to play over
-  it on purpose. Paused music moves paused, and only onto a device with
-  nothing of its own; otherwise that device is controlled.
-- **This device brings the music back**, from where it has got to. **Stop
-  controlling**, under it, leaves the music where it is.
-- **Play "Lucky" here**, under a device, plays on here with what that one
-  has, also one that is off. Listening on your phone, open Modulo on the
-  computer and carry on: unless something plays on it, the computer says
-  what the phone is playing, and that opens the list. A phone with
-  nothing in its player says what is paused elsewhere too.
+- **Control**: a device playing something of its own is only controlled
+  when tapped, and nothing stops, on either. **Move to it**, beside that,
+  is how to play over it on purpose. Paused music moves paused, and only
+  onto a device with nothing of its own; otherwise that device is
+  controlled.
+- **Bring here**, on this device, brings the music back from where it has
+  got to; **Switch back** leaves the music where it is.
+- **Play here**, on another device, plays on here with what that one has,
+  also one that is off. Listening on your phone, open Modulo on the
+  computer and carry on: unless something plays on it, the computer's
+  player bar says what the phone is playing, under the track's name, and
+  that shows the devices. A phone with nothing in its player has no mini
+  player; a card in its place shows what another device plays, or has
+  paused, and where, and leads to the devices, which its player, with
+  nothing in it, lists.
 
 While the app controls another device, the player shows what that device
 plays, and everything in it acts there: play and pause, next and previous,
 seeking, the volume, the queue, shuffle and repeat. So does playing an
 album, a playlist, a song or radio, or putting something next. Each shows
-at once, and is put back, saying why, if the device cannot do it. A line
-by the player says where the music is ("Playing on studio-pc", "Moving to
-studio-pc…", "Waiting for studio-pc…") and opens the list, where the
-device controlled has its own buttons and volume, since a phone's volume
-buttons are for the phone. On a phone its volume is in the full player
-too, as is the phone's own whenever that is not full, so that a phone
-turned down from another device can be turned back up.
+at once, and is put back, saying why, if the device cannot do it. Where
+the music is ("Playing on studio-pc", "Moving to studio-pc…", "Waiting for
+studio-pc…") is said by the track's name, as part of the player and not
+over the page: under it in the player bar and the full player, where
+pressing it shows the devices, and in place of the artist on a phone's mini
+player. The volume
+is the device's too, since a phone's volume buttons are for the phone: on
+a phone it is in the full player, under the buttons, or with the device in
+the list where the screen is too short for that, as is the phone's own
+whenever that is not full, so that a phone turned down from another device
+can be turned back up.
 
 If either device drops out, the app waits for it: "Reconnecting to
 studio-pc…", and after half a minute "Can't reach studio-pc". Until you
-choose **Use this device**, or the app is started again, nothing meant
-for that device plays on this one instead.
+choose **Use this device**, beside those words (on a phone's mini player,
+**Switch back** on this device in the list), or the app is started again,
+nothing meant for that device plays on this one instead.
 
 A device being controlled says who by: "Galaxy S24 started playing here",
-and "Started from Galaxy S24" by its player for as long as that plays.
+and "Started from Galaxy S24" by the track's name for as long as that
+plays.
 What another device asks of it is done there without changing which
 device its own player controls, except that music starting on it brings
 its player back, saying so.
@@ -1547,20 +1569,29 @@ said, so Home shows offline too. Pull down to refresh it.
 ### Better audio
 
 The menu at the end of a track's row (held, on a phone) has **Find better
-audio**, or **See how the upgrade is going** while it is. Its sheet shows
-the audio the track has now (such as "Opus · 130 kbps"), asks the server to
-look for better, and follows it step by step: waiting its turn to search
-and its place in line; searching, and how many copies were found; the copy
-being downloaded, with its quality, size, source and sharer, how far along
-and how fast, which try it is, and when the source gives up on it, or where
-it waits instead (in the sharer's queue and its place there, for a free
-slot, for a torrent's metadata, or stalled with nobody sharing it); then
-checking it and putting it in place; and at the end "MP3 · 320 kbps → FLAC
-· 16-bit, 44.1 kHz", or why not. Copies given up on are listed with why.
-**Stop** stops it, for whoever asked or an administrator. **Copies found**
-lists what the sources offered; once the server is done, any other can be
-chosen with **Use this one**. An album's own menu asks for better audio for
-all of its tracks.
+audio**, which asks the server to look there and then: the row says how it
+is going from then on. An album's own menu asks for better audio for all of
+its tracks.
+
+**Upgrades**, a page like Settings, lists the upgrades you asked for: under
+way, waiting, and ended this week. The account menu leads to it, and so
+does the menu of a track you asked about lately, which has **See how the
+upgrade is going**, or **went**, in place of Find better audio, and opens
+the page with that track's row unfolded. A row says in a line where its
+upgrade has got to: waiting its turn to search and its place in line;
+searching; downloading, how far along and how fast, or where it waits
+instead (in the sharer's queue and its place there, for a free slot, for a
+torrent's metadata, or stalled with nobody sharing it); checking it and
+putting it in place; and how it ended. Pressed, it unfolds where it is, one
+at a time, into what there is to add, a line each and only for what has
+happened: the audio the track has now (such as "Opus · 130 kbps"); how many
+copies the search found; the copy being downloaded, with its quality, size,
+source and sharer, which try it is, and when the source gives up on it; the
+copies given up on, each with why; and at the end "MP3 · 320 kbps → FLAC ·
+16-bit, 44.1 kHz". **Stop** stops it, for whoever asked or an
+administrator, and **Look again** asks once more. **Copies found** lists
+what the sources offered; once the server is done, any other can be chosen
+with **Use**.
 
 While an upgrade waits or is under way, the track's row says where it is in
 place of its artist, as "Waiting to search · 3rd in line", "In the sharer's
@@ -1569,12 +1600,13 @@ ends, "Upgraded to FLAC · 16-bit, 44.1 kHz" or "Not upgraded" and why. On
 an album's page that is anyone's upgrade; elsewhere (favourites,
 playlists), the ones you asked for.
 
-While any upgrade you asked for waits or is under way, a line by the player
-(above the mini player on a phone, where a thumb rests) says how many and
-how the one furthest along is going: "Upgrading 4 · Airbag 42%". It opens
-the list of them, under way, waiting and ended this week, each opening its
-sheet; the account menu has **Upgrades** too. When they have all ended, a
-note says so, once: one by name, several counted, never one you stopped.
+While any upgrade you asked for waits or is under way, the account button
+is marked with how many there are, in a ring that fills as the one furthest
+along downloads; nothing is laid over the page. Its menu's **Upgrades**
+says the same in a word or two ("4 · 42%"), and to a screen reader the
+button says it in full: "Upgrading 4 · Airbag 42%". When they have all
+ended, a note says so, once: one by name, several counted, never one you
+stopped.
 The app asks the server every three seconds while any is under way, and
 every minute otherwise. A copy saved on the device is replaced too, the
 next time the album is opened.

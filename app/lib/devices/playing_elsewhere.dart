@@ -1,110 +1,282 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/devices/device_parts.dart';
-import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/bits.dart';
 
-/// A line by the player saying where the music is, when that is not simply
-/// here, and a way to the devices: music on its way to another, the device
-/// the app controls, and whether it is out of touch or slow to answer. With
-/// nothing playing here, it says what plays on another, to carry on with or
-/// control: "Galaxy S24 is playing Lucky". And that another device started
-/// what plays here. Takes no room otherwise.
+/// Where the music is, when that is not simply here: what is said of it,
+/// whether it is waited for, whether the device controlled is out of touch,
+/// and, where it is another device's own music that is spoken of, that
+/// device.
+typedef WhereLine = ({
+  String text,
+  bool waits,
+  bool outOfTouch,
+  RemoteDevice? elsewhere,
+});
+
+/// What there is to say of where the music is, if anything: music on its
+/// way to another device, the device the app controls, and whether it is
+/// out of touch or slow to answer; that another device started what plays
+/// here; and with nothing playing here, what plays on another, to carry on
+/// with or control: "Galaxy S24 is playing Lucky".
+///
+/// [inPlayer] is for where the player's own track is shown, which is about
+/// what is in it: what other devices happen to play is left out. [onPhone]
+/// adds what waits, paused, on another device, for a phone with nothing
+/// here, which then has no mini player to find the devices by.
+WhereLine? whereLine(
+  PlaybackState playback,
+  DevicesState devices, {
+  required bool inPlayer,
+  required bool onPhone,
+}) {
+  final remote = playback.remote;
+  final moving = devices.moving;
+
+  String? text;
+  var waits = false;
+  var outOfTouch = false;
+  RemoteDevice? elsewhere;
+  if (moving != null) {
+    text = moving.to == null
+        ? 'Moving to this device…'
+        : 'Moving to ${moving.name}…';
+    waits = true;
+  } else if (remote != null) {
+    if (!remote.online) {
+      outOfTouch = true;
+      waits = !devices.cantReach;
+      text = devices.cantReach
+          ? "Can't reach ${remote.name}"
+          : '${whereItPlays(remote)}…';
+    } else if (devices.waitingFor case final name?) {
+      text = 'Waiting for $name…';
+      waits = true;
+    } else {
+      text = whereItPlays(remote);
+    }
+  } else if (playback.playing && playback.current != null) {
+    if (playback.startedBy case final name?) text = 'Started from $name';
+  } else if (!inPlayer) {
+    final online = devices.online;
+    final plays = online
+        .where((device) => device.playing && device.hasQueue)
+        .firstOrNull;
+    if (plays != null) {
+      text = '${plays.name} is playing ${plays.state!.current!.track.title}';
+      elsewhere = plays;
+    } else if (onPhone && playback.current == null) {
+      final waiting = online.where((device) => device.hasQueue).firstOrNull;
+      if (waiting != null) {
+        text =
+            'Paused on ${waiting.name}: '
+            '${waiting.state!.current!.track.title}';
+        elsewhere = waiting;
+      }
+    }
+  }
+  if (text == null) return null;
+  return (
+    text: text,
+    waits: waits,
+    outOfTouch: outOfTouch,
+    elsewhere: elsewhere,
+  );
+}
+
+/// Where the music is, as said beside the player's own track: on the mini
+/// player, in place of who made it.
+final whereInPlayerProvider = Provider<WhereLine?>(
+  (ref) => whereLine(
+    ref.watch(playbackProvider),
+    ref.watch(devicesProvider),
+    inPlayer: true,
+    onPhone: false,
+  ),
+);
+
+/// The colour for what is said of where the music is: the accent, or that
+/// of something wrong once a device cannot be reached.
+Color whereColor(BuildContext context, WhereLine line) {
+  final scheme = Theme.of(context).colorScheme;
+  return line.outOfTouch && !line.waits ? scheme.error : scheme.primary;
+}
+
+/// The mark before what is said of where the music is.
+Widget whereMark(WhereLine line, Color color, {double size = 14}) => line.waits
+    ? WaitingMark(color: color, size: size - 2)
+    : Icon(
+        line.outOfTouch ? Icons.link_off : Icons.devices,
+        size: size,
+        color: color,
+      );
+
+/// Leaves the device that is out of touch for this one.
+class _UseThisDevice extends ConsumerWidget {
+  const _UseThisDevice({this.forThumb = false});
+
+  /// As high as a thumb needs, rather than as a line of text.
+  final bool forThumb;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TextButton(
+    style: TextButton.styleFrom(
+      foregroundColor: Theme.of(context).colorScheme.onSurface,
+      minimumSize: Size(48, forThumb ? 48 : 24),
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+      tapTargetSize: forThumb
+          ? MaterialTapTargetSize.padded
+          : MaterialTapTargetSize.shrinkWrap,
+      visualDensity: forThumb ? null : VisualDensity.compact,
+      textStyle: Theme.of(context).textTheme.labelMedium,
+    ),
+    onPressed: ref.read(playbackSyncProvider).controlThisDevice,
+    child: const Text(
+      'Use this device',
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    ),
+  );
+}
+
+/// A line by the player's own track saying where the music is, when that
+/// is not simply here (see [whereLine]), which shows the devices when
+/// pressed. It is part of the player, as the track's name is, and not
+/// something laid over the page; it takes no room with nothing to say.
 class PlayingElsewhere extends ConsumerWidget {
   const PlayingElsewhere({super.key, this.inPlayer = false});
 
   /// In the full player, which is about what is in it: what other devices
-  /// happen to play is left to the line outside.
+  /// happen to play is left to the player bar outside.
   final bool inPlayer;
 
-  /// High enough for a thumb.
-  static const height = 48.0;
-
-  /// Whether there is anything to say, outside the full player.
-  static bool shown(WidgetRef ref) =>
-      _line(
-        ref.watch(playbackProvider),
-        ref.watch(devicesProvider),
-        inPlayer: false,
-        onPhone: true,
-      ) !=
-      null;
-
-  static ({String text, bool waits, bool outOfTouch})? _line(
-    PlaybackState playback,
-    DevicesState devices, {
-    required bool inPlayer,
-    required bool onPhone,
-  }) {
-    final remote = playback.remote;
-    final moving = devices.moving;
-
-    String? text;
-    var waits = false;
-    var outOfTouch = false;
-    if (moving != null) {
-      text = moving.to == null
-          ? 'Moving to this device…'
-          : 'Moving to ${moving.name}…';
-      waits = true;
-    } else if (remote != null) {
-      if (!remote.online) {
-        outOfTouch = true;
-        waits = !devices.cantReach;
-        text = devices.cantReach
-            ? "Can't reach ${remote.name}"
-            : '${whereItPlays(remote)}…';
-      } else if (devices.waitingFor case final name?) {
-        text = 'Waiting for $name…';
-        waits = true;
-      } else {
-        text = whereItPlays(remote);
-      }
-    } else if (playback.playing && playback.current != null) {
-      if (playback.startedBy case final name?) text = 'Started from $name';
-    } else if (!inPlayer) {
-      final online = devices.online;
-      final plays = online
-          .where((device) => device.playing && device.hasQueue)
-          .firstOrNull;
-      if (plays != null) {
-        text = '${plays.name} is playing ${plays.state!.current!.track.title}';
-      } else if (onPhone && playback.current == null) {
-        // Only on a phone with nothing here, which then has no mini player
-        // to find the devices by; a window's player bar is always there.
-        final waiting = online.where((device) => device.hasQueue).firstOrNull;
-        if (waiting != null) {
-          text =
-              'Paused on ${waiting.name}: '
-              '${waiting.state!.current!.track.title}';
-        }
-      }
-    }
-    if (text == null) return null;
-    return (text: text, waits: waits, outOfTouch: outOfTouch);
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final line = whereLine(
+      ref.watch(playbackProvider),
+      ref.watch(devicesProvider),
+      inPlayer: inPlayer,
+      onPhone: false,
+    );
+    if (line == null) return const SizedBox.shrink();
+    final color = whereColor(context, line);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Semantics(
+            container: true,
+            button: true,
+            // Where the platform does not speak announcements, a change
+            // here is spoken as it happens.
+            liveRegion: !MediaQuery.supportsAnnounceOf(context),
+            label: '${line.text}. Choose a device',
+            // What it says is said once, so what it does is given again.
+            onTap: () => showDevices(context),
+            excludeSemantics: true,
+            child: InkWell(
+              onTap: () => showDevices(context),
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    whereMark(line, color),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        line.text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(color: color),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (line.outOfTouch) const _UseThisDevice(),
+      ],
+    );
   }
+}
+
+/// On a phone with nothing in its player, which then has no mini player:
+/// where the music is, in the mini player's place and its shape, leading to
+/// the devices. What another device plays is shown as the mini player
+/// would show it once that device is controlled: its track, and under it
+/// where it plays. Takes no room otherwise.
+class PlayingElsewhereCard extends ConsumerWidget {
+  const PlayingElsewhereCard({super.key});
+
+  /// As high as the mini player.
+  static const height = 56.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final playback = ref.watch(playbackProvider);
-    final line = _line(
+    // With something in it, the mini player says where it plays.
+    if (playback.current != null) return const SizedBox.shrink();
+    final line = whereLine(
       playback,
       ref.watch(devicesProvider),
-      inPlayer: inPlayer,
+      inPlayer: false,
       onPhone: MediaQuery.sizeOf(context).width < desktopBreakpoint,
     );
     if (line == null) return const SizedBox.shrink();
-    final (:text, :waits, :outOfTouch) = line;
-
     final theme = Theme.of(context);
-    final color = theme.colorScheme.onPrimaryContainer;
+    final palette = ModuloColors.of(context);
+    final color = whereColor(context, line);
+    final theirs = line.elsewhere?.state?.current;
+    final Widget leading;
+    final Widget names;
+    if (line.elsewhere case final device? when theirs != null) {
+      leading = ArtImage(source: theirs.art, size: 40, icon: Icons.music_note);
+      names = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            theirs.track.title,
+            style: theme.textTheme.titleSmall,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(
+            whereItPlays(device),
+            style: theme.textTheme.bodySmall?.copyWith(color: color),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      );
+    } else {
+      leading = SizedBox.square(
+        dimension: 40,
+        child: Center(child: whereMark(line, color, size: 22)),
+      );
+      names = Text(
+        line.text,
+        style: theme.textTheme.titleSmall,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.xs),
       child: Material(
-        color: theme.colorScheme.primaryContainer,
+        color: palette.selected,
         borderRadius: BorderRadius.circular(Radii.card),
         clipBehavior: Clip.antiAlias,
         child: LayoutBuilder(
@@ -114,11 +286,12 @@ class PlayingElsewhere extends ConsumerWidget {
                 child: Semantics(
                   container: true,
                   button: true,
-                  // Where the platform does not speak announcements, a change
-                  // here is spoken as it happens.
+                  // Where the platform does not speak announcements, a
+                  // change here is spoken as it happens.
                   liveRegion: !MediaQuery.supportsAnnounceOf(context),
-                  label: '$text. Choose a device',
-                  // What it says is said once, so what it does is given again.
+                  label: '${line.text}. Choose a device',
+                  // What it says is said once, so what it does is given
+                  // again.
                   onTap: () => showDevices(context),
                   excludeSemantics: true,
                   child: InkWell(
@@ -127,30 +300,22 @@ class PlayingElsewhere extends ConsumerWidget {
                       constraints: const BoxConstraints(minHeight: height),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: Space.md,
+                          horizontal: Space.sm,
                           vertical: Space.xs,
                         ),
                         child: Row(
                           children: [
-                            if (waits)
-                              WaitingMark(color: color)
-                            else
+                            leading,
+                            const SizedBox(width: Space.md),
+                            Expanded(child: names),
+                            if (!line.outOfTouch) ...[
+                              const SizedBox(width: Space.sm),
                               Icon(
-                                outOfTouch ? Icons.link_off : Icons.devices,
-                                size: 16,
-                                color: color,
+                                Icons.devices,
+                                color: theme.colorScheme.primary,
                               ),
-                            const SizedBox(width: Space.sm),
-                            Expanded(
-                              child: Text(
-                                text,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: color,
-                                ),
-                              ),
-                            ),
+                              const SizedBox(width: Space.sm),
+                            ],
                           ],
                         ),
                       ),
@@ -158,24 +323,13 @@ class PlayingElsewhere extends ConsumerWidget {
                   ),
                 ),
               ),
-              if (outOfTouch)
+              if (line.outOfTouch)
                 // With large text it wraps, leaving half for what is said.
                 ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: constraints.maxWidth / 2,
                   ),
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: color,
-                      minimumSize: const Size(48, height),
-                    ),
-                    onPressed: ref.read(playbackSyncProvider).controlThisDevice,
-                    child: const Text(
-                      'Use this device',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+                  child: const _UseThisDevice(forThumb: true),
                 ),
             ],
           ),

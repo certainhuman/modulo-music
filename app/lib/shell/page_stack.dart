@@ -13,6 +13,7 @@ import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/features/settings/settings_page.dart';
+import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
@@ -116,6 +117,17 @@ final class AdminPlace extends Place {
 
   @override
   int get hashCode => (AdminPlace).hashCode;
+}
+
+/// The upgrades the signed-in person asked for, and how each is going.
+final class UpgradesPlace extends Place {
+  const UpgradesPlace();
+
+  @override
+  bool operator ==(Object other) => other is UpgradesPlace;
+
+  @override
+  int get hashCode => (UpgradesPlace).hashCode;
 }
 
 /// An album or a playlist on YouTube Music that a search found, looked at
@@ -833,6 +845,7 @@ class PlaceView extends StatelessWidget {
     FavouritesPlace() => const FavouritesPage(),
     SettingsPlace() => const SettingsPage(),
     AdminPlace() => const AdminPage(),
+    UpgradesPlace() => const UpgradesPage(),
   };
 }
 

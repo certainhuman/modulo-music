@@ -70,7 +70,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
         ..showSnackBar(SnackBar(content: Text(notice.message)));
     });
     // Changes of device are spoken, where the platform speaks such things;
-    // where not, the line by the player says them.
+    // where not, what the player says of where its music is says them.
     ref
       ..listen(
         playbackProvider.select(

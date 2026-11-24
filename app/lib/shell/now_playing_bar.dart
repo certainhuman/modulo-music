@@ -3,8 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
-import 'package:modulo/devices/devices_sheet.dart';
+import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
+import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
@@ -114,11 +115,19 @@ class _TrackSummary extends ConsumerWidget {
         const SizedBox(width: Space.md),
         Expanded(
           child: current == null
-              ? Text(
-                  'Nothing playing',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.textSecondary,
-                  ),
+              ? Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Nothing playing',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    // What another device plays, to carry on with.
+                    const PlayingElsewhere(),
+                  ],
                 )
               : Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -144,6 +153,8 @@ class _TrackSummary extends ConsumerWidget {
                         playingParts(current),
                         style: theme.textTheme.bodySmall,
                       ),
+                    // Where it plays, when that is not here.
+                    const PlayingElsewhere(),
                   ],
                 ),
         ),
@@ -298,6 +309,7 @@ class MiniPlayerSummary extends StatelessWidget {
     super.key,
     required this.item,
     this.error,
+    this.where,
     this.art,
     this.names,
   });
@@ -309,6 +321,10 @@ class MiniPlayerSummary extends StatelessWidget {
 
   /// Why it could not be played, said in place of who made it.
   final String? error;
+
+  /// Where it plays, when that is not here: said in place of who made it,
+  /// unless it could not be played.
+  final WhereLine? where;
   final Widget Function(Widget art)? art;
 
   /// Around the title and, under it, who made it.
@@ -330,14 +346,37 @@ class MiniPlayerSummary extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
-    final artist = Text(
-      error == null ? item.track.artist : 'Could not play: $error',
-      style: theme.textTheme.bodySmall?.copyWith(
-        color: error == null ? palette.textSecondary : theme.colorScheme.error,
-      ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
+    final where = error == null ? this.where : null;
+    final Widget artist;
+    if (where == null) {
+      artist = Text(
+        error == null ? item.track.artist : 'Could not play: $error',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: error == null
+              ? palette.textSecondary
+              : theme.colorScheme.error,
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    } else {
+      final color = whereColor(context, where);
+      artist = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          whereMark(where, color, size: 13),
+          const SizedBox(width: Space.xs),
+          Flexible(
+            child: Text(
+              where.text,
+              style: theme.textTheme.bodySmall?.copyWith(color: color),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      );
+    }
     final names = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -520,6 +559,8 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
         ? null
         : ref.watch(artColorsProvider(current.art!)).value;
     final error = ref.watch(playbackProvider.select((state) => state.error));
+    // Where it plays, when that is not here.
+    final where = ref.watch(whereInPlayerProvider);
     final card = ArtColorsScope(
       colors: colors,
       child: Padding(
@@ -544,14 +585,20 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
               summary: Semantics(
                 label: [
                   current.track.title,
-                  error == null
-                      ? current.track.artist
-                      : 'Could not play: $error',
+                  if (error != null)
+                    'Could not play: $error'
+                  else
+                    where?.text ?? current.track.artist,
                 ].join('\n'),
+                // Where the platform does not speak announcements, a change
+                // of device is spoken as it happens.
+                liveRegion:
+                    where != null && !MediaQuery.supportsAnnounceOf(context),
                 child: QueuePager(
                   page: (context, item, playing) => MiniPlayerSummary(
                     item: item,
                     error: playing ? error : null,
+                    where: playing ? where : null,
                   ),
                 ),
               ),

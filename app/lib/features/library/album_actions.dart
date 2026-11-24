@@ -107,10 +107,12 @@ Future<void> refreshAlbum(
     say('Could not refresh "${album.title}". ${error.message}');
     return;
   }
+  await ref.read(libraryRepositoryProvider).songsChanged();
   ref
     ..invalidate(albumProvider(album.id))
     ..invalidate(albumsProvider)
-    ..invalidate(songsProvider);
+    ..invalidate(songsProvider)
+    ..invalidate(songPagesProvider);
   final cover = ArtSource.album(album.id);
   final art = ref.read(artCacheProvider)..forget(cover);
   if (ref.read(downloadsProvider).album(album.id).isWanted) {

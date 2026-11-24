@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
@@ -183,6 +183,240 @@ pub async fn songs(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<SavedSong
                 .map(|listed| SavedSong { listed, added_at })
         })
         .collect())
+}
+
+/// How a page of the library's songs is ordered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SongOrder {
+    /// As [`songs`] lists them: albums most recently added first.
+    #[default]
+    Added,
+    Title,
+    Artist,
+    Album,
+}
+
+/// What a page of the library's songs is asked for.
+#[derive(Debug, Clone, Default)]
+pub struct SongQuery {
+    /// Words every song listed has in its title, artist or album, in any
+    /// case. Empty for every song.
+    pub words: String,
+    pub order: SongOrder,
+    /// How many matching songs come before the page.
+    pub offset: usize,
+    pub limit: usize,
+}
+
+/// A page of the songs on the account's albums that match a [`SongQuery`].
+#[derive(Debug, Clone, Serialize)]
+pub struct SongPage {
+    pub items: Vec<SavedSong>,
+    pub offset: usize,
+    /// How many songs match, on every page.
+    pub total: usize,
+    /// How many songs the library has, whether they match or not.
+    pub library_total: usize,
+    /// Changes whenever songs come into the library or leave it, as
+    /// [`songs_version`] has it: a page of another version may have its
+    /// songs elsewhere.
+    pub version: String,
+}
+
+/// A song as the library's lists find and order it.
+struct IndexedSong {
+    id: Uuid,
+    added_at: i64,
+    /// What the app shows of it, when it is to be found or ordered by that.
+    text: Option<SongText>,
+}
+
+struct SongText {
+    title: String,
+    /// Its credits as printed, as in "A feat. B".
+    artist: String,
+    /// The title of the album it is listed with, as [`collections::listed`]
+    /// picks it.
+    album: Option<String>,
+}
+
+impl SongText {
+    /// Whether the song has every one of `words`, which are in lower case,
+    /// in its title, artist or album.
+    fn matches(&self, words: &[String]) -> bool {
+        let text = [Some(&self.title), Some(&self.artist), self.album.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        words.iter().all(|word| text.contains(word.as_str()))
+    }
+}
+
+/// Text as people expect it ordered: without regard to case, and with any
+/// "The " in front left out. Compared as UTF-16, as the app compares it.
+fn sortable(text: &str) -> Vec<u16> {
+    let lower = text.to_lowercase();
+    lower
+        .strip_prefix("the ")
+        .unwrap_or(&lower)
+        .encode_utf16()
+        .collect()
+}
+
+/// A short mark of which songs a library has, in its order, which changes
+/// when songs come or go. What is shown of them is not part of it: that
+/// would take finding it for every song, which only a search or an order
+/// by text needs.
+fn version_of(songs: impl IntoIterator<Item = (Uuid, i64)>) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    for song in songs {
+        song.hash(&mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+/// The version of the library these songs, as [`songs`] lists them, are:
+/// the same as a [`SongPage`] of the same library says.
+pub fn songs_version(songs: &[SavedSong]) -> String {
+    version_of(
+        songs
+            .iter()
+            .map(|song| (song.listed.track.id, song.added_at)),
+    )
+}
+
+/// The songs on the account's albums in the order of [`songs`], without
+/// building the songs themselves, and if `text`, with what they are found
+/// and ordered by.
+async fn song_index(db: &SqlitePool, account: Uuid, text: bool) -> sqlx::Result<Vec<IndexedSong>> {
+    type Row = (Uuid, i64, Option<String>, Option<String>, Option<String>);
+    macro_rules! in_order {
+        ($columns:literal) => {
+            concat!(
+                "SELECT at.track_id, la.added_at, ",
+                $columns,
+                " FROM library_album la
+                  JOIN album_track at ON at.album_id = la.album_id
+                  JOIN track t ON t.id = at.track_id
+                  WHERE la.account_id = ?
+                  ORDER BY la.added_at DESC, la.rowid DESC, at.disc, at.position"
+            )
+        };
+    }
+    let sql = if text {
+        // Its credits in order, and its album as `collections::listed`
+        // picks one: the earliest released, undated last, then by ID.
+        in_order!(
+            "t.title,
+             (SELECT group_concat(c.credited_name || c.join_phrase, '' ORDER BY c.position)
+              FROM track_artist c WHERE c.track_id = at.track_id),
+             (SELECT a.title FROM album_track other
+              JOIN album a ON a.id = other.album_id
+              WHERE other.track_id = at.track_id
+              ORDER BY a.first_release_date IS NULL, a.first_release_date, a.id
+              LIMIT 1)"
+        )
+    } else {
+        in_order!("NULL, NULL, NULL")
+    };
+    let rows: Vec<Row> = sqlx::query_as(sql).bind(account).fetch_all(db).await?;
+    let mut seen = HashSet::with_capacity(rows.len());
+    Ok(rows
+        .into_iter()
+        .filter(|(id, ..)| seen.insert(*id))
+        .map(|(id, added_at, title, artist, album)| IndexedSong {
+            id,
+            added_at,
+            text: title.map(|title| SongText {
+                title,
+                artist: artist.unwrap_or_default(),
+                album,
+            }),
+        })
+        .collect())
+}
+
+/// A page of the songs on the account's albums: those matching the query,
+/// in its order, and among songs ordered alike, in the order of [`songs`].
+/// Words are matched and text ordered as the app does for the songs it has
+/// saved, so a page reads the same with the server as without it.
+pub async fn song_page(
+    db: &SqlitePool,
+    account: Uuid,
+    query: &SongQuery,
+) -> sqlx::Result<SongPage> {
+    let words: Vec<String> = query
+        .words
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let key: Option<fn(&SongText) -> &str> = match query.order {
+        SongOrder::Added => None,
+        SongOrder::Title => Some(|song| &song.title),
+        SongOrder::Artist => Some(|song| &song.artist),
+        SongOrder::Album => Some(|song| song.album.as_deref().unwrap_or("")),
+    };
+    let index = song_index(db, account, !words.is_empty() || key.is_some()).await?;
+    let version = version_of(index.iter().map(|song| (song.id, song.added_at)));
+    let library_total = index.len();
+
+    let mut shown: Vec<&IndexedSong> = index
+        .iter()
+        .filter(|song| match &song.text {
+            Some(text) => text.matches(&words),
+            None => true,
+        })
+        .collect();
+    if let Some(key) = key {
+        // A stable sort: songs ordered alike stay in the order they were
+        // added.
+        let mut keyed: Vec<(Vec<u16>, &IndexedSong)> = shown
+            .into_iter()
+            .map(|song| {
+                (
+                    song.text
+                        .as_ref()
+                        .map(key)
+                        .map(sortable)
+                        .unwrap_or_default(),
+                    song,
+                )
+            })
+            .collect();
+        keyed.sort_by(|(a, _), (b, _)| a.cmp(b));
+        shown = keyed.into_iter().map(|(_, song)| song).collect();
+    }
+
+    let page: Vec<&IndexedSong> = shown
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .copied()
+        .collect();
+    let ids: Vec<Uuid> = page.iter().map(|song| song.id).collect();
+    let mut listed = collections::listed(db, &ids).await?;
+    let items = page
+        .iter()
+        .filter_map(|song| {
+            listed.remove(&song.id).map(|listed| SavedSong {
+                listed,
+                added_at: song.added_at,
+            })
+        })
+        .collect();
+    Ok(SongPage {
+        items,
+        offset: query.offset,
+        total: shown.len(),
+        library_total,
+        version,
+    })
 }
 
 /// The artists credited on the account's albums, and those it follows, by

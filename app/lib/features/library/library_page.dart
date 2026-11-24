@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
@@ -490,16 +492,18 @@ class _NothingSaved extends StatelessWidget {
 
 /// Says that nothing in a list matches the filter, or that there is
 /// nothing saved, or, given as [empty], that the list has nothing at all.
+/// The filter is the one typed, or [filter], the words a list was found by.
 Widget _nothingShown(
   WidgetRef ref, {
   required int total,
   required Widget empty,
+  String? filter,
 }) {
-  final options = ref.watch(libraryOptionsProvider);
-  if (total > 0 && options.filter.trim().isNotEmpty) {
+  final words = (filter ?? ref.watch(libraryOptionsProvider).filter).trim();
+  if (total > 0 && words.isNotEmpty) {
     return EmptyState(
       icon: Icons.search_off,
-      title: 'Nothing matches "${options.filter.trim()}"',
+      title: 'Nothing matches "$words"',
       message: 'Try fewer words, or clear the filter.',
       actionLabel: 'Clear the filter',
       onAction: () => ref.read(libraryOptionsProvider.notifier).filter(''),
@@ -810,14 +814,172 @@ class _Artists extends ConsumerWidget {
 
 // --- Songs ------------------------------------------------------------------
 
-class _SongsView extends StatelessWidget {
+/// The songs: a page at a time from the server when it can find and order
+/// them, and otherwise all of them from the copy kept on the device, which
+/// is also all there is to show without the server, or when only what is
+/// downloaded is asked for.
+class _SongsView extends ConsumerWidget {
   const _SongsView();
 
+  static const _loading = SkeletonRows(count: 12);
+
   @override
-  Widget build(BuildContext context) => _Loaded(
-    provider: songsProvider,
-    shown: (songs) => _Songs(songs),
-    loading: const SkeletonRows(count: 12),
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(_savedOnlyProvider) && ref.watch(onlineProvider)) {
+      final capabilities = ref.watch(capabilitiesProvider);
+      if (capabilities.value?.songPages ?? false) {
+        return const _SongPagesView();
+      }
+      // Not yet known, and worth waiting for rather than fetching every
+      // song for nothing.
+      if (!capabilities.hasValue && !capabilities.hasError) {
+        return const SkeletonFill(child: _loading);
+      }
+    }
+    return _Loaded(
+      provider: songsProvider,
+      shown: (songs) => _Songs(songs),
+      loading: _loading,
+    );
+  }
+}
+
+/// What the songs are asked of the server by: the library's options, a new
+/// order at once, and words once typing pauses.
+class _SongQueryNotifier extends Notifier<SongQuery> {
+  static const _typing = Duration(milliseconds: 300);
+
+  Timer? _typed;
+
+  static SongQuery _of(LibraryOptions options) =>
+      SongQuery(words: options.filter.trim(), order: options.songOrder.name);
+
+  @override
+  SongQuery build() {
+    ref.onDispose(() => _typed?.cancel());
+    ref.listen(libraryOptionsProvider, (_, options) {
+      _typed?.cancel();
+      final query = _of(options);
+      if (query == state) return;
+      if (query.order != state.order || query.words.isEmpty) {
+        state = query;
+      } else {
+        _typed = Timer(
+          _typing,
+          () => state = _of(ref.read(libraryOptionsProvider)),
+        );
+      }
+    });
+    return _of(ref.read(libraryOptionsProvider));
+  }
+}
+
+final _songQueryProvider = NotifierProvider<_SongQueryNotifier, SongQuery>(
+  _SongQueryNotifier.new,
+);
+
+/// The songs a page at a time, found and ordered by the server.
+class _SongPagesView extends ConsumerStatefulWidget {
+  const _SongPagesView();
+
+  @override
+  ConsumerState<_SongPagesView> createState() => _SongPagesViewState();
+}
+
+class _SongPagesViewState extends ConsumerState<_SongPagesView> {
+  /// The query whose songs are shown. They stay on screen while the next
+  /// query's first page comes, so typing does not empty the list.
+  SongQuery? _shown;
+
+  @override
+  Widget build(BuildContext context) {
+    final query = ref.watch(_songQueryProvider);
+    final wanted = ref.watch(songPagesProvider(query));
+    var shown = query;
+    var pages = wanted;
+    final before = _shown;
+    if (wanted.hasValue || wanted.hasError) {
+      _shown = query;
+    } else if (before != null && before != query) {
+      final previous = ref.watch(songPagesProvider(before));
+      if (previous.hasValue) (shown, pages) = (before, previous);
+    }
+    return pages.when(
+      skipLoadingOnRefresh: true,
+      skipLoadingOnReload: true,
+      loading: () => const SkeletonFill(child: _SongsView._loading),
+      error: (error, _) => ErrorState(
+        message: '$error',
+        onRetry: () => ref.invalidate(songPagesProvider(query)),
+      ),
+      data: (pages) => _PagedSongs(query: shown, pages: pages),
+    );
+  }
+}
+
+class _PagedSongs extends ConsumerWidget {
+  const _PagedSongs({required this.query, required this.pages});
+
+  final SongQuery query;
+  final SongPages pages;
+
+  /// How far ahead of the rows shown the next page is fetched.
+  static const _ahead = 30;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (pages.total == 0) {
+      return _nothingShown(
+        ref,
+        total: pages.libraryTotal,
+        filter: query.words,
+        empty: const _NoSongs(),
+      );
+    }
+    final songs = ref.read(songPagesProvider(query).notifier);
+    Future<void> playFrom(int index) async {
+      final playback = ref.read(playbackProvider.notifier);
+      final (around, startAt) = await songs.around(index);
+      if (around.isEmpty) return;
+      await playback.playList([
+        for (final song in around) QueueItem.listed(song.listed),
+      ], startAt: startAt);
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => ref.refresh(songPagesProvider(query).future),
+      child: ListView.builder(
+        // The heads of the columns first, on a wide screen.
+        itemCount: pages.total + 1,
+        itemBuilder: (context, row) {
+          if (row == 0) return const TrackListHeader(album: true);
+          final index = row - 1;
+          final song = pages[index];
+          if (song == null) {
+            songs.need(index);
+            return const TrackRowStandIn();
+          }
+          songs.need(index + _ahead);
+          return ListedTrackTile(
+            listed: song.listed,
+            onPlay: () => playFrom(index),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _NoSongs extends ConsumerWidget {
+  const _NoSongs();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => EmptyState(
+    icon: Icons.music_note_outlined,
+    title: 'No songs yet',
+    message: 'The songs of the albums you add are here.',
+    actionLabel: 'Find music',
+    onAction: () => goToSearch(ref),
   );
 }
 
@@ -855,17 +1017,7 @@ class _Songs extends ConsumerWidget {
     }
 
     if (shown.isEmpty) {
-      return _nothingShown(
-        ref,
-        total: songs.length,
-        empty: EmptyState(
-          icon: Icons.music_note_outlined,
-          title: 'No songs yet',
-          message: 'The songs of the albums you add are here.',
-          actionLabel: 'Find music',
-          onAction: () => goToSearch(ref),
-        ),
-      );
+      return _nothingShown(ref, total: songs.length, empty: const _NoSongs());
     }
     return RefreshIndicator(
       onRefresh: () => ref.refresh(songsProvider.future),

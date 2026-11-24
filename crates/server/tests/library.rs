@@ -228,6 +228,246 @@ async fn songs_are_sent_compressed_to_clients_that_accept_it() {
     assert_eq!(serde_json::from_slice::<Value>(&json).unwrap(), plain);
 }
 
+/// A library of two albums from the music folder: Another, added last and
+/// released first, with Bridge and Éclair by Ava, and Fixtures, with night
+/// Drive and Apple by The Placeholders and the Zebra by Brook. Apple is on
+/// Another too, so it is listed once, there, and with Another, as the
+/// earlier album.
+async fn two_albums() -> Setup {
+    let folder = MusicFolder::new();
+    let songs = [
+        (
+            "Fixtures",
+            "The Placeholders",
+            1,
+            "night Drive",
+            "The Placeholders",
+        ),
+        (
+            "Fixtures",
+            "The Placeholders",
+            2,
+            "Apple",
+            "The Placeholders",
+        ),
+        ("Fixtures", "The Placeholders", 3, "the Zebra", "Brook"),
+        ("Another", "Ava", 1, "Bridge", "Ava"),
+        ("Another", "Ava", 2, "Éclair", "Ava"),
+    ];
+    for (album, album_artist, track, title, artist) in songs {
+        folder.write_song(
+            &format!("{album}/{track:02}.wav"),
+            Song {
+                title: Some(title),
+                artist: Some(artist),
+                album: Some(album),
+                album_artist: Some(album_artist),
+                track: Some(track),
+                ..Song::default()
+            },
+        );
+    }
+    let setup = Setup::with_music(folder).await;
+    setup.scan().await;
+    for (album, added_at, released) in [("Fixtures", 100, "2000"), ("Another", 200, "1990")] {
+        sqlx::query("UPDATE album SET first_release_date = ? WHERE title = ?")
+            .bind(released)
+            .bind(album)
+            .execute(&setup.state.db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE library_album SET added_at = ?
+             WHERE album_id = (SELECT id FROM album WHERE title = ?)",
+        )
+        .bind(added_at)
+        .bind(album)
+        .execute(&setup.state.db)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO album_track (album_id, disc, position, track_id)
+         SELECT (SELECT id FROM album WHERE title = 'Another'), 1, 3, id
+         FROM track WHERE title = 'Apple'",
+    )
+    .execute(&setup.state.db)
+    .await
+    .unwrap();
+    setup
+}
+
+/// The titles of the songs on a page, or in the whole list.
+fn titles(songs: &Value) -> Vec<&str> {
+    songs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|song| song["title"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_page_of_songs_is_in_the_order_of_the_whole_list() {
+    let setup = two_albums().await;
+
+    let all = setup.get("/me/songs", ADMIN_TOKEN).await;
+    let page = setup.get("/me/songs/page", ADMIN_TOKEN).await;
+
+    assert_eq!(
+        titles(&all),
+        ["Bridge", "Éclair", "Apple", "night Drive", "the Zebra"]
+    );
+    assert_eq!(page["items"], all["items"]);
+    assert_eq!(page["offset"], 0);
+    assert_eq!(page["total"], 5);
+    assert_eq!(page["library_total"], 5);
+    assert_eq!(page["items"][2]["album"]["title"], "Another");
+    // The same library, so the same version.
+    assert_eq!(page["version"], all["version"]);
+    assert_eq!(page["version"].as_str().unwrap().len(), 16);
+}
+
+#[tokio::test]
+async fn songs_are_ordered_by_text_as_the_app_orders_them() {
+    let setup = two_albums().await;
+    let order = |order: &'static str| {
+        let setup = &setup;
+        async move {
+            let page = setup
+                .get(&format!("/me/songs/page?order={order}"), ADMIN_TOKEN)
+                .await;
+            titles(&page)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        }
+    };
+
+    // In any case, without "The " in front, and as UTF-16 compares them:
+    // É after the letters without accents.
+    assert_eq!(
+        order("title").await,
+        ["Apple", "Bridge", "night Drive", "the Zebra", "Éclair"]
+    );
+    // Songs ordered alike stay in the order they were added.
+    assert_eq!(
+        order("artist").await,
+        ["Bridge", "Éclair", "the Zebra", "Apple", "night Drive"]
+    );
+    assert_eq!(
+        order("album").await,
+        ["Bridge", "Éclair", "Apple", "night Drive", "the Zebra"]
+    );
+    assert_eq!(
+        order("added").await,
+        ["Bridge", "Éclair", "Apple", "night Drive", "the Zebra"]
+    );
+    let (status, _) = setup
+        .call(Method::GET, "/me/songs/page?order=plays", ADMIN_TOKEN, None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn songs_are_found_by_every_word_in_their_title_artist_or_album() {
+    let setup = two_albums().await;
+    let find = |words: &'static str| {
+        let setup = &setup;
+        async move {
+            let url = reqwest::Url::parse_with_params(
+                "http://modulo/me/songs/page?order=title",
+                [("q", words)],
+            )
+            .unwrap();
+            let path = format!("{}?{}", url.path(), url.query().unwrap());
+            setup.get(&path, ADMIN_TOKEN).await
+        }
+    };
+
+    assert_eq!(titles(&find("placeholders NIGHT").await), ["night Drive"]);
+    // Letters with accents in any case too.
+    assert_eq!(titles(&find("ÉCLAIR").await), ["Éclair"]);
+    // Apple is listed with Another, the album it is shown with.
+    assert_eq!(titles(&find("  fix ").await), ["night Drive", "the Zebra"]);
+    assert_eq!(
+        titles(&find("another").await),
+        ["Apple", "Bridge", "Éclair"]
+    );
+
+    let nothing = find("fix ava").await;
+    assert_eq!(nothing["items"], json!([]));
+    assert_eq!(nothing["total"], 0);
+    assert_eq!(nothing["library_total"], 5);
+    // What is found does not change the library's version.
+    let all = setup.get("/me/songs/page", ADMIN_TOKEN).await;
+    assert_eq!(nothing["version"], all["version"]);
+}
+
+#[tokio::test]
+async fn songs_come_a_page_at_a_time() {
+    let setup = two_albums().await;
+
+    let page = setup
+        .get("/me/songs/page?order=title&offset=1&limit=2", ADMIN_TOKEN)
+        .await;
+    assert_eq!(titles(&page), ["Bridge", "night Drive"]);
+    assert_eq!(page["offset"], 1);
+    assert_eq!(page["total"], 5);
+
+    let last = setup
+        .get("/me/songs/page?order=title&offset=4&limit=2", ADMIN_TOKEN)
+        .await;
+    assert_eq!(titles(&last), ["Éclair"]);
+    let past = setup.get("/me/songs/page?offset=9", ADMIN_TOKEN).await;
+    assert_eq!(past["items"], json!([]));
+    assert_eq!(past["total"], 5);
+    // At least one song a page.
+    let least = setup.get("/me/songs/page?limit=0", ADMIN_TOKEN).await;
+    assert_eq!(titles(&least), ["Bridge"]);
+}
+
+#[tokio::test]
+async fn the_library_version_changes_with_its_songs() {
+    let setup = two_albums().await;
+    let before = setup.get("/me/songs/page", ADMIN_TOKEN).await;
+    assert_eq!(
+        setup.get("/me/songs/page", ADMIN_TOKEN).await["version"],
+        before["version"]
+    );
+
+    // Only which songs it has, in its order, counts, not what they are
+    // called.
+    sqlx::query("UPDATE track SET title = 'Bridges' WHERE title = 'Bridge'")
+        .execute(&setup.state.db)
+        .await
+        .unwrap();
+    let retitled = setup.get("/me/songs/page?order=title", ADMIN_TOKEN).await;
+    assert_eq!(retitled["version"], before["version"]);
+
+    let another = setup.get("/me/albums", ADMIN_TOKEN).await["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    setup
+        .call(
+            Method::DELETE,
+            &format!("/me/albums/{another}"),
+            ADMIN_TOKEN,
+            None,
+        )
+        .await;
+    let fewer = setup.get("/me/songs/page", ADMIN_TOKEN).await;
+    assert_ne!(fewer["version"], retitled["version"]);
+    assert_eq!(fewer["library_total"], 3);
+    assert_eq!(
+        fewer["version"],
+        setup.get("/me/songs", ADMIN_TOKEN).await["version"]
+    );
+    // Someone else's library is their own.
+    assert_eq!(setup.get("/me/songs/page", SAM).await["library_total"], 5);
+}
+
 #[tokio::test]
 async fn artists_are_those_of_the_albums_and_those_followed() {
     let setup = Setup::new().await;

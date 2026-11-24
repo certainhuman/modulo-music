@@ -663,8 +663,11 @@ class FakeServer {
       pabloHoneyAlbumId when imports.isNotEmpty => 'album_imported.json',
       _ => null,
     };
-    if (recording == null) return null;
-    final album = jsonDecode(fixture(recording)) as Map<String, dynamic>;
+    final madeUp = madeUpAlbums[id];
+    if (recording == null && madeUp == null) return null;
+    final album = jsonDecode(
+      madeUp != null ? jsonEncode(madeUp) : fixture(recording!),
+    ) as Map<String, dynamic>;
     for (final item in album['tracks'] as List<dynamic>) {
       final track = item as Map<String, dynamic>;
       (track['renditions'] as List<dynamic>).removeWhere(
@@ -723,6 +726,10 @@ class FakeServer {
 
   /// Whether the server can stream tracks it has no audio for.
   bool streamingAvailable = false;
+
+  /// Whether the server sends the library's songs a page at a time, as
+  /// servers since 0.1.13 do. Older ones send them all at once only.
+  bool songPagesAvailable = true;
 
   /// The recordings asked for to listen to, in order.
   final listens = <String>[];
@@ -853,16 +860,58 @@ class FakeServer {
         library.removeWhere((saved) => saved.$1 == id);
         return http.Response('', 204);
       case ('GET', ['api', 'v1', 'me', 'songs']):
-        final seen = <String>{};
+        final songs = _songs(library);
+        return _json({'items': songs, 'version': _songsVersion(songs)});
+      case ('GET', ['api', 'v1', 'me', 'songs', 'page'])
+          when songPagesAvailable:
+        final query = request.url.queryParameters;
+        final all = _songs(library);
+        final words = (query['q'] ?? '').toLowerCase().split(RegExp(r'\s+'))
+          ..removeWhere((word) => word.isEmpty);
+        String text(Map<String, dynamic> song, String part) => switch (part) {
+          'title' => song['title'] as String,
+          'artist' => [
+            for (final credit in song['artists'] as List<dynamic>)
+              '${(credit as Map)['name']}${credit['join_phrase'] ?? ''}',
+          ].join(),
+          _ => ((song['album'] as Map?)?['title'] as String?) ?? '',
+        };
+        final found = [
+          for (final song in all)
+            if (words.every(
+              [
+                text(song, 'title'),
+                text(song, 'artist'),
+                text(song, 'album'),
+              ].join(' ').toLowerCase().contains,
+            ))
+              song,
+        ];
+        final order = query['order'] ?? 'added';
+        if (order != 'added') {
+          String key(Map<String, dynamic> song) {
+            final lower = text(song, order).toLowerCase();
+            return lower.startsWith('the ') ? lower.substring(4) : lower;
+          }
+
+          // Ordered alike, in the order they were added, as the server does.
+          final added = {for (final (at, song) in found.indexed) song: at};
+          found.sort(
+            (a, b) => switch (key(a).compareTo(key(b))) {
+              0 => added[a]!.compareTo(added[b]!),
+              final order => order,
+            },
+          );
+        }
+        final offset = int.parse(query['offset'] ?? '0');
+        final limit = int.parse(query['limit'] ?? '100').clamp(1, 500);
+        songPagesAsked.add(request.url);
         return _json({
-          'items': [
-            for (final (id, addedAt) in library)
-              for (final track
-                  in (_album(id)?['tracks'] as List<dynamic>?) ?? const [])
-                if (seen.add((track as Map<String, dynamic>)['id'] as String))
-                  if (_listed(track['id'] as String) case final listed?)
-                    {...listed, 'added_at': addedAt},
-          ],
+          'items': found.skip(offset).take(limit).toList(),
+          'offset': offset,
+          'total': found.length,
+          'library_total': all.length,
+          'version': _songsVersion(all),
         });
       case ('GET', ['api', 'v1', 'me', 'artists']):
         final artists = <String, Map<String, dynamic>>{};
@@ -1266,6 +1315,84 @@ class FakeServer {
     return playlist;
   }
 
+  /// Albums made up by a test, by ID, as the catalog has them.
+  final madeUpAlbums = <String, Map<String, dynamic>>{};
+
+  /// Makes up an album of [count] songs by The Long Band, titled "Song 001"
+  /// on, and puts it in [username]'s library, added last. Returns its ID.
+  String addLongAlbum({
+    String title = 'Long Player',
+    int count = 250,
+    String username = 'admin',
+  }) {
+    final id = 'long-album-${madeUpAlbums.length + 1}';
+    const credit = {
+      'artist_id': 'long-band',
+      'musicbrainz_id': null,
+      'name': 'The Long Band',
+      'join_phrase': '',
+    };
+    madeUpAlbums[id] = {
+      'id': id,
+      'musicbrainz_id': null,
+      'title': title,
+      'kind': 'Album',
+      'first_release_date': '2020',
+      'artists': [credit],
+      'musicbrainz_release_id': null,
+      'tracks': [
+        for (var n = 1; n <= count; n++)
+          {
+            'disc': 1,
+            'position': n,
+            'id': '$id-song-$n',
+            'musicbrainz_id': null,
+            'title': 'Song ${'$n'.padLeft(3, '0')}',
+            'duration_ms': 180000,
+            'artists': [credit],
+            'renditions': [
+              {
+                'id': '$id-audio-$n',
+                'provider': 'local',
+                'codec': 'flac',
+                'lossless': true,
+                'bitrate_kbps': 900,
+                'sample_rate_hz': 44100,
+                'bit_depth': 16,
+                'channels': 2,
+                'duration_ms': 180000,
+                'size_bytes': 20000000,
+              },
+            ],
+          },
+      ],
+    };
+    libraryOf(username).insert(0, (id, ++_clock));
+    return id;
+  }
+
+  /// The songs of the albums in a library, as `GET /me/songs` lists them.
+  List<Map<String, dynamic>> _songs(List<(String, int)> library) {
+    final seen = <String>{};
+    return [
+      for (final (id, addedAt) in library)
+        for (final track
+            in (_album(id)?['tracks'] as List<dynamic>?) ?? const [])
+          if (seen.add((track as Map<String, dynamic>)['id'] as String))
+            if (_listed(track['id'] as String) case final listed?)
+              {...listed, 'added_at': addedAt},
+    ];
+  }
+
+  /// Which songs a library has, in its order, as a version.
+  static String _songsVersion(List<Map<String, dynamic>> songs) =>
+      Object.hashAll([
+        for (final song in songs) ...[song['id'], song['added_at']],
+      ]).toUnsigned(64).toRadixString(16);
+
+  /// The pages of songs asked for, in order.
+  final songPagesAsked = <Uri>[];
+
   /// A track as favourites and playlists list one: as on its album, with
   /// audio added if it was fetched since, and with the album it is from.
   Map<String, dynamic>? _listed(String trackId) {
@@ -1273,6 +1400,7 @@ class FakeServer {
       fixturesAlbumId,
       okComputerAlbumId,
       pabloHoneyAlbumId,
+      ...madeUpAlbums.keys,
     ]) {
       final album = _album(albumId);
       if (album == null) continue;
@@ -1958,6 +2086,7 @@ class FakeServer {
         return _json({
           'streaming': streamingAvailable,
           'upgrades': upgradesAvailable,
+          if (songPagesAvailable) 'song_pages': true,
         });
       case ('POST', ['api', 'v1', 'listen']):
         final musicbrainzId = body['musicbrainz_id'] as String;

@@ -165,6 +165,7 @@ pub fn router(state: AppState) -> Router {
             put(me::add_album).delete(me::remove_album),
         )
         .route("/me/songs", get(me::songs))
+        .route("/me/songs/page", get(me::song_page))
         .route("/me/artists", get(me::artists).post(me::follow_musicbrainz))
         .route("/me/artists/{id}", put(me::follow).delete(me::unfollow))
         .route("/accounts", get(collections::people))

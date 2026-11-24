@@ -132,6 +132,9 @@ pub struct Capabilities {
     streaming: bool,
     /// Whether better audio can be looked for.
     upgrades: bool,
+    /// Whether the library's songs come a page at a time, from
+    /// `GET /me/songs/page`.
+    song_pages: bool,
 }
 
 pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
@@ -141,5 +144,6 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
             .fetcher
             .as_ref()
             .is_some_and(|fetcher| fetcher.can_upgrade()),
+        song_pages: true,
     })
 }

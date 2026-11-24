@@ -340,6 +340,42 @@ class SavedSong {
   final DateTime? addedAt;
 }
 
+/// Some of the songs in the signed-in person's library that match what was
+/// asked for, from [offset] on, found and ordered by the server.
+class SongPage {
+  const SongPage({
+    required this.items,
+    required this.offset,
+    required this.total,
+    required this.libraryTotal,
+    required this.version,
+  });
+
+  factory SongPage.fromJson(Json json) => SongPage(
+    items: [
+      for (final item in json['items'] as List<dynamic>)
+        SavedSong.fromJson(item as Json),
+    ],
+    offset: json['offset'] as int,
+    total: json['total'] as int,
+    libraryTotal: json['library_total'] as int,
+    version: json['version'] as String,
+  );
+
+  final List<SavedSong> items;
+  final int offset;
+
+  /// How many songs match.
+  final int total;
+
+  /// How many songs the library has, matching or not.
+  final int libraryTotal;
+
+  /// Changes when songs come into the library or leave it, after which the
+  /// songs of other pages may be elsewhere.
+  final String version;
+}
+
 /// An artist in the signed-in person's library: credited on an album they
 /// have saved, or followed.
 class LibraryArtist {
@@ -1338,11 +1374,16 @@ class PlaylistShare {
 
 /// What the server can do for the app.
 class Capabilities {
-  const Capabilities({this.streaming = false, this.upgrades = false});
+  const Capabilities({
+    this.streaming = false,
+    this.upgrades = false,
+    this.songPages = false,
+  });
 
   factory Capabilities.fromJson(Json json) => Capabilities(
     streaming: json['streaming'] as bool? ?? false,
     upgrades: json['upgrades'] as bool? ?? false,
+    songPages: json['song_pages'] as bool? ?? false,
   );
 
   /// Whether tracks without audio play by streaming them from a source.
@@ -1350,6 +1391,10 @@ class Capabilities {
 
   /// Whether better audio can be looked for.
   final bool upgrades;
+
+  /// Whether the library's songs can be asked for a page at a time, found
+  /// and ordered by the server. Older servers send them all at once.
+  final bool songPages;
 }
 
 /// A song to play after another, which may not be in the catalog yet.

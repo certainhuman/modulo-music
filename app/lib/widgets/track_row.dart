@@ -5,6 +5,7 @@ import 'package:modulo/theme/typography.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/skeleton.dart';
 
 /// What starts a track's row: its number on the album, or its cover.
 sealed class TrackLeading {
@@ -388,6 +389,29 @@ List<Widget> rowsByDisc<T>(
     rows.add(row(index, item));
   }
   return rows;
+}
+
+/// Where a row with a cover will be while its track has not come, shaped
+/// like the row, and as tall, so nothing moves when it arrives.
+class TrackRowStandIn extends StatelessWidget {
+  const TrackRowStandIn({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Skeleton(
+    child: ListTile(
+      enabled: false,
+      visualDensity: VisualDensity(vertical: -2),
+      leading: SkeletonBox(width: TrackCover.size, height: TrackCover.size),
+      title: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: SkeletonBox(width: 160),
+      ),
+      subtitle: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: SkeletonBox(width: 96, height: 10),
+      ),
+    ),
+  );
 }
 
 /// The heads of a track list's columns, on a wide screen: the number, the

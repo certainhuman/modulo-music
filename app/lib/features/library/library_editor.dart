@@ -44,6 +44,7 @@ class LibraryEditor {
   void _refresh() => _ref
     ..invalidate(albumsProvider)
     ..invalidate(songsProvider)
+    ..invalidate(songPagesProvider)
     ..invalidate(libraryArtistsProvider);
 
   /// Puts an album the catalog has into the library.

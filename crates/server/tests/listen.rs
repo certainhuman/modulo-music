@@ -436,10 +436,16 @@ async fn without_streaming_a_song_without_audio_is_not_ready() {
 async fn the_server_says_whether_it_can_stream() {
     let setup = setup().await;
     let (_, can) = get(&setup.app, "/api/v1/capabilities").await;
-    assert_eq!(can, json!({ "streaming": true, "upgrades": false }));
+    assert_eq!(
+        can,
+        json!({ "streaming": true, "upgrades": false, "song_pages": true })
+    );
 
     let musicbrainz = MockServer::start().await;
     let plain = api::router(common::state(&musicbrainz).await);
     let (_, cannot) = get(&plain, "/api/v1/capabilities").await;
-    assert_eq!(cannot, json!({ "streaming": false, "upgrades": false }));
+    assert_eq!(
+        cannot,
+        json!({ "streaming": false, "upgrades": false, "song_pages": true })
+    );
 }

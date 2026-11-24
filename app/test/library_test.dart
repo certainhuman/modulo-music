@@ -6,8 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -55,8 +59,36 @@ Future<void> _order(WidgetTester tester, String order) async {
   await tester.pumpAndSettle();
 }
 
+/// The titles of the songs listed, top to bottom, as far as they are built.
+List<String> _songs(WidgetTester tester) => [
+  for (final tile in tester.widgetList<ListedTrackTile>(
+    find.byType(ListedTrackTile),
+  ))
+    tile.listed.track.title,
+];
+
+/// What scrolls the songs.
+Finder _songList(WidgetTester tester) => find
+    .ancestor(
+      of: find.byType(ListedTrackTile).first,
+      matching: find.byType(Scrollable),
+    )
+    .first;
+
+bool _isAllSongs(Uri url) => url.path == '/api/v1/me/songs';
+
+bool _isSongPage(Uri url) => url.path == '/api/v1/me/songs/page';
+
+/// Where each page of songs asked of the server started.
+List<String?> _offsetsAsked(FakeServer server) => [
+  for (final url in server.songPagesAsked)
+    if (url.queryParameters['limit'] == '100') url.queryParameters['offset'],
+];
+
 Future<void> _filter(WidgetTester tester, String words) async {
   await tester.enterText(find.byType(TextField), words);
+  // Songs are found by the server once typing pauses.
+  await tester.pump(const Duration(seconds: 1));
   await tester.pumpAndSettle();
 }
 
@@ -122,14 +154,12 @@ void main() {
       expect(find.text('Group · GB · Since 1991'), findsOneWidget);
     });
 
-    testWidgets(
-      'in a narrow window on a desktop, keep their buttons',
-      (tester) async {
-        await pumpApp(tester, phone);
-        expect(find.byTooltip('Album options'), findsWidgets);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.windows),
-    );
+    testWidgets('in a narrow window on a desktop, keep their buttons', (
+      tester,
+    ) async {
+      await pumpApp(tester, phone);
+      expect(find.byTooltip('Album options'), findsWidgets);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     testWidgets('are filtered by title or artist', (tester) async {
       await pumpApp(tester, desktop);
@@ -368,6 +398,166 @@ void main() {
         'Climbing Up the Walls',
         'Electioneering',
       ]);
+    });
+
+    testWidgets('are found by the server, which says when nothing is', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop);
+      await _show(tester, 'Songs');
+
+      await _filter(tester, 'radiohead  LET ');
+      expect(_songs(tester), ['Let Down']);
+      expect(
+        app.server.songPagesAsked.last.queryParameters['q'],
+        'radiohead  LET',
+      );
+
+      await _filter(tester, 'nothing like it');
+      expect(find.text('Nothing matches "nothing like it"'), findsOneWidget);
+      await tester.tap(find.text('Clear the filter'));
+      await tester.pumpAndSettle();
+      expect(_songs(tester), contains('Night Drive'));
+    });
+
+    testWidgets('come a page at a time as they are scrolled to, each row '
+        'kept in place until its page comes', (tester) async {
+      final server = FakeServer()..addLongAlbum();
+      await pumpApp(tester, desktop, server: server);
+      await _show(tester, 'Songs');
+
+      expect(_songs(tester).first, 'Song 001');
+      expect(_offsetsAsked(server), ['0']);
+      // The whole library only once the first page is shown, to keep.
+      expect(server.requests.where(_isAllSongs), hasLength(1));
+      expect(
+        server.requests.indexWhere(_isAllSongs),
+        greaterThan(server.requests.indexWhere(_isSongPage)),
+      );
+
+      final row = tester.getSize(find.byType(ListedTrackTile).first).height;
+      tester
+          .state<ScrollableState>(_songList(tester))
+          .position
+          .jumpTo(row * 150);
+      await tester.pump();
+      expect(find.byType(TrackRowStandIn), findsWidgets);
+      expect(tester.getSize(find.byType(TrackRowStandIn).first).height, row);
+
+      await tester.pumpAndSettle();
+      expect(find.byType(TrackRowStandIn), findsNothing);
+      expect(_songs(tester), contains('Song 150'));
+      expect(_offsetsAsked(server), ['0', '100']);
+    });
+
+    testWidgets('play those around the one chosen', (tester) async {
+      final server = FakeServer()..addLongAlbum(count: 600);
+      final app = await pumpApp(tester, desktop, server: server);
+      await _show(tester, 'Songs');
+      await tester.scrollUntilVisible(
+        find.text('Song 150'),
+        500,
+        scrollable: _songList(tester),
+      );
+
+      await tester.tap(find.text('Song 150'));
+      await tester.pumpAndSettle();
+
+      // A hundred before it and 399 after, of the 613.
+      expect(app.engine.queue, hasLength(500));
+      expect(app.engine.queue.first.path, contains('long-album-1-song-50/'));
+      expect(app.engine.queue.last.path, contains('long-album-1-song-549/'));
+      expect(
+        _container(tester).read(playbackProvider).current?.track.title,
+        'Song 150',
+      );
+    });
+
+    testWidgets('keep a copy of them all for use without the server, fetched '
+        'again when songs come or go, or a day on', (tester) async {
+      final server = FakeServer();
+      final app = await pumpApp(tester, desktop, server: server);
+      int fetched() => server.requests.where(_isAllSongs).length;
+      Future<void> showAgain() async {
+        _container(tester).invalidate(songPagesProvider);
+        await tester.pumpAndSettle();
+      }
+
+      await _show(tester, 'Songs');
+      expect(fetched(), 1);
+      expect(app.offline.documents['me-songs']?['items'], hasLength(13));
+
+      await showAgain();
+      expect(fetched(), 1);
+
+      // Taken out elsewhere.
+      server
+          .libraryOf('admin')
+          .removeWhere((saved) => saved.$1 == fixturesAlbumId);
+      await showAgain();
+      expect(fetched(), 2);
+      expect(app.offline.documents['me-songs']?['items'], hasLength(12));
+
+      final kept = app.offline.documents['me-songs-kept']!;
+      kept['fetched_at'] =
+          (kept['fetched_at'] as int) -
+          LibraryRepository.songsKeptFor.inMilliseconds;
+      await showAgain();
+      expect(fetched(), 3);
+    });
+
+    testWidgets('without the server, are those downloaded, from the copy '
+        'kept, found on the device', (tester) async {
+      final server = FakeServer();
+      await pumpApp(tester, desktop, server: server);
+      // Of its songs, only Paranoid Android has audio.
+      await _fromMenu(tester, 'OK Computer', 'Download');
+      await _fromMenu(tester, 'Fixtures', 'Download');
+      await _show(tester, 'Songs');
+      final asked = server.songPagesAsked.length;
+
+      server.unreachable = true;
+      _container(tester).read(onlineProvider.notifier).set(online: false);
+      await tester.pumpAndSettle();
+
+      expect(_songs(tester), ['Night Drive', 'Paranoid Android']);
+      await _filter(tester, 'radiohead');
+      expect(_songs(tester), ['Paranoid Android']);
+      await _filter(tester, 'karma');
+      expect(find.text('Nothing matches "karma"'), findsOneWidget);
+      expect(server.songPagesAsked, hasLength(asked));
+    });
+
+    testWidgets('only those downloaded, when asked, from the copy kept', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      await pumpApp(tester, desktop, server: server);
+      await _fromMenu(tester, 'OK Computer', 'Download');
+      await _show(tester, 'Songs');
+
+      await tester.tap(
+        find.byTooltip('Only what is downloaded to this device'),
+      );
+      await tester.pumpAndSettle();
+
+      // Of its songs, only Paranoid Android has audio.
+      expect(_songs(tester), ['Paranoid Android']);
+      // Kept already, and the songs are the same.
+      expect(server.requests.where(_isAllSongs), hasLength(1));
+    });
+
+    testWidgets('from a server that cannot page them, are all fetched at '
+        'once, as before', (tester) async {
+      final server = FakeServer()..songPagesAvailable = false;
+      await pumpApp(tester, desktop, server: server);
+      await _show(tester, 'Songs');
+
+      expect(_songs(tester), contains('Airbag'));
+      await _filter(tester, 'paranoid');
+      expect(_songs(tester), ['Paranoid Android']);
+      expect(server.songPagesAsked, isEmpty);
+      expect(server.requests.where(_isAllSongs), hasLength(1));
     });
   });
 

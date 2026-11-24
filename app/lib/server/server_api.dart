@@ -365,6 +365,25 @@ class ServerApi {
   /// The songs on the signed-in person's albums, as the server sent them.
   Future<Json> mySongsDocument() => _get(['api', 'v1', 'me', 'songs']);
 
+  /// Some of the songs on the signed-in person's albums, as the server sent
+  /// them: those with every one of [words] in their title, artist or album,
+  /// ordered by [order] (`added`, `title`, `artist` or `album`), from
+  /// [offset] on.
+  Future<Json> songPageDocument({
+    String words = '',
+    String order = 'added',
+    int offset = 0,
+    int limit = 100,
+  }) => _get(
+    ['api', 'v1', 'me', 'songs', 'page'],
+    query: {
+      if (words.isNotEmpty) 'q': words,
+      'order': order,
+      'offset': '$offset',
+      'limit': '$limit',
+    },
+  );
+
   /// The artists in the signed-in person's library, as the server sent them.
   Future<Json> myArtistsDocument() => _get(['api', 'v1', 'me', 'artists']);
 

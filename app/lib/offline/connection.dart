@@ -99,6 +99,7 @@ class ConnectionMonitor {
       ..invalidate(sessionProvider)
       ..invalidate(albumsProvider)
       ..invalidate(songsProvider)
+      ..invalidate(songPagesProvider)
       ..invalidate(libraryArtistsProvider)
       ..invalidate(albumProvider)
       ..invalidate(favouritesProvider)

@@ -2,8 +2,8 @@
   
   <rect id="tile" width="1024" height="1024" rx="232" fill="#0B0B0B" />
   <g id="mark" fill="#F2F2F2">
-    <path d="M276 192H436L352 384H192Z" />
+    <circle cx="290" cy="288" r="96" />
     <path d="M580 192H724L444 832H300Z" />
-    <path d="M672 640H832L748 832H588Z" />
+    <circle cx="734" cy="736" r="96" />
   </g>
 </svg>

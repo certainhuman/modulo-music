@@ -742,7 +742,7 @@ fn first_artist(added: &Value) -> String {
 }
 
 #[tokio::test]
-async fn an_artist_from_youtube_music_has_what_else_is_there() {
+async fn an_artist_from_youtube_music_has_their_page_from_there() {
     let setup = setup("link_album_a_new_beginning.json", true).await;
     let (status, added) = post(
         &setup.app,
@@ -769,11 +769,17 @@ async fn an_artist_from_youtube_music_has_what_else_is_there() {
     let (status, found) = get(&setup.app, &uri).await;
 
     assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found["catalog_id"], artist.as_str());
+    assert_eq!(found["name"], "bookworm");
     assert_eq!(
         found["page"],
         "https://music.youtube.com/channel/UCwq4KnUVZ3SR2NHaZ8GShDA"
     );
-    let albums = found["albums"].as_array().unwrap();
+    // The wide picture at the top of their page.
+    assert!(found["picture"].as_str().unwrap().contains("w1440-h600"));
+    assert_eq!(found["following"], false);
+    assert_eq!(found["popular"], json!([]));
+    let albums = found["releases"].as_array().unwrap();
     assert_eq!(albums.len(), 10);
     // The album already added, by the playlist it was added from.
     assert_eq!(albums[0]["title"], "A New Beginning");
@@ -820,7 +826,18 @@ async fn an_artist_with_no_songs_from_youtube_music_has_nothing_there() {
     .await;
 
     assert_eq!(status, StatusCode::OK, "{found}");
-    assert_eq!(found, json!({ "page": null, "albums": [] }));
+    assert_eq!(
+        found,
+        json!({
+            "catalog_id": artist,
+            "name": "Nobody Online",
+            "page": null,
+            "picture": null,
+            "following": false,
+            "releases": [],
+            "popular": [],
+        })
+    );
     let (missing, _) = get(
         &setup.app,
         &format!(
@@ -856,7 +873,7 @@ async fn an_artists_releases_on_youtube_music_need_youtube_music_asked_directly(
 }
 
 #[tokio::test]
-async fn what_musicbrainz_lists_of_the_artist_is_left_to_their_page() {
+async fn following_an_artist_from_youtube_music_shows_on_their_page() {
     let setup = setup("link_album_a_new_beginning.json", true).await;
     let (_, added) = post(
         &setup.app,
@@ -864,33 +881,6 @@ async fn what_musicbrainz_lists_of_the_artist_is_left_to_their_page() {
         json!({ "url": "https://music.youtube.com/playlist?list=OLAK5uy_nduU49_B1xdFffl9Odyq2UB414HRAoatE" }),
     )
     .await;
-    let artist = first_artist(&added);
-    // MusicBrainz knows them, with one of their singles.
-    let mbid = "adcea371-d9a1-4b0a-beed-d44a0e3d2689";
-    sqlx::query("UPDATE artist SET mb_artist_id = ? WHERE id = ?")
-        .bind(uuid::Uuid::parse_str(mbid).unwrap())
-        .bind(uuid::Uuid::parse_str(&artist).unwrap())
-        .execute(&setup.state.db)
-        .await
-        .unwrap();
-    Mock::given(method("GET"))
-        .and(path(format!("/ws/2/artist/{mbid}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": mbid, "name": "Bookworm", "sort-name": "Bookworm", "type": "Person"
-        })))
-        .mount(&setup._server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/ws/2/release-group"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "release-group-count": 1,
-            "release-groups": [{
-                "id": "0b8f7a8e-4c8a-4cb2-9a43-2f5f3c0a9d11", "title": "DETACHMENT",
-                "primary-type": "Single", "secondary-types": [], "first-release-date": "2026-02-13"
-            }]
-        })))
-        .mount(&setup._server)
-        .await;
     mount_youtube_music(
         &setup._server,
         &[("EgWKAQIIAWoMEA4QChADEAQQCRAF", "search_bookworm_songs.json")],
@@ -902,21 +892,22 @@ async fn what_musicbrainz_lists_of_the_artist_is_left_to_their_page() {
         "browse_bookworm_artist.json",
     )
     .await;
+    let artist = first_artist(&added);
+    let uri = format!("/api/v1/catalog/artists/{artist}/youtube-music");
+    let (_, before) = get(&setup.app, &uri).await;
+    assert_eq!(before["following"], false);
 
-    let (status, found) = get(
+    let (status, _) = common::send(
         &setup.app,
-        &format!("/api/v1/catalog/artists/{artist}/youtube-music"),
+        axum::http::Request::put(format!("/api/v1/me/artists/{artist}"))
+            .body(axum::body::Body::empty())
+            .unwrap(),
     )
     .await;
+    let (_, after) = get(&setup.app, &uri).await;
 
-    assert_eq!(status, StatusCode::OK, "{found}");
-    let titles: Vec<&str> = found["albums"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|album| album["title"].as_str().unwrap())
-        .collect();
-    assert_eq!(titles.len(), 9);
-    assert!(!titles.contains(&"Detachment"), "{titles:?}");
-    assert!(titles.contains(&"A New Beginning"));
+    assert!(status.is_success(), "{status}");
+    // Kept, YouTube Music is not asked again; who follows is.
+    assert_eq!(after["following"], true);
+    assert_eq!(after["releases"], before["releases"]);
 }

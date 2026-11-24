@@ -1,7 +1,8 @@
 //! Artists' pages: who they are and everything they have released, from
 //! MusicBrainz, with what the catalog has of it marked, and their songs most
 //! played on this server. For an artist some of whose songs came from
-//! YouTube Music, what their page there has too.
+//! YouTube Music, their page there, which the app shows instead when
+//! MusicBrainz does not know them or lists nothing of theirs.
 //!
 //! What MusicBrainz says is kept for an hour: an artist's page is often
 //! opened several times in a row, and it costs two or more of MusicBrainz's
@@ -18,7 +19,7 @@ use uuid::Uuid;
 
 use crate::catalog::store;
 use crate::collections::{self, ListedTrack};
-use crate::fetch::youtube_music::{Direct, DirectError, ListKind};
+use crate::fetch::youtube_music::{Direct, DirectError, ListKind, Release};
 use crate::fetch::ytdlp::is_video_id;
 use crate::library;
 use crate::musicbrainz::model::{ArtistLookup, ReleaseGroup};
@@ -51,14 +52,32 @@ pub enum YoutubeMusicError {
     Database(#[from] sqlx::Error),
 }
 
-/// What YouTube Music has of a catalog artist's.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct OnYoutubeMusic {
-    /// Their page on YouTube Music, if they were found there.
+/// A catalog artist's page, from what their page on YouTube Music has.
+#[derive(Debug, Clone, Serialize)]
+pub struct YoutubeMusicArtist {
+    /// The artist's ID in the catalog.
+    pub catalog_id: Uuid,
+    /// As the catalog names them.
+    pub name: String,
+    /// Their page on YouTube Music; `null` if they were not found there.
     pub page: Option<String>,
+    /// The picture at the top of that page, wide, for `GET /art/remote`.
+    pub picture: Option<String>,
+    /// Whether whoever asked follows them.
+    pub following: bool,
     /// Their albums, then their singles and EPs, as YouTube Music orders
-    /// them, without those MusicBrainz lists for them.
-    pub albums: Vec<YoutubeMusicRelease>,
+    /// them.
+    pub releases: Vec<YoutubeMusicRelease>,
+    /// Their songs most played on this server, most first.
+    pub popular: Vec<ListedTrack>,
+}
+
+/// What is kept of an artist's page on YouTube Music.
+#[derive(Debug, Clone, Default)]
+struct OnYoutubeMusic {
+    page: Option<String>,
+    picture: Option<String>,
+    releases: Vec<Release>,
 }
 
 /// An album, single or EP of an artist's on YouTube Music.
@@ -230,122 +249,136 @@ impl ArtistPages {
             .map(|(kept, _)| kept.clone())
     }
 
-    /// What YouTube Music has of the catalog artist `artist`'s: found
-    /// through their songs that came from YouTube, which say which artist on
-    /// YouTube Music they are, so that another of the same name is not
-    /// taken for them. Nothing for an artist none of whose songs did. `None`
-    /// if the catalog has no such artist.
-    pub async fn on_youtube_music(
+    /// The page of the catalog artist `artist` from YouTube Music, as
+    /// `account` sees it: found through their songs that came from YouTube,
+    /// which say which artist on YouTube Music they are, so that another of
+    /// the same name is not taken for them. With no page there for an artist
+    /// none of whose songs did. `None` if the catalog has no such artist.
+    pub async fn youtube_music(
         &self,
         db: &SqlitePool,
-        musicbrainz: &MusicBrainz,
         direct: &Direct,
         artist: Uuid,
-    ) -> Result<Option<OnYoutubeMusic>, YoutubeMusicError> {
-        {
-            let all = self
-                .on_youtube_music
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            if let Some((kept, at)) = all.get(&artist)
-                && at.elapsed() < KEEP_FOR
-            {
-                return Ok(Some(kept.clone()));
-            }
-        }
-        let Some((name, mbid)): Option<(String, Option<Uuid>)> =
-            sqlx::query_as("SELECT name, mb_artist_id FROM artist WHERE id = ?")
-                .bind(artist)
-                .fetch_optional(db)
-                .await?
+        account: Uuid,
+    ) -> Result<Option<YoutubeMusicArtist>, YoutubeMusicError> {
+        let Some(name): Option<String> = sqlx::query_scalar("SELECT name FROM artist WHERE id = ?")
+            .bind(artist)
+            .fetch_optional(db)
+            .await?
         else {
             return Ok(None);
         };
-        // Songs where they come first, before those they only appear on.
-        let songs: Vec<(String, String)> = sqlx::query_as(
-            "SELECT t.title, ts.source FROM track_artist ta
-             JOIN track t ON t.id = ta.track_id
-             JOIN track_source ts ON ts.track_id = ta.track_id
-             WHERE ta.artist_id = ?
-             ORDER BY ta.position, t.title",
-        )
-        .bind(artist)
-        .fetch_all(db)
-        .await?;
-        let mut channel = None;
-        for (title, video) in songs
-            .iter()
-            .filter(|(_, source)| is_video_id(source))
-            .take(SONGS_TRIED)
-        {
-            channel = direct
-                .artist_of(video, &format!("{name} {title}"), &name)
-                .await?;
-            if channel.is_some() {
-                break;
+        let found = match self.kept_on_youtube_music(artist) {
+            Some(found) => found,
+            None => {
+                let found = on_youtube_music(db, direct, artist, &name).await?;
+                let mut all = self
+                    .on_youtube_music
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
+                all.insert(artist, (found.clone(), Instant::now()));
+                found
             }
-        }
+        };
+        // What the catalog has is asked every time: an album added from
+        // here a moment ago is marked.
+        let pages: Vec<(Uuid, String)> = sqlx::query_as("SELECT album_id, url FROM album_page")
+            .fetch_all(db)
+            .await?;
+        let releases = found
+            .releases
+            .into_iter()
+            .map(|release| {
+                let catalog_id = pages
+                    .iter()
+                    .find(|(_, url)| {
+                        url.contains(&release.list.id)
+                            || release
+                                .playlist
+                                .as_deref()
+                                .is_some_and(|playlist| url.contains(playlist))
+                    })
+                    .map(|(album, _)| *album);
+                YoutubeMusicRelease {
+                    link: release.list.link(),
+                    artist: names::unique_artists(&release.list.by).join(", "),
+                    title: release.list.title,
+                    kind: release.list.label,
+                    year: release.list.year,
+                    picture: release.list.picture,
+                    catalog_id,
+                }
+            })
+            .collect();
+        Ok(Some(YoutubeMusicArtist {
+            catalog_id: artist,
+            name,
+            page: found.page,
+            picture: found.picture,
+            following: library::follows(db, account, artist).await?,
+            releases,
+            popular: popular(db, artist).await?,
+        }))
+    }
 
-        let mut found = OnYoutubeMusic::default();
-        if let Some(channel) = channel {
-            let releases = direct.artist_releases(&channel).await?;
-            // What MusicBrainz lists is on their page already.
-            let listed: Vec<String> = match mbid {
-                Some(mbid) => match self.musicbrainz(musicbrainz, mbid).await {
-                    Ok(kept) => kept
-                        .releases
-                        .iter()
-                        .map(|release| names::key(&release.title))
-                        .collect(),
-                    Err(error) => {
-                        tracing::info!(%error, "could not ask MusicBrainz what it lists of an artist");
-                        Vec::new()
-                    }
-                },
-                None => Vec::new(),
-            };
-            let pages: Vec<(Uuid, String)> = sqlx::query_as("SELECT album_id, url FROM album_page")
-                .fetch_all(db)
-                .await?;
-            found.page = Some(format!("https://music.youtube.com/channel/{channel}"));
-            found.albums = releases
-                .into_iter()
-                .filter(|release| {
-                    release.list.kind == ListKind::Album
-                        && !release.list.premium
-                        && !listed.contains(&names::key(&release.list.title))
-                })
-                .map(|release| {
-                    let catalog_id = pages
-                        .iter()
-                        .find(|(_, url)| {
-                            url.contains(&release.list.id)
-                                || release
-                                    .playlist
-                                    .as_deref()
-                                    .is_some_and(|playlist| url.contains(playlist))
-                        })
-                        .map(|(album, _)| *album);
-                    YoutubeMusicRelease {
-                        link: release.list.link(),
-                        artist: names::unique_artists(&release.list.by).join(", "),
-                        title: release.list.title,
-                        kind: release.list.label,
-                        year: release.list.year,
-                        picture: release.list.picture,
-                        catalog_id,
-                    }
-                })
-                .collect();
-        }
-        let mut all = self
+    fn kept_on_youtube_music(&self, artist: Uuid) -> Option<OnYoutubeMusic> {
+        let all = self
             .on_youtube_music
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
-        all.insert(artist, (found.clone(), Instant::now()));
-        Ok(Some(found))
+        all.get(&artist)
+            .filter(|(_, at)| at.elapsed() < KEEP_FOR)
+            .map(|(found, _)| found.clone())
     }
+}
+
+/// Asks YouTube Music for the page of the catalog artist `artist`, called
+/// `name`, through their songs that came from there.
+async fn on_youtube_music(
+    db: &SqlitePool,
+    direct: &Direct,
+    artist: Uuid,
+    name: &str,
+) -> Result<OnYoutubeMusic, YoutubeMusicError> {
+    // Songs where they come first, before those they only appear on.
+    let songs: Vec<(String, String)> = sqlx::query_as(
+        "SELECT t.title, ts.source FROM track_artist ta
+         JOIN track t ON t.id = ta.track_id
+         JOIN track_source ts ON ts.track_id = ta.track_id
+         WHERE ta.artist_id = ?
+         ORDER BY ta.position, t.title",
+    )
+    .bind(artist)
+    .fetch_all(db)
+    .await?;
+    let mut channel = None;
+    for (title, video) in songs
+        .iter()
+        .filter(|(_, source)| is_video_id(source))
+        .take(SONGS_TRIED)
+    {
+        channel = direct
+            .artist_of(video, &format!("{name} {title}"), name)
+            .await?;
+        if channel.is_some() {
+            break;
+        }
+    }
+    let Some(channel) = channel else {
+        return Ok(OnYoutubeMusic::default());
+    };
+    let page = direct.artist_page(&channel).await?;
+    Ok(OnYoutubeMusic {
+        page: Some(format!("https://music.youtube.com/channel/{channel}")),
+        picture: page.picture,
+        // Nothing of it would play.
+        releases: page
+            .releases
+            .into_iter()
+            .filter(|release| release.list.kind == ListKind::Album && !release.list.premium)
+            .collect(),
+    })
 }
 
 /// The catalog artist's songs played most on this server, most first.

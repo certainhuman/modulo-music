@@ -1001,8 +1001,8 @@ class FakeServer {
   /// The artists' pages asked for, in order, by MusicBrainz ID.
   final artistPages = <String>[];
 
-  /// By catalog artist, what YouTube Music has of theirs that MusicBrainz
-  /// does not list; nothing for any other.
+  /// By catalog artist, their page on YouTube Music: `page`, `picture`
+  /// and `releases`; none for any other.
   final onYoutubeMusic = <String, Map<String, dynamic>>{};
 
   /// The catalog artists whose releases on YouTube Music were asked for,
@@ -2332,7 +2332,16 @@ class FakeServer {
             'YouTube Music cannot be asked just now',
           );
         }
-        return _json(onYoutubeMusic[artistId] ?? {'page': null, 'albums': []});
+        final found = onYoutubeMusic[artistId] ?? const {};
+        return _json({
+          'catalog_id': artistId,
+          'name': found['name'] ?? artistId,
+          'page': found['page'],
+          'picture': found['picture'],
+          'following': followingOf(me.username).contains(artistId),
+          'releases': found['releases'] ?? <dynamic>[],
+          'popular': <dynamic>[],
+        });
       case ('GET', ['api', 'v1', 'metadata', 'artists', final musicbrainzId]):
         artistPages.add(musicbrainzId);
         if (musicBrainzBusy) return _busy;

@@ -379,28 +379,29 @@ impl Direct {
         result
     }
 
-    /// The albums, singles and EPs on the YouTube Music page of the artist
-    /// `artist` (`UC…`): its albums, then its singles and EPs, each in its
-    /// order. Where a shelf of them leads to a page of all of them, that
-    /// page's, at most a hundred of each.
-    pub async fn artist_releases(&self, artist: &str) -> Result<Vec<Release>, DirectError> {
-        let result = self.read_artist_releases(artist).await;
+    /// The YouTube Music page of the artist `artist` (`UC…`): their name,
+    /// photo, and albums, then singles and EPs, each in its order. Where a
+    /// shelf of them leads to a page of all of them, that page's, at most a
+    /// hundred of each.
+    pub async fn artist_page(&self, artist: &str) -> Result<ArtistPage, DirectError> {
+        let result = self.read_artist_page(artist).await;
         self.note(&result);
         result
     }
 
-    async fn read_artist_releases(&self, artist: &str) -> Result<Vec<Release>, DirectError> {
+    async fn read_artist_page(&self, artist: &str) -> Result<ArtistPage, DirectError> {
         if !is_artist_id(artist) {
             return Err(DirectError::Unavailable(
                 "that is not a YouTube Music artist".to_owned(),
             ));
         }
         let page = self.browse(artist, None).await?;
-        let name = page["header"]
+        let header = page["header"]
             .as_object()
             .and_then(|header| header.values().next())
-            .map(|header| title_runs(&header["title"]))
-            .unwrap_or_default();
+            .unwrap_or(&Value::Null);
+        let name = title_runs(&header["title"]).trim().to_owned();
+        let picture = banner(header);
         let mut shelves = Vec::new();
         collect(&page, "musicCarouselShelfRenderer", &mut shelves);
         let mut releases: Vec<Release> = Vec::new();
@@ -431,7 +432,11 @@ impl Direct {
                 }
             }
         }
-        Ok(releases)
+        Ok(ArtistPage {
+            name,
+            picture,
+            releases,
+        })
     }
 
     async fn browse(&self, id: &str, params: Option<&str>) -> Result<Value, DirectError> {
@@ -880,6 +885,32 @@ fn music_list(item: &Value, featured: bool) -> Option<MusicList> {
         }
     }
     Some(list)
+}
+
+/// An artist's page on YouTube Music.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistPage {
+    pub name: String,
+    /// The picture at the top of their page: wide, with them in the middle.
+    pub picture: Option<String>,
+    /// Their albums, then their singles and EPs.
+    pub releases: Vec<Release>,
+}
+
+/// The picture at the top of an artist's page, about 1440 pixels wide,
+/// where it has one.
+fn banner(header: &Value) -> Option<String> {
+    let pictures =
+        header["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array()?;
+    let width = |picture: &Value| picture["width"].as_u64().unwrap_or(0);
+    pictures
+        .iter()
+        .filter(|picture| width(picture) <= 1440)
+        .max_by_key(|picture| width(picture))
+        .or(pictures.last())
+        .and_then(|picture| picture["url"].as_str())
+        .filter(|url| url.starts_with("https://"))
+        .map(str::to_owned)
 }
 
 /// An album, single or EP on an artist's YouTube Music page.
@@ -1728,10 +1759,14 @@ mod finding {
         )])
         .await;
 
-        let releases = direct
-            .artist_releases("UCwq4KnUVZ3SR2NHaZ8GShDA")
+        let page = direct
+            .artist_page("UCwq4KnUVZ3SR2NHaZ8GShDA")
             .await
             .unwrap();
+        let releases = &page.releases;
+
+        assert_eq!(page.name, "bookworm");
+        assert!(page.picture.as_deref().unwrap().contains("w1440"));
 
         let album = &releases[0];
         assert_eq!(album.list.id, "MPREb_ZLw7oUkRWXD");
@@ -1776,9 +1811,10 @@ mod finding {
         .await;
 
         let releases = direct
-            .artist_releases("UCGP94_hd1s1TMPhiSjPzpjg")
+            .artist_page("UCGP94_hd1s1TMPhiSjPzpjg")
             .await
-            .unwrap();
+            .unwrap()
+            .releases;
 
         let titles: Vec<(&str, &str)> = releases
             .iter()
@@ -1807,10 +1843,7 @@ mod finding {
     async fn only_an_artists_page_is_asked_for() {
         let (_server, direct) = browsing(&[]).await;
 
-        let error = direct
-            .artist_releases("MPREb_ZLw7oUkRWXD")
-            .await
-            .unwrap_err();
+        let error = direct.artist_page("MPREb_ZLw7oUkRWXD").await.unwrap_err();
 
         assert!(matches!(error, DirectError::Unavailable(_)), "{error}");
     }

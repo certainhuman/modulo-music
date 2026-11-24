@@ -278,12 +278,15 @@ class YoutubeMusicAlbumCover extends ConsumerWidget {
     super.key,
     required this.album,
     this.onArtistsPage = false,
+    this.titleLines = 1,
   });
 
   final YoutubeMusicAlbum album;
 
-  /// On the artist's own page, where what kind it is says more than whose.
+  /// On the artist's own page, as their releases from MusicBrainz are: the
+  /// year, and what kind it is unless an album, rather than whose.
   final bool onArtistsPage;
+  final int titleLines;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -297,10 +300,13 @@ class YoutubeMusicAlbumCover extends ConsumerWidget {
     return CoverTile(
       art: picture == null ? null : ArtSource.remote(picture),
       title: album.title,
-      titleLines: 1,
+      titleLines: titleLines,
       detail: [
         ?album.year,
-        onArtistsPage ? album.kind : album.artist,
+        if (!onArtistsPage)
+          album.artist
+        else if (album.kind != 'Album')
+          album.kind,
       ].join(' · '),
       badge: added || inLibrary ? inLibraryBadge : null,
       onTap: () => openPlace(

@@ -665,8 +665,7 @@ class ServerApi {
         ], timeout: _musicBrainzTimeout),
       );
 
-  /// What YouTube Music has of the catalog artist [artistId]'s that
-  /// MusicBrainz does not list.
+  /// The catalog artist [artistId]'s page from their page on YouTube Music.
   Future<ArtistOnYoutubeMusic> artistOnYoutubeMusic(String artistId) async =>
       ArtistOnYoutubeMusic.fromJson(
         await _get([

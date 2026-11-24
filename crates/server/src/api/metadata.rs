@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::Items;
 use super::error::ApiError;
 use crate::AppState;
-use crate::artists::{ArtistPage, OnYoutubeMusic, PageError, YoutubeMusicError};
+use crate::artists::{ArtistPage, PageError, YoutubeMusicArtist, YoutubeMusicError};
 use crate::auth::CurrentSession;
 use crate::catalog::import::best_album;
 use crate::catalog::store;
@@ -264,12 +264,13 @@ pub async fn artist(
         })
 }
 
-/// What YouTube Music has of a catalog artist's that MusicBrainz does not
-/// list, for an artist some of whose songs came from YouTube Music.
+/// A catalog artist's page from YouTube Music, for an artist some of whose
+/// songs came from there.
 pub async fn artist_on_youtube_music(
     State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
     Path(artist): Path<Uuid>,
-) -> Result<Json<OnYoutubeMusic>, ApiError> {
+) -> Result<Json<YoutubeMusicArtist>, ApiError> {
     let Some(direct) = youtube_music(&state) else {
         return Err(ApiError::YoutubeMusicUnavailable(
             "YouTube Music cannot be asked just now".to_owned(),
@@ -277,7 +278,7 @@ pub async fn artist_on_youtube_music(
     };
     state
         .artists
-        .on_youtube_music(&state.db, &state.musicbrainz, direct, artist)
+        .youtube_music(&state.db, direct, artist, session.user.id)
         .await
         .map_err(|error| match error {
             YoutubeMusicError::YoutubeMusic(error) => {

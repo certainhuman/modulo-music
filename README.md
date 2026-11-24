@@ -275,7 +275,7 @@ under `/api/v1`:
 | `POST /catalog/albums/{id}/refresh` | Read the album again from wherever it came from: MusicBrainz, the music folder, the page it was added from. Answers `{"album", "refreshed", "problems", "added"}`. See Refreshing an album. |
 | `GET /catalog/albums/{id}/fetch` | Whether the server can fetch at all (`available`), and which of the album's tracks are `queued`, `running` or `failed`, with the reason. |
 | `GET /catalog/artists`, `GET /catalog/artists/{id}` | List artists; one artist with their albums. |
-| `GET /catalog/artists/{id}/youtube-music` | What YouTube Music has of a catalog artist's that MusicBrainz does not list: `page`, their page there, and `albums`, their albums, then their singles and EPs, as album search offers YouTube Music's (`link`, `title`, `artist`, `kind`, `year`, `picture`), each with `catalog_id` if it was added already. The artist is found through their songs that came from YouTube, which say which artist on YouTube Music they are; for an artist with none, `page` is `null` and `albums` empty. Kept for an hour. 503 `youtube_music_unavailable` when YouTube Music cannot be asked directly. |
+| `GET /catalog/artists/{id}/youtube-music` | A catalog artist's page from their page on YouTube Music, for an artist some of whose songs came from there, which the app shows when MusicBrainz does not know them or lists nothing of theirs: `catalog_id`, `name`, `page` (their page there), `picture` (the wide one at its top), whether you are `following` them, `releases` (their albums, then their singles and EPs, as album search offers YouTube Music's: `link`, `title`, `artist`, `kind`, `year`, `picture`, and `catalog_id` if it was added already) and `popular`, as on `GET /metadata/artists/{id}`. The artist is found through their songs that came from YouTube, which say which artist on YouTube Music they are; for an artist with none, `page` is `null` and `releases` empty. What YouTube Music says is kept for an hour. 503 `youtube_music_unavailable` when YouTube Music cannot be asked directly. |
 | `GET /catalog/tracks/{id}` | One track, with its renditions. |
 | `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 503 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
 | `GET /catalog/tracks/{id}/levels` | How loud the track is from moment to moment, in 16 bands from 40 Hz to 16 kHz, for drawing bars that move with the music: its best rendition's, or with `?rendition=<id>` that one's, or for a track streamed from a source, the stream's. Binary (`application/octet-stream`), little-endian: `MLVL`, a format version (1), the number of bands, the frame length in ms (u16) and the number of frames (u32), then each frame's bands, lowest first, a byte each, from 0 for the band's quiet floor to 255 for its loudest. Frame *k* is centred at (*k* + ½) × the frame length. `X-Modulo-Rendition` names the rendition, or `X-Modulo-Levels-Source` the stream; an `ETag` lets a client ask again cheaply (304). 404 `levels_pending` while they are being worked out, `no_levels` when they cannot be. A rendition's `levels` says whether its are ready. See Loudness. |
@@ -1397,12 +1397,13 @@ server, under "Popular here", five at first; and everything they have
 released, from MusicBrainz, as a shelf of covers with chips for albums,
 singles and EPs, and live albums and compilations, each newest first, or
 all of a kind at once with "Show all". What the library has is marked with
-a tick. Any of them opens like an album found in Search. For an artist
-some of whose songs came from YouTube Music, "On YouTube Music" follows:
-what their page there has that MusicBrainz does not list, albums first,
-opening like an album from YouTube Music found in Search, or as the
-library has it once added. Under an album's tracks come the day it came
-out and "More by" its artist.
+a tick. Any of them opens like an album found in Search. An artist some
+of whose songs came from YouTube Music, whom MusicBrainz does not know or
+lists nothing of, has the same page from their page on YouTube Music: its
+picture, and its albums, singles and EPs as their discography, opening
+like an album from YouTube Music found in Search, or as the library has
+it once added. Under an album's tracks come the day it came out and "More
+by" its artist.
 An artist known only from the server's music folder, or any artist while
 the server cannot be reached, has a page of the library's albums of
 theirs.

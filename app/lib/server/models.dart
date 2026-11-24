@@ -1843,22 +1843,48 @@ class YoutubeMusicAlbum {
   final String? catalogId;
 }
 
-/// What YouTube Music has of an artist's that MusicBrainz does not list:
-/// for an artist some of whose songs came from YouTube Music.
+/// An artist's page from their page on YouTube Music, for an artist some of
+/// whose songs came from there: shown when MusicBrainz does not know them,
+/// or lists nothing of theirs.
 class ArtistOnYoutubeMusic {
-  const ArtistOnYoutubeMusic({this.page, this.albums = const []});
+  const ArtistOnYoutubeMusic({
+    required this.catalogId,
+    required this.name,
+    this.page,
+    this.picture,
+    this.following = false,
+    this.releases = const [],
+    this.popular = const [],
+  });
 
   factory ArtistOnYoutubeMusic.fromJson(Json json) => ArtistOnYoutubeMusic(
+    catalogId: json['catalog_id'] as String,
+    name: json['name'] as String,
     page: json['page'] as String?,
-    albums: _list(json['albums'], YoutubeMusicAlbum.fromJson),
+    picture: json['picture'] as String?,
+    following: json['following'] as bool? ?? false,
+    releases: _list(json['releases'], YoutubeMusicAlbum.fromJson),
+    popular: _list(json['popular'], ListedTrack.fromJson),
   );
 
-  /// Their page on YouTube Music, if they were found there.
+  final String catalogId;
+  final String name;
+
+  /// Their page on YouTube Music; `null` if they were not found there.
   final String? page;
+
+  /// The wide picture at the top of that page.
+  final String? picture;
+
+  /// Whether the person follows them.
+  final bool following;
 
   /// Their albums, then their singles and EPs, as YouTube Music orders
   /// them.
-  final List<YoutubeMusicAlbum> albums;
+  final List<YoutubeMusicAlbum> releases;
+
+  /// Their songs most played on the server, most first.
+  final List<ListedTrack> popular;
 }
 
 /// A playlist on YouTube Music, as a search offers it.

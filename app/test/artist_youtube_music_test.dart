@@ -1,17 +1,23 @@
-// What YouTube Music has of an artist's, on their page: for an artist some
-// of whose songs came from there, what MusicBrainz does not list.
+// An artist's page from YouTube Music: for an artist some of whose songs
+// came from there, whom MusicBrainz does not know or lists nothing of, the
+// discography their page there has, as MusicBrainz's would be shown.
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
 
-Map<String, dynamic> _onYoutubeMusic(List<Map<String, dynamic>> albums) => {
+Map<String, dynamic> _onYoutubeMusic(
+  List<Map<String, dynamic>> releases, {
+  String? name,
+}) => {
+  'name': ?name,
   'page': 'https://music.youtube.com/channel/UCwq4KnUVZ3SR2NHaZ8GShDA',
-  'albums': albums,
+  'picture': null,
+  'releases': releases,
 };
 
-Map<String, dynamic> _album(
+Map<String, dynamic> _release(
   String id,
   String title, {
   String kind = 'Album',
@@ -27,6 +33,18 @@ Map<String, dynamic> _album(
   'catalog_id': catalogId,
 };
 
+final _astoria = _release(
+  'MPREb_astoria00001',
+  'Live at the Astoria',
+  year: '1994',
+);
+final _lift = _release(
+  'MPREb_lift00000001',
+  'Lift',
+  kind: 'Single',
+  year: '2017',
+);
+
 Future<void> _openRadiohead(WidgetTester tester) async {
   await tester.tap(find.text('OK Computer'));
   await tester.pumpAndSettle();
@@ -34,34 +52,70 @@ Future<void> _openRadiohead(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// The page of The Long Band, whom MusicBrainz does not know.
+Future<void> _openLongBand(WidgetTester tester) async {
+  await scrollTo(tester, find.text('Long Player'));
+  await tester.tap(find.text('Long Player'));
+  await tester.pumpAndSettle();
+  await tester.tapOnText(find.textRange.ofSubstring('The Long Band').first);
+  await tester.pumpAndSettle();
+}
+
 void main() {
-  testWidgets("an artist's page shows what else YouTube Music has", (
+  testWidgets('an artist MusicBrainz lists releases of is as it has them', (
     tester,
   ) async {
     final server = FakeServer()
-      ..onYoutubeMusic[radioheadArtistId] = _onYoutubeMusic([
-        _album('MPREb_astoria00001', 'Live at the Astoria', year: '1994'),
-        _album('MPREb_lift00000001', 'Lift', kind: 'Single', year: '2017'),
-      ]);
+      ..onYoutubeMusic[radioheadArtistId] = _onYoutubeMusic([_astoria]);
     await pumpApp(tester, desktop, server: server);
     await _openRadiohead(tester);
 
-    await scrollTo(tester, find.text('On YouTube Music'));
-    expect(find.text('Live at the Astoria'), findsOneWidget);
-    // On their own page, what kind it is rather than whose.
-    expect(find.text('1994 · Album'), findsOneWidget);
-    expect(find.text('2017 · Single'), findsOneWidget);
-    expect(server.youtubeMusicArtists, [radioheadArtistId]);
-    // MusicBrainz's discography is there as before.
     expect(find.text('Discography'), findsOneWidget);
+    expect(find.text('Live at the Astoria'), findsNothing);
+    expect(server.youtubeMusicArtists, isEmpty);
+  });
+
+  testWidgets('an artist MusicBrainz lists nothing of has their discography '
+      'from YouTube Music', (tester) async {
+    final server = FakeServer()
+      ..musicBrainzListsNothing = true
+      ..onYoutubeMusic[radioheadArtistId] = _onYoutubeMusic([_astoria, _lift]);
+    await pumpApp(tester, desktop, server: server);
+    await _openRadiohead(tester);
+
+    expect(find.text('Nothing released'), findsNothing);
+    expect(find.text('Discography'), findsOneWidget);
+    expect(find.text('Live at the Astoria'), findsOneWidget);
+    // An album says its year alone, as MusicBrainz's albums do.
+    expect(find.text('1994'), findsOneWidget);
+    await tester.tap(find.text('Singles and EPs'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lift'), findsOneWidget);
+    expect(find.text('2017 · Single'), findsOneWidget);
+    // MusicBrainz's word on who they are stays.
+    expect(find.textContaining('Group'), findsWidgets);
+  });
+
+  testWidgets('with nothing there either, nothing is released', (tester) async {
+    final server = FakeServer()..musicBrainzListsNothing = true;
+    await pumpApp(tester, desktop, server: server);
+    await _openRadiohead(tester);
+
+    expect(find.text('Nothing released'), findsOneWidget);
+    expect(
+      find.text('MusicBrainz lists no releases of theirs.'),
+      findsOneWidget,
+    );
+    expect(server.youtubeMusicArtists, [radioheadArtistId]);
   });
 
   testWidgets('one the catalog has opens as the catalog has it', (
     tester,
   ) async {
     final server = FakeServer()
+      ..musicBrainzListsNothing = true
       ..onYoutubeMusic[radioheadArtistId] = _onYoutubeMusic([
-        _album(
+        _release(
           'MPREb_oknotok0001',
           'OKNOTOK',
           year: '2017',
@@ -70,7 +124,6 @@ void main() {
       ]);
     await pumpApp(tester, desktop, server: server);
     await _openRadiohead(tester);
-    await scrollTo(tester, find.text('OKNOTOK'));
 
     await tester.tap(find.text('OKNOTOK'));
     await tester.pumpAndSettle();
@@ -79,45 +132,50 @@ void main() {
     expect(find.text('Paranoid Android'), findsWidgets);
   });
 
-  testWidgets('an artist MusicBrainz lists nothing of has what YouTube Music '
-      'has instead', (tester) async {
+  testWidgets('an artist MusicBrainz does not know has their page from '
+      'YouTube Music, and can be followed', (tester) async {
     final server = FakeServer()
-      ..musicBrainzListsNothing = true
-      ..onYoutubeMusic[radioheadArtistId] = _onYoutubeMusic([
-        _album('MPREb_astoria00001', 'Live at the Astoria', year: '1994'),
-      ]);
+      ..addLongAlbum(count: 3)
+      ..onYoutubeMusic['long-band'] = _onYoutubeMusic([
+        _astoria,
+        _lift,
+      ], name: 'The Long Band');
     await pumpApp(tester, desktop, server: server);
-    await _openRadiohead(tester);
+    await _openLongBand(tester);
 
-    expect(find.text('Nothing released'), findsNothing);
-    await scrollTo(tester, find.text('Live at the Astoria'));
-    expect(find.text('On YouTube Music'), findsOneWidget);
+    expect(find.text('In your library'), findsNothing);
+    expect(find.text('Discography'), findsOneWidget);
+    expect(find.text('Live at the Astoria'), findsOneWidget);
+
+    await tester.tap(find.text('Follow'));
+    await tester.pumpAndSettle();
+
+    expect(server.libraryChanges, contains('follow long-band'));
+    expect(find.text('Following'), findsOneWidget);
   });
 
-  testWidgets('with nothing there either, the page says nothing is released', (
+  testWidgets('one not on YouTube Music either has what the library has', (
     tester,
   ) async {
-    final server = FakeServer()..musicBrainzListsNothing = true;
+    final server = FakeServer()..addLongAlbum(count: 3);
+    await pumpApp(tester, desktop, server: server);
+    await _openLongBand(tester);
+
+    expect(find.text('In your library'), findsOneWidget);
+    expect(find.text('Discography'), findsNothing);
+    expect(server.youtubeMusicArtists, ['long-band']);
+  });
+
+  testWidgets('without YouTube Music, the pages are as before', (tester) async {
+    final server = FakeServer()
+      ..youtubeMusicOff = true
+      ..musicBrainzListsNothing = true
+      ..addLongAlbum(count: 3)
+      ..onYoutubeMusic[radioheadArtistId] = _onYoutubeMusic([_astoria]);
     await pumpApp(tester, desktop, server: server);
     await _openRadiohead(tester);
 
     expect(find.text('Nothing released'), findsOneWidget);
-    expect(find.text('On YouTube Music'), findsNothing);
-  });
-
-  testWidgets('without YouTube Music the page is as MusicBrainz has it', (
-    tester,
-  ) async {
-    final server = FakeServer()
-      ..youtubeMusicOff = true
-      ..onYoutubeMusic[radioheadArtistId] = _onYoutubeMusic([
-        _album('MPREb_astoria00001', 'Live at the Astoria', year: '1994'),
-      ]);
-    await pumpApp(tester, desktop, server: server);
-    await _openRadiohead(tester);
-
-    expect(find.text('Discography'), findsOneWidget);
-    expect(find.text('On YouTube Music'), findsNothing);
     expect(find.textContaining('YouTube Music cannot'), findsNothing);
   });
 }

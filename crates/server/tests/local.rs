@@ -79,7 +79,10 @@ impl Harness {
         track_id: &str,
         range: Option<&str>,
     ) -> (StatusCode, axum::http::HeaderMap, axum::body::Bytes) {
-        let mut request = Request::get(format!("/api/v1/catalog/tracks/{track_id}/stream"));
+        // As players ask: audio is sent as it is all the same, so that its
+        // byte ranges hold.
+        let mut request = Request::get(format!("/api/v1/catalog/tracks/{track_id}/stream"))
+            .header(header::ACCEPT_ENCODING, "gzip");
         if let Some(range) = range {
             request = request.header(header::RANGE, range);
         }

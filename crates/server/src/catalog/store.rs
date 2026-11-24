@@ -809,11 +809,15 @@ pub async fn unmeasured_renditions(
     after: Option<Uuid>,
     limit: u32,
 ) -> sqlx::Result<Vec<Unmeasured>> {
+    // Always after something, so that SQLite starts reading there rather
+    // than reading every rendition before it again for each batch. Every ID
+    // comes after an empty blob.
+    let after = after.map(|id| id.as_bytes().to_vec()).unwrap_or_default();
     sqlx::query_as(
         "SELECT r.id, r.provider, r.provider_ref, r.channels, r.sample_rate_hz,
                 r.size_bytes, r.modified_at
          FROM rendition r
-         WHERE (?1 IS NULL OR r.id > ?1)
+         WHERE r.id > ?1
            AND ((r.loudness_lufs IS NULL AND r.loudness_error IS NULL)
                 OR NOT EXISTS (SELECT 1 FROM rendition_levels l
                                WHERE l.rendition_id = r.id AND l.version >= ?3))

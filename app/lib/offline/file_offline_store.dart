@@ -32,9 +32,81 @@ class FileOfflineStore implements OfflineStore {
   File _documentFile(String name) =>
       File('${_documents.path}/${_fileName(name)}.json');
 
-  File _part(String trackId, String renditionId) => File(
-    '${_audio.path}/${_fileName(trackId)}@${_fileName(renditionId)}.part',
-  );
+  String _savedName(String trackId, String extension) =>
+      '${_fileName(trackId)}.$extension';
+
+  String _partName(String trackId, String renditionId) =>
+      '${_fileName(trackId)}@${_fileName(renditionId)}.part';
+
+  File _audioFile(String name) => File('${_audio.path}/$name');
+
+  /// The names of the files in the audio folder, by the track each is of:
+  /// its saved audio and its parts. Listed once, then kept up to date as
+  /// files come and go, so that saving one track does not list every
+  /// other's.
+  Future<Map<String, Set<String>>>? _audioFiles;
+
+  Future<Map<String, Set<String>>> _audioIndex() =>
+      _audioFiles ??= _listAudio();
+
+  Future<Map<String, Set<String>>> _listAudio() async {
+    final files = <String, Set<String>>{};
+    try {
+      if (await _audio.exists()) {
+        await for (final entry in _audio.list()) {
+          if (entry is File) _note(files, entry.uri.pathSegments.last);
+        }
+      }
+    } on FileSystemException {
+      // Listed again next time.
+      _audioFiles = null;
+      rethrow;
+    }
+    return files;
+  }
+
+  /// The track a file in the audio folder is of, by its name: up to the
+  /// rendition of a part, and up to the extension of saved audio. IDs are
+  /// encoded, so an `@` cannot be part of one.
+  static String? _trackOf(String name) {
+    final end = name.endsWith('.part')
+        ? name.indexOf('@')
+        : name.lastIndexOf('.');
+    return end > 0 ? name.substring(0, end) : null;
+  }
+
+  static void _note(Map<String, Set<String>> files, String name) {
+    if (_trackOf(name) case final track?) (files[track] ??= {}).add(name);
+  }
+
+  static void _unnote(Map<String, Set<String>> files, String name) {
+    final track = _trackOf(name);
+    final names = files[track];
+    if (names == null) return;
+    names.remove(name);
+    if (names.isEmpty) files.remove(track);
+  }
+
+  /// Deletes a file in the audio folder, and forgets it once it is gone.
+  Future<void> _deleteAudio(Map<String, Set<String>> files, String name) async {
+    if (await _delete(_audioFile(name))) _unnote(files, name);
+  }
+
+  /// Deletes the files of [trackId] whose names [test] accepts.
+  Future<void> _deleteOf(
+    Map<String, Set<String>> files,
+    String trackId,
+    bool Function(String name) test,
+  ) async {
+    final names = files[_fileName(trackId)];
+    if (names == null) return;
+    for (final name in names.where(test).toList()) {
+      await _deleteAudio(files, name);
+    }
+  }
+
+  Future<void> _removeSaved(Map<String, Set<String>> files, String trackId) =>
+      _deleteOf(files, trackId, (name) => !name.endsWith('.part'));
 
   @override
   Future<void> writeDocument(String name, Json document) async {
@@ -78,7 +150,7 @@ class FileOfflineStore implements OfflineStore {
     try {
       await writePart(trackId, whole, bytes, append: false);
     } on Object {
-      await _delete(_part(trackId, whole));
+      await _deleteAudio(await _audioIndex(), _partName(trackId, whole));
       rethrow;
     }
     return completePart(trackId, whole, extension: extension);
@@ -86,7 +158,7 @@ class FileOfflineStore implements OfflineStore {
 
   @override
   Future<int> partSize(String trackId, String renditionId) async {
-    final part = _part(trackId, renditionId);
+    final part = _audioFile(_partName(trackId, renditionId));
     return await part.exists() ? part.length() : 0;
   }
 
@@ -98,11 +170,16 @@ class FileOfflineStore implements OfflineStore {
     required bool append,
   }) async {
     await _audio.create(recursive: true);
-    final part = _part(trackId, renditionId);
-    await _deleteParts(trackId, except: part);
-    final file = await part.open(
-      mode: append ? FileMode.append : FileMode.write,
+    final files = await _audioIndex();
+    final name = _partName(trackId, renditionId);
+    await _deleteOf(
+      files,
+      trackId,
+      (other) => other != name && other.endsWith('.part'),
     );
+    final file = await _audioFile(name)
+        .open(mode: append ? FileMode.append : FileMode.write);
+    _note(files, name);
     try {
       await for (final chunk in bytes) {
         await file.writeFrom(chunk);
@@ -118,11 +195,13 @@ class FileOfflineStore implements OfflineStore {
     String renditionId, {
     required String extension,
   }) async {
-    final part = _part(trackId, renditionId);
-    await _removeSaved(trackId);
-    final saved = await part.rename(
-      '${_audio.path}/${_fileName(trackId)}.$extension',
-    );
+    final files = await _audioIndex();
+    final part = _partName(trackId, renditionId);
+    await _removeSaved(files, trackId);
+    final name = _savedName(trackId, extension);
+    final saved = await _audioFile(part).rename(_audioFile(name).path);
+    _unnote(files, part);
+    _note(files, name);
     return saved.uri;
   }
 
@@ -133,65 +212,35 @@ class FileOfflineStore implements OfflineStore {
     required String extension,
   }) async {
     await _audio.create(recursive: true);
-    await _removeSaved(trackId);
-    final target = '${_audio.path}/${_fileName(trackId)}.$extension';
+    final files = await _audioIndex();
+    await _removeSaved(files, trackId);
+    final name = _savedName(trackId, extension);
+    final target = _audioFile(name).path;
     final source = File(path);
+    File adopted;
     try {
-      return (await source.rename(target)).uri;
+      adopted = await source.rename(target);
     } on FileSystemException {
       // On another volume: copy instead.
-      final copied = await source.copy(target);
+      adopted = await source.copy(target);
       await _delete(source);
-      return copied.uri;
     }
+    _note(files, name);
+    return adopted.uri;
   }
 
   @override
-  Future<Map<String, Uri>> savedTracks() async {
-    if (!await _audio.exists()) return {};
-    final saved = <String, Uri>{};
-    await for (final entry in _audio.list()) {
-      if (entry is! File) continue;
-      final name = entry.uri.pathSegments.last;
-      final dot = name.lastIndexOf('.');
-      if (dot <= 0 || name.endsWith('.part')) continue;
-      saved[Uri.decodeComponent(name.substring(0, dot))] = entry.uri;
-    }
-    return saved;
-  }
+  Future<Map<String, Uri>> savedTracks() async => {
+    for (final MapEntry(key: track, value: names)
+        in (await _audioIndex()).entries)
+      for (final name in names)
+        if (!name.endsWith('.part'))
+          Uri.decodeComponent(track): _audioFile(name).uri,
+  };
 
   @override
-  Future<void> removeTrack(String trackId) async {
-    await _removeSaved(trackId);
-    await _deleteParts(trackId);
-  }
-
-  Future<void> _removeSaved(String trackId) async {
-    if (!await _audio.exists()) return;
-    final prefix = '${_fileName(trackId)}.';
-    await for (final entry in _audio.list()) {
-      if (entry is! File) continue;
-      final name = entry.uri.pathSegments.last;
-      if (name.startsWith(prefix) && !name.endsWith('.part')) {
-        await _delete(entry);
-      }
-    }
-  }
-
-  Future<void> _deleteParts(String trackId, {File? except}) async {
-    if (!await _audio.exists()) return;
-    final prefix = '${_fileName(trackId)}@';
-    // By name: listed paths and built ones differ in their separators.
-    final kept = except?.uri.pathSegments.last;
-    await for (final entry in _audio.list()) {
-      if (entry is! File) continue;
-      final name = entry.uri.pathSegments.last;
-      if (name == kept) continue;
-      if (name.startsWith(prefix) && name.endsWith('.part')) {
-        await _delete(entry);
-      }
-    }
-  }
+  Future<void> removeTrack(String trackId) async =>
+      _deleteOf(await _audioIndex(), trackId, (_) => true);
 
   @override
   Future<void> clear() async {
@@ -200,6 +249,9 @@ class FileOfflineStore implements OfflineStore {
     } on FileSystemException {
       // A file still open elsewhere, typically one being played. Whatever
       // could be deleted has been.
+    } finally {
+      // Listed afresh, to see what could not be deleted.
+      _audioFiles = null;
     }
   }
 
@@ -226,11 +278,14 @@ class FileOfflineStore implements OfflineStore {
     }
   }
 
-  static Future<void> _delete(File file) async {
+  /// Deletes [file], and says whether it is gone: it may still be open.
+  static Future<bool> _delete(File file) async {
     try {
       await file.delete();
+      return true;
     } on FileSystemException {
       // Already gone, or still open; there is nothing more to do about it.
+      return !await file.exists();
     }
   }
 

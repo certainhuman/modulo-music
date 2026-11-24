@@ -180,8 +180,14 @@ class _SidebarState extends ConsumerState<Sidebar> {
     final playlists = ref.watch(playlistsProvider).value ?? const [];
     final albums = ref.watch(albumsProvider).value ?? const [];
     final artists = ref.watch(libraryArtistsProvider).value ?? const [];
-    final downloads = ref.watch(downloadsProvider);
     final shows = _shows;
+    // What is saved, not how a download is coming along, which would make
+    // the whole list again each time it moved on.
+    final saved = shows == SidebarShows.downloaded
+        ? ref.watch(
+            downloadsProvider.select((downloads) => downloads.savedAudio),
+          )
+        : null;
     bool showing(SidebarShows kind) => shows == null || shows == kind;
 
     final items = <_Item>[
@@ -209,8 +215,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
           ),
       for (final album in albums)
         if (showing(SidebarShows.albums) ||
-            (shows == SidebarShows.downloaded &&
-                downloads.album(album.id).isComplete))
+            (saved != null && saved.hasAllOf(album.id)))
           _Item(
             title: album.title,
             detail: 'Album · ${album.artist}',

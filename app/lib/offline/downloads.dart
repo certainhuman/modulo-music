@@ -52,6 +52,45 @@ class AlbumDownload {
   bool get isComplete => wanted > 0 && saved == wanted;
 }
 
+/// Which tracks are saved on this device, and which albums were asked for,
+/// without how the download under way is coming along: what lists of the
+/// whole library go by. Watched through [DownloadsState.savedAudio], they
+/// are not filtered and sorted again each time a download moves on.
+class SavedAudio {
+  const SavedAudio(this._wanted, this._saved);
+
+  final Map<String, List<String>> _wanted;
+  final Map<String, Uri> _saved;
+
+  bool isSaved(String trackId) => _saved.containsKey(trackId);
+
+  /// Whether the album was asked for, as [AlbumDownload.isWanted].
+  bool asksFor(String albumId) => _wanted[albumId]?.isNotEmpty ?? false;
+
+  /// Whether any of the tracks asked for of the album is saved.
+  bool hasAnyOf(String albumId) =>
+      (_wanted[albumId] ?? const []).any(_saved.containsKey);
+
+  /// Whether every track asked for of the album is saved, as
+  /// [AlbumDownload.isComplete].
+  bool hasAllOf(String albumId) {
+    final tracks = _wanted[albumId] ?? const <String>[];
+    return tracks.isNotEmpty && tracks.every(_saved.containsKey);
+  }
+
+  // The same only while neither changes: both are replaced, not changed in
+  // place.
+  @override
+  bool operator ==(Object other) =>
+      other is SavedAudio &&
+      identical(other._wanted, _wanted) &&
+      identical(other._saved, _saved);
+
+  @override
+  int get hashCode =>
+      Object.hash(identityHashCode(_wanted), identityHashCode(_saved));
+}
+
 class DownloadsState {
   const DownloadsState({
     this.saved = const {},
@@ -106,6 +145,8 @@ class DownloadsState {
   final bool waitingForWiFi;
 
   bool isSaved(String trackId) => saved.containsKey(trackId);
+
+  SavedAudio get savedAudio => SavedAudio(wanted, saved);
 
   /// Every track something keeps on the device: a downloaded album, or
   /// being a favourite, now or until lately.

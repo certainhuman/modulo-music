@@ -289,6 +289,20 @@ async fn what_a_device_plays_reaches_the_others_and_is_kept() {
     assert_eq!(phone_later["platform"], "android");
     assert_eq!(phone_later["state"]["queue"][0]["track"]["title"], "One");
     assert_eq!(phone_later["state"]["position_ms"], 90_000);
+
+    // The queue is kept apart from the rest, which is written each time.
+    let (state, queue): (String, String) = sqlx::query_as(
+        "SELECT p.state, q.queue
+         FROM playback_state p JOIN playback_queue q USING (session_id)",
+    )
+    .fetch_one(&h.state.db)
+    .await
+    .unwrap();
+    let state: Value = serde_json::from_str(&state).unwrap();
+    assert!(state.get("queue").is_none(), "{state}");
+    assert_eq!(state["position_ms"], 90_000);
+    let queue: Value = serde_json::from_str(&queue).unwrap();
+    assert_eq!(queue.as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]

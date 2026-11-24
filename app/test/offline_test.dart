@@ -189,6 +189,27 @@ void main() {
       expect(server.audioRequests, [_nightDrive]);
     });
 
+    test('say what is saved apart from how a download comes along', () async {
+      final states = <DownloadsState>[];
+      final saved = <SavedAudio>[];
+      container
+        ..listen(downloadsProvider, (_, next) => states.add(next))
+        ..listen(
+          downloadsProvider.select((downloads) => downloads.savedAudio),
+          (_, next) => saved.add(next),
+        );
+
+      await downloader().keepAlbum(fixtures);
+      await settle();
+
+      expect(states.where((state) => state.active != null), isNotEmpty);
+      // The album asked for, then its track saved, and nothing between.
+      expect(saved, hasLength(2));
+      expect(saved.first.hasAnyOf(fixturesAlbumId), isFalse);
+      expect(saved.last.hasAllOf(fixturesAlbumId), isTrue);
+      expect(saved.last.isSaved(_nightDrive), isTrue);
+    });
+
     test('only fetch the tracks the server has audio for', () async {
       await downloader().keepAlbum(okComputer);
       await settle();

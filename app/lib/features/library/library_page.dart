@@ -195,6 +195,12 @@ final libraryOptionsProvider =
       LibraryOptionsNotifier.new,
     );
 
+/// What the lists go by of what is saved, but not how a download is coming
+/// along, which would filter and sort the whole library again each time.
+final _savedAudio = downloadsProvider.select(
+  (downloads) => downloads.savedAudio,
+);
+
 /// Whether only what is downloaded to this device is listed: when asked for,
 /// and always without the server, since nothing else can be played then.
 /// Never where nothing can be saved, as in a web browser.
@@ -534,10 +540,10 @@ class _Albums extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final options = ref.watch(libraryOptionsProvider);
     final savedOnly = ref.watch(_savedOnlyProvider);
-    final downloads = ref.watch(downloadsProvider);
+    final saved = ref.watch(_savedAudio);
     final shown = [
       for (final album in albums)
-        if ((!savedOnly || downloads.album(album.id).saved > 0) &&
+        if ((!savedOnly || saved.hasAnyOf(album.id)) &&
             options.matches([album.title, album.artist]))
           album,
     ];
@@ -596,8 +602,8 @@ class _Albums extends ConsumerWidget {
                       title: album.title,
                       detail: album.artist,
                       badge: albumBadge(
-                        downloaded: downloads.album(album.id).isComplete,
-                        partlyDownloaded: downloads.album(album.id).isWanted,
+                        downloaded: saved.hasAllOf(album.id),
+                        partlyDownloaded: saved.asksFor(album.id),
                         tracks: album.trackCount,
                         tracksWithAudio: album.tracksWithAudio,
                       ),
@@ -617,7 +623,7 @@ class _Albums extends ConsumerWidget {
               itemBuilder: (context, index) => _AlbumRow(
                 key: ValueKey(shown[index].id),
                 album: shown[index],
-                download: downloads.album(shown[index].id),
+                saved: saved,
                 onTap: () => open(shown[index]),
               ),
             ),
@@ -629,12 +635,12 @@ class _AlbumRow extends ConsumerWidget {
   const _AlbumRow({
     super.key,
     required this.album,
-    required this.download,
+    required this.saved,
     required this.onTap,
   });
 
   final Album album;
-  final AlbumDownload download;
+  final SavedAudio saved;
   final VoidCallback onTap;
 
   @override
@@ -659,8 +665,8 @@ class _AlbumRow extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ?switch (albumBadge(
-            downloaded: download.isComplete,
-            partlyDownloaded: download.isWanted,
+            downloaded: saved.hasAllOf(album.id),
+            partlyDownloaded: saved.asksFor(album.id),
             tracks: album.trackCount,
             tracksWithAudio: album.tracksWithAudio,
           )) {
@@ -726,10 +732,10 @@ class _Artists extends ConsumerWidget {
     // Those with an album downloaded to this device.
     final Set<String>? saved;
     if (savedOnly) {
-      final downloads = ref.watch(downloadsProvider);
+      final downloads = ref.watch(_savedAudio);
       saved = {
         for (final album in ref.watch(albumsProvider).value ?? const <Album>[])
-          if (downloads.album(album.id).saved > 0)
+          if (downloads.hasAnyOf(album.id))
             for (final credit in album.artists) ?credit.artistId,
       };
     } else {
@@ -824,10 +830,10 @@ class _Songs extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final options = ref.watch(libraryOptionsProvider);
     final savedOnly = ref.watch(_savedOnlyProvider);
-    final downloads = ref.watch(downloadsProvider);
+    final saved = savedOnly ? ref.watch(_savedAudio) : null;
     final shown = [
       for (final song in songs)
-        if ((!savedOnly || downloads.isSaved(song.listed.track.id)) &&
+        if ((saved == null || saved.isSaved(song.listed.track.id)) &&
             options.matches([
               song.listed.track.title,
               song.listed.track.artist,

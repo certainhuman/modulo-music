@@ -196,6 +196,36 @@ void main() {
       expect(audioFiles(), isEmpty);
     });
 
+    test('left by an earlier run is found, replaced and removed', () async {
+      final folder = Directory('${root.path}/offline/audio')
+        ..createSync(recursive: true);
+      for (final name in [
+        'track-1.mp3',
+        'track-1@old.part',
+        'track-10.flac',
+        'track-2.flac',
+        'track-3@r.part',
+      ]) {
+        File('${folder.path}/$name').writeAsBytesSync([1]);
+      }
+      final later = FileOfflineStore(Directory('${root.path}/offline'));
+
+      expect((await later.savedTracks()).keys.toSet(), {
+        'track-1',
+        'track-10',
+        'track-2',
+      });
+      await later.writePart('track-1', 'new', Stream.value([2]), append: false);
+      expect(audioFiles(), contains('track-1.mp3'));
+      expect(audioFiles(), isNot(contains('track-1@old.part')));
+      await later.completePart('track-1', 'new', extension: 'flac');
+      await later.removeTrack('track-2');
+      await later.removeTrack('track-3');
+
+      expect(audioFiles(), ['track-1.flac', 'track-10.flac']);
+      expect((await later.savedTracks()).keys.toSet(), {'track-1', 'track-10'});
+    });
+
     test('keeps IDs that are not safe as file names apart', () async {
       final location = await store.saveAudio(
         '../escape/id',
@@ -221,6 +251,8 @@ void main() {
     // And it can be used again afterwards.
     await store.writeDocument('albums', {'version': 2});
     expect(await store.readDocument('albums'), {'version': 2});
+    await store.saveAudio('track-2', Stream.value([2]), extension: 'flac');
+    expect((await store.savedTracks()).keys, ['track-2']);
   });
 
   test('can remove all but the documents asked for, and audio', () async {

@@ -35,6 +35,11 @@ class BackgroundTransport implements DownloadTransport {
   final _waiting = <String, Completer<TaskStatusUpdate>>{};
   final _progress = <String, void Function(double?)>{};
 
+  /// Task IDs known to be in the system's hands since the app started, so
+  /// that [prepare] only looks into jobs it has not seen yet, or that the
+  /// system has given up on since.
+  final _handed = <String>{};
+
   static String _id(DownloadJob job) => '${job.trackId}@${job.renditionId}';
 
   Future<void> _start() => _started ??= () async {
@@ -71,6 +76,9 @@ class BackgroundTransport implements DownloadTransport {
       case TaskProgressUpdate(:final progress) when progress >= 0:
         _progress[id]?.call(progress);
       case TaskStatusUpdate(:final status) when status.isFinalState:
+        // Handed over again by the next [prepare], if it is still waited
+        // for.
+        if (_deadEnd(status)) _handed.remove(id);
         _waiting.remove(id)?.complete(update);
       default:
         break;
@@ -98,14 +106,37 @@ class BackgroundTransport implements DownloadTransport {
   Future<TaskRecord?> _record(DownloadJob job) =>
       _downloader.database.recordForId(_id(job));
 
+  /// Called before each track, with all those after it: only the jobs not
+  /// handed over yet are looked into, all at once, so a long queue is not
+  /// gone through again for every track.
   @override
   Future<void> prepare(List<DownloadJob> upcoming) async {
     await _start();
-    for (final job in upcoming) {
-      final record = await _record(job);
+    final fresh = [
+      for (final job in upcoming)
+        if (!_handed.contains(_id(job))) job,
+    ];
+    if (fresh.isEmpty) return;
+    final records = {
+      for (final record in await _downloader.database.allRecords(group: _group))
+        record.taskId: record,
+    };
+    final ready = <DownloadJob>[];
+    final tasks = <DownloadTask>[];
+    for (final job in fresh) {
+      final record = records[_id(job)];
       if (record == null || _deadEnd(record.status)) {
-        await _downloader.enqueue(_task(job));
+        tasks.add(_task(job));
+      } else {
+        ready.add(job);
       }
+    }
+    _handed.addAll(ready.map(_id));
+    if (tasks.isEmpty) return;
+    final enqueued = await _downloader.enqueueAll(tasks);
+    for (final (index, task) in tasks.indexed) {
+      // One the system turned away is tried again next time.
+      if (enqueued.elementAtOrNull(index) ?? false) _handed.add(task.taskId);
     }
   }
 
@@ -132,6 +163,7 @@ class BackgroundTransport implements DownloadTransport {
         if (!await _downloader.enqueue(_task(job))) {
           throw const ServerException('The download could not be started.');
         }
+        _handed.add(id);
       } else if (record.status == TaskStatus.paused) {
         await _downloader.resume(record.task as DownloadTask);
       }
@@ -169,6 +201,7 @@ class BackgroundTransport implements DownloadTransport {
       extension: job.extension,
     );
     await _downloader.database.deleteRecordWithId(task.taskId);
+    _handed.remove(task.taskId);
     return location;
   }
 
@@ -179,6 +212,7 @@ class BackgroundTransport implements DownloadTransport {
       for (final record in await _downloader.database.allRecords(group: _group))
         if (record.taskId.startsWith('$trackId@')) record.taskId,
     ];
+    _handed.removeWhere((id) => id.startsWith('$trackId@'));
     if (ids.isEmpty) return;
     await _downloader.cancelTasksWithIds(ids);
     await _downloader.database.deleteRecordsWithIds(ids);
@@ -219,6 +253,7 @@ class BackgroundTransport implements DownloadTransport {
     await _start();
     final records = await _downloader.database.allRecords(group: _group);
     final ids = [for (final record in records) record.taskId];
+    _handed.clear();
     await _downloader.cancelTasksWithIds(ids);
     await _downloader.database.deleteRecordsWithIds(ids);
   }

@@ -21,9 +21,12 @@ mod refresh;
 mod sources;
 mod upgrade;
 
+use axum::http::{Extensions, HeaderMap, StatusCode, Version, header};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router, middleware};
 use serde::Serialize;
+use tower_http::compression::predicate::{Predicate, SizeAbove};
+use tower_http::compression::{CompressionLayer, CompressionLevel};
 
 use crate::AppState;
 use error::ApiError;
@@ -189,7 +192,25 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .nest("/api/v1", open.merge(signed_in))
         .fallback(not_found)
+        .layer(compress_json())
         .with_state(state)
+}
+
+/// Compresses answers in JSON, for clients that accept it: a large library
+/// is many megabytes of it, but a fraction of that compressed. Audio and
+/// pictures are compressed already, and a stream must keep its byte ranges.
+fn compress_json() -> CompressionLayer<impl Predicate> {
+    let json = |_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions| {
+        headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("application/json"))
+    };
+    CompressionLayer::new()
+        // Little is gained on less, and a large answer is better sent sooner
+        // than smaller.
+        .quality(CompressionLevel::Fastest)
+        .compress_when(SizeAbove::new(1024).and(json))
 }
 
 /// The answer to an address the API does not have, in the same form as any

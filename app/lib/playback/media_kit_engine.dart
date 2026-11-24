@@ -146,16 +146,21 @@ class MediaKitEngine implements PlaybackEngine {
     _paused = false;
     final blocked = play && !await _mayPlay();
     final later = at > Duration.zero;
+    Future<Media> media(Uri url) =>
+        _media(url, headers, stored: stored.contains(url));
+    // What libmpv reads first of the first track is on its way before it
+    // asks, and while the rest of a long queue is made ready.
+    final first = switch (queue.elementAtOrNull(startAt)) {
+      final url? => await media(url),
+      null => null,
+    };
+    if (opening != _opening) return;
+    if (first != null) _addresses.prefetch(first.uri);
     final medias = [
-      for (final url in queue)
-        await _media(url, headers, stored: stored.contains(url)),
+      for (final (index, url) in queue.indexed)
+        index == startAt ? first! : await media(url),
     ];
     if (opening != _opening) return;
-    // What libmpv reads first of the first track is on its way before it
-    // asks.
-    if (medias.elementAtOrNull(startAt) case final first?) {
-      _addresses.prefetch(first.uri);
-    }
     final jumps = _jumps;
     await _player.open(
       Playlist(medias, index: startAt),

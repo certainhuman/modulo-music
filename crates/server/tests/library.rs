@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::io::Read;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -196,6 +198,34 @@ async fn songs_are_those_of_the_albums_in_order() {
     assert_eq!(songs[0]["album"]["title"], "OK Computer");
     assert!(songs[0]["added_at"].as_i64().unwrap() > 0);
     assert_eq!(setup.get("/me/songs", SAM).await["items"], json!([]));
+}
+
+#[tokio::test]
+async fn songs_are_sent_compressed_to_clients_that_accept_it() {
+    let setup = Setup::new().await;
+    setup.import(ADMIN_TOKEN).await;
+    let plain = setup.get("/me/songs", ADMIN_TOKEN).await;
+
+    let request = Request::get("/api/v1/me/songs")
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"))
+        .header(header::ACCEPT_ENCODING, "gzip")
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, body) = send_raw_as_is(&setup.app, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+    let mut json = Vec::new();
+    flate2::read::GzDecoder::new(&body[..])
+        .read_to_end(&mut json)
+        .unwrap();
+    assert!(
+        body.len() < json.len() / 3,
+        "{} of {}",
+        body.len(),
+        json.len()
+    );
+    assert_eq!(serde_json::from_slice::<Value>(&json).unwrap(), plain);
 }
 
 #[tokio::test]

@@ -34,11 +34,12 @@ pub const MAX_ERROR: usize = 1000;
 const OUTBOX: usize = 256;
 
 /// A session and what the database remembers of it: its ID, name,
-/// platform, saved state and when that came (Unix milliseconds), and when
-/// it was last used (Unix seconds).
+/// platform, saved state, queue and when the state came (Unix
+/// milliseconds), and when it was last used (Unix seconds).
 type SavedDevice = (
     Uuid,
     String,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<i64>,
@@ -117,6 +118,16 @@ impl PlayerState {
         }
         Ok(())
     }
+
+    /// A copy of all but the queue, which can be large.
+    fn without_queue(&self) -> Self {
+        Self {
+            queue: None,
+            radio: self.radio.clone(),
+            error: self.error.clone(),
+            ..*self
+        }
+    }
 }
 
 /// A device as other devices are told of it.
@@ -163,11 +174,11 @@ struct Device {
 impl Device {
     fn view(&self, id: Uuid, now: i64, with_queue: bool) -> DeviceView {
         let state = self.state.as_ref().map(|state| {
-            let mut state = state.clone();
-            if !with_queue {
-                state.queue = None;
+            if with_queue {
+                state.clone()
+            } else {
+                state.without_queue()
             }
-            state
         });
         let online = self.connection.is_some();
         DeviceView {
@@ -261,9 +272,11 @@ impl Devices {
             return Ok(());
         }
         let rows: Vec<SavedDevice> = sqlx::query_as(
-            "SELECT s.id, s.device_name, p.platform, p.state, p.updated_at, s.last_used_at
+            "SELECT s.id, s.device_name, p.platform, p.state, q.queue, p.updated_at,
+                    s.last_used_at
                  FROM session s
                  LEFT JOIN playback_state p ON p.session_id = s.id
+                 LEFT JOIN playback_queue q ON q.session_id = s.id
                  WHERE s.account_id = ?",
         )
         .bind(account)
@@ -275,8 +288,13 @@ impl Devices {
             return Ok(());
         }
         let mut loaded = Account::default();
-        for (id, name, platform, state, updated_at, last_used_at) in rows {
-            let state = state.and_then(|state| serde_json::from_str(&state).ok());
+        for (id, name, platform, state, queue, updated_at, last_used_at) in rows {
+            let state = state
+                .and_then(|state| serde_json::from_str::<PlayerState>(&state).ok())
+                .map(|state| PlayerState {
+                    queue: queue.and_then(|queue| serde_json::from_str(&queue).ok()),
+                    ..state
+                });
             loaded.devices.insert(
                 id,
                 Device {
@@ -398,7 +416,8 @@ impl Devices {
     }
 
     /// Takes what a device says it plays now, tells the account's other
-    /// devices, and writes it down. A queue left out is the one it had.
+    /// devices, and writes it down. A queue left out is the one it had, and
+    /// is not written again.
     pub async fn update(
         &self,
         account: Uuid,
@@ -407,6 +426,11 @@ impl Devices {
         mut state: PlayerState,
     ) -> sqlx::Result<()> {
         let now = now_ms();
+        // Before taking the lock every account's devices share.
+        let queue = state
+            .queue
+            .as_ref()
+            .map(|queue| serde_json::to_string(queue).unwrap_or_default());
         let (saved, platform) = {
             let mut accounts = self.lock();
             let Some(found) = accounts.get_mut(&account) else {
@@ -422,33 +446,20 @@ impl Devices {
             {
                 return Ok(());
             }
-            let sent_queue = state.queue.is_some();
+            let sent_queue = queue.is_some();
             if !sent_queue {
-                state.queue = device.state.as_ref().and_then(|old| old.queue.clone());
+                state.queue = device.state.take().and_then(|old| old.queue);
             }
+            let saved = serde_json::to_string(&state.without_queue()).unwrap_or_default();
             device.state = Some(state);
             device.updated_at = Some(now);
             device.seen_at = now;
             let frame = device_frame(&device.view(session, now, sent_queue));
-            let saved = serde_json::to_string(&device.state).unwrap_or_default();
             let platform = device.platform.clone();
             found.broadcast(&frame, Some(session));
             (saved, platform)
         };
-        let written = sqlx::query(
-            "INSERT INTO playback_state (session_id, platform, state, updated_at)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT (session_id) DO UPDATE
-             SET platform = excluded.platform, state = excluded.state,
-                 updated_at = excluded.updated_at",
-        )
-        .bind(session)
-        .bind(platform)
-        .bind(saved)
-        .bind(now)
-        .execute(&self.db)
-        .await;
-        match written {
+        match self.save(session, platform, saved, queue, now).await {
             Ok(_) => Ok(()),
             // Signed out meanwhile: there is nothing to keep it for.
             Err(error)
@@ -460,6 +471,42 @@ impl Devices {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Writes down a device's state, and its queue if that changed.
+    async fn save(
+        &self,
+        session: Uuid,
+        platform: Option<String>,
+        state: String,
+        queue: Option<String>,
+        now: i64,
+    ) -> sqlx::Result<()> {
+        let mut tx = self.db.begin().await?;
+        sqlx::query(
+            "INSERT INTO playback_state (session_id, platform, state, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT (session_id) DO UPDATE
+             SET platform = excluded.platform, state = excluded.state,
+                 updated_at = excluded.updated_at",
+        )
+        .bind(session)
+        .bind(platform)
+        .bind(state)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        if let Some(queue) = queue {
+            sqlx::query(
+                "INSERT INTO playback_queue (session_id, queue) VALUES (?, ?)
+                 ON CONFLICT (session_id) DO UPDATE SET queue = excluded.queue",
+            )
+            .bind(session)
+            .bind(queue)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
     }
 
     /// Passes a command from `from` to the device `to` of the same account.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -108,15 +109,45 @@ class FileOfflineStore implements OfflineStore {
   Future<void> _removeSaved(Map<String, Set<String>> files, String trackId) =>
       _deleteOf(files, trackId, (name) => !name.endsWith('.part'));
 
+  /// Files being replaced, by path: done once the last replacing asked for
+  /// is, whether it worked or not.
+  final _replacing = <String, Future<void>>{};
+
+  /// Replaces [target] with what [write] writes to the file it is given,
+  /// making the folder it goes in if need be.
+  ///
+  /// That file is beside the target and renamed over it, so a crash
+  /// mid-write leaves the previous copy rather than half of a new one. It is
+  /// the same file each time, so writes to one target take turns, in the
+  /// order they were asked for: the last asked for is the one left.
+  Future<void> _replace(
+    File target,
+    Future<void> Function(File scratch) write,
+  ) {
+    final path = target.path;
+    final done = (_replacing[path] ?? Future<void>.value()).then((_) async {
+      await target.parent.create(recursive: true);
+      final scratch = File('$path.tmp');
+      await write(scratch);
+      await scratch.rename(path);
+    });
+    // Whether it worked is for whoever asked for it; the next goes anyway.
+    final turn = done.then<void>((_) {}, onError: (Object _) {});
+    _replacing[path] = turn;
+    unawaited(
+      turn.whenComplete(() {
+        if (identical(_replacing[path], turn)) _replacing.remove(path);
+      }),
+    );
+    return done;
+  }
+
   @override
   Future<void> writeDocument(String name, Json document) async {
-    await _documents.create(recursive: true);
-    // Written beside the target and renamed over it, so a crash mid-write
-    // leaves the previous copy rather than half of a new one.
-    final target = _documentFile(name);
-    final scratch = File('${target.path}.tmp');
-    await scratch.writeAsString(jsonEncode(document), flush: true);
-    await scratch.rename(target.path);
+    await _replace(
+      _documentFile(name),
+      (scratch) => scratch.writeAsString(jsonEncode(document), flush: true),
+    );
   }
 
   @override
@@ -314,11 +345,10 @@ class FileOfflineStore implements OfflineStore {
     bool kept = false,
   }) async {
     final folder = kept ? _keptArt : _art;
-    await folder.create(recursive: true);
-    final target = File('${folder.path}/${_fileName(key)}');
-    final scratch = File('${target.path}.tmp');
-    await scratch.writeAsBytes(bytes, flush: true);
-    await scratch.rename(target.path);
+    await _replace(
+      File('${folder.path}/${_fileName(key)}'),
+      (scratch) => scratch.writeAsBytes(bytes, flush: true),
+    );
     if (kept) await _delete(File('${_art.path}/${_fileName(key)}'));
   }
 

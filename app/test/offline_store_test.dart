@@ -45,6 +45,23 @@ void main() {
       expect(await store.readDocument('albums'), {'version': 2});
     });
 
+    test('written twice at once are left as the later write', () async {
+      // As when an album page asks for its album again while the first
+      // answer is still being saved.
+      await Future.wait([
+        for (var version = 1; version <= 5; version++)
+          store.writeDocument('album-a', {'version': version}),
+      ]);
+
+      expect(await store.readDocument('album-a'), {'version': 5});
+      expect(
+        Directory('${root.path}/offline/documents')
+            .listSync()
+            .map((entry) => entry.uri.pathSegments.last),
+        ['album-a.json'],
+      );
+    });
+
     test('that were never written read as nothing', () async {
       expect(await store.readDocument('albums'), isNull);
     });
@@ -238,6 +255,15 @@ void main() {
       await store.removeTrack('../escape/id');
       expect(await store.savedTracks(), isEmpty);
     });
+  });
+
+  test('a picture written twice at once is left as the later', () async {
+    await Future.wait([
+      for (var byte = 1; byte <= 5; byte++)
+        store.writeArt('cover', Uint8List.fromList([byte])),
+    ]);
+
+    expect(await store.readArt('cover'), [5]);
   });
 
   test('clearing removes documents and audio alike', () async {

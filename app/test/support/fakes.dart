@@ -1421,6 +1421,37 @@ class FakeServer {
     return null;
   }
 
+  /// A playlist as the server lists one: with the covers of its first four
+  /// albums, each once.
+  Map<String, Object?> playlistJson(
+    FakePlaylist playlist, {
+    String owner = 'admin',
+    bool isOwner = true,
+    bool canEdit = true,
+  }) {
+    final covers = <Map<String, String>>[];
+    for (final trackId in playlist.trackIds) {
+      final listed = _listed(trackId);
+      final cover = switch (listed) {
+        {'album': {'id': final String id}} => {'album': id},
+        {'release_group': {'musicbrainz_id': final String id}} => {
+          'release_group': id,
+        },
+        _ => null,
+      };
+      if (cover == null ||
+          covers.any((known) => known.values.first == cover.values.first)) {
+        continue;
+      }
+      covers.add(cover);
+      if (covers.length == 4) break;
+    }
+    return {
+      ...playlist.toJson(owner: owner, isOwner: isOwner, canEdit: canEdit),
+      'covers': covers,
+    };
+  }
+
   /// Favourites and playlists, for the account that is asking. Returns
   /// `null` for a request that is about neither.
   http.Response? _collections(
@@ -1519,10 +1550,16 @@ class FakeServer {
         ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
         return _json({
           'items': [
-            for (final playlist in sorted) playlist.toJson(owner: me.username),
+            for (final playlist in sorted)
+              playlistJson(playlist, owner: me.username),
             for (final id in shares.keys)
               if (shared(id) case (final theirs, final from, final canEdit))
-                theirs.toJson(owner: from, isOwner: false, canEdit: canEdit),
+                playlistJson(
+                  theirs,
+                  owner: from,
+                  isOwner: false,
+                  canEdit: canEdit,
+                ),
           ],
         });
       case ('POST', ['playlists']):
@@ -1530,7 +1567,7 @@ class FakeServer {
         if (name is! String) return name as http.Response;
         final made = FakePlaylist('playlist-${++_serial}', name);
         playlists.add(made);
-        return _json(made.toJson());
+        return _json(playlistJson(made));
       case ('GET', ['playlists', final id, 'shares']):
         if (playlist(id) == null) {
           return shared(id) == null ? noPlaylist : ownerOnly;
@@ -1571,7 +1608,7 @@ class FakeServer {
         final copy = FakePlaylist('playlist-${++_serial}', name)
           ..entries.addAll(original.entries);
         playlists.add(copy);
-        return _json(copy.toJson(owner: me.username));
+        return _json(playlistJson(copy, owner: me.username));
       case ('GET', ['playlists', final id]):
         final mine = playlist(id);
         final theirs = shared(id);
@@ -1579,8 +1616,9 @@ class FakeServer {
         if (found == null) return noPlaylist;
         return _json({
           ...(mine != null
-              ? found.toJson(owner: me.username)
-              : found.toJson(
+              ? playlistJson(found, owner: me.username)
+              : playlistJson(
+                  found,
                   owner: theirs!.$2,
                   isOwner: false,
                   canEdit: theirs.$3,
@@ -1597,7 +1635,7 @@ class FakeServer {
         final name = named(body['name'], renaming: found);
         if (name is! String) return name as http.Response;
         found.name = name;
-        return _json(found.toJson());
+        return _json(playlistJson(found));
       case ('DELETE', ['playlists', final id]):
         final found = playlist(id);
         if (found == null) return shared(id) == null ? noPlaylist : ownerOnly;
@@ -1609,7 +1647,7 @@ class FakeServer {
         final trackId = body['track_id'] as String;
         if (_listed(trackId) == null) return noTrack;
         found.entries.add(('entry-${++_serial}', trackId));
-        return _json(found.toJson());
+        return _json(playlistJson(found));
       case ('DELETE', ['playlists', final id, 'tracks', final entryId]):
         final found = changeable(id);
         if (found == null) return shared(id) == null ? noEntry : listenOnly;
@@ -2142,7 +2180,9 @@ class FakeServer {
               .add(saved);
         }
         return _json({
-          'playlist': saved?.toJson(owner: me.username),
+          'playlist': saved == null
+              ? null
+              : playlistJson(saved, owner: me.username),
           'tracks': songs,
         });
       case ('POST', ['api', 'v1', 'links']):

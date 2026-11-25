@@ -311,7 +311,7 @@ from the music folder has no `musicbrainz_id`.
 | `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
 | `GET /favourites` | Your favourite tracks, newest first, each with the album it is from. |
 | `PUT /favourites/{track_id}`, `DELETE /favourites/{track_id}` | Make a track a favourite, or no longer one. Doing either twice changes nothing more. |
-| `GET /playlists`, `POST /playlists` | Your playlists by name, then those shared with you; make one. Body: `{"name"}`. Each says its `owner`, whether it `is_owner` and whether you `can_edit` it. |
+| `GET /playlists`, `POST /playlists` | Your playlists by name, then those shared with you; make one. Body: `{"name"}`. Each says its `owner`, whether it `is_owner` and whether you `can_edit` it, and has the `covers` it is pictured by: those of its first four albums, each once, in playing order, as `{"album"}` (a catalog album's ID) or, for a song on no album of the catalog, `{"release_group"}` (MusicBrainz's). Every answer that gives a playlist gives its covers. |
 | `GET /playlists/{id}` | One playlist with its tracks in order. Each has an `entry_id` for its place in the playlist. |
 | `PATCH /playlists/{id}`, `DELETE /playlists/{id}` | Rename a playlist (`{"name"}`); delete it. |
 | `POST /playlists/{id}/tracks` | Add a track at the end. Body: `{"track_id"}`. A track can be in a playlist more than once. |
@@ -1661,6 +1661,12 @@ next time the album is opened.
   once, and is reordered by dragging a track by its handle. Its own menu
   renames, shares or deletes it. **Share…** lists everyone else on the server,
   each "Not shared", "Can listen" or "Can change".
+- **How a playlist looks.** Wherever it is listed (the sidebar, folded or
+  not, the library, Home, the sheet that adds to one) and on its own page,
+  a playlist is pictured by the covers of its first four albums, four to a
+  square. Two or three fill the square again across its diagonal; one
+  alone has a playlist mark in its corner, so it is not taken for that
+  album; none shows the playlist icon.
 - **Shared with you.** Playlists others share with you are listed apart,
   with who they are from. One shared to listen to plays but cannot be
   changed; its menu can save a copy of your own, or stop showing it.

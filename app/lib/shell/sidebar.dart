@@ -252,7 +252,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
             detail: playlist.isOwner
                 ? 'Playlist'
                 : 'Playlist · ${playlist.owner}',
-            art: const MosaicArt([]),
+            art: playlist.art,
             place: PlaylistPlace(playlist.id),
             kind: SidebarShows.playlists,
           ),

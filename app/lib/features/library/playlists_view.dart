@@ -11,7 +11,6 @@ import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
-import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_placeholder.dart';
 import 'package:modulo/widgets/bits.dart';
@@ -129,9 +128,7 @@ class _PlaylistTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return ListTile(
-      leading: ArtPlaceholder(
-        icon: playlist.isOwner ? Icons.queue_music : Icons.folder_shared,
-      ),
+      leading: CollectionArtView(art: playlist.art, size: 48),
       title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [
@@ -212,15 +209,18 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     final answer = ref.watch(playlistProvider(_id));
     final detail = answer.value;
     final entries = _dragged ?? detail?.entries;
-    // The covers of its first four albums, as Modulo shows a playlist.
-    final covers = <ArtSource>[];
-    for (final entry in entries ?? const <PlaylistEntry>[]) {
-      final cover = entry.listed.art;
-      if (cover == null) continue;
-      if (!covers.contains(cover)) covers.add(cover);
-      if (covers.length == 4) break;
-    }
-    final art = MosaicArt(covers);
+    // The covers of its first four albums, as Modulo shows a playlist: as
+    // its tracks stand, dragged or not, and as it is listed until they come.
+    final listed = entries == null
+        ? ref
+              .watch(playlistsProvider)
+              .value
+              ?.where((playlist) => playlist.id == _id)
+              .firstOrNull
+        : null;
+    final art = entries != null
+        ? MosaicArt.first(entries.map((entry) => entry.listed.art))
+        : listed?.art ?? const MosaicArt([]);
     void playFrom(int index) => ref.read(playbackProvider.notifier).playList([
       for (final entry in entries!)
         QueueItem.listed(entry.listed, playedFrom: 'playlist:$_id'),

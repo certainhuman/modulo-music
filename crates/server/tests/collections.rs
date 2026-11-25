@@ -164,6 +164,74 @@ impl Setup {
     }
 }
 
+/// Puts an album into the catalog, released on `date` if given, and
+/// returns its ID.
+async fn add_album(setup: &Setup, title: &str, date: Option<&str>) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO album (id, title, kind, first_release_date) VALUES (?, ?, 'Album', ?)",
+    )
+    .bind(id)
+    .bind(title)
+    .bind(date)
+    .execute(&setup.state.db)
+    .await
+    .unwrap();
+    id
+}
+
+/// Puts a track into the catalog, last on each of `albums`, and returns its
+/// ID.
+async fn add_track(setup: &Setup, title: &str, albums: &[Uuid]) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO track (id, title) VALUES (?, ?)")
+        .bind(id)
+        .bind(title)
+        .execute(&setup.state.db)
+        .await
+        .unwrap();
+    for album in albums {
+        sqlx::query(
+            "INSERT INTO album_track (album_id, disc, position, track_id)
+             VALUES (?1, 1, (SELECT COUNT(*) + 1 FROM album_track WHERE album_id = ?1), ?2)",
+        )
+        .bind(album)
+        .bind(id)
+        .execute(&setup.state.db)
+        .await
+        .unwrap();
+    }
+    id
+}
+
+/// Puts a song on no album of the catalog into it, from the album
+/// MusicBrainz knows as `release_group`, and returns its ID.
+async fn add_lone_track(setup: &Setup, title: &str, release_group: Uuid) -> Uuid {
+    let id = add_track(setup, title, &[]).await;
+    sqlx::query(
+        "INSERT INTO track_release_group (track_id, mb_release_group_id, title) VALUES (?, ?, ?)",
+    )
+    .bind(id)
+    .bind(release_group)
+    .bind("Some album")
+    .execute(&setup.state.db)
+    .await
+    .unwrap();
+    id
+}
+
+/// The playlist named `name` as the admin's playlists list it.
+async fn listed(setup: &Setup, name: &str) -> Value {
+    let listed = setup.get("/playlists", ADMIN_TOKEN).await;
+    listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|playlist| playlist["name"] == name)
+        .unwrap()
+        .clone()
+}
+
 fn titles(tracks: &Value) -> Vec<String> {
     tracks
         .as_array()
@@ -356,7 +424,8 @@ async fn tracks_are_added_at_the_end_and_can_be_in_a_playlist_twice() {
         after,
         json!({
             "id": playlist, "name": "Mix", "track_count": 1,
-            "owner": "admin", "is_owner": true, "can_edit": true
+            "owner": "admin", "is_owner": true, "can_edit": true,
+            "covers": [{ "album": setup.album["id"] }]
         })
     );
     setup.fill(&playlist, &[1, 6]).await;
@@ -379,6 +448,109 @@ async fn tracks_are_added_at_the_end_and_can_be_in_a_playlist_twice() {
     assert_eq!(
         setup.get("/playlists", ADMIN_TOKEN).await["items"][0]["track_count"],
         3
+    );
+}
+
+#[tokio::test]
+async fn playlists_are_listed_with_the_covers_of_their_first_albums() {
+    let setup = setup().await;
+    let ok_computer = setup.album["id"].clone();
+    let release_group = Uuid::now_v7();
+    let later = add_album(&setup, "Later", Some("2010")).await;
+    let earlier = add_album(&setup, "Earlier", Some("2000")).await;
+    let undated = add_album(&setup, "Undated", None).await;
+    let fifth = add_album(&setup, "Fifth", Some("1990")).await;
+    let tracks = [
+        add_track(&setup, "On no album", &[]).await,
+        add_lone_track(&setup, "Heard on the radio", release_group).await,
+        // On two albums: pictured as its row is, by the earlier.
+        add_track(&setup, "On both", &[later, earlier]).await,
+        add_track(&setup, "Undated song", &[undated]).await,
+        add_track(&setup, "Fifth song", &[fifth]).await,
+    ];
+    let mix = setup.playlist("Mix", ADMIN_TOKEN).await;
+    setup.playlist("Empty", ADMIN_TOKEN).await;
+    // Two tracks of one album, which is pictured once.
+    setup.fill(&mix, &[1, 2]).await;
+    for track in tracks {
+        let (status, after) = setup
+            .call(
+                Method::POST,
+                &format!("/playlists/{mix}/tracks"),
+                ADMIN_TOKEN,
+                Some(json!({ "track_id": track })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{after}");
+    }
+
+    // The first four albums, each once, in playing order: the track on no
+    // album passed over, and the fifth album left out.
+    let covers = json!([
+        { "album": ok_computer },
+        { "release_group": release_group },
+        { "album": earlier },
+        { "album": undated },
+    ]);
+    assert_eq!(listed(&setup, "Mix").await["covers"], covers);
+    assert_eq!(listed(&setup, "Empty").await["covers"], json!([]));
+
+    // The playlist says the same of itself, and its tracks show them.
+    let detail = setup.get(&format!("/playlists/{mix}"), ADMIN_TOKEN).await;
+    assert_eq!(detail["covers"], covers);
+    let mut shown: Vec<Value> = Vec::new();
+    for track in detail["tracks"].as_array().unwrap() {
+        let cover = match (&track["album"], &track["release_group"]) {
+            (Value::Object(album), _) => json!({ "album": album["id"] }),
+            (_, Value::Object(group)) => json!({ "release_group": group["musicbrainz_id"] }),
+            _ => continue,
+        };
+        if !shown.contains(&cover) && shown.len() < 4 {
+            shown.push(cover);
+        }
+    }
+    assert_eq!(Value::Array(shown), covers);
+
+    // Moved to the top, the fifth album's song brings its cover in first.
+    let entry = setup.entry(&mix, 6).await;
+    assert_eq!(
+        setup.move_entry(&mix, &entry, 0).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        listed(&setup, "Mix").await["covers"],
+        json!([
+            { "album": fifth },
+            { "album": ok_computer },
+            { "release_group": release_group },
+            { "album": earlier },
+        ])
+    );
+
+    // Its copy and those it is shared with see them too.
+    let (status, copy) = setup
+        .call(
+            Method::POST,
+            &format!("/playlists/{mix}/copy"),
+            ADMIN_TOKEN,
+            Some(json!({ "name": "Copy" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    assert_eq!(copy["covers"], listed(&setup, "Mix").await["covers"]);
+    let (status, body) = setup
+        .call(
+            Method::PUT,
+            &format!("/playlists/{mix}/shares/{}", setup.sam_id),
+            ADMIN_TOKEN,
+            Some(json!({ "can_edit": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let sams = setup.get("/playlists", SAM).await;
+    assert_eq!(
+        sams["items"][0]["covers"],
+        listed(&setup, "Mix").await["covers"]
     );
 }
 
@@ -502,7 +674,8 @@ async fn a_playlist_can_be_renamed_but_not_to_another_ones_name() {
         renamed,
         json!({
             "id": playlist, "name": "Morning", "track_count": 1,
-            "owner": "admin", "is_owner": true, "can_edit": true
+            "owner": "admin", "is_owner": true, "can_edit": true,
+            "covers": [{ "album": setup.album["id"] }]
         })
     );
 

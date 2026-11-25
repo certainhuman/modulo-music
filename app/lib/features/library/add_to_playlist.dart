@@ -186,10 +186,7 @@ class _PlaylistPicker extends ConsumerWidget {
                       (playlist) => playlist.canEdit,
                     ))
                       ListTile(
-                        leading: const CollectionArtView(
-                          art: MosaicArt([]),
-                          size: 44,
-                        ),
+                        leading: CollectionArtView(art: playlist.art, size: 44),
                         title: Text(
                           playlist.name,
                           maxLines: 1,

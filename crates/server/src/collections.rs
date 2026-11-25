@@ -62,6 +62,25 @@ pub struct Playlist {
     /// Whether the account may change its tracks: its own, or shared with
     /// it to change.
     pub can_edit: bool,
+    /// The covers of its first few albums, each once, in playing order:
+    /// what it is pictured by wherever it is listed. Filled in by
+    /// [`with_covers`] and [`playlists`]; empty until then.
+    #[sqlx(skip)]
+    pub covers: Vec<Cover>,
+}
+
+/// How many covers a playlist is pictured by, four to a square.
+pub const COVERS: usize = 4;
+
+/// The cover of one of a playlist's albums, as its tracks show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cover {
+    /// A catalog album's, by its ID.
+    Album(Uuid),
+    /// For a song on no album of the catalog, that of the album MusicBrainz
+    /// says it comes from, by its release group.
+    ReleaseGroup(Uuid),
 }
 
 /// Why something could not be done to a playlist.
@@ -242,9 +261,10 @@ pub async fn remove_favourite(db: &SqlitePool, account: Uuid, track: Uuid) -> sq
 
 // --- Playlists --------------------------------------------------------------
 
-/// The account's playlists by name, then those shared with it.
+/// The account's playlists by name, then those shared with it, each with
+/// its covers.
 pub async fn playlists(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Playlist>> {
-    sqlx::query_as(
+    let mut playlists: Vec<Playlist> = sqlx::query_as(
         "SELECT p.id, p.name,
                 (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id) AS track_count,
                 o.username AS owner,
@@ -258,7 +278,84 @@ pub async fn playlists(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Playl
     )
     .bind(account)
     .fetch_all(db)
-    .await
+    .await?;
+    let ids: Vec<Uuid> = playlists.iter().map(|playlist| playlist.id).collect();
+    let mut covers = covers(db, &ids).await?;
+    for playlist in &mut playlists {
+        playlist.covers = covers.remove(&playlist.id).unwrap_or_default();
+    }
+    Ok(playlists)
+}
+
+/// The playlist with its covers filled in.
+pub async fn with_covers(db: &SqlitePool, mut playlist: Playlist) -> sqlx::Result<Playlist> {
+    playlist.covers = covers(db, &[playlist.id])
+        .await?
+        .remove(&playlist.id)
+        .unwrap_or_default();
+    Ok(playlist)
+}
+
+/// The covers of these playlists' first [`COVERS`] albums, each once, in
+/// the order their tracks come: the cover each track shows, which is its
+/// album's as [`listed`] picks it, or else its lone album's. Tracks with
+/// neither are passed over, and a playlist with none is not in the answer.
+async fn covers(db: &SqlitePool, playlists: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Vec<Cover>>> {
+    let mut covers: HashMap<Uuid, Vec<Cover>> = HashMap::new();
+    // As many as SQLite takes in one statement, and more than anyone has.
+    for ids in playlists.chunks(500) {
+        let mut query = sqlx::QueryBuilder::new(
+            // The album is picked as `store::albums_of_tracks` picks it.
+            "WITH shown AS (
+                 SELECT e.playlist_id,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY e.playlist_id ORDER BY e.position, e.rowid
+                        ) AS place,
+                        (SELECT a.id FROM album_track at JOIN album a ON a.id = at.album_id
+                         WHERE at.track_id = e.track_id
+                         ORDER BY a.first_release_date IS NULL, a.first_release_date, a.id
+                         LIMIT 1) AS album_id,
+                        (SELECT g.mb_release_group_id FROM track_release_group g
+                         WHERE g.track_id = e.track_id) AS release_group_id
+                 FROM playlist_entry e
+                 WHERE e.playlist_id IN (",
+        );
+        let mut list = query.separated(", ");
+        for id in ids {
+            list.push_bind(*id);
+        }
+        query.push(
+            ")
+             ),
+             first_seen AS (
+                 SELECT playlist_id, album_id,
+                        CASE WHEN album_id IS NULL THEN release_group_id END AS release_group_id,
+                        MIN(place) AS place
+                 FROM shown
+                 WHERE album_id IS NOT NULL OR release_group_id IS NOT NULL
+                 GROUP BY 1, 2, 3
+             ),
+             ranked AS (
+                 SELECT *, ROW_NUMBER() OVER (PARTITION BY playlist_id ORDER BY place) AS n
+                 FROM first_seen
+             )
+             SELECT playlist_id, album_id, release_group_id FROM ranked
+             WHERE n <= ",
+        );
+        query.push_bind(COVERS as i64);
+        query.push(" ORDER BY playlist_id, n");
+        let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> =
+            query.build_query_as().fetch_all(db).await?;
+        for (playlist, album, release_group) in rows {
+            let cover = match (album, release_group) {
+                (Some(album), _) => Cover::Album(album),
+                (None, Some(group)) => Cover::ReleaseGroup(group),
+                (None, None) => continue,
+            };
+            covers.entry(playlist).or_default().push(cover);
+        }
+    }
+    Ok(covers)
 }
 
 /// A playlist the account owns or has had shared with it, without its

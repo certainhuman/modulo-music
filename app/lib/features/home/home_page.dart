@@ -179,7 +179,7 @@ List<Shortcut> _shortcuts(
     add(
       Shortcut(
         title: playlist.name,
-        art: const MosaicArt([]),
+        art: playlist.art,
         place: PlaylistPlace(playlist.id),
       ),
     );

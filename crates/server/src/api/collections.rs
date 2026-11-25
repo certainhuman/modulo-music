@@ -112,8 +112,11 @@ pub async fn playlist(
     Extension(session): Extension<CurrentSession>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<PlaylistDetail>, ApiError> {
-    let playlist = collections::playlist(&state.db, session.user.id, id).await?;
-    playlist.map(Json).ok_or(NO_PLAYLIST)
+    let mut detail = collections::playlist(&state.db, session.user.id, id)
+        .await?
+        .ok_or(NO_PLAYLIST)?;
+    detail.playlist = collections::with_covers(&state.db, detail.playlist).await?;
+    Ok(Json(detail))
 }
 
 pub async fn rename_playlist(
@@ -124,7 +127,7 @@ pub async fn rename_playlist(
 ) -> Result<Json<Playlist>, ApiError> {
     let playlist =
         collections::rename_playlist(&state.db, session.user.id, id, &request.name).await?;
-    Ok(Json(playlist))
+    Ok(Json(collections::with_covers(&state.db, playlist).await?))
 }
 
 pub async fn delete_playlist(
@@ -196,7 +199,7 @@ pub async fn copy_playlist(
 ) -> Result<Json<Playlist>, ApiError> {
     let copy =
         collections::copy_playlist(&state.db, session.user.id, id, request.name.as_deref()).await?;
-    Ok(Json(copy))
+    Ok(Json(collections::with_covers(&state.db, copy).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -213,7 +216,7 @@ pub async fn add_to_playlist(
     Json(request): Json<TrackToAdd>,
 ) -> Result<Json<Playlist>, ApiError> {
     match collections::add_to_playlist(&state.db, session.user.id, id, request.track_id).await? {
-        Added::Yes(playlist) => Ok(Json(playlist)),
+        Added::Yes(playlist) => Ok(Json(collections::with_covers(&state.db, playlist).await?)),
         Added::NoSuchPlaylist => Err(NO_PLAYLIST),
         Added::NoSuchTrack => Err(ApiError::NotFound("track")),
         Added::NotAllowed => Err(PlaylistError::NotAllowed(

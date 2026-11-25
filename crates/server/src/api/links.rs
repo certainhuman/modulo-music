@@ -150,6 +150,10 @@ pub async fn add_playlist(
             }
         }
     }
+    // Pictured once all its songs are in.
+    if let Some(made) = playlist {
+        playlist = Some(collections::with_covers(&state.db, made).await?);
+    }
     Ok(Json(AddedPlaylist {
         playlist,
         tracks: added_tracks(&state, &track_ids, &preview).await?,

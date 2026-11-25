@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -45,10 +46,79 @@ final class PhotoArt extends CollectionArt {
 final class MosaicArt extends CollectionArt {
   const MosaicArt(this.sources);
 
+  /// Of the first [most] albums among [covers], one each, in order:
+  /// tracks' covers, say, in playing order.
+  factory MosaicArt.first(Iterable<ArtSource?> covers) {
+    final sources = <ArtSource>[];
+    for (final cover in covers) {
+      if (cover == null || sources.contains(cover)) continue;
+      sources.add(cover);
+      if (sources.length == most) break;
+    }
+    return MosaicArt(sources);
+  }
+
+  /// How many covers it shows.
+  static const most = 4;
+
   final List<ArtSource> sources;
 
   @override
   ArtSource? get tintSource => sources.firstOrNull;
+}
+
+extension PlaylistArt on Playlist {
+  /// What it is pictured by, as on its own page: its first albums' covers.
+  MosaicArt get art => MosaicArt([
+    for (final cover in covers)
+      if (cover.albumId case final id?)
+        ArtSource.album(id)
+      else if (cover.releaseGroupId case final id?)
+        ArtSource.releaseGroup(id),
+  ]);
+}
+
+/// The mosaic's four squares: its first four covers, or, of two or three,
+/// the first again across the diagonal from it, and of two the second too,
+/// so that the square is filled and still reads as a playlist's.
+List<ArtSource> _tiles(List<ArtSource> sources) => switch (sources) {
+  [final a, final b] => [a, b, b, a],
+  [final a, final b, final c] => [a, b, c, a],
+  _ => sources.take(MosaicArt.most).toList(),
+};
+
+/// The mark in the corner of a playlist pictured by one cover alone, which
+/// would otherwise be taken for that album.
+class PlaylistMark extends StatelessWidget {
+  const PlaylistMark({super.key, required this.size});
+
+  /// How wide the picture it marks is.
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = (size * 0.36).clamp(16.0, 44.0);
+    return Align(
+      alignment: Alignment.bottomRight,
+      child: Padding(
+        padding: EdgeInsets.all((size * 0.05).clamp(2.0, 10.0)),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(mark * 0.25),
+          ),
+          child: SizedBox.square(
+            dimension: mark,
+            child: Icon(
+              Icons.queue_music,
+              size: mark * 0.75,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Favourite songs: a heart.
@@ -97,13 +167,13 @@ class CollectionArtView extends StatelessWidget {
       icon: Icons.person,
       standIn: standIn,
     ),
-    MosaicArt(:final sources) when sources.length >= 4 => ClipRRect(
-      borderRadius: BorderRadius.circular(Radii.card),
+    MosaicArt(:final sources) when sources.length >= 2 => ClipRRect(
+      borderRadius: BorderRadius.circular(artCorner(size)),
       child: SizedBox.square(
         dimension: size,
         child: Wrap(
           children: [
-            for (final source in sources.take(4))
+            for (final source in _tiles(sources))
               ArtImage(
                 source: source,
                 size: size / 2,
@@ -114,11 +184,13 @@ class CollectionArtView extends StatelessWidget {
         ),
       ),
     ),
+    // One album's cover, marked, or with none the playlist icon.
     MosaicArt(:final sources) => ArtImage(
       source: sources.firstOrNull,
       size: size,
-      icon: Icons.queue_music,
+      icon: sources.isEmpty ? Icons.queue_music : Icons.album,
       standIn: standIn,
+      overlay: sources.isEmpty ? null : PlaylistMark(size: size),
     ),
     FavouritesArt() => DecoratedBox(
       decoration: BoxDecoration(

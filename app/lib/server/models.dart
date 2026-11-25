@@ -421,6 +421,7 @@ class Playlist {
     this.owner = '',
     this.isOwner = true,
     this.canEdit = true,
+    this.covers = const [],
   });
 
   factory Playlist.fromJson(Json json) => Playlist(
@@ -432,6 +433,11 @@ class Playlist {
     // when every playlist was the person's own.
     isOwner: json['is_owner'] as bool? ?? true,
     canEdit: json['can_edit'] as bool? ?? true,
+    // Not from a server, or a saved copy, from before playlists had them.
+    covers: [
+      for (final cover in json['covers'] as List<dynamic>? ?? const [])
+        ?PlaylistCover.fromJson(cover as Json),
+    ],
   );
 
   final String id;
@@ -446,6 +452,33 @@ class Playlist {
 
   /// Whether the signed-in person may add, remove and move its tracks.
   final bool canEdit;
+
+  /// The covers of its first few albums, each once, in playing order: what
+  /// it is pictured by wherever it is listed.
+  final List<PlaylistCover> covers;
+}
+
+/// One of the covers a playlist is pictured by: a catalog album's, or, for
+/// a song on no album of the catalog, that of the album MusicBrainz says it
+/// comes from.
+class PlaylistCover {
+  const PlaylistCover.album(String id) : albumId = id, releaseGroupId = null;
+
+  const PlaylistCover.releaseGroup(String musicbrainzId)
+    : albumId = null,
+      releaseGroupId = musicbrainzId;
+
+  /// `null` for a kind of cover this version of the app does not know.
+  static PlaylistCover? fromJson(Json json) => switch (json) {
+    {'album': final String id} => PlaylistCover.album(id),
+    {'release_group': final String id} => PlaylistCover.releaseGroup(id),
+    _ => null,
+  };
+
+  final String? albumId;
+
+  /// The album's MusicBrainz release group.
+  final String? releaseGroupId;
 }
 
 /// A track at its place in a playlist.

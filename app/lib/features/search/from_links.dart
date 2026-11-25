@@ -158,14 +158,35 @@ class _YoutubeMusicTileState extends ConsumerState<YoutubeMusicTile> {
     return (added, added.indexOf(_song.videoId) ?? 0);
   }
 
+  /// Plays the song, and the rest of its album after it where YouTube Music
+  /// names one: read, not added. Each comes into the catalog only as it
+  /// plays.
   Future<void> _play() async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _starting = true);
     try {
-      // Into the catalog only, as a song from a search is: not the library.
-      final (added, index) = await _bringIn(library: false);
-      final items = [for (final track in added.tracks) QueueItem.listed(track)];
-      await ref.read(playbackProvider.notifier).playList(items, startAt: index);
+      final api = ref.read(serverApiProvider);
+      LinkPreview? preview;
+      if (_song.albumLink case final albumLink?) {
+        try {
+          preview = await api.previewLink(albumLink);
+        } on SignedOutException {
+          rethrow;
+        } on ServerUnreachableException {
+          rethrow;
+        } on ServerException {
+          // The album could not be read: the song on its own will do.
+        }
+      }
+      int at(LinkPreview page) =>
+          page.tracks.indexWhere((song) => song.source == _song.videoId);
+      if (preview == null || at(preview) < 0) {
+        preview = await api.previewLink(_song.link);
+      }
+      final page = preview;
+      await ref.read(playbackProvider.notifier).playList([
+        for (final song in page.tracks) QueueItem.fromLink(page, song),
+      ], startAt: at(page) < 0 ? 0 : at(page));
     } on ServerException catch (error) {
       messenger.showSnackBar(
         SnackBar(
@@ -219,7 +240,8 @@ class _YoutubeMusicTileState extends ConsumerState<YoutubeMusicTile> {
         final current = state.current;
         final isCurrent =
             current != null &&
-            (current.track.id == trackId ||
+            (current.songSource == song.videoId ||
+                current.track.id == trackId ||
                 current.track.title == song.title &&
                     current.track.artist == song.artist);
         return (isCurrent, state.playing);

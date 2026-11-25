@@ -437,7 +437,8 @@ fn playlist_with_demise() -> String {
 
 #[tokio::test]
 async fn a_playlist_is_saved_as_a_playlist_of_its_songs_each_as_itself() {
-    let setup = setup_with_album("link_song_demise.json", Some(playlist_with_demise()), false).await;
+    let setup =
+        setup_with_album("link_song_demise.json", Some(playlist_with_demise()), false).await;
     // DEMISE, added on its own before, is on its album.
     let (_, demise) = post(
         &setup.app,
@@ -446,7 +447,12 @@ async fn a_playlist_is_saved_as_a_playlist_of_its_songs_each_as_itself() {
     )
     .await;
 
-    let (status, saved) = post(&setup.app, "/api/v1/links/playlist", json!({ "url": PLAYLIST })).await;
+    let (status, saved) = post(
+        &setup.app,
+        "/api/v1/links/playlist",
+        json!({ "url": PLAYLIST }),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK, "{saved}");
     let playlist = &saved["playlist"];
@@ -497,9 +503,18 @@ async fn a_playlist_saved_again_is_named_apart_with_the_same_songs() {
     )
     .await;
 
-    let (_, first) = post(&setup.app, "/api/v1/links/playlist", json!({ "url": PLAYLIST })).await;
-    let (status, second) =
-        post(&setup.app, "/api/v1/links/playlist", json!({ "url": PLAYLIST })).await;
+    let (_, first) = post(
+        &setup.app,
+        "/api/v1/links/playlist",
+        json!({ "url": PLAYLIST }),
+    )
+    .await;
+    let (status, second) = post(
+        &setup.app,
+        "/api/v1/links/playlist",
+        json!({ "url": PLAYLIST }),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(second["playlist"]["name"], "The Wind Rises Soundtrack (2)");
@@ -539,7 +554,12 @@ async fn a_page_looked_at_is_played_without_reading_it_again() {
     )
     .await;
 
-    let (_, preview) = post(&setup.app, "/api/v1/links/preview", json!({ "url": PLAYLIST })).await;
+    let (_, preview) = post(
+        &setup.app,
+        "/api/v1/links/preview",
+        json!({ "url": PLAYLIST }),
+    )
+    .await;
     let (status, _) = post(
         &setup.app,
         "/api/v1/links/playlist",
@@ -627,7 +647,10 @@ async fn an_album_search_offers_what_youtube_music_has_and_musicbrainz_lacks() {
         .iter()
         .map(|album| &album["title"])
         .collect();
-    assert!(titles.contains(&&json!("風立ちぬ サウンドトラック")), "{titles:?}");
+    assert!(
+        titles.contains(&&json!("風立ちぬ サウンドトラック")),
+        "{titles:?}"
+    );
     let offered = found["youtube_music_albums"].as_array().unwrap();
     assert_eq!(
         offered[0],
@@ -686,7 +709,11 @@ async fn a_playlist_search_offers_youtube_musics_playlists_named_for_it() {
     )
     .await;
 
-    let (status, found) = get(&setup.app, "/api/v1/metadata/playlists?q=The%20Wind%20Rises").await;
+    let (status, found) = get(
+        &setup.app,
+        "/api/v1/metadata/playlists?q=The%20Wind%20Rises",
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK, "{found}");
     let offered = found["items"].as_array().unwrap();
@@ -703,16 +730,29 @@ async fn a_playlist_search_offers_youtube_musics_playlists_named_for_it() {
         .collect();
     // Uploads of the film, and YouTube Music's own playlists of other
     // things, are not offered.
-    assert!(titles.iter().all(|title| !title.contains("full movie")), "{titles:#?}");
-    assert!(titles.iter().all(|title| !title.contains("hendrix")), "{titles:#?}");
-    assert!(titles.iter().all(|title| title.contains("wind")), "{titles:#?}");
+    assert!(
+        titles.iter().all(|title| !title.contains("full movie")),
+        "{titles:#?}"
+    );
+    assert!(
+        titles.iter().all(|title| !title.contains("hendrix")),
+        "{titles:#?}"
+    );
+    assert!(
+        titles.iter().all(|title| title.contains("wind")),
+        "{titles:#?}"
+    );
 }
 
 #[tokio::test]
 async fn a_playlist_search_says_when_the_server_does_not_ask_youtube_music() {
     let setup = setup("link_song_demise.json", false).await;
 
-    let (status, body) = get(&setup.app, "/api/v1/metadata/playlists?q=The%20Wind%20Rises").await;
+    let (status, body) = get(
+        &setup.app,
+        "/api/v1/metadata/playlists?q=The%20Wind%20Rises",
+    )
+    .await;
 
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "youtube_music_off");
@@ -910,4 +950,108 @@ async fn following_an_artist_from_youtube_music_shows_on_their_page() {
     // Kept, YouTube Music is not asked again; who follows is.
     assert_eq!(after["following"], true);
     assert_eq!(after["releases"], before["releases"]);
+}
+
+const NEW_BEGINNING: &str =
+    "https://music.youtube.com/playlist?list=OLAK5uy_nduU49_B1xdFffl9Odyq2UB414HRAoatE";
+
+async fn count(setup: &Setup, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql)
+        .fetch_one(&setup.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_song_of_an_album_played_comes_in_alone_and_the_rest_stay_out() {
+    let setup = setup("link_album_a_new_beginning.json", false).await;
+    let (_, preview) = post(
+        &setup.app,
+        "/api/v1/links/preview",
+        json!({ "url": NEW_BEGINNING }),
+    )
+    .await;
+    let third = preview["tracks"][2].clone();
+    let song = json!({ "page": NEW_BEGINNING, "source": third["source"] });
+
+    // As the song starts to play.
+    let (status, track) = post(&setup.app, "/api/v1/listen/link", song.clone()).await;
+    let (again, same) = post(&setup.app, "/api/v1/listen/link", song).await;
+
+    assert_eq!(status, StatusCode::OK, "{track}");
+    assert_eq!(again, StatusCode::OK, "{same}");
+    assert_eq!(track["id"], same["id"]);
+    assert_eq!(track["title"], third["title"]);
+    // That song alone, on an album of its own with the album's cover; none
+    // of the others, and nothing in the library. The page was read once.
+    assert_eq!(count(&setup, "SELECT COUNT(*) FROM track").await, 1);
+    assert_eq!(count(&setup, "SELECT COUNT(*) FROM album").await, 1);
+    // Named after the song, as a song added on its own is.
+    assert_eq!(
+        count(
+            &setup,
+            "SELECT COUNT(*) FROM album a JOIN track t ON t.title = a.title"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &setup,
+            "SELECT COUNT(*) FROM album_cover_source WHERE url LIKE 'https://i9.ytimg.com/%'"
+        )
+        .await,
+        1
+    );
+    let (_, library) = get(&setup.app, "/api/v1/me/albums").await;
+    assert_eq!(library["items"], json!([]));
+    assert_eq!(setup.asked.lock().unwrap().len(), 1);
+
+    // Saved later, the album takes the song into its place.
+    let (status, added) = post(&setup.app, "/api/v1/links", json!({ "url": NEW_BEGINNING })).await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert_eq!(added["tracks"][2]["id"], track["id"]);
+    assert_eq!(count(&setup, "SELECT COUNT(*) FROM track").await, 8);
+}
+
+#[tokio::test]
+async fn a_song_streamed_from_a_page_comes_in_as_it_starts() {
+    let setup = setup("link_album_a_new_beginning.json", false).await;
+    let (_, preview) = post(
+        &setup.app,
+        "/api/v1/links/preview",
+        json!({ "url": NEW_BEGINNING }),
+    )
+    .await;
+    let source = preview["tracks"][0]["source"].as_str().unwrap().to_owned();
+    let uri = format!(
+        "/api/v1/listen/link/stream?page={}&source={source}&radio=true",
+        NEW_BEGINNING
+            .replace(':', "%3A")
+            .replace('/', "%2F")
+            .replace('?', "%3F")
+            .replace('=', "%3D")
+    );
+
+    // This server cannot stream, so the stream fails; the song came in
+    // first, as playing it would bring it.
+    let (status, body) = get(&setup.app, &uri).await;
+
+    assert_ne!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(count(&setup, "SELECT COUNT(*) FROM track").await, 1);
+}
+
+#[tokio::test]
+async fn a_song_that_is_not_on_the_page_is_refused() {
+    let setup = setup("link_album_a_new_beginning.json", false).await;
+
+    let (status, body) = post(
+        &setup.app,
+        "/api/v1/listen/link",
+        json!({ "page": NEW_BEGINNING, "source": "notOnThePage" }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(count(&setup, "SELECT COUNT(*) FROM track").await, 0);
 }

@@ -1116,6 +1116,9 @@ class FakeServer {
   /// What each `POST /links` asked: the link, and whether for the library.
   final linksAdded = <Map<String, dynamic>>[];
 
+  /// What each `POST /listen/link` asked: the page and the song's source.
+  final linksListened = <Map<String, dynamic>>[];
+
   /// The albums refreshed, in turn.
   final refreshes = <String>[];
 
@@ -1392,6 +1395,15 @@ class FakeServer {
 
   /// The pages of songs asked for, in order.
   final songPagesAsked = <Uri>[];
+
+  /// The catalog track a song of a page comes in as, by where it streams
+  /// from: as `POST /links` would bring it.
+  Map<String, dynamic>? _listedFromLink(String source) {
+    for (final (id, from) in [...linkSongs, ...linkAlbumSongs]) {
+      if (from == source) return _listed(id);
+    }
+    return null;
+  }
 
   /// A track as favourites and playlists list one: as on its album, with
   /// audio added if it was fetched since, and with the album it is from.
@@ -2126,6 +2138,27 @@ class FakeServer {
           'upgrades': upgradesAvailable,
           if (songPagesAvailable) 'song_pages': true,
         });
+      case ('POST', ['api', 'v1', 'listen', 'link']):
+        linksListened.add(body);
+        final listed = _listedFromLink(body['source'] as String);
+        return listed == null
+            ? _error(400, 'bad_request', 'That song is not on the page.')
+            : _json(listed);
+      case ('GET', ['api', 'v1', 'listen', 'link', 'stream']):
+        final source = request.url.queryParameters['source'] ?? '';
+        audioRequests.add('link:$source');
+        if (!streamingAvailable) {
+          return _error(404, 'not_found', 'this track has no audio');
+        }
+        final listed = _listedFromLink(source);
+        if (listed == null) {
+          return _error(400, 'bad_request', 'That song is not on the page.');
+        }
+        return http.Response.bytes(
+          audioOf(listed['id'] as String),
+          200,
+          headers: {'content-type': 'audio/webm', 'x-modulo-streamed': 'true'},
+        );
       case ('POST', ['api', 'v1', 'listen']):
         final musicbrainzId = body['musicbrainz_id'] as String;
         listens.add(musicbrainzId);

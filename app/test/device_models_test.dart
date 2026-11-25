@@ -7,6 +7,7 @@ import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/radio.dart';
+import 'package:modulo/server/models.dart';
 
 import 'support/fakes.dart';
 
@@ -38,6 +39,35 @@ void main() {
     expect(read.fromRadio, isTrue);
     expect(read.playedFrom, 'playlist:p1');
     expect(again.playedFrom, isNull);
+
+    // A song of a page, not yet added, stands for itself on other devices
+    // too, and streams from where the page says.
+    final fromPage = queueItemFromJson(
+      queueItemToJson(
+        QueueItem.fromLink(
+          const LinkPreview(
+            url: 'https://music.youtube.com/browse/MPREb_x',
+            title: 'Street Eclipse',
+            artist: 'Vinmo Lee',
+            kind: 'Album',
+            picture: 'https://example.com/cover.jpg',
+            tracks: [],
+          ),
+          const LinkTrack(
+            position: 3,
+            title: 'Midnight Overdrive',
+            artist: 'Vinmo Lee',
+            source: '3zwknuj8erw',
+          ),
+        ),
+      ),
+    )!;
+    expect(fromPage.isUpcoming, isTrue);
+    expect(fromPage.track.id, 'link:3zwknuj8erw');
+    expect(fromPage.page, 'https://music.youtube.com/browse/MPREb_x');
+    expect(fromPage.songSource, '3zwknuj8erw');
+    expect(fromPage.albumTitle, 'Street Eclipse');
+    expect(fromPage.picture, 'https://example.com/cover.jpg');
 
     expect(queueItemFromJson('nonsense'), isNull);
     expect(queueItemFromJson({'track': 3}), isNull);

@@ -33,6 +33,9 @@ class QueueItem {
     this.albumMusicbrainzId,
     this.fromRadio = false,
     this.playedFrom,
+    this.page,
+    this.songSource,
+    this.picture,
   });
 
   /// A song to play next that the server may not have added yet: it adds
@@ -44,7 +47,10 @@ class QueueItem {
     this.albumMusicbrainzId,
     this.fromRadio = false,
     this.playedFrom,
-  }) : track = Track(
+  }) : page = null,
+       songSource = null,
+       picture = null,
+       track = Track(
          id: 'recording:${upcoming.musicbrainzId}',
          title: upcoming.title,
          duration: upcoming.duration,
@@ -57,11 +63,37 @@ class QueueItem {
        recording = upcoming.musicbrainzId;
 
   /// From a track in a list of the person's own, such as a playlist.
+  /// A song of a page at a link (a YouTube Music album, a playlist) that
+  /// the server adds only once it plays: until then it stands for itself,
+  /// and nothing of the page is in the catalog.
+  QueueItem.fromLink(LinkPreview preview, LinkTrack song, {this.playedFrom})
+    : track = Track(
+        id: 'link:${song.source}',
+        title: song.title,
+        duration: song.duration,
+        artists: [ArtistCredit(name: song.artist)],
+        renditions: const [],
+      ),
+      albumTitle = preview.kind == 'Album' ? preview.title : '',
+      albumId = null,
+      recording = null,
+      albumMusicbrainzId = null,
+      fromRadio = false,
+      page = preview.url,
+      songSource = song.source,
+      // An album's songs have its cover; a playlist's, their own.
+      picture = preview.kind == 'Album'
+          ? preview.picture ?? song.picture
+          : song.picture ?? preview.picture;
+
   QueueItem.listed(
     ListedTrack listed, {
     this.fromRadio = false,
     this.playedFrom,
-  }) : track = listed.track,
+  }) : page = null,
+       songSource = null,
+       picture = null,
+       track = listed.track,
        albumTitle = listed.album?.title ?? listed.releaseGroup?.title ?? '',
        albumId = listed.album?.id,
        recording = null,
@@ -90,15 +122,28 @@ class QueueItem {
   /// `favourites`. `null` for one put in the queue by itself.
   final String? playedFrom;
 
+  /// For a song of a page: the page, and where the song streams from, as
+  /// the page says. Kept once the song is added, so that the page's rows
+  /// know it is the one playing.
+  final String? page;
+  final String? songSource;
+
+  /// Its cover's address on the site it came from, for a song from a page,
+  /// which the catalog may not have.
+  final String? picture;
+
   /// The cover of its album.
-  ArtSource? get art => switch ((albumId, albumMusicbrainzId)) {
-    (final id?, _) => ArtSource.album(id),
-    (null, final musicbrainzId?) => ArtSource.releaseGroup(musicbrainzId),
+  ArtSource? get art => switch ((albumId, albumMusicbrainzId, picture)) {
+    (final id?, _, _) => ArtSource.album(id),
+    (null, final musicbrainzId?, _) => ArtSource.releaseGroup(musicbrainzId),
+    (null, null, final picture?) => ArtSource.remote(picture),
     _ => null,
   };
 
   /// Whether [track] only stands in for a song not yet added.
-  bool get isUpcoming => recording != null;
+  bool get isUpcoming =>
+      recording != null ||
+      (songSource != null && track.id == 'link:$songSource');
 
   /// The track as favourites and playlists hold one.
   ListedTrack get listed => ListedTrack(
@@ -635,6 +680,11 @@ class PlaybackController extends Notifier<PlaybackState> {
     // Opening a new queue may set the engine's own back.
     final repeat = _local.repeat;
     if (repeat != Repeat.off) await _engine.setRepeat(repeat);
+    // A song not yet added that it starts with is added as it starts, as
+    // the rest are as they come.
+    if (_local.current?.isUpcoming ?? false) {
+      unawaited(_settleUpcoming(_local.index));
+    }
   }
 
   /// Does [start], which starts sound, saying so if the browser holds the
@@ -914,9 +964,12 @@ class PlaybackController extends Notifier<PlaybackState> {
   Uri _urlOf(QueueItem item) {
     final server = ref.read(serverApiProvider);
     final recording = item.recording;
+    final (page, source) = (item.page, item.songSource);
     return ref.read(downloadsProvider).saved[item.track.id] ??
         (recording != null
             ? server.listenUrl(recording, radio: item.fromRadio)
+            : item.isUpcoming && page != null && source != null
+            ? server.listenLinkUrl(page, source, radio: item.fromRadio)
             : server.streamUrl(item.track.id, radio: item.fromRadio));
   }
 
@@ -1012,11 +1065,6 @@ class PlaybackController extends Notifier<PlaybackState> {
             albumMusicbrainzId: album.musicbrainzId,
           ),
       ], startAt: startAt);
-      // The one it starts with is added as it starts, like the rest.
-      if (_local.current?.recording == tapped.musicbrainzId &&
-          state.remote == null) {
-        unawaited(_settleUpcoming(_local.index));
-      }
     } finally {
       starting.done(tapped.musicbrainzId);
     }
@@ -1046,10 +1094,17 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// a playlist and counted as played.
   Future<void> _settleUpcoming(int index) async {
     final item = _local.queue.elementAtOrNull(index);
-    final recording = item?.recording;
-    if (item == null || recording == null) return;
+    if (item == null || !item.isUpcoming) return;
+    final api = ref.read(serverApiProvider);
+    final (recording, page, source) = (
+      item.recording,
+      item.page,
+      item.songSource,
+    );
     try {
-      final track = await ref.read(serverApiProvider).listen(recording);
+      final track = recording != null
+          ? await api.listen(recording)
+          : await api.listenLink(page!, source!);
       if (!ref.mounted) return;
       final queue = [..._local.queue];
       final at = queue.indexWhere((queued) => identical(queued, item));
@@ -1060,6 +1115,9 @@ class PlaybackController extends Notifier<PlaybackState> {
         albumMusicbrainzId: item.albumMusicbrainzId,
         fromRadio: item.fromRadio,
         playedFrom: item.playedFrom,
+        page: item.page,
+        songSource: item.songSource,
+        picture: item.picture,
       );
       queue[at] = settled;
       final unshuffled = _unshuffled;
@@ -1157,10 +1215,6 @@ class PlaybackController extends Notifier<PlaybackState> {
         here: true,
         startedBy: startedBy,
       );
-      // The first is added as it starts, like the rest.
-      if (_local.current?.isUpcoming ?? false) {
-        unawaited(_settleUpcoming(_local.index));
-      }
     } finally {
       if (recording != null) starting.done(recording);
     }
@@ -1490,9 +1544,6 @@ class PlaybackController extends Notifier<PlaybackState> {
       // Already in its random order; putting it back in order keeps it.
       _unshuffled = [..._local.upNext];
       _local = _local.copyWith(shuffled: true);
-    }
-    if (_local.current?.isUpcoming ?? false) {
-      unawaited(_settleUpcoming(_local.index));
     }
     return true;
   }

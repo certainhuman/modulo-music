@@ -12,6 +12,7 @@ use super::error::ApiError;
 use super::library::{Keeping, stream_by_id};
 use crate::AppState;
 use crate::catalog::{Track, import, store};
+use crate::links;
 use crate::listen::{self, Upcoming};
 use crate::stream::StreamKey;
 
@@ -55,6 +56,76 @@ pub async fn stream(
     request: Request,
 ) -> Result<Response, ApiError> {
     let id = track_for(&state, recording).await?;
+    stream_by_id(
+        &state,
+        id,
+        query.rendition,
+        Keeping::for_radio(query.radio),
+        request,
+    )
+    .await
+}
+
+/// A song of a page at a link (a YouTube Music album, a playlist): the page
+/// and where the song streams from, as `POST /links/preview` gave them.
+#[derive(Debug, Deserialize)]
+pub struct LinkSong {
+    page: String,
+    source: String,
+}
+
+/// The catalog's song for a song of a page, added on its own as it starts
+/// to play if the catalog has none from where it streams.
+async fn track_for_link(state: &AppState, song: &LinkSong) -> Result<Uuid, ApiError> {
+    let known = {
+        let mut conn = state.db.acquire().await?;
+        store::track_by_source(&mut conn, &song.source).await?
+    };
+    if let Some(id) = known {
+        return Ok(id);
+    }
+    let preview = state.links.recent_preview(&song.page).await?;
+    Ok(links::add_song(&state.db, &preview, &song.source).await?)
+}
+
+/// The catalog track for a song of a page at a link, added as a song on its
+/// own if the catalog does not have it yet.
+pub async fn listen_link(
+    State(state): State<AppState>,
+    Json(song): Json<LinkSong>,
+) -> Result<Json<Track>, ApiError> {
+    let id = track_for_link(&state, &song).await?;
+    store::get_track(&state.db, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound("track"))
+}
+
+/// As [`ListenStreamQuery`], for a song of a page. Spelled out rather than
+/// flattened: a query's values are all text, which flattening does not
+/// read as numbers or yes and no.
+#[derive(Debug, Deserialize)]
+pub struct LinkStreamQuery {
+    page: String,
+    source: String,
+    rendition: Option<Uuid>,
+    #[serde(default)]
+    radio: bool,
+}
+
+/// Streams a song of a page at a link, adding it as a song as it starts to
+/// play: what playing an album or playlist from YouTube Music, or from a
+/// link, does, so that its other songs come in only if they play too.
+pub async fn stream_link(
+    State(state): State<AppState>,
+    Query(query): Query<LinkStreamQuery>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let song = LinkSong {
+        page: query.page,
+        source: query.source,
+    };
+    let id = track_for_link(&state, &song).await?;
     stream_by_id(
         &state,
         id,

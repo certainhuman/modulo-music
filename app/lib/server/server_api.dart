@@ -830,6 +830,24 @@ class ServerApi {
     await _post(['api', 'v1', 'listen'], {'musicbrainz_id': musicbrainzId}),
   );
 
+  /// The catalog track for a song of a page at a link (a YouTube Music album,
+  /// a playlist), the server adding it as a song on its own if it has none
+  /// from where the song streams.
+  Future<Track> listenLink(String page, String source) async => Track.fromJson(
+    await _post(
+      ['api', 'v1', 'listen', 'link'],
+      {'page': page, 'source': source},
+      timeout: _linkTimeout,
+    ),
+  );
+
+  /// Where a song of a page at a link streams from. The server adds it as a
+  /// song when it is asked for, and none of the page's others.
+  Uri listenLinkUrl(String page, String source, {bool radio = false}) => _url(
+    ['api', 'v1', 'listen', 'link', 'stream'],
+    query: {'page': page, 'source': source, if (radio) 'radio': 'true'},
+  );
+
   /// Where a recording streams from. The server adds it as a song when it
   /// is asked for. Played by [radio], the server keeps no copy of it unless
   /// someone wants it.

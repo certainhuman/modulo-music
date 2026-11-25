@@ -146,9 +146,10 @@ Future<void> savePlaylistFromLink(
   }
 }
 
-/// Plays what the page at [place] has on it, from its song [startAt]: an
-/// album's songs brought into the catalog as that album, a playlist's each
-/// as itself, neither into the library, as a song from a search is.
+/// Plays what the page at [place] has on it, from its song [startAt]. Each
+/// song stands for itself in the queue until it plays, when the server adds
+/// it as a song on its own: nothing of the page comes into the catalog that
+/// is not played, nor into the library (see docs/persistence.md).
 Future<void> playFromLink(
   BuildContext context,
   WidgetRef ref,
@@ -156,45 +157,10 @@ Future<void> playFromLink(
   LinkPreview preview, {
   int startAt = 0,
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
-  final api = ref.read(serverApiProvider);
-  final found = ref.read(foundTracksProvider.notifier);
-  final playback = ref.read(playbackProvider.notifier);
-  try {
-    final List<ListedTrack> tracks;
-    final List<String> sources;
-    if (place.isPlaylist) {
-      final added = await api.addPlaylistLink(place.link, save: false);
-      found.learnSongs(added.tracks, added.sources);
-      tracks = added.tracks;
-      sources = added.sources;
-    } else {
-      final added = await api.addLink(place.link, library: false);
-      found.learnAdded(added);
-      tracks = added.tracks;
-      sources = added.sources;
-    }
-    if (tracks.isEmpty) return;
-    // Each song of the page came in, in its order, so the song tapped is
-    // at its own place; else it is found by where it came from.
-    final index = tracks.length == preview.tracks.length
-        ? startAt
-        : switch (sources.indexOf(preview.tracks[startAt].source)) {
-            final at when at >= 0 && at < tracks.length => at,
-            _ => 0,
-          };
-    await playback.playList([
-      for (final track in tracks) QueueItem.listed(track),
-    ], startAt: index);
-  } on ServerException catch (error) {
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          'Could not play "${preview.tracks[startAt].title}". ${error.message}',
-        ),
-      ),
-    );
-  }
+  if (preview.tracks.isEmpty) return;
+  await ref.read(playbackProvider.notifier).playList([
+    for (final song in preview.tracks) QueueItem.fromLink(preview, song),
+  ], startAt: startAt.clamp(0, preview.tracks.length - 1));
 }
 
 /// Albums YouTube Music has that MusicBrainz did not find, under the
@@ -667,7 +633,9 @@ class _LinkTrackTileState extends ConsumerState<_LinkTrackTile> {
       playbackProvider.select((state) {
         final current = state.current;
         final isCurrent =
-            current != null && trackId != null && current.track.id == trackId;
+            current != null &&
+            (current.songSource == track.source ||
+                trackId != null && current.track.id == trackId);
         return (isCurrent, state.playing);
       }),
     );

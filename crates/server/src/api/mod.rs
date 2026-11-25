@@ -139,6 +139,8 @@ pub fn router(state: AppState) -> Router {
         .route("/links/playlist", post(links::add_playlist))
         .route("/capabilities", get(listen::capabilities))
         .route("/listen", post(listen::listen))
+        .route("/listen/link", post(listen::listen_link))
+        .route("/listen/link/stream", get(listen::stream_link))
         .route("/listen/{recording}/stream", get(listen::stream))
         .route("/listen/{recording}/ready", get(listen::ready))
         .route("/listen/{recording}/next", get(listen::next))

@@ -11,6 +11,9 @@ Json queueItemToJson(QueueItem item) => {
   'album_musicbrainz_id': ?item.albumMusicbrainzId,
   if (item.fromRadio) 'from_radio': true,
   'played_from': ?item.playedFrom,
+  'page': ?item.page,
+  'song_source': ?item.songSource,
+  'picture': ?item.picture,
 };
 
 /// Read back from [queueItemToJson]; `null` for an entry that makes no
@@ -26,6 +29,9 @@ QueueItem? queueItemFromJson(Object? json) {
       albumMusicbrainzId: json['album_musicbrainz_id'] as String?,
       fromRadio: json['from_radio'] as bool? ?? false,
       playedFrom: json['played_from'] as String?,
+      page: json['page'] as String?,
+      songSource: json['song_source'] as String?,
+      picture: json['picture'] as String?,
     );
   } on Object {
     return null;

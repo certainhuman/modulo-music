@@ -289,6 +289,8 @@ under `/api/v1`:
 | `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages"}`, the last for `GET /me/songs/page`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
+| `POST /listen/link` | The catalog track for a song of a page at a link (a YouTube Music album, a playlist), added as a song on its own, with its album's cover, if the catalog has none from where it streams; none of the page's other songs. Body: `{"page", "source"}`, as `POST /links/preview` gives them. 400 for a song not on the page. |
+| `GET /listen/link/stream?page=&source=` | As `POST /listen/link`, then the track's audio. What the app plays a page's songs by, so that each comes into the catalog only as it starts to play. |
 | `GET /listen/{recording}/ready` | Whether a recording can be played now: 204 if the catalog has audio for it or a source can stream it, which is then found and kept so the stream asked for next starts at once. Otherwise 503 `stream_failed` with why, as "Nothing on YouTube Music matches this track.", or 404 `no_audio` on a server that cannot stream. Adds nothing. |
 | `GET /listen/{recording}/next?album=<release group>` | The songs after the recording on that album, as `{"items": [{"musicbrainz_id", "title", "artist", "artists", "duration_ms"}]}`. They are not added until they are played. |
 | `GET /library/scan` | Whether a scan of the music folder is running, and the last scan's result, with the files it could not read. Administrators only. |
@@ -873,7 +875,12 @@ server restarts, is fetched from YouTube again, the same video.
 A song played from a search is added to the catalog as a song on its own
 (`POST /listen`), not with its album, using what the search found, so
 without asking MusicBrainz again. The songs after it on its album are added
-only as each starts to play (`GET /listen/{recording}/stream`).
+only as each starts to play (`GET /listen/{recording}/stream`). Songs from
+YouTube Music or a link are the same (`GET /listen/link/stream`): played
+from a search, an album's page or a playlist's, each comes in on its own as
+it starts, and an album or playlist comes in whole only when it is added or
+saved. So the catalog holds only what was played or kept (see
+docs/persistence.md).
 
 A song added on its own, from a search or the radio, remembers the album
 it comes from: of the releases MusicBrainz lists it on, the official studio
@@ -1524,8 +1531,8 @@ Under the albums MusicBrainz found, the Albums chip lists those it did not,
 from YouTube Music. Tapping one opens it as YouTube Music has it, its songs
 read from its page by the server, a few seconds the first time. A song
 tapped there plays the album from that song, and the round play button
-from the first, added to the catalog as that album but not to your
-library. Its "+", or "Add to
+from the first, each song coming into the catalog on its own as it starts
+to play, and nothing into your library. Its "+", or "Add to
 library" on its page, adds it, the server keeping the audio, and then
 opens it.
 

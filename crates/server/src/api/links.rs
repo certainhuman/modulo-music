@@ -68,7 +68,9 @@ pub struct AddedTrack {
 impl From<LinkError> for ApiError {
     fn from(error: LinkError) -> Self {
         match error {
-            LinkError::NotAllowed | LinkError::Empty => Self::BadRequest(error.to_string()),
+            LinkError::NotAllowed | LinkError::Empty | LinkError::NotOnPage => {
+                Self::BadRequest(error.to_string())
+            }
             LinkError::NoYtDlp => Self::Conflict {
                 code: "links_unavailable",
                 message: "Adding from links needs yt-dlp on the server (set MODULO_YTDLP).",

@@ -32,7 +32,11 @@ const READ_LIMIT: Duration = Duration::from_secs(90);
 const MOST_SONGS: usize = 200;
 /// How long what a page had on it is taken as still so: long enough to
 /// look at a page and then play or add it without reading it again.
-const STILL_READ: Duration = Duration::from_secs(10 * 60);
+///
+/// An album played from a page comes into the catalog a song at a time, as
+/// each starts to play, from what was read of the page: an hour lets a long
+/// album play through without the page being read again.
+const STILL_READ: Duration = Duration::from_secs(60 * 60);
 /// The most pages remembered as read.
 const PAGES_REMEMBERED: usize = 64;
 
@@ -134,6 +138,8 @@ pub enum LinkError {
     Unreadable(String),
     #[error("The page has no songs on it.")]
     Empty,
+    #[error("That song is not on the page.")]
+    NotOnPage,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -166,7 +172,9 @@ impl Links {
     }
 
     fn read_lately(&self) -> MutexGuard<'_, HashMap<String, (Instant, LinkPreview)>> {
-        self.read.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.read
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// YouTube Music, asked directly, where it may be.
@@ -406,7 +414,12 @@ pub fn read_page(page: &Value) -> Option<LinkPreview> {
                     .or_else(|| text(&entry["uploader"]))
                     .unwrap_or_else(|| artist.clone());
                 let named = names::clean(&text(&entry["title"])?, Some(&channel));
-                Some((named, source, entry["duration"].as_f64(), best_picture(entry)))
+                Some((
+                    named,
+                    source,
+                    entry["duration"].as_f64(),
+                    best_picture(entry),
+                ))
             })
             .enumerate()
             .map(|(at, (named, source, seconds, picture))| LinkTrack {
@@ -647,6 +660,36 @@ pub async fn add_songs(db: &SqlitePool, preview: &LinkPreview) -> Result<Vec<Uui
         tracks.push(track_id);
     }
     Ok(tracks)
+}
+
+/// The catalog's song for the song of a page that streams from `source`,
+/// added on its own if the catalog has none from there, with its album's
+/// cover, or else its own picture: what playing it does. Only songs
+/// played or saved come into the catalog (see docs/persistence.md); an
+/// album added later takes the song into its place.
+pub async fn add_song(
+    db: &SqlitePool,
+    preview: &LinkPreview,
+    source: &str,
+) -> Result<Uuid, LinkError> {
+    let track = preview
+        .tracks
+        .iter()
+        .find(|track| track.source == source)
+        .ok_or(LinkError::NotOnPage)?;
+    let one = LinkPreview {
+        tracks: vec![LinkTrack {
+            // An album's songs have its cover; a playlist's, their own.
+            picture: if preview.kind == "Album" {
+                preview.picture.clone().or_else(|| track.picture.clone())
+            } else {
+                track.picture.clone().or_else(|| preview.picture.clone())
+            },
+            ..track.clone()
+        }],
+        ..preview.clone()
+    };
+    Ok(add_songs(db, &one).await?[0])
 }
 
 /// The match a song from a link is fetched and streamed by: its own page.

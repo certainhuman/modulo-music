@@ -73,7 +73,9 @@ void main() {
   testWidgets('a search offers what YouTube Music has, and plays it', (
     tester,
   ) async {
+    // Songs from YouTube Music stream from it until they are added.
     final server = FakeServer()
+      ..streamingAvailable = true
       ..youtubeMusic = [_demise]
       ..nothingFound = true;
     await pumpApp(tester, desktop, server: server);
@@ -90,10 +92,12 @@ void main() {
     await tester.tap(find.text('DEMISE'));
     await tester.pumpAndSettle();
 
-    expect(server.linksAdded, [
+    // Read, not added: the song comes into the catalog as it plays.
+    expect(server.linksAdded, isEmpty);
+    expect(server.linksListened, [
       {
-        'url': 'https://music.youtube.com/watch?v=qj9kRCH6VY0',
-        'library': false,
+        'page': 'https://www.youtube.com/watch?v=qj9kRCH6VY0',
+        'source': 'qj9kRCH6VY0',
       },
     ]);
     expect(_playback(tester).current?.track.id, paranoidAndroidTrackId);
@@ -127,7 +131,27 @@ void main() {
     final server = FakeServer()
       ..streamingAvailable = true
       ..youtubeMusic = [_demiseOnItsAlbum]
-      ..nothingFound = true;
+      ..nothingFound = true
+      ..linkPreview = {
+        'url': 'https://music.youtube.com/browse/MPREb_ZLw7oUkRWXD',
+        'title': 'A New Beginning',
+        'artist': 'bookworm',
+        'kind': 'Album',
+        'tracks': [
+          {
+            'position': 1,
+            'title': 'Hollow',
+            'artist': 'bookworm',
+            'source': 'RaZnFWM-C60',
+          },
+          {
+            'position': 2,
+            'title': 'DEMISE',
+            'artist': 'bookworm',
+            'source': 'qj9kRCH6VY0',
+          },
+        ],
+      };
     await pumpApp(tester, desktop, server: server);
     await _openSearch(tester);
     await _searchFor(tester, 'bookworm DEMISE');
@@ -135,16 +159,13 @@ void main() {
     await tester.tap(find.text('DEMISE'));
     await tester.pumpAndSettle();
 
-    // The album was read, and played from the song found.
-    expect(server.linksAdded, [
-      {
-        'url': 'https://music.youtube.com/browse/MPREb_ZLw7oUkRWXD',
-        'library': false,
-      },
-    ]);
+    // The album was read, not added, and played from the song found,
+    // which alone came into the catalog as it started.
+    expect(server.linksAdded, isEmpty);
+    expect(server.linksListened.map((song) => song['source']), ['qj9kRCH6VY0']);
     final playback = _playback(tester);
     expect(playback.queue.map((item) => item.track.id), [
-      airbagTrackId,
+      'link:RaZnFWM-C60',
       paranoidAndroidTrackId,
     ]);
     expect(playback.current?.track.id, paranoidAndroidTrackId);

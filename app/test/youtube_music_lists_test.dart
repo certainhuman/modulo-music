@@ -123,16 +123,23 @@ void main() {
       await tester.tap(find.text('A Shooting Star'));
       await tester.pumpAndSettle();
 
-      // Into the catalog only, to play, as a song from a search is.
-      expect(server.linksAdded, [
-        {'url': _soundtrackLink, 'library': false},
+      // Nothing is added to play it: each song comes into the catalog as
+      // it starts, the one tapped now, the one before it only if it plays.
+      expect(server.linksAdded, isEmpty);
+      expect(server.linksListened, [
+        {
+          'page': 'https://www.youtube.com/playlist?list=x',
+          'source': 'qj9kRCH6VY0',
+        },
       ]);
       final playback = _playback(tester);
       expect(playback.queue.map((item) => item.track.id), [
-        airbagTrackId,
+        'link:RaZnFWM-C60',
         paranoidAndroidTrackId,
       ]);
       expect(playback.current?.track.id, paranoidAndroidTrackId);
+      // Until it is added, a song shows the album's cover, from the site.
+      expect(playback.queue.first.albumTitle, 'The Wind Rises Soundtrack');
     });
 
     testWidgets('are added to the library by their +', (tester) async {
@@ -263,9 +270,10 @@ void main() {
       await tester.tap(find.text('A Shooting Star'));
       await tester.pumpAndSettle();
 
-      // Played, not saved.
-      expect(server.playlistLinks, [
-        {'url': _playlistLink, 'save': false},
+      // Played, not saved, and only the song that plays comes in.
+      expect(server.playlistLinks, isEmpty);
+      expect(server.linksListened.map((song) => song['source']), [
+        'qj9kRCH6VY0',
       ]);
       expect(server.playlists, isEmpty);
       expect(_playback(tester).current?.track.id, paranoidAndroidTrackId);

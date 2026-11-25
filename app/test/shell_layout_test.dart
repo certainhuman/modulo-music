@@ -349,6 +349,35 @@ void main() {
       expect(app.engine.volume, greaterThan(0));
     });
 
+    testWidgets('holds play and pause whole, in the middle of the circle', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop);
+      await _play(tester);
+      final bar = find.byType(NowPlayingBar);
+
+      for (final (tooltip, icon) in [
+        ('Pause', Icons.pause_rounded),
+        ('Play', Icons.play_arrow_rounded),
+      ]) {
+        final button = find.ancestor(
+          of: find.descendant(of: bar, matching: find.byTooltip(tooltip)),
+          matching: find.byType(IconButton),
+        );
+        final glyph = find.descendant(of: button, matching: find.byIcon(icon));
+        final size = tester.widget<IconButton>(button).iconSize!;
+        // Squeezed smaller, the glyph spills out of its box low and right.
+        expect(tester.getSize(glyph), Size.square(size), reason: tooltip);
+        expect(
+          tester.getCenter(glyph),
+          tester.getCenter(button),
+          reason: tooltip,
+        );
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+    });
+
     testWidgets('opens what is playing, the queue and the lyrics beside the '
         'page', (tester) async {
       final app = await pumpApp(tester, desktop);

@@ -48,6 +48,9 @@ class TransportControls extends ConsumerWidget {
             disabledBackgroundColor: colors.selected,
             fixedSize: Size.square(play),
             minimumSize: Size.square(play),
+            // The icon is wider than the default padding leaves room for in
+            // the bar's small circle, where squeezed it sat low and right.
+            padding: EdgeInsets.zero,
           ),
           icon: Icon(
             playback.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,

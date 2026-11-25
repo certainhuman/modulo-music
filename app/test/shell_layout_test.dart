@@ -2,6 +2,7 @@
 // as a page, the player bar's volume and panels, and a phone's tabs and
 // mini player.
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
@@ -97,24 +98,173 @@ void main() {
       );
     });
 
-    testWidgets('folds to covers, and is remembered so', (tester) async {
-      final app = await pumpApp(tester, desktop, sidebarFolded: false);
+    testWidgets('its library icon opens the library, folded or not', (
+      tester,
+    ) async {
+      final app = await pumpApp(
+        tester,
+        desktop,
+        sidebarFolded: false,
+        start: Destination.home,
+      );
+      final icon = _inSidebar(find.byIcon(Icons.library_music_outlined));
 
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      expect(currentSection(tester), Destination.library);
+      expect(_inSidebar(find.text('Your library')), findsOneWidget);
+
+      // The chevron beside it folds it, and is remembered so.
       await tester.tap(find.byTooltip('Fold your library away'));
       await tester.pumpAndSettle();
       expect(_inSidebar(find.text('Your library')), findsNothing);
       expect(app.preferences.getBool('sidebar_collapsed'), isTrue);
 
-      // Folded, the library icon still leads to the library's page.
+      // Folded, the same icon does the same, and leaves it folded.
       await tester.tap(inNavigation('Home'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Your library'));
+      await tester.tap(icon);
       await tester.pumpAndSettle();
       expect(currentSection(tester), Destination.library);
+      expect(_inSidebar(find.text('Your library')), findsNothing);
 
       await tester.tap(find.byTooltip('Show your library'));
       await tester.pumpAndSettle();
       expect(_inSidebar(find.text('Your library')), findsOneWidget);
+      expect(app.preferences.getBool('sidebar_collapsed'), isFalse);
+    });
+
+    testWidgets('its edge stays under the pointer as it is dragged', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop, sidebarFolded: false);
+      final sidebar = find.byType(Sidebar);
+      double edge() => tester.getTopRight(sidebar).dx;
+      expect(tester.getSize(sidebar).width, SidebarLayout.defaultWidth);
+
+      // Grabbed two pixels inside the edge, which holds there.
+      var pointer = Offset(edge() - 2, 400);
+      final gesture = await tester.startGesture(
+        pointer,
+        kind: PointerDeviceKind.mouse,
+      );
+      Future<void> move(double dx) async {
+        pointer += Offset(dx, 0);
+        await gesture.moveTo(pointer);
+      }
+
+      // A quick mouse sends several moves between frames: none is lost.
+      for (var step = 0; step < 10; step++) {
+        await move(6);
+      }
+      await tester.pump();
+      expect(edge(), moreOrLessEquals(pointer.dx + 2));
+      for (var step = 0; step < 12; step++) {
+        await move(-5);
+        await tester.pump();
+        expect(edge(), moreOrLessEquals(pointer.dx + 2));
+      }
+
+      // Past the widest it stops, and picks the pointer up again only
+      // when the pointer is back at the point it grabbed.
+      final left = tester.getTopLeft(sidebar).dx;
+      await move(300);
+      await tester.pump();
+      expect(edge(), moreOrLessEquals(left + SidebarLayout.widest));
+      await move(-100);
+      await tester.pump();
+      expect(edge(), moreOrLessEquals(left + SidebarLayout.widest));
+      await move(-150);
+      await tester.pump();
+      expect(edge(), moreOrLessEquals(pointer.dx + 2));
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(
+        app.preferences.getDouble('sidebar_width'),
+        moreOrLessEquals(tester.getSize(sidebar).width),
+      );
+      expect(app.preferences.getBool('sidebar_collapsed'), isFalse);
+      await gesture.removePointer();
+    });
+
+    testWidgets('folds dragged in past halfway to covers, and unfolds dragged '
+        'back', (tester) async {
+      final app = await pumpApp(tester, desktop, sidebarFolded: false);
+      final sidebar = find.byType(Sidebar);
+      final left = tester.getTopLeft(sidebar).dx;
+      double width() => tester.getSize(sidebar).width;
+      bool folded() => _inSidebar(find.text('Your library')).evaluate().isEmpty;
+
+      // Each drag grabs two pixels inside the edge; [to] is where it puts
+      // the edge, measured from the sidebar's left.
+      late TestGesture gesture;
+      Future<void> grab() async {
+        gesture = await tester.startGesture(
+          Offset(left + width() - 2, 400),
+          kind: PointerDeviceKind.mouse,
+        );
+      }
+
+      Future<void> to(double wanted) async {
+        await gesture.moveTo(Offset(left + wanted - 2, 400));
+        await tester.pump();
+      }
+
+      Future<void> letGo() async {
+        await gesture.up();
+        await tester.pumpAndSettle();
+        await gesture.removePointer();
+      }
+
+      // Slowly in past the narrowest, it stops there, open, as far as
+      // halfway to covers.
+      await grab();
+      for (var wanted = 296.0; wanted > SidebarLayout.foldAt; wanted -= 4) {
+        await to(wanted);
+        expect(folded(), isFalse, reason: 'dragged to $wanted');
+      }
+      await to(SidebarLayout.foldAt + 1);
+      expect(folded(), isFalse);
+      expect(width(), SidebarLayout.narrowest);
+      // Past halfway it folds, and stays so however the pointer wavers.
+      await to(SidebarLayout.foldAt - 1);
+      expect(folded(), isTrue);
+      expect(width(), SidebarLayout.collapsedWidth);
+      for (final wanted in [150.0, 120.0, 140.0, SidebarLayout.foldAt - 1]) {
+        await to(wanted);
+        expect(folded(), isTrue, reason: 'dragged to $wanted');
+      }
+      // Nothing is saved until it is let go.
+      expect(app.preferences.getBool('sidebar_collapsed'), isNull);
+      // Back out, in the same drag, it unfolds and follows again.
+      await to(SidebarLayout.foldAt + 1);
+      expect(folded(), isFalse);
+      expect(width(), SidebarLayout.narrowest);
+      await to(320);
+      expect(width(), 320);
+      await letGo();
+      expect(app.preferences.getDouble('sidebar_width'), 320);
+      expect(app.preferences.getBool('sidebar_collapsed'), isFalse);
+
+      // Let go folded, it is remembered so, at the width it had before.
+      await grab();
+      await to(100);
+      await letGo();
+      expect(folded(), isTrue);
+      expect(app.preferences.getBool('sidebar_collapsed'), isTrue);
+      expect(app.preferences.getDouble('sidebar_width'), 320);
+
+      // The folded edge drags out too.
+      await grab();
+      await to(SidebarLayout.foldAt - 1);
+      expect(folded(), isTrue);
+      await to(350);
+      expect(folded(), isFalse);
+      expect(width(), 350);
+      await letGo();
+      expect(app.preferences.getBool('sidebar_collapsed'), isFalse);
+      expect(app.preferences.getDouble('sidebar_width'), 350);
     });
 
     testWidgets('folds itself in a narrow window', (tester) async {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -60,6 +61,11 @@ class SidebarLayout {
   /// The width when collapsed to covers.
   static const collapsedWidth = 72.0;
 
+  /// Its edge dragged narrower than this, the sidebar folds to covers:
+  /// halfway between folded and [narrowest], so it takes whichever of the
+  /// two the pointer is nearer.
+  static const foldAt = (collapsedWidth + narrowest) / 2;
+
   final double width;
   final bool collapsed;
   final SidebarOrder order;
@@ -93,14 +99,24 @@ class SidebarLayoutNotifier extends Notifier<SidebarLayout> {
     );
   }
 
-  /// While dragging: not saved until [save].
-  void resize(double width) => state = state.copyWith(
-    width: width.clamp(SidebarLayout.narrowest, SidebarLayout.widest),
-  );
+  /// While its edge is dragged to [wanted] from the sidebar's left: folded
+  /// short of [SidebarLayout.foldAt], else that wide as far as it goes. Not
+  /// saved until [save].
+  void drag(double wanted) => state = wanted < SidebarLayout.foldAt
+      ? state.copyWith(collapsed: true)
+      : state.copyWith(
+          collapsed: false,
+          width: wanted.clamp(SidebarLayout.narrowest, SidebarLayout.widest),
+        );
 
-  void save() => unawaited(
-    ref.read(sharedPreferencesProvider).setDouble(_width, state.width),
-  );
+  /// Saves where a drag left it. Left folded, it unfolds again to
+  /// [widthBefore], the width it had before the drag.
+  void save({required double widthBefore}) {
+    if (state.collapsed) state = state.copyWith(width: widthBefore);
+    final preferences = ref.read(sharedPreferencesProvider);
+    unawaited(preferences.setDouble(_width, state.width));
+    unawaited(preferences.setBool(_collapsed, state.collapsed));
+  }
 
   void collapse({required bool collapsed}) {
     state = state.copyWith(collapsed: collapsed);
@@ -168,6 +184,33 @@ class _SidebarState extends ConsumerState<Sidebar> {
   SidebarShows? _shows;
   final _filter = TextEditingController();
   bool _filtering = false;
+
+  /// While its edge is dragged: where the pointer would be with the sidebar
+  /// at no width, so that the edge keeps to the point grabbed. Worked out
+  /// from where the pointer is rather than added up from its moves, which
+  /// lose what falls between frames or past the narrowest and widest.
+  double? _dragOrigin;
+  double _widthBefore = SidebarLayout.defaultWidth;
+
+  void _startDrag(DragStartDetails details) {
+    final shown = (context.findRenderObject()! as RenderBox).size.width;
+    _dragOrigin = details.globalPosition.dx - shown;
+    _widthBefore = ref.read(sidebarLayoutProvider).width;
+  }
+
+  void _drag(DragUpdateDetails details) {
+    if (_dragOrigin case final origin?) {
+      ref
+          .read(sidebarLayoutProvider.notifier)
+          .drag(details.globalPosition.dx - origin);
+    }
+  }
+
+  void _endDrag() {
+    if (_dragOrigin == null) return;
+    _dragOrigin = null;
+    ref.read(sidebarLayoutProvider.notifier).save(widthBefore: _widthBefore);
+  }
 
   @override
   void dispose() {
@@ -285,9 +328,8 @@ class _SidebarState extends ConsumerState<Sidebar> {
     final change = ref.read(sidebarLayoutProvider.notifier);
     // In a narrow window it folds to covers whatever was chosen, leaving the
     // page room.
-    final collapsed =
-        layout.collapsed ||
-        MediaQuery.sizeOf(context).width < Sidebar.foldBelow;
+    final narrow = MediaQuery.sizeOf(context).width < Sidebar.foldBelow;
+    final collapsed = layout.collapsed || narrow;
     final width = collapsed ? SidebarLayout.collapsedWidth : layout.width;
     return SizedBox(
       width: width,
@@ -324,7 +366,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                     collapsed: collapsed,
                     selected: widget.selected == Destination.library,
                     onLibrary: () => widget.onSelected(Destination.library),
-                    onCollapse: collapsed && !layout.collapsed
+                    onCollapse: narrow
                         ? null
                         : () => change.collapse(collapsed: !collapsed),
                     shows: _shows,
@@ -343,7 +385,9 @@ class _SidebarState extends ConsumerState<Sidebar> {
               ),
             ],
           ),
-          if (!collapsed)
+          // Folded or not, so that a drag goes on across the fold: dragged
+          // in past halfway to covers it folds, and back out it unfolds.
+          if (!narrow)
             Positioned(
               top: 0,
               bottom: 0,
@@ -353,16 +397,13 @@ class _SidebarState extends ConsumerState<Sidebar> {
                 cursor: SystemMouseCursors.resizeColumn,
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
-                  onHorizontalDragUpdate: (details) {
-                    final wanted = layout.width + details.delta.dx;
-                    // Dragged right in, it folds away to covers.
-                    if (wanted < SidebarLayout.narrowest - 80) {
-                      change.collapse(collapsed: true);
-                    } else {
-                      change.resize(wanted);
-                    }
-                  },
-                  onHorizontalDragEnd: (_) => change.save(),
+                  // From where the button went down, not where the drag
+                  // was recognised a pixel or two on.
+                  dragStartBehavior: DragStartBehavior.down,
+                  onHorizontalDragStart: _startDrag,
+                  onHorizontalDragUpdate: _drag,
+                  onHorizontalDragEnd: (_) => _endDrag(),
+                  onHorizontalDragCancel: _endDrag,
                 ),
               ),
             ),
@@ -517,36 +558,41 @@ class _Library extends ConsumerWidget {
       selected ? Icons.library_music : Icons.library_music_outlined,
       color: selected ? theme.colorScheme.onSurface : colors.textSecondary,
     );
+    // The icon leads to the library's page, folded or not, as Home's and
+    // Search's do to theirs; the chevron beside it folds and unfolds.
     final heading = Row(
       children: [
         if (collapsed)
-          // Folded, the icon is the way to the library's page.
           IconButton(
             tooltip: 'Your library',
             onPressed: onLibrary,
             icon: libraryIcon,
           )
-        else
-          IconButton(
-            tooltip: 'Fold your library away',
-            onPressed: onCollapse,
-            icon: libraryIcon,
-          ),
-        if (!collapsed) ...[
+        else ...[
           Expanded(
             child: InkWell(
               onTap: onLibrary,
               borderRadius: BorderRadius.circular(Radii.cover),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  'Your library',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: selected
-                        ? theme.colorScheme.onSurface
-                        : colors.textSecondary,
+              child: Row(
+                children: [
+                  // Where the folded sidebar's button puts it.
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: libraryIcon,
                   ),
-                ),
+                  Expanded(
+                    child: Text(
+                      'Your library',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: selected
+                            ? theme.colorScheme.onSurface
+                            : colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -566,6 +612,12 @@ class _Library extends ConsumerWidget {
                 child: const Text('Add from a link'),
               ),
             ],
+          ),
+          IconButton(
+            tooltip: 'Fold your library away',
+            iconSize: 20,
+            onPressed: onCollapse,
+            icon: const Icon(Icons.chevron_left),
           ),
         ],
       ],
@@ -641,6 +693,7 @@ class _Library extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: Space.sm),
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               IconButton(
                 tooltip: filtering ? 'Stop filtering' : 'Filter your library',
@@ -682,31 +735,41 @@ class _Library extends ConsumerWidget {
                       ),
                     ),
                   ),
-                )
-              else
-                const Spacer(),
-              PopupMenuButton<SidebarOrder>(
-                tooltip: 'Order your library',
-                initialValue: order,
-                onSelected: ref.read(sidebarLayoutProvider.notifier).order,
-                itemBuilder: (context) => [
-                  for (final option in SidebarOrder.values)
-                    CheckedPopupMenuItem(
-                      value: option,
-                      checked: option == order,
-                      child: Text(option.label),
+                ),
+              // Beside the filter, only its icon; otherwise its words give
+              // way, in a narrow sidebar or large text.
+              Flexible(
+                flex: filtering ? 0 : 1,
+                child: PopupMenuButton<SidebarOrder>(
+                  tooltip: 'Order your library',
+                  initialValue: order,
+                  onSelected: ref.read(sidebarLayoutProvider.notifier).order,
+                  itemBuilder: (context) => [
+                    for (final option in SidebarOrder.values)
+                      CheckedPopupMenuItem(
+                        value: option,
+                        checked: option == order,
+                        child: Text(option.label),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!filtering)
+                          Flexible(
+                            child: Text(
+                              order.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                        const SizedBox(width: Space.xs),
+                        Icon(Icons.sort, size: 18, color: colors.textSecondary),
+                      ],
                     ),
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!filtering)
-                        Text(order.label, style: theme.textTheme.bodySmall),
-                      const SizedBox(width: Space.xs),
-                      Icon(Icons.sort, size: 18, color: colors.textSecondary),
-                    ],
                   ),
                 ),
               ),

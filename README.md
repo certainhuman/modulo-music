@@ -1056,9 +1056,13 @@ internet unencrypted.
 In a window 840 wide or more, the app has a sidebar at the left: Home and
 Search, then **Your library**, a list of your playlists, albums and the
 artists you follow, with chips to show one kind, a filter and an order,
-and what is playing marked. It can be folded down to covers alone, and
-folds itself below 1000; the app remembers which. The page is beside it,
-and the player bar along the foot. Narrower, on a phone, there are three
+and what is playing marked. The library icon opens the Library's page,
+folded or not. Dragging the sidebar's edge makes it 240 to 440 wide, the
+edge staying under the pointer; dragged in past halfway to covers, it
+folds down to covers alone, and back out it unfolds, as the chevron beside
+Your library does. It folds itself below 1000; the app remembers its width
+and whether it is folded. The page is beside it, and the player bar along
+the foot. Narrower, on a phone, there are three
 tabs at the foot (Home, Search, Library) with the mini player above them.
 Where a phone has the system's buttons for back, home and recent apps
 along its foot, they sit on the app's own background rather than on a

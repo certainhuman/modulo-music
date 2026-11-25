@@ -310,7 +310,7 @@ pub async fn album(
 }
 
 /// YouTube Music, where a search may ask it.
-fn youtube_music(state: &AppState) -> Option<&Direct> {
+pub(super) fn youtube_music(state: &AppState) -> Option<&Direct> {
     state
         .links
         .direct()

@@ -306,7 +306,7 @@ class _OnlyOnYoutubeMusic extends ConsumerWidget {
       return _Discography(artist: _Artist.fromYoutubeMusic(found));
     }
     if (youtubeMusic.isLoading) {
-      return _Loading(name: place.name, photo: null);
+      return _Loading(name: place.name, photo: ArtSource.artist(catalogId));
     }
     return _FromLibrary(place: place);
   }
@@ -509,10 +509,8 @@ class _FromLibrary extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final albums = ref.watch(albumsProvider);
-    final musicbrainzId = place.musicbrainzId;
-    final photo = musicbrainzId == null
-        ? null
-        : ArtSource.artist(musicbrainzId);
+    final id = place.musicbrainzId ?? place.catalogId;
+    final photo = id == null ? null : ArtSource.artist(id);
     return _Scaffold(
       name: place.name,
       photo: photo,

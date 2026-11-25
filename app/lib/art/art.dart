@@ -20,7 +20,9 @@ sealed class ArtSource {
   /// catalog or not.
   const factory ArtSource.releaseGroup(String musicbrainzId) = ReleaseGroupArt;
 
-  /// A photo of an artist known by their MusicBrainz ID.
+  /// A photo of an artist known by their MusicBrainz ID, or by their ID in
+  /// the catalog for one MusicBrainz does not know: from Wikimedia Commons,
+  /// or the picture on their page on YouTube Music.
   const factory ArtSource.artist(String musicbrainzId) = ArtistArt;
 
   /// A picture on one of the music sites links lead to, by its address, as

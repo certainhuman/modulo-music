@@ -268,19 +268,9 @@ impl ArtistPages {
         else {
             return Ok(None);
         };
-        let found = match self.kept_on_youtube_music(artist) {
-            Some(found) => found,
-            None => {
-                let found = on_youtube_music(db, direct, artist, &name).await?;
-                let mut all = self
-                    .on_youtube_music
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
-                all.insert(artist, (found.clone(), Instant::now()));
-                found
-            }
-        };
+        let found = self
+            .found_on_youtube_music(db, direct, artist, &name)
+            .await?;
         // What the catalog has is asked every time: an album added from
         // here a moment ago is marked.
         let pages: Vec<(Uuid, String)> = sqlx::query_as("SELECT album_id, url FROM album_page")
@@ -320,6 +310,50 @@ impl ArtistPages {
             releases,
             popular: popular(db, artist).await?,
         }))
+    }
+
+    /// The picture at the top of the catalog artist `artist`'s page on
+    /// YouTube Music, found as for [`Self::youtube_music`]: a photo for one
+    /// whom MusicBrainz leads to none of.
+    pub async fn youtube_music_picture(
+        &self,
+        db: &SqlitePool,
+        direct: &Direct,
+        artist: Uuid,
+    ) -> Result<Option<String>, YoutubeMusicError> {
+        let Some(name): Option<String> = sqlx::query_scalar("SELECT name FROM artist WHERE id = ?")
+            .bind(artist)
+            .fetch_optional(db)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .found_on_youtube_music(db, direct, artist, &name)
+            .await?
+            .picture)
+    }
+
+    /// What YouTube Music has of the catalog artist `artist`, called
+    /// `name`: kept for an hour.
+    async fn found_on_youtube_music(
+        &self,
+        db: &SqlitePool,
+        direct: &Direct,
+        artist: Uuid,
+        name: &str,
+    ) -> Result<OnYoutubeMusic, YoutubeMusicError> {
+        if let Some(found) = self.kept_on_youtube_music(artist) {
+            return Ok(found);
+        }
+        let found = on_youtube_music(db, direct, artist, name).await?;
+        let mut all = self
+            .on_youtube_music
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
+        all.insert(artist, (found.clone(), Instant::now()));
+        Ok(found)
     }
 
     fn kept_on_youtube_music(&self, artist: Uuid) -> Option<OnYoutubeMusic> {

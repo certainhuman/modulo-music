@@ -3,6 +3,8 @@
 // discography their page there has, as MusicBrainz's would be shown.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:modulo/art/art.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -177,5 +179,22 @@ void main() {
 
     expect(find.text('Nothing released'), findsOneWidget);
     expect(find.textContaining('YouTube Music cannot'), findsNothing);
+  });
+
+  testWidgets('in the library, an artist MusicBrainz does not know has their '
+      'photo asked for by their ID in the catalog', (tester) async {
+    final server = FakeServer()..addLongAlbum(count: 3);
+    await pumpApp(tester, desktop, server: server);
+    await tester.tap(chip('Artists'));
+    await tester.pumpAndSettle();
+    await scrollTo(tester, find.text('The Long Band'));
+
+    final tile = tester.widget<CoverTile>(
+      find.ancestor(
+        of: find.text('The Long Band'),
+        matching: find.byType(CoverTile),
+      ),
+    );
+    expect(tile.art, const ArtSource.artist('long-band'));
   });
 }

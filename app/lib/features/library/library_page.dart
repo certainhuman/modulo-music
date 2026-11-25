@@ -779,12 +779,10 @@ class _Artists extends ConsumerWidget {
             titleLines: 1,
             tile: (index) {
               final artist = shown[index];
-              final musicbrainzId = artist.musicbrainzId;
               return CoverTile(
                 key: ValueKey(artist.id),
-                art: musicbrainzId == null
-                    ? null
-                    : ArtSource.artist(musicbrainzId),
+                // By the catalog's ID for one MusicBrainz does not know.
+                art: ArtSource.artist(artist.musicbrainzId ?? artist.id),
                 icon: Icons.person,
                 circle: true,
                 title: artist.name,
@@ -799,7 +797,7 @@ class _Artists extends ConsumerWidget {
                   ArtistPlace(
                     name: artist.name,
                     catalogId: artist.id,
-                    musicbrainzId: musicbrainzId,
+                    musicbrainzId: artist.musicbrainzId,
                   ),
                 ),
               );

@@ -650,6 +650,9 @@ class FakeServer {
   /// The albums audio was asked for, in order.
   final fetchRequests = <String>[];
 
+  /// The playlists audio was asked for, in order.
+  final playlistFetchRequests = <String>[];
+
   /// By track ID, what the server reports about the tracks it has been
   /// asked to fetch audio for and has not got yet. Asking queues them; the
   /// methods below move them along as the server's worker would.
@@ -734,6 +737,28 @@ class FakeServer {
     'available': fetchAvailable,
     'tracks': [
       for (final trackId in _tracksWithoutAudio(album))
+        if (fetching[trackId] case final status?)
+          {'track_id': trackId, ...status},
+    ],
+  });
+
+  /// The playlist's tracks that have no audio, each once.
+  Iterable<String> _playlistTracksWithoutAudio(FakePlaylist playlist) sync* {
+    final seen = <String>{};
+    for (final (_, trackId) in playlist.entries) {
+      final track = _listed(trackId);
+      if (track != null &&
+          (track['renditions'] as List<dynamic>).isEmpty &&
+          seen.add(trackId)) {
+        yield trackId;
+      }
+    }
+  }
+
+  http.Response _playlistFetchStatus(FakePlaylist playlist) => _json({
+    'available': fetchAvailable,
+    'tracks': [
+      for (final trackId in _playlistTracksWithoutAudio(playlist))
         if (fetching[trackId] case final status?)
           {'track_id': trackId, ...status},
     ],
@@ -1636,6 +1661,26 @@ class FakeServer {
           ..entries.addAll(original.entries);
         playlists.add(copy);
         return _json(playlistJson(copy, owner: me.username));
+      case ('GET', ['playlists', final id, 'fetch']):
+        final found = playlist(id) ?? shared(id)?.$1;
+        if (found == null) return noPlaylist;
+        return _playlistFetchStatus(found);
+      case ('POST', ['playlists', final id, 'fetch']):
+        final found = playlist(id) ?? shared(id)?.$1;
+        if (found == null) return noPlaylist;
+        playlistFetchRequests.add(id);
+        if (!fetchAvailable) {
+          return _error(
+            409,
+            'fetch_disabled',
+            'no source of audio is set up on the server; an administrator can turn one on in Administration',
+          );
+        }
+        for (final trackId in _playlistTracksWithoutAudio(found)) {
+          if (fetching[trackId]?['state'] case 'queued' || 'running') continue;
+          fetching[trackId] = {'state': 'queued', 'error': null};
+        }
+        return _playlistFetchStatus(found);
       case ('GET', ['playlists', final id]):
         final mine = playlist(id);
         final theirs = shared(id);

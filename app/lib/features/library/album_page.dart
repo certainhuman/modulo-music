@@ -6,6 +6,7 @@ import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
+import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/features/upgrades/upgrade_mark.dart';
@@ -15,16 +16,14 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/server/models.dart';
-import 'package:modulo/server/server_api.dart';
-import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/availability.dart';
-import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
-import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
@@ -147,6 +146,7 @@ class _Header extends ConsumerWidget {
             downloadsProvider.select((downloads) => downloads.album(album_.id)),
           );
     final streaming = ref.watch(canStreamProvider);
+    final online = ref.watch(onlineProvider);
     return CollectionHeader(
       // There from the start, for the cover that opened the page to
       // land on.
@@ -171,56 +171,58 @@ class _Header extends ConsumerWidget {
           ),
       ],
       actions: [
-        if (detail != null) ...[
-          // One of its songs, however it came to play.
-          ListPlayButton(
-            name: detail.album.title,
-            isOurs: (item) => item.albumId == albumId,
-            onPlay: () => playAlbum(context, ref, detail.album),
-          ),
-          IconButton(
-            tooltip: 'Shuffle',
-            iconSize: 28,
-            onPressed: () =>
+        if (detail != null && download != null)
+          ...listActions(
+            // One of its songs, however it came to play.
+            play: ListPlayButton(
+              name: detail.album.title,
+              isOurs: (item) => isPlayedFrom(
+                item,
+                AlbumPlace(
+                  catalogId: albumId,
+                  musicbrainzId: detail.album.musicbrainzId,
+                ),
+              ),
+              onPlay: () => playAlbum(context, ref, detail.album),
+            ),
+            onShuffle: () =>
                 playAlbum(context, ref, detail.album, shuffle: true),
-            icon: const Icon(Icons.shuffle),
+            save: _Saved(album: detail.album),
+            download: DownloadButton(
+              status: download,
+              noun: 'album',
+              onDownload: online
+                  ? () => downloadAlbum(actingOf(context), detail)
+                  : null,
+              onRemove: () =>
+                  ref.read(downloadsProvider.notifier).removeAlbum(albumId),
+            ),
+            menu: _AlbumMenu(album: detail),
+            status: _FetchStatus(album: detail),
           ),
-          _AddToLibrary(album: detail.album),
-          _DownloadControl(album: detail),
-          _FetchControl(album: detail),
-          _AlbumMenu(album: detail),
-        ],
       ],
     );
   }
 }
 
-/// Puts an album the catalog has into the signed-in person's library, for
-/// one that is not in it.
-class _AddToLibrary extends ConsumerStatefulWidget {
-  const _AddToLibrary({required this.album});
+/// Whether the album is in the signed-in person's library, which changing
+/// needs the server.
+class _Saved extends ConsumerStatefulWidget {
+  const _Saved({required this.album});
 
   final Album album;
 
   @override
-  ConsumerState<_AddToLibrary> createState() => _AddToLibraryState();
+  ConsumerState<_Saved> createState() => _SavedState();
 }
 
-class _AddToLibraryState extends ConsumerState<_AddToLibrary> {
+class _SavedState extends ConsumerState<_Saved> {
   bool _busy = false;
 
   Future<void> _add() async {
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
-      await ref.read(libraryEditorProvider).save(widget.album.id);
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Added "${widget.album.title}" to your library.'),
-        ),
-      );
-    } on ServerException catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      await keepInLibrary(actingOf(context), widget.album);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -228,16 +230,18 @@ class _AddToLibraryState extends ConsumerState<_AddToLibrary> {
 
   @override
   Widget build(BuildContext context) {
+    // Only where it is known whether it is there.
+    if (!ref.watch(albumsProvider).hasValue) return const SizedBox.shrink();
     final inLibrary = ref.watch(inLibraryProvider).contains(widget.album.id);
-    // Only where it is known not to be there, which needs the server.
-    if (inLibrary ||
-        !ref.watch(onlineProvider) ||
-        !ref.watch(albumsProvider).hasValue) {
-      return const SizedBox.shrink();
-    }
-    return FilledButton.tonal(
-      onPressed: _busy ? null : _add,
-      child: const Text('Add to library'),
+    return SaveButton(
+      saved: inLibrary,
+      busy: _busy,
+      tooltip: inLibrary ? 'Remove from your library' : 'Add to your library',
+      onPressed: !ref.watch(onlineProvider)
+          ? null
+          : inLibrary
+          ? () => removeFromLibrary(context, ref, widget.album)
+          : _add,
     );
   }
 }
@@ -250,21 +254,15 @@ class _AlbumMenu extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final inLibrary = ref.watch(inLibraryProvider).contains(album.album.id);
     final online = ref.watch(onlineProvider);
-    return PopupMenuButton<VoidCallback>(
+    return ListMenuButton(
       tooltip: 'Album options',
-      icon: const Icon(Icons.more_horiz),
-      iconSize: 28,
-      onSelected: (run) => run(),
-      itemBuilder: (context) => [
-        PopupMenuItem(
-          value: () => queueAlbum(context, ref, album.album, next: true),
-          child: const Text('Play next'),
-        ),
-        PopupMenuItem(
-          value: () => queueAlbum(context, ref, album.album, next: false),
-          child: const Text('Add to queue'),
+      items: (context) => [
+        ...queueEntries(
+          context,
+          ref,
+          what: album.album.title,
+          items: () => albumItems(album),
         ),
         radioMenuItem(
           context,
@@ -272,14 +270,29 @@ class _AlbumMenu extends ConsumerWidget {
           AlbumSeed(album.album.id),
           title: album.album.title,
         ),
+        // Getting audio and looking for better are the server's doing.
+        // Offered where the server has somewhere to get audio from, as
+        // [_FetchStatus] finds out while there are tracks without any.
+        if (album.tracks.any((entry) => !entry.track.isPlayable) &&
+            (ref.read(albumFetchProvider(album.album.id)).value?.isAvailable ??
+                false))
+          keepOnServerEntry(
+            ref,
+            enabled: online,
+            keep: () => keepAlbumOnServer(actingOf(context), album.album),
+          ),
         PopupMenuItem(
-          // Looking is the server's doing, as is changing the library.
           enabled: online,
-          value: () => upgradeAlbum(context, album),
-          child: const Text('Find better audio for the album'),
+          value: () async {
+            final acting = actingOf(context);
+            if (await keepInLibrary(acting, album.album)) {
+              await upgradeAlbum(acting, album);
+            }
+          },
+          child: const Text('Find better audio'),
         ),
         refreshMenuItem(context, ref, album.album),
-        if (inLibrary)
+        if (ref.read(inLibraryProvider).contains(album.album.id))
           PopupMenuItem(
             enabled: online,
             value: () => removeFromLibrary(context, ref, album.album),
@@ -290,38 +303,22 @@ class _AlbumMenu extends ConsumerWidget {
   }
 }
 
-/// Has the server fetch audio for the album's tracks that have none, and
-/// shows how that is going. Takes no space when there is nothing to fetch
-/// or nowhere to fetch it from.
-class _FetchControl extends ConsumerWidget {
-  const _FetchControl({required this.album});
+/// How many of the album's tracks the server is still getting audio for,
+/// while it is. Looks again at the album each time one is done.
+class _FetchStatus extends ConsumerWidget {
+  const _FetchStatus({required this.album});
 
   final AlbumDetail album;
 
-  Future<void> _request(BuildContext context, WidgetRef ref) async {
-    final albumId = album.album.id;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await ref.read(serverApiProvider).requestAlbumFetch(albumId);
-    } on ServerException catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.message)));
-      return;
-    }
-    // Start following it.
-    if (context.mounted) ref.invalidate(albumFetchProvider(albumId));
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final missing = album.tracks
-        .where((entry) => !entry.track.isPlayable)
-        .length;
-    // Fetching is the server's doing, so there is nothing to offer offline.
-    if (missing == 0 || !ref.watch(onlineProvider)) {
+    // Fetching is the server's doing, so there is nothing to follow
+    // offline, nor once every track has audio.
+    if (!ref.watch(onlineProvider) ||
+        album.tracks.every((entry) => entry.track.isPlayable)) {
       return const SizedBox.shrink();
     }
     final albumId = album.album.id;
-
     // Each time a track stops waiting, it may have audio now: look again.
     ref.listen(albumFetchProvider(albumId), (previous, next) {
       final before = previous?.value?.waiting;
@@ -330,137 +327,7 @@ class _FetchControl extends ConsumerWidget {
         ref.invalidate(albumProvider(albumId));
       }
     });
-
-    final fetch = ref.watch(albumFetchProvider(albumId)).value;
-    if (fetch == null || !fetch.isAvailable) return const SizedBox.shrink();
-
-    final theme = Theme.of(context);
-    final waiting = fetch.waiting;
-    if (waiting > 0) {
-      // Kept short: on a phone it shares a line with the album's title. The
-      // tracks below say which is waiting and which is being fetched.
-      return Tooltip(
-        message: waiting == 1
-            ? 'The server is getting audio for 1 track'
-            : 'The server is getting audio for $waiting tracks',
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('$waiting to go', style: theme.textTheme.bodySmall),
-              const SizedBox(width: 12),
-              const SmallSpinner(),
-            ],
-          ),
-        ),
-      );
-    }
-    // Where the server can stream, what it has no audio for plays all the
-    // same: asking keeps a copy on the server. Where it cannot, asking is
-    // the only way to hear it.
-    final streaming = ref.watch(canStreamProvider);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Tooltip(
-        message: switch ((streaming, missing)) {
-          (true, 1) => 'Have your server keep a copy of the track that streams',
-          (true, _) =>
-            'Have your server keep copies of the $missing tracks that stream',
-          (false, 1) => 'Have your server get audio for the track without any',
-          (false, _) =>
-            'Have your server get audio for the $missing tracks without any',
-        },
-        child: FilledButton.tonalIcon(
-          onPressed: () => _request(context, ref),
-          icon: const Icon(Icons.cloud_download_outlined),
-          label: Text(streaming ? 'Keep on server' : 'Get audio'),
-        ),
-      ),
-    );
-  }
-}
-
-/// Saves the album's audio to this device, shows how that is going, and
-/// removes it again.
-class _DownloadControl extends ConsumerWidget {
-  const _DownloadControl({required this.album});
-
-  final AlbumDetail album;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // An album the server has no audio for has nothing to download, and
-    // a web browser has nowhere to keep it.
-    if (!ref.watch(downloadsAvailableProvider) ||
-        !album.tracks.any((entry) => entry.track.isPlayable)) {
-      return const SizedBox.shrink();
-    }
-    final theme = Theme.of(context);
-    final downloads = ref.watch(downloadsProvider);
-    final online = ref.watch(onlineProvider);
-    final controller = ref.read(downloadsProvider.notifier);
-    final status = downloads.album(album.album.id);
-
-    if (status.inProgress) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Wraps rather than runs off a phone's screen.
-          Flexible(
-            child: Text(
-              status.waitingForRoom
-                  ? 'Saved ${status.saved} of ${status.wanted}, '
-                        'the download limit is reached'
-                  : status.waitingForWiFi
-                  ? 'Saved ${status.saved} of ${status.wanted}, '
-                        'the rest on Wi-Fi'
-                  : status.paused
-                  ? 'Saved ${status.saved} of ${status.wanted}, '
-                        'the rest when the server is back'
-                  : 'Saving ${status.saved + 1} of ${status.wanted}',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-          const SizedBox(width: 12),
-          if (status.waitingForRoom)
-            const Icon(Icons.sd_storage_outlined, size: 20)
-          else if (status.waitingForWiFi)
-            const Icon(Icons.wifi_off, size: 20)
-          else if (status.paused)
-            const Icon(Icons.cloud_off, size: 20)
-          else
-            SmallSpinner(value: downloads.progress),
-          IconButton(
-            tooltip: 'Stop and remove download',
-            icon: const Icon(Icons.close),
-            onPressed: () => controller.removeAlbum(album.album.id),
-          ),
-        ],
-      );
-    }
-    if (status.isComplete) {
-      return IconButton(
-        tooltip: 'Remove download',
-        iconSize: 28,
-        icon: Icon(
-          Availability.downloaded.icon,
-          color:
-              ArtColorsScope.of(context)?.accent ?? theme.colorScheme.primary,
-        ),
-        onPressed: () => controller.removeAlbum(album.album.id),
-      );
-    }
-    // Downloading needs the server. A download that stopped part-way is
-    // offered again rather than started over.
-    return IconButton(
-      tooltip: status.isWanted ? 'Finish download' : 'Download album',
-      iconSize: 28,
-      icon: Icon(
-        status.isWanted ? Icons.sync_problem : Icons.arrow_circle_down,
-      ),
-      onPressed: online ? () => controller.keepAlbum(album) : null,
-    );
+    return FetchProgress(fetch: ref.watch(albumFetchProvider(albumId)).value);
   }
 }
 

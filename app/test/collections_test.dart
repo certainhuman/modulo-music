@@ -832,18 +832,21 @@ void main() {
 
       expect(_titles(tester), ['Paranoid Android', 'Night Drive']);
       expect(find.byTooltip('Drag to move'), findsNothing);
-      expect(
-        tester
-            .widget<PopupMenuButton<Object?>>(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget is PopupMenuButton &&
-                    widget.tooltip == 'Playlist options',
-              ),
-            )
-            .enabled,
-        isFalse,
-      );
+      // Its songs can still be queued, but it cannot be changed.
+      await tester.tap(find.byTooltip('Playlist options'));
+      await tester.pumpAndSettle();
+      bool enabled(String entry) => tester
+          .widget<PopupMenuItem<VoidCallback>>(
+            find.ancestor(
+              of: find.text(entry),
+              matching: find.byType(PopupMenuItem<VoidCallback>),
+            ),
+          )
+          .enabled;
+      expect(enabled('Play next'), isTrue);
+      for (final change in ['Rename', 'Share…', 'Delete']) {
+        expect(enabled(change), isFalse, reason: change);
+      }
     });
   });
 }

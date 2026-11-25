@@ -1,4 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/features/library/album_fetch.dart';
+import 'package:modulo/features/library/list_actions.dart';
+import 'package:modulo/features/library/playlist_actions.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/playback/played_from.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
@@ -221,10 +226,17 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     final art = entries != null
         ? MosaicArt.first(entries.map((entry) => entry.listed.art))
         : listed?.art ?? const MosaicArt([]);
-    void playFrom(int index) => ref.read(playbackProvider.notifier).playList([
-      for (final entry in entries!)
-        QueueItem.listed(entry.listed, playedFrom: 'playlist:$_id'),
-    ], startAt: index);
+    final items = entries == null
+        ? null
+        : [
+            for (final entry in entries)
+              QueueItem.listed(
+                entry.listed,
+                playedFrom: playedFromTag(PlaylistPlace(_id)),
+              ),
+          ];
+    void playFrom(int index) =>
+        ref.read(playbackProvider.notifier).playList(items!, startAt: index);
     Widget filling(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
 
@@ -234,12 +246,10 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
       slivers: [
         SliverToBoxAdapter(
           child: _Header(
-            playlist: detail?.playlist,
+            detail: detail,
             playlistId: _id,
             art: art,
-            onPlay: entries == null || entries.isEmpty
-                ? null
-                : () => playFrom(0),
+            items: items,
           ),
         ),
         switch (entries) {
@@ -312,23 +322,22 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
   }
 }
 
-enum _PlaylistAction { radio, rename, share, delete, copy, leave }
-
 class _Header extends ConsumerWidget {
   const _Header({
-    required this.playlist,
+    required this.detail,
     required this.playlistId,
     required this.art,
-    required this.onPlay,
+    required this.items,
   });
 
   /// `null` while the playlist is loading or failed to load.
-  final Playlist? playlist;
+  final PlaylistDetail? detail;
   final String playlistId;
   final CollectionArt art;
 
-  /// Plays it from the top; `null` for an empty playlist.
-  final VoidCallback? onPlay;
+  /// Its tracks as the queue holds them, in the order shown; `null` while
+  /// it is loading.
+  final List<QueueItem>? items;
 
   Future<void> _rename(BuildContext context, WidgetRef ref, String now) async {
     final name = await askPlaylistName(
@@ -389,9 +398,38 @@ class _Header extends ConsumerWidget {
     });
   }
 
-  Future<void> _leave(BuildContext context, WidgetRef ref) async {
+  /// Stops seeing a playlist shared with the person: asking first when
+  /// [ask], as its tick does, which is easily touched.
+  Future<void> _leave(
+    BuildContext context,
+    WidgetRef ref,
+    String name, {
+    bool ask = false,
+  }) async {
     final me = ref.read(sessionProvider).value?.user.id;
     if (me == null) return;
+    if (ask) {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Stop seeing "$name"?'),
+          content: const Text(
+            'It goes from your playlists until it is shared with you again.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Stop seeing it'),
+            ),
+          ],
+        ),
+      );
+      if (sure != true || !context.mounted) return;
+    }
     await _attempt(context, () async {
       await ref.read(playlistEditorProvider).leave(playlistId, me);
       ref.read(pageStacksProvider.notifier).forget(PlaylistPlace(playlistId));
@@ -400,8 +438,12 @@ class _Header extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final playlist = this.playlist;
-    final onPlay = this.onPlay;
+    final detail = this.detail;
+    final playlist = detail?.playlist;
+    final items = this.items;
+    final online = ref.watch(onlineProvider);
+    final player = ref.read(playbackProvider.notifier);
+    final canPlay = items != null && items.isNotEmpty;
     return CollectionHeader(
       art: art,
       eyebrow: playlist == null
@@ -415,64 +457,130 @@ class _Header extends ConsumerWidget {
         if (playlist != null) trackCount(playlist.trackCount),
       ],
       actions: [
-        if (onPlay != null && playlist != null)
-          ListPlayButton(
-            name: playlist.name,
-            isOurs: (item) => item.playedFrom == 'playlist:$playlistId',
-            onPlay: onPlay,
-          ),
-        if (playlist != null)
-          PopupMenuButton<_PlaylistAction>(
-            tooltip: 'Playlist options',
-            icon: const Icon(Icons.more_horiz),
-            iconSize: 28,
-            // All of these are changes on the server.
-            enabled: ref.watch(onlineProvider),
-            onSelected: (action) => switch (action) {
-              _PlaylistAction.radio => startRadioAndSay(
-                context,
-                ref,
-                PlaylistSeed(playlistId),
-                title: playlist.name,
+        if (detail != null && playlist != null && items != null)
+          ...listActions(
+            play: ListPlayButton(
+              name: playlist.name,
+              isOurs: (item) => isPlayedFrom(item, PlaylistPlace(playlistId)),
+              onPlay: canPlay ? () => player.playList(items, startAt: 0) : null,
+            ),
+            onShuffle: canPlay ? () => player.playShuffled(items) : null,
+            // It is the person's, or shared with them: the tick takes it
+            // out of their playlists, asking first.
+            save: SaveButton(
+              saved: true,
+              tooltip: playlist.isOwner
+                  ? 'Delete "${playlist.name}"'
+                  : 'Stop seeing "${playlist.name}"',
+              onPressed: !online
+                  ? null
+                  : playlist.isOwner
+                  ? () => _delete(context, ref, playlist.name)
+                  : () => _leave(context, ref, playlist.name, ask: true),
+            ),
+            download: DownloadButton(
+              status: ref.watch(
+                downloadsProvider.select(
+                  (downloads) => downloads.playlist(playlistId),
+                ),
               ),
-              _PlaylistAction.rename => _rename(context, ref, playlist.name),
-              _PlaylistAction.share => showShareDialog(context, playlist),
-              _PlaylistAction.delete => _delete(context, ref, playlist.name),
-              _PlaylistAction.copy => _copy(context, ref, playlist.name),
-              _PlaylistAction.leave => _leave(context, ref),
-            },
-            itemBuilder: (context) => [
-              if (onPlay != null)
-                const PopupMenuItem(
-                  value: _PlaylistAction.radio,
-                  child: Text('Start radio'),
+              noun: 'playlist',
+              onDownload: online
+                  ? () => downloadPlaylist(actingOf(context), detail)
+                  : null,
+              onRemove: () => ref
+                  .read(downloadsProvider.notifier)
+                  .removePlaylist(playlistId),
+            ),
+            menu: ListMenuButton(
+              tooltip: 'Playlist options',
+              items: (context) => [
+                ...queueEntries(
+                  context,
+                  ref,
+                  what: playlist.name,
+                  items: () => items,
                 ),
-              if (playlist.isOwner) ...const [
-                PopupMenuItem(
-                  value: _PlaylistAction.rename,
-                  child: Text('Rename'),
-                ),
-                PopupMenuItem(
-                  value: _PlaylistAction.share,
-                  child: Text('Share…'),
-                ),
-                PopupMenuItem(
-                  value: _PlaylistAction.delete,
-                  child: Text('Delete'),
-                ),
-              ] else ...const [
-                PopupMenuItem(
-                  value: _PlaylistAction.copy,
-                  child: Text('Save a copy'),
-                ),
-                PopupMenuItem(
-                  value: _PlaylistAction.leave,
-                  child: Text('Stop seeing it'),
-                ),
+                // The rest are the server's doing.
+                if (canPlay)
+                  radioMenuItem(
+                    context,
+                    ref,
+                    PlaylistSeed(playlistId),
+                    title: playlist.name,
+                  ),
+                if (detail.entries.any(
+                      (entry) => !entry.listed.track.isPlayable,
+                    ) &&
+                    (ref
+                            .read(playlistFetchProvider(playlistId))
+                            .value
+                            ?.isAvailable ??
+                        false))
+                  keepOnServerEntry(
+                    ref,
+                    enabled: online,
+                    keep: () =>
+                        keepPlaylistOnServer(actingOf(context), playlistId),
+                  ),
+                if (playlist.isOwner) ...[
+                  PopupMenuItem(
+                    enabled: online,
+                    value: () => _rename(context, ref, playlist.name),
+                    child: const Text('Rename'),
+                  ),
+                  PopupMenuItem(
+                    enabled: online,
+                    value: () => showShareDialog(context, playlist),
+                    child: const Text('Share…'),
+                  ),
+                  PopupMenuItem(
+                    enabled: online,
+                    value: () => _delete(context, ref, playlist.name),
+                    child: const Text('Delete'),
+                  ),
+                ] else ...[
+                  PopupMenuItem(
+                    enabled: online,
+                    value: () => _copy(context, ref, playlist.name),
+                    child: const Text('Save a copy'),
+                  ),
+                  PopupMenuItem(
+                    enabled: online,
+                    value: () => _leave(context, ref, playlist.name),
+                    child: const Text('Stop seeing it'),
+                  ),
+                ],
               ],
-            ],
+            ),
+            status: _FetchStatus(playlist: detail),
           ),
       ],
     );
+  }
+}
+
+/// How many of the playlist's tracks the server is still getting audio
+/// for, while it is. Looks again at the playlist each time one is done.
+class _FetchStatus extends ConsumerWidget {
+  const _FetchStatus({required this.playlist});
+
+  final PlaylistDetail playlist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(onlineProvider) ||
+        playlist.entries.every((entry) => entry.listed.track.isPlayable)) {
+      return const SizedBox.shrink();
+    }
+    final id = playlist.playlist.id;
+    ref.listen(playlistFetchProvider(id), (previous, next) {
+      final before = previous?.value?.waiting;
+      final after = next.value?.waiting;
+      if (before != null && after != null && after < before) {
+        ref.invalidate(playlistProvider(id));
+      }
+    });
+    return FetchProgress(fetch: ref.watch(playlistFetchProvider(id)).value);
   }
 }

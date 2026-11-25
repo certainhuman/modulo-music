@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/library_editor.dart';
+import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -168,28 +170,82 @@ Future<void> queueAlbum(
   await ref
       .read(playbackProvider.notifier)
       .enqueueAndSay(
-        [
-          for (final entry in detail.tracks)
-            QueueItem(
-              track: entry.track,
-              albumTitle: album.title,
-              albumId: album.id,
-            ),
-        ],
+        albumItems(detail),
         next: next,
         what: album.title,
         say: say,
       );
 }
 
+/// The album's tracks, as the queue holds them.
+List<QueueItem> albumItems(AlbumDetail album) => [
+  for (final entry in album.tracks)
+    QueueItem(
+      track: entry.track,
+      albumTitle: album.album.title,
+      albumId: album.album.id,
+    ),
+];
+
 Future<void> _download(BuildContext context, WidgetRef ref, Album album) async {
   final messenger = ScaffoldMessenger.of(context);
+  final AlbumDetail detail;
   try {
-    final detail = await ref.read(albumProvider(album.id).future);
-    await ref.read(downloadsProvider.notifier).keepAlbum(detail);
+    detail = await ref.read(albumProvider(album.id).future);
   } on ServerException catch (error) {
-    messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    sayRefusal(messenger, error);
+    return;
   }
+  if (context.mounted) await downloadAlbum(actingOf(context), detail);
+}
+
+/// Puts the album in the library if it is not there yet, and says why not
+/// if the server refuses. What is downloaded, or kept or bettered on the
+/// server, is in the library, so the server keeps it too (see
+/// docs/persistence.md). Returns whether it is there.
+Future<bool> keepInLibrary(Acting acting, Album album) async {
+  final container = acting.container;
+  if (container.read(inLibraryProvider).contains(album.id)) return true;
+  try {
+    await container.read(libraryEditorProvider).save(album.id);
+    return true;
+  } on ServerException catch (error) {
+    sayRefusal(acting.messenger, error);
+    return false;
+  }
+}
+
+/// Downloads the album to this device, putting it in the library first.
+/// The server is asked to get audio for the tracks it has none for yet,
+/// and each is downloaded as it arrives.
+Future<void> downloadAlbum(Acting acting, AlbumDetail album) async {
+  if (!await keepInLibrary(acting, album.album)) return;
+  final container = acting.container;
+  final downloads = container.read(downloadsProvider.notifier);
+  await downloads.keepAlbum(album);
+  if (album.tracks.every((entry) => entry.track.isPlayable)) return;
+  try {
+    await container.read(serverApiProvider).requestAlbumFetch(album.album.id);
+  } on ServerException catch (error) {
+    sayRefusal(acting.messenger, error);
+    return;
+  }
+  container.invalidate(albumFetchProvider(album.album.id));
+  downloads.followFetch(albumId: album.album.id);
+}
+
+/// Has the server keep copies of the album's tracks that stream, or get
+/// audio for those without any where it cannot stream, putting it in the
+/// library first.
+Future<void> keepAlbumOnServer(Acting acting, Album album) async {
+  if (!await keepInLibrary(acting, album)) return;
+  try {
+    await acting.container.read(serverApiProvider).requestAlbumFetch(album.id);
+  } on ServerException catch (error) {
+    sayRefusal(acting.messenger, error);
+    return;
+  }
+  acting.container.invalidate(albumFetchProvider(album.id));
 }
 
 /// Takes the album out of the library, and its download off this device,

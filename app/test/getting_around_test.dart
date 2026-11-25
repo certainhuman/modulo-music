@@ -476,7 +476,7 @@ void main() {
     await tester.tap(pabloHoney);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Add to library'));
+    await tester.tap(find.byTooltip('Add to your library'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();

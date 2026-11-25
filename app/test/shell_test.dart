@@ -142,7 +142,8 @@ void main() {
     expect(find.text('Nothing playing'), findsNothing);
     // Once in the track list, once in the player.
     expect(find.text('Paranoid Android'), findsNWidgets(2));
-    expect(find.byType(PlayingBars), findsOneWidget);
+    // On its row, and on its album in the sidebar.
+    expect(find.byType(PlayingBars), findsNWidgets(2));
     expect(find.byTooltip('Pause'), findsOneWidget);
   });
 

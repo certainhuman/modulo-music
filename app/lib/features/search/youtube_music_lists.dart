@@ -1,4 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/features/library/album_actions.dart';
+import 'package:modulo/features/library/list_actions.dart';
+import 'package:modulo/features/library/playlist_actions.dart';
+import 'package:modulo/features/library/upgrade.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/playback/list_play_button.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/collections.dart';
@@ -8,6 +14,7 @@ import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -23,7 +30,6 @@ import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
-import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -156,12 +162,25 @@ Future<void> playFromLink(
   LinkPlace place,
   LinkPreview preview, {
   int startAt = 0,
+  bool shuffle = false,
 }) async {
   if (preview.tracks.isEmpty) return;
-  await ref.read(playbackProvider.notifier).playList([
-    for (final song in preview.tracks) QueueItem.fromLink(preview, song),
-  ], startAt: startAt.clamp(0, preview.tracks.length - 1));
+  final items = linkItems(place, preview);
+  if (shuffle) {
+    items.shuffle();
+    startAt = 0;
+  }
+  await ref
+      .read(playbackProvider.notifier)
+      .playList(items, startAt: startAt.clamp(0, items.length - 1));
 }
+
+/// The songs of the page at [place], as the queue holds them: see
+/// [playFromLink].
+List<QueueItem> linkItems(LinkPlace place, LinkPreview preview) => [
+  for (final song in preview.tracks)
+    QueueItem.fromLink(preview, song, playedFrom: playedFromTag(place)),
+];
 
 /// Albums YouTube Music has that MusicBrainz did not find, under the
 /// MusicBrainz albums of a search.
@@ -345,18 +364,14 @@ String formatCount(int count) {
 /// The button at the end of an album from YouTube Music: adds it, shows
 /// that going on, and once it is in the library opens it.
 class _AddAlbum extends ConsumerWidget {
-  const _AddAlbum({required this.link, required this.title, this.label});
+  const _AddAlbum({required this.link, required this.title});
 
   final String link;
   final String title;
 
-  /// Words on the button, as at the top of a page; else a quiet icon.
-  final String? label;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final add = ref.watch(linkAddsProvider.select((adds) => adds[link]));
-    final label = this.label;
     switch (add) {
       case LinkAdding():
         return Padding(
@@ -364,32 +379,21 @@ class _AddAlbum extends ConsumerWidget {
           child: SmallSpinner(size: 24, label: 'Adding $title'),
         );
       case AlbumAdded(:final albumId):
-        void open() => openInLibrary(ref, AlbumPlace(catalogId: albumId));
-        return label == null
-            ? IconButton(
-                tooltip: 'Open "$title"',
-                onPressed: open,
-                icon: Icon(
-                  Icons.check_circle,
-                  color: ModuloColors.of(context).accent,
-                ),
-              )
-            : Tooltip(
-                message: 'Open "$title"',
-                child: TextButton(onPressed: open, child: const Text('Open')),
-              );
+        return IconButton(
+          tooltip: 'Open "$title"',
+          onPressed: () => openInLibrary(ref, AlbumPlace(catalogId: albumId)),
+          icon: Icon(
+            Icons.check_circle,
+            color: ModuloColors.of(context).accent,
+          ),
+        );
       case PlaylistSaved() || null:
-        void add() => addAlbumFromLink(context, ref, link: link, title: title);
-        return label == null
-            ? IconButton(
-                tooltip: 'Add "$title" to your library',
-                onPressed: add,
-                icon: const Icon(Icons.add_circle_outline),
-              )
-            : Tooltip(
-                message: 'Add "$title" to your library',
-                child: FilledButton.tonal(onPressed: add, child: Text(label)),
-              );
+        return IconButton(
+          tooltip: 'Add "$title" to your library',
+          onPressed: () =>
+              addAlbumFromLink(context, ref, link: link, title: title),
+          icon: const Icon(Icons.add_circle_outline),
+        );
     }
   }
 }
@@ -397,18 +401,14 @@ class _AddAlbum extends ConsumerWidget {
 /// The button at the end of a playlist from YouTube Music: saves it as one
 /// of the person's playlists, and once saved opens it.
 class _SavePlaylist extends ConsumerWidget {
-  const _SavePlaylist({required this.link, required this.title, this.label});
+  const _SavePlaylist({required this.link, required this.title});
 
   final String link;
   final String title;
 
-  /// Words on the button, as at the top of a page; else a quiet icon.
-  final String? label;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final add = ref.watch(linkAddsProvider.select((adds) => adds[link]));
-    final label = this.label;
     switch (add) {
       case LinkAdding():
         return Padding(
@@ -416,33 +416,21 @@ class _SavePlaylist extends ConsumerWidget {
           child: SmallSpinner(size: 24, label: 'Saving $title'),
         );
       case PlaylistSaved(:final playlistId):
-        void open() => openInLibrary(ref, PlaylistPlace(playlistId));
-        return label == null
-            ? IconButton(
-                tooltip: 'Open "$title"',
-                onPressed: open,
-                icon: Icon(
-                  Icons.check_circle,
-                  color: ModuloColors.of(context).accent,
-                ),
-              )
-            : Tooltip(
-                message: 'Open "$title"',
-                child: TextButton(onPressed: open, child: const Text('Open')),
-              );
+        return IconButton(
+          tooltip: 'Open "$title"',
+          onPressed: () => openInLibrary(ref, PlaylistPlace(playlistId)),
+          icon: Icon(
+            Icons.check_circle,
+            color: ModuloColors.of(context).accent,
+          ),
+        );
       case AlbumAdded() || null:
-        void save() =>
-            savePlaylistFromLink(context, ref, link: link, title: title);
-        return label == null
-            ? IconButton(
-                tooltip: 'Save "$title" to your playlists',
-                onPressed: save,
-                icon: const Icon(Icons.playlist_add),
-              )
-            : Tooltip(
-                message: 'Save "$title" to your playlists',
-                child: FilledButton.tonal(onPressed: save, child: Text(label)),
-              );
+        return IconButton(
+          tooltip: 'Save "$title" to your playlists',
+          onPressed: () =>
+              savePlaylistFromLink(context, ref, link: link, title: title),
+          icon: const Icon(Icons.playlist_add),
+        );
     }
   }
 }
@@ -532,13 +520,29 @@ class _Header extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final preview = this.preview;
-    final theme = Theme.of(context);
     final length = preview?.tracks.fold<Duration>(
       Duration.zero,
       (total, track) => total + (track.duration ?? Duration.zero),
     );
     final online = ref.watch(onlineProvider);
-    final streaming = ref.watch(canStreamProvider);
+    final canPlay =
+        online &&
+        ref.watch(canStreamProvider) &&
+        (preview?.tracks.isNotEmpty ?? false);
+    final added = ref.watch(
+      linkAddsProvider.select((adds) => adds[place.link]),
+    );
+    final adding = added is LinkAdding;
+    final downloads = ref.read(downloadsProvider.notifier);
+    final download = ref.watch(
+      downloadsProvider.select(
+        (state) => switch (added) {
+          AlbumAdded(:final albumId) => state.album(albumId),
+          PlaylistSaved(:final playlistId) => state.playlist(playlistId),
+          _ => null,
+        },
+      ),
+    );
     return CollectionHeader(
       art: art,
       title: place.title,
@@ -552,34 +556,209 @@ class _Header extends ConsumerWidget {
         if (preview != null) songsAndLength(preview.tracks.length, length),
       ],
       actions: [
-        if (preview != null && online) ...[
-          if (streaming && preview.tracks.isNotEmpty)
-            PlayButton(
-              tooltip: 'Play ${place.title}',
-              onPressed: () => playFromLink(context, ref, place, preview),
+        if (preview != null)
+          ...listActions(
+            play: ListPlayButton(
+              name: place.title,
+              isOurs: (item) => isPlayedFrom(item, place),
+              onPlay: canPlay
+                  ? () => playFromLink(context, ref, place, preview)
+                  : null,
             ),
-          if (place.isPlaylist)
-            _SavePlaylist(
-              link: place.link,
-              title: place.title,
-              label: 'Save as playlist',
-            )
-          else
-            _AddAlbum(
-              link: place.link,
-              title: place.title,
-              label: 'Add to library',
+            onShuffle: canPlay
+                ? () =>
+                      playFromLink(context, ref, place, preview, shuffle: true)
+                : null,
+            save: SaveButton(
+              saved: added is AlbumAdded || added is PlaylistSaved,
+              busy: adding,
+              tooltip: switch (added) {
+                AlbumAdded() => 'Remove from your library',
+                PlaylistSaved() => 'Delete the saved playlist',
+                _ when place.isPlaylist => 'Save as playlist',
+                _ => 'Add to your library',
+              },
+              onPressed: !online
+                  ? null
+                  : switch (added) {
+                      AlbumAdded(:final albumId) => () => _unsaveAlbum(
+                        actingOf(context),
+                        albumId,
+                      ),
+                      PlaylistSaved(:final playlistId) => () => _deletePlaylist(
+                        context,
+                        ref,
+                        playlistId,
+                      ),
+                      _ => () => _save(context, ref),
+                    },
             ),
-          if (ref.watch(linkAddsProvider)[place.link] == null)
-            Text(
-              place.isPlaylist
-                  ? 'Not in your playlists'
-                  : 'Not in your library',
-              style: theme.textTheme.bodySmall,
+            download: DownloadButton(
+              status:
+                  download ??
+                  const AlbumDownload(
+                    wanted: 0,
+                    saved: 0,
+                    inProgress: false,
+                    failed: false,
+                  ),
+              noun: place.isPlaylist ? 'playlist' : 'album',
+              onDownload: online && !adding
+                  ? () => _saveThen(
+                      context,
+                      ref,
+                      album: downloadAlbum,
+                      playlist: downloadPlaylist,
+                    )
+                  : null,
+              onRemove: () => switch (added) {
+                AlbumAdded(:final albumId) => downloads.removeAlbum(albumId),
+                PlaylistSaved(:final playlistId) => downloads.removePlaylist(
+                  playlistId,
+                ),
+                _ => null,
+              },
             ),
-        ],
+            menu: ListMenuButton(
+              tooltip: place.isPlaylist ? 'Playlist options' : 'Album options',
+              items: (context) => [
+                ...queueEntries(
+                  context,
+                  ref,
+                  what: place.title,
+                  items: () => linkItems(place, preview),
+                ),
+                // Keeping its audio and bettering it keep it, so they save
+                // it first.
+                keepOnServerEntry(
+                  ref,
+                  enabled: online && !adding,
+                  keep: () => _saveThen(
+                    context,
+                    ref,
+                    album: (acting, album) =>
+                        keepAlbumOnServer(acting, album.album),
+                    playlist: (acting, playlist) =>
+                        keepPlaylistOnServer(acting, playlist.playlist.id),
+                  ),
+                ),
+                if (!place.isPlaylist)
+                  PopupMenuItem(
+                    enabled: online && !adding,
+                    value: () => _saveThen(context, ref, album: upgradeAlbum),
+                    child: const Text('Find better audio'),
+                  ),
+              ],
+            ),
+          ),
       ],
     );
+  }
+
+  /// Adds the album to the library, or saves the playlist as one of the
+  /// person's own, as its plus does.
+  Future<void> _save(BuildContext context, WidgetRef ref) => place.isPlaylist
+      ? savePlaylistFromLink(context, ref, link: place.link, title: place.title)
+      : addAlbumFromLink(context, ref, link: place.link, title: place.title);
+
+  /// Saves it if it is not yet, then does [album] with the album as the
+  /// library has it, or [playlist] with the playlist as saved.
+  Future<void> _saveThen(
+    BuildContext context,
+    WidgetRef ref, {
+    Future<void> Function(Acting acting, AlbumDetail album)? album,
+    Future<void> Function(Acting acting, PlaylistDetail playlist)? playlist,
+  }) async {
+    final acting = actingOf(context);
+    final container = acting.container;
+    if (container.read(linkAddsProvider)[place.link] == null) {
+      await _save(context, ref);
+    }
+    try {
+      switch (container.read(linkAddsProvider)[place.link]) {
+        case AlbumAdded(:final albumId) when album != null:
+          await album(
+            acting,
+            await container.read(albumProvider(albumId).future),
+          );
+        case PlaylistSaved(:final playlistId) when playlist != null:
+          await playlist(
+            acting,
+            await container.read(playlistProvider(playlistId).future),
+          );
+        default:
+      }
+    } on ServerException catch (error) {
+      sayRefusal(acting.messenger, error);
+    }
+  }
+
+  /// Takes the album added from here out of the library again, with a
+  /// moment to change one's mind.
+  Future<void> _unsaveAlbum(Acting acting, String albumId) async {
+    final (:container, :messenger) = acting;
+    final editor = container.read(libraryEditorProvider);
+    final adds = container.read(linkAddsProvider.notifier);
+    try {
+      await editor.remove(albumId);
+    } on ServerException catch (error) {
+      sayRefusal(messenger, error);
+      return;
+    }
+    adds.set(place.link, null);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Removed "${place.title}" from your library.'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              try {
+                await editor.save(albumId);
+                adds.set(place.link, AlbumAdded(albumId));
+              } on ServerException catch (error) {
+                sayRefusal(messenger, error);
+              }
+            },
+          ),
+        ),
+      );
+  }
+
+  /// Deletes the playlist saved from here, once the person is sure.
+  Future<void> _deletePlaylist(
+    BuildContext context,
+    WidgetRef ref,
+    String playlistId,
+  ) async {
+    final acting = actingOf(context);
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete "${place.title}"?'),
+        content: const Text(
+          'The playlist saved from here is deleted for good.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    try {
+      await acting.container.read(playlistEditorProvider).delete(playlistId);
+      acting.container.read(linkAddsProvider.notifier).set(place.link, null);
+    } on ServerException catch (error) {
+      sayRefusal(acting.messenger, error);
+    }
   }
 }
 

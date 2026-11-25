@@ -85,8 +85,9 @@ class DragHandle extends StatelessWidget {
   );
 }
 
-/// Three bars that bounce while something plays and rest when it is paused:
-/// what marks the row that is playing.
+/// What marks whatever is playing, wherever it shows: three bars that
+/// bounce while it plays, and the pause sign while it is paused. With
+/// motion reduced, the bars stand still while it plays.
 class PlayingBars extends StatefulWidget {
   const PlayingBars({
     super.key,
@@ -95,7 +96,7 @@ class PlayingBars extends StatefulWidget {
     this.color,
   });
 
-  /// Bouncing, rather than resting.
+  /// Playing, rather than paused.
   final bool playing;
   final double size;
 
@@ -153,6 +154,7 @@ class _PlayingBarsState extends State<PlayingBars>
             painter: _BarsPainter(
               phase: _controller.value,
               moving: _controller.isAnimating,
+              paused: !widget.playing,
               color: color,
             ),
           ),
@@ -166,11 +168,15 @@ class _BarsPainter extends CustomPainter {
   _BarsPainter({
     required this.phase,
     required this.moving,
+    required this.paused,
     required this.color,
   });
 
   final double phase;
   final bool moving;
+
+  /// Drawn as the pause sign: two bars, full height.
+  final bool paused;
   final Color color;
 
   // At rest, the bars stand at these heights, as on a paused meter.
@@ -179,6 +185,24 @@ class _BarsPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()..color = color;
+    if (paused) {
+      // As wide apart as the outer two of the three, a little thicker.
+      final width = size.width * 0.28;
+      final top = size.height * 0.08;
+      for (final left in [size.width * 0.1, size.width * 0.62]) {
+        canvas.drawRRect(
+          RRect.fromLTRBR(
+            left,
+            top,
+            left + width,
+            size.height - top,
+            Radius.circular(width / 3),
+          ),
+          paint,
+        );
+      }
+      return;
+    }
     final width = size.width / 5;
     for (var i = 0; i < 3; i++) {
       final height = moving
@@ -201,7 +225,10 @@ class _BarsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BarsPainter old) =>
-      old.phase != phase || old.moving != moving || old.color != color;
+      old.phase != phase ||
+      old.moving != moving ||
+      old.paused != paused ||
+      old.color != color;
 }
 
 /// Whether the app is laid out for a phone: narrow, on a touch platform.

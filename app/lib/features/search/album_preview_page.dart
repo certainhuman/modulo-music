@@ -2,7 +2,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/artist/more_by.dart';
-import 'package:modulo/features/search/search_page.dart';
+import 'package:modulo/features/library/album_actions.dart';
+import 'package:modulo/features/library/list_actions.dart';
+import 'package:modulo/features/library/upgrade.dart';
+import 'package:modulo/features/search/search.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/playback/list_play_button.dart';
+import 'package:modulo/playback/played_from.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -105,13 +114,68 @@ class _Header extends ConsumerWidget {
   /// `null` while it is loading or failed to load.
   final AlbumPreview? album;
 
+  /// Plays it from the start, or shuffled, once the server has made sure
+  /// it can, and says why not if it cannot.
+  Future<void> _play(
+    BuildContext context,
+    WidgetRef ref,
+    AlbumPreview album, {
+    bool shuffle = false,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref
+          .read(playbackProvider.notifier)
+          .playPreview(album, shuffle: shuffle);
+    } on ServerException catch (error) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Could not play "${album.title}". ${error.message}'),
+          ),
+        );
+    }
+  }
+
+  /// Adds the album to the library, which brings it into the catalog whole,
+  /// and then, if asked, does [then] with it as the library has it. This
+  /// page gives way to the library's for it as soon as it is added, so
+  /// what follows does not need the page.
+  static Future<void> _add(
+    Acting acting,
+    AlbumPreview album, {
+    Future<void> Function(Acting acting, AlbumDetail added)? then,
+  }) async {
+    final container = acting.container;
+    final String albumId;
+    try {
+      albumId = await container
+          .read(albumImportsProvider.notifier)
+          .add(album.musicbrainzId, catalogId: album.catalogId);
+      if (then == null) return;
+      await then(acting, await container.read(albumProvider(albumId).future));
+    } on ServerException catch (error) {
+      sayRefusal(acting.messenger, error);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final album = this.album;
-    final theme = Theme.of(context);
     final length = album?.tracks.fold<Duration>(
       Duration.zero,
       (total, track) => total + (track.duration ?? Duration.zero),
+    );
+    final online = ref.watch(onlineProvider);
+    final canPlay =
+        online &&
+        ref.watch(canStreamProvider) &&
+        (album?.tracks.isNotEmpty ?? false);
+    final adding = ref.watch(
+      albumImportsProvider.select(
+        (imports) => imports[musicbrainzId] is ImportRunning,
+      ),
     );
     return CollectionHeader(
       art: CoverArt(ArtSource.releaseGroup(musicbrainzId)),
@@ -125,17 +189,76 @@ class _Header extends ConsumerWidget {
         if (album != null) songsAndLength(album.tracks.length, length),
       ],
       actions: [
-        // Once it is added, the catalog's page for it takes this one's
-        // place.
-        if (album != null && ref.watch(onlineProvider)) ...[
-          AddOrOpen(
-            musicbrainzId: musicbrainzId,
-            title: album.title,
-            catalogId: null,
-            addLabel: 'Add to library',
+        if (album != null)
+          ...listActions(
+            play: ListPlayButton(
+              name: album.title,
+              isOurs: (item) =>
+                  isPlayedFrom(item, AlbumPlace(musicbrainzId: musicbrainzId)),
+              onPlay: canPlay ? () => _play(context, ref, album) : null,
+            ),
+            onShuffle: canPlay
+                ? () => _play(context, ref, album, shuffle: true)
+                : null,
+            // Once it is added, the library's page for it takes this one's
+            // place.
+            save: SaveButton(
+              saved: false,
+              busy: adding,
+              tooltip: 'Add to your library',
+              onPressed: online ? () => _add(actingOf(context), album) : null,
+            ),
+            download: DownloadButton(
+              status: const AlbumDownload(
+                wanted: 0,
+                saved: 0,
+                inProgress: false,
+                failed: false,
+              ),
+              noun: 'album',
+              onDownload: online && !adding
+                  ? () => _add(actingOf(context), album, then: downloadAlbum)
+                  : null,
+              onRemove: () {},
+            ),
+            menu: ListMenuButton(
+              tooltip: 'Album options',
+              items: (context) => [
+                ...queueEntries(
+                  context,
+                  ref,
+                  what: album.title,
+                  items: () => PlaybackController.previewItems(album),
+                ),
+                radioMenuItem(
+                  context,
+                  ref,
+                  RecentSeed([
+                    for (final track in album.tracks) track.musicbrainzId,
+                  ]),
+                  title: album.title,
+                ),
+                // Keeping its audio and bettering it keep the album, so
+                // they add it first.
+                keepOnServerEntry(
+                  ref,
+                  enabled: online && !adding,
+                  keep: () => _add(
+                    actingOf(context),
+                    album,
+                    then: (acting, added) =>
+                        keepAlbumOnServer(acting, added.album),
+                  ),
+                ),
+                PopupMenuItem(
+                  enabled: online && !adding,
+                  value: () =>
+                      _add(actingOf(context), album, then: upgradeAlbum),
+                  child: const Text('Find better audio'),
+                ),
+              ],
+            ),
           ),
-          Text('Not in your library', style: theme.textTheme.bodySmall),
-        ],
       ],
     );
   }

@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use super::Lane;
@@ -57,12 +57,52 @@ pub async fn enqueue_album(
     .bind(album_id)
     .fetch_all(&mut *tx)
     .await?;
+    let queued = enqueue_fills(&mut tx, tracks, requested_by).await?;
+    tx.commit().await?;
+    Ok(queued)
+}
 
+/// Queues a request for every track of the playlist that has no audio and
+/// is not already waiting for some, in the playlist's order. Returns how
+/// many were queued.
+pub async fn enqueue_playlist(
+    db: &SqlitePool,
+    playlist_id: Uuid,
+    requested_by: Option<Uuid>,
+) -> sqlx::Result<u32> {
+    let mut tx = db.begin().await?;
+    let tracks: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT e.track_id
+         FROM playlist_entry e
+         WHERE e.playlist_id = ?
+           AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = e.track_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM fetch_job j
+               WHERE j.track_id = e.track_id AND j.kind = 'fill'
+                 AND j.state IN ('queued', 'running')
+           )
+         ORDER BY e.position",
+    )
+    .bind(playlist_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let queued = enqueue_fills(&mut tx, tracks, requested_by).await?;
+    tx.commit().await?;
+    Ok(queued)
+}
+
+/// Queues a request for audio for each of `tracks`. Returns how many were
+/// queued.
+async fn enqueue_fills(
+    conn: &mut SqliteConnection,
+    tracks: Vec<Uuid>,
+    requested_by: Option<Uuid>,
+) -> sqlx::Result<u32> {
     let now = unix_now();
     let mut queued = 0;
     for track_id in tracks {
-        // The same track can be on an album twice; the index on waiting
-        // requests turns the second one away.
+        // The same track can be on an album or a playlist twice; the index
+        // on waiting requests turns the second one away.
         let inserted = sqlx::query(
             "INSERT OR IGNORE INTO fetch_job (id, track_id, state, requested_by, created_at)
              VALUES (?, ?, 'queued', ?, ?)",
@@ -71,11 +111,10 @@ pub async fn enqueue_album(
         .bind(track_id)
         .bind(requested_by)
         .bind(now)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
         queued += inserted.rows_affected() as u32;
     }
-    tx.commit().await?;
     Ok(queued)
 }
 
@@ -159,6 +198,27 @@ pub async fn album_status(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Vec<T
          ORDER BY MIN(at.disc), MIN(at.position)",
     )
     .bind(album_id)
+    .fetch_all(db)
+    .await
+}
+
+/// As [`album_status`], for the tracks of a playlist, in its order.
+pub async fn playlist_status(db: &SqlitePool, playlist_id: Uuid) -> sqlx::Result<Vec<TrackFetch>> {
+    sqlx::query_as(
+        "SELECT j.track_id, j.state, j.error
+         FROM fetch_job j
+         JOIN playlist_entry e ON e.track_id = j.track_id AND e.playlist_id = ?
+         WHERE j.kind = 'fill'
+           AND j.rowid = (
+               SELECT MAX(rowid) FROM fetch_job WHERE track_id = j.track_id AND kind = 'fill'
+           )
+           AND (j.state IN ('queued', 'running')
+                OR (j.state = 'failed'
+                    AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = j.track_id)))
+         GROUP BY j.track_id
+         ORDER BY MIN(e.position)",
+    )
+    .bind(playlist_id)
     .fetch_all(db)
     .await
 }

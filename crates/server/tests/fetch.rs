@@ -10,12 +10,14 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use common::{ALBUM, MusicFolder, audio_fixture, get, mount_album, post, send_raw, send_raw_as_is};
+use common::{
+    ALBUM, MusicFolder, audio_fixture, get, mount_album, post, send, send_raw, send_raw_as_is,
+};
 use modulo_server::fetch::{
     BoxFuture, Candidate, Fetcher, Lane, Source, SourceError, Wanted, jobs,
 };
 use modulo_server::storage::AudioStore;
-use modulo_server::{AppState, api};
+use modulo_server::{AppState, api, auth};
 use serde_json::{Value, json};
 use wiremock::MockServer;
 
@@ -613,4 +615,75 @@ async fn audio_of_a_song_nobody_keeps_stays_out_of_the_music_folder() {
     assert_eq!(album["tracks"][0]["renditions"][0]["provider"], "fake");
     assert_eq!(setup.stored_files().len(), 1);
     assert!(!music.path("Radiohead").exists());
+}
+
+#[tokio::test]
+async fn asking_for_a_playlist_queues_its_tracks_without_audio_for_those_who_may_see_it() {
+    let setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let album = setup.album().await;
+    let tracks: Vec<&str> = album["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|track| track["id"].as_str().unwrap())
+        .collect();
+    let (_, mix) = post(&setup.app, "/api/v1/playlists", json!({ "name": "Mix" })).await;
+    let mix = mix["id"].as_str().unwrap();
+    // The third track, the first, and the third again.
+    for track in [tracks[2], tracks[0], tracks[2]] {
+        let (status, body) = post(
+            &setup.app,
+            &format!("/api/v1/playlists/{mix}/tracks"),
+            json!({ "track_id": track }),
+        )
+        .await;
+        assert!(status.is_success(), "{body}");
+    }
+    let path = format!("/api/v1/playlists/{mix}/fetch");
+
+    let (status, before) = get(&setup.app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    assert_eq!(before, json!({ "available": true, "tracks": [] }));
+
+    let (status, asked) = post(&setup.app, &path, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    // Each track once, in the playlist's order.
+    assert_eq!(states(&asked), ["queued"; 2]);
+    assert_eq!(asked["tracks"][0]["track_id"], tracks[2]);
+    assert_eq!(asked["tracks"][1]["track_id"], tracks[0]);
+    let (_, again) = post(&setup.app, &path, json!({})).await;
+    assert_eq!(again, asked);
+    let jobs: u32 = sqlx::query_scalar("SELECT COUNT(*) FROM fetch_job")
+        .fetch_one(&setup.state.db)
+        .await
+        .unwrap();
+    assert_eq!(jobs, 2);
+
+    // Fetched, a track is no longer listed.
+    assert!(setup.fetcher.run_next().await.unwrap());
+    let (_, after) = get(&setup.app, &path).await;
+    assert_eq!(states(&after), ["queued"]);
+    assert_eq!(after["tracks"][0]["track_id"], tracks[0]);
+
+    // Someone it is not shared with is told there is no such playlist, as
+    // is anyone asking about one that does not exist.
+    let sam = auth::store::create_user(&setup.state.db, "sam", "!", false)
+        .await
+        .unwrap();
+    auth::store::create_session(&setup.state.db, sam.id, &auth::hash_token("sam"), "x")
+        .await
+        .unwrap();
+    for method in ["GET", "POST"] {
+        let request = Request::builder()
+            .method(method)
+            .uri(&path)
+            .header(header::AUTHORIZATION, "Bearer sam")
+            .body(Body::empty())
+            .unwrap();
+        let (status, body) = send(&setup.app, request).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {body}");
+    }
+    let unknown = "/api/v1/playlists/00000000-0000-4000-8000-000000000000/fetch";
+    let (status, _) = post(&setup.app, unknown, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

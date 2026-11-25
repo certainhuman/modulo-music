@@ -10,9 +10,10 @@ use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
 use crate::catalog::store;
+use crate::collections;
 use crate::fetch::jobs::{self, TrackFetch};
 
-/// How fetching stands for one album.
+/// How fetching stands for one album, or one playlist.
 #[derive(Debug, Serialize)]
 pub struct AlbumFetch {
     /// Whether the server has anywhere to fetch audio from. When it has not,
@@ -26,12 +27,16 @@ pub struct AlbumFetch {
 
 async fn status(state: &AppState, album_id: Uuid) -> Result<Json<AlbumFetch>, ApiError> {
     Ok(Json(AlbumFetch {
-        available: state
-            .fetcher
-            .as_ref()
-            .is_some_and(|fetcher| fetcher.can_fill()),
+        available: can_fill(state),
         tracks: jobs::album_status(&state.db, album_id).await?,
     }))
+}
+
+fn can_fill(state: &AppState) -> bool {
+    state
+        .fetcher
+        .as_ref()
+        .is_some_and(|fetcher| fetcher.can_fill())
 }
 
 async fn require_album(state: &AppState, album_id: Uuid) -> Result<(), ApiError> {
@@ -67,4 +72,52 @@ pub async fn request_album(
         .request_album(album_id, Some(session.user.id))
         .await?;
     status(&state, album_id).await
+}
+
+async fn playlist_fetch(state: &AppState, playlist_id: Uuid) -> Result<Json<AlbumFetch>, ApiError> {
+    Ok(Json(AlbumFetch {
+        available: can_fill(state),
+        tracks: jobs::playlist_status(&state.db, playlist_id).await?,
+    }))
+}
+
+/// For a playlist the person may see: their own, or one shared with them.
+async fn require_playlist(
+    state: &AppState,
+    session: &CurrentSession,
+    playlist_id: Uuid,
+) -> Result<(), ApiError> {
+    if collections::can_see(&state.db, session.user.id, playlist_id).await? {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound("playlist"))
+    }
+}
+
+pub async fn playlist_status(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path(playlist_id): Path<Uuid>,
+) -> Result<Json<AlbumFetch>, ApiError> {
+    require_playlist(&state, &session, playlist_id).await?;
+    playlist_fetch(&state, playlist_id).await
+}
+
+/// Queues a fetch for every track of the playlist that has no audio, as
+/// [`request_album`] does for an album's.
+pub async fn request_playlist(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path(playlist_id): Path<Uuid>,
+) -> Result<Json<AlbumFetch>, ApiError> {
+    let fetcher = state
+        .fetcher
+        .as_ref()
+        .filter(|fetcher| fetcher.can_fill())
+        .ok_or(ApiError::FetchDisabled)?;
+    require_playlist(&state, &session, playlist_id).await?;
+    fetcher
+        .request_playlist(playlist_id, Some(session.user.id))
+        .await?;
+    playlist_fetch(&state, playlist_id).await
 }

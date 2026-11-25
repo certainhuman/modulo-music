@@ -768,7 +768,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Album options'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Find better audio for the album'));
+    await tester.tap(find.text('Find better audio'));
     await tester.pump();
     await tester.pump();
 

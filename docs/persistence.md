@@ -47,7 +47,7 @@ Four rules follow from that:
 
 | What | Kind | How long |
 |---|---|---|
-| Downloads, with their covers, lyrics and levels | Kept | Until removed, which takes all of it; their size shows in Settings, with a limit if set |
+| Downloads, with their covers, lyrics and levels | Kept | Until removed, which takes all of it; their size shows in Settings, with a limit if set. Downloading an album adds it to the library, so the server keeps it too; a playlist is kept already |
 | The library, favourites and playlists, as last seen | Cached | Asked again whenever online; kept for offline |
 | Pages looked at but not saved (albums, playlists, lyrics) | Cached | 7 days. Online, every page is asked for again when it opens, so this copy only serves offline. |
 | Pictures | Cached | 300 MB on desktop and Android; about 50 MB in a browser, which holds them in memory |

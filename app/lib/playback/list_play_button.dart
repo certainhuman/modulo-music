@@ -22,8 +22,8 @@ class ListPlayButton extends ConsumerWidget {
   /// Whether a queue entry is one of the list's songs, played from it.
   final bool Function(QueueItem item) isOurs;
 
-  /// Plays the list from the start.
-  final VoidCallback onPlay;
+  /// Plays the list from the start; `null` while it cannot be played.
+  final VoidCallback? onPlay;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

@@ -38,3 +38,26 @@ final albumFetchProvider = FutureProvider.autoDispose
       if (fetch.waiting > 0) askAgainIn(fetchPollInterval);
       return fetch;
     });
+
+/// How the server's fetching of audio stands for a playlist's tracks, as
+/// [albumFetchProvider] for an album's.
+final playlistFetchProvider = FutureProvider.autoDispose
+    .family<AlbumFetch, String>((ref, playlistId) async {
+      void askAgainIn(Duration delay) {
+        if (!ref.mounted) return;
+        final timer = Timer(delay, ref.invalidateSelf);
+        ref.onDispose(timer.cancel);
+      }
+
+      final AlbumFetch fetch;
+      try {
+        fetch = await ref.watch(serverApiProvider).playlistFetch(playlistId);
+      } on SignedOutException {
+        rethrow;
+      } on ServerException {
+        askAgainIn(_pauseAfterTrouble);
+        rethrow;
+      }
+      if (fetch.waiting > 0) askAgainIn(fetchPollInterval);
+      return fetch;
+    });

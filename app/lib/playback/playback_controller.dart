@@ -585,6 +585,16 @@ class PlaybackController extends Notifier<PlaybackState> {
     return true;
   }
 
+  /// Plays [items] all in a random order, from the first that can be
+  /// played. Returns whether any could be.
+  Future<bool> playShuffled(List<QueueItem> items) async {
+    final shuffled = [...items]..shuffle(_random);
+    final start = shuffled.indexWhere(_canPlay());
+    if (start < 0) return false;
+    await playList(shuffled, startAt: start);
+    return true;
+  }
+
   final _random = math.Random();
 
   /// Whether a track can be played now.
@@ -1050,25 +1060,39 @@ class PlaybackController extends Notifier<PlaybackState> {
   ///
   /// The server first makes sure the one tapped can be played: if it
   /// cannot, this throws saying why, and what was playing carries on.
-  Future<void> playPreview(AlbumPreview album, {required int startAt}) async {
-    final tapped = album.tracks.elementAtOrNull(startAt);
+  ///
+  /// [shuffle] plays all of it in a random order instead.
+  Future<void> playPreview(
+    AlbumPreview album, {
+    int startAt = 0,
+    bool shuffle = false,
+  }) async {
+    final items = previewItems(album);
+    if (shuffle) {
+      items.shuffle(_random);
+      startAt = 0;
+    }
+    final tapped = items.elementAtOrNull(startAt)?.recording;
     if (tapped == null) return;
-    final starting = ref.read(startingProvider.notifier)
-      ..start(tapped.musicbrainzId);
+    final starting = ref.read(startingProvider.notifier)..start(tapped);
     try {
-      await ref.read(serverApiProvider).ready(tapped.musicbrainzId);
-      await playList([
-        for (final track in album.tracks)
-          QueueItem.upcoming(
-            track.upcoming,
-            albumTitle: album.title,
-            albumMusicbrainzId: album.musicbrainzId,
-          ),
-      ], startAt: startAt);
+      await ref.read(serverApiProvider).ready(tapped);
+      await playList(items, startAt: startAt);
     } finally {
-      starting.done(tapped.musicbrainzId);
+      starting.done(tapped);
     }
   }
+
+  /// An album looked at without adding it, as the queue holds it: each
+  /// song by its recording, added as it starts.
+  static List<QueueItem> previewItems(AlbumPreview album) => [
+    for (final track in album.tracks)
+      QueueItem.upcoming(
+        track.upcoming,
+        albumTitle: album.title,
+        albumMusicbrainzId: album.musicbrainzId,
+      ),
+  ];
 
   /// Adds [items] to the end of the queue.
   Future<void> append(List<QueueItem> items, {bool here = false}) async {

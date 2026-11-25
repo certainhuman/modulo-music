@@ -9,6 +9,7 @@ import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/widgets/collection_page.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -55,7 +56,7 @@ void main() {
       expect(inHeader('Radiohead · 1993'), findsOneWidget);
       expect(find.text('You'), findsOneWidget);
       expect(find.text('Creep'), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, 'Add to library'), findsOne);
+      expect(find.byTooltip('Add to your library'), findsOne);
       // Nothing was added.
       expect(app.server.imports, isEmpty);
 
@@ -92,6 +93,25 @@ void main() {
       expect(app.server.imports, isEmpty);
     });
 
+    testWidgets('its row plays it from the start, or shuffled, without '
+        'adding it', (tester) async {
+      final app = await _lookAtPabloHoney(tester, streaming: true);
+      Finder inHeader(Finder finder) =>
+          find.descendant(of: find.byType(CollectionHeader), matching: finder);
+
+      await tester.tap(find.byTooltip('Play Pablo Honey'));
+      await tester.pumpAndSettle();
+      expect(app.engine.queue, hasLength(12));
+      expect(_playback(tester).index, 0);
+      expect(_playback(tester).current!.albumTitle, 'Pablo Honey');
+      expect(find.byTooltip('Pause Pablo Honey'), findsOneWidget);
+
+      await tester.tap(inHeader(find.byTooltip('Shuffle')));
+      await tester.pumpAndSettle();
+      expect(app.engine.queue, hasLength(12));
+      expect(app.server.imports, isEmpty);
+    });
+
     testWidgets('a track the server cannot stream says why, and nothing '
         'changes', (tester) async {
       final app = await _lookAtPabloHoney(tester, streaming: true);
@@ -117,15 +137,25 @@ void main() {
       final app = await _lookAtPabloHoney(tester);
       expect(trackStatus('No audio  3:57'), findsOneWidget);
       expect(tester.widget<ListTile>(_row('Creep')).enabled, isFalse);
-      expect(find.byTooltip('Album options'), findsNothing);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(
+                of: find.byTooltip('Play Pablo Honey'),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Add to library'));
+      await tester.tap(find.byTooltip('Add to your library'));
       await tester.pumpAndSettle();
       expect(app.server.imports, [pabloHoneyMusicbrainzId]);
 
       // The library's page for it, in its place.
-      expect(find.text('Add to library'), findsNothing);
-      expect(find.byTooltip('Album options'), findsOneWidget);
+      expect(find.byTooltip('Add to your library'), findsNothing);
+      expect(find.byTooltip('Remove from your library'), findsOneWidget);
       expect(inHeader('Radiohead · 1993'), findsOneWidget);
       expect(trackStatus('No audio  3:57'), findsOneWidget);
       // And going back leads to the results it was opened from.

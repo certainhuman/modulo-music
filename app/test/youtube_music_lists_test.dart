@@ -118,7 +118,7 @@ void main() {
       expect(find.text('A Journey (A Dream of Flight)'), findsOneWidget);
       // An artist other than the album's is said.
       expect(find.text('Someone Else'), findsOneWidget);
-      expect(find.text('Not in your library'), findsOneWidget);
+      expect(find.byTooltip('Add to your library'), findsOneWidget);
 
       await tester.tap(find.text('A Shooting Star'));
       await tester.pumpAndSettle();
@@ -179,14 +179,14 @@ void main() {
       await tester.tap(find.text('The Wind Rises Soundtrack'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Add to library'));
+      await tester.tap(find.byTooltip('Add to your library'));
       await tester.pumpAndSettle();
 
       expect(server.linksAdded, [
         {'url': _soundtrackLink, 'library': true},
       ]);
       expect(find.text('Open'), findsWidgets);
-      expect(find.text('Not in your library'), findsNothing);
+      expect(find.byTooltip('Remove from your library'), findsOneWidget);
     });
 
     testWidgets('have a shelf of their own among everything found, which '
@@ -265,7 +265,7 @@ void main() {
         find.textContaining('By Denver Pascua', findRichText: true),
         findsOneWidget,
       );
-      expect(find.text('Save as playlist'), findsOneWidget);
+      expect(find.byTooltip('Save as playlist'), findsOneWidget);
 
       await tester.tap(find.text('A Shooting Star'));
       await tester.pumpAndSettle();

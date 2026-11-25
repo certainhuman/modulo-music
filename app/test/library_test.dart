@@ -610,11 +610,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Paranoid Android'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Add to library'));
+      await tester.tap(find.byTooltip('Add to your library'));
       await tester.pumpAndSettle();
 
       expect(server.libraryChanges, ['save $okComputerAlbumId']);
-      expect(find.text('Add to library'), findsNothing);
+      expect(find.byTooltip('Add to your library'), findsNothing);
+      expect(find.byTooltip('Remove from your library'), findsOneWidget);
       // And its menu can take it out again.
       await tester.tap(find.byTooltip('Album options'));
       await tester.pumpAndSettle();

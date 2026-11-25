@@ -11,6 +11,7 @@ import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 
 import 'support/app_harness.dart';
@@ -85,18 +86,26 @@ void main() {
       expect(_listed(tester), ['OK Computer']);
     });
 
-    testWidgets('marks the album playing', (tester) async {
+    testWidgets('marks the album playing, as its rows are, and paused', (
+      tester,
+    ) async {
       await pumpApp(tester, desktop, sidebarFolded: false);
       await _play(tester);
 
-      expect(
-        _inSidebar(
-          find.byWidgetPredicate(
-            (widget) => widget is Icon && widget.semanticLabel == 'Playing',
-          ),
-        ),
-        findsOneWidget,
-      );
+      final mark = _inSidebar(find.byType(PlayingBars));
+      expect(mark, findsOneWidget);
+      expect(tester.widget<PlayingBars>(mark).playing, isTrue);
+
+      await tester.tap(find.byTooltip('Pause'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<PlayingBars>(mark).playing, isFalse);
+    });
+
+    testWidgets('folded, marks the cover of what is playing', (tester) async {
+      await pumpApp(tester, desktop, sidebarFolded: true);
+      await _play(tester);
+
+      expect(_inSidebar(find.byType(PlayingBars)), findsOneWidget);
     });
 
     testWidgets('its library icon opens the library, folded or not', (

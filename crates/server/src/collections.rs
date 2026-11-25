@@ -451,6 +451,22 @@ pub async fn create_playlist_named_after(
     Err(NameError::Taken)
 }
 
+/// Whether the account may see the playlist: its own, or one shared with
+/// it.
+pub async fn can_see(db: &SqlitePool, account: Uuid, playlist: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM playlist p
+             LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = ?1
+             WHERE p.id = ?2 AND (p.account_id = ?1 OR s.account_id IS NOT NULL)
+         )",
+    )
+    .bind(account)
+    .bind(playlist)
+    .fetch_one(db)
+    .await
+}
+
 /// One of the account's playlists with its tracks in order. `None` if the
 /// account has no such playlist.
 pub async fn playlist(

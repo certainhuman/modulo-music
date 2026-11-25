@@ -174,6 +174,10 @@ pub fn router(state: AppState) -> Router {
         .route("/me/artists/{id}", put(me::follow).delete(me::unfollow))
         .route("/accounts", get(collections::people))
         .route("/playlists/{id}/copy", post(collections::copy_playlist))
+        .route(
+            "/playlists/{id}/fetch",
+            get(fetch::playlist_status).post(fetch::request_playlist),
+        )
         .route("/playlists/{id}/shares", get(collections::shares))
         .route(
             "/playlists/{id}/shares/{account_id}",

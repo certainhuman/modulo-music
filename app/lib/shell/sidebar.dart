@@ -12,6 +12,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/destination.dart';
@@ -19,7 +20,10 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/wordmark.dart';
+import 'package:modulo/widgets/art_image.dart' show artCorner;
+import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
+import 'package:modulo/widgets/track_row.dart' show CoverMark;
 
 /// Which of the library the sidebar lists; everything when none is chosen.
 enum SidebarShows {
@@ -147,7 +151,6 @@ class _Item {
     required this.place,
     required this.kind,
     this.added,
-    this.albumId,
     this.pinned = false,
   });
 
@@ -157,9 +160,6 @@ class _Item {
   final Place place;
   final SidebarShows kind;
   final DateTime? added;
-
-  /// For an album: what the player has playing from it.
-  final String? albumId;
 
   /// Favourite songs, which stay at the top.
   final bool pinned;
@@ -245,8 +245,9 @@ class _SidebarState extends ConsumerState<Sidebar> {
           kind: SidebarShows.playlists,
           pinned: true,
         ),
-      if (showing(SidebarShows.playlists))
-        for (final playlist in playlists)
+      for (final playlist in playlists)
+        if (showing(SidebarShows.playlists) ||
+            (saved != null && saved.hasAllOfPlaylist(playlist.id)))
           _Item(
             title: playlist.name,
             detail: playlist.isOwner
@@ -269,7 +270,6 @@ class _SidebarState extends ConsumerState<Sidebar> {
             ),
             kind: SidebarShows.albums,
             added: album.addedAt,
-            albumId: album.id,
           ),
       if (showing(SidebarShows.artists))
         for (final artist in artists)
@@ -562,9 +562,13 @@ class _Library extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
-    final playingAlbum = ref.watch(
-      playbackProvider.select((state) => state.current?.albumId),
+    final (current, playing) = ref.watch(
+      playbackProvider.select((state) => (state.current, state.playing)),
     );
+    // Whether what is playing is from [item], and if so, whether it plays
+    // or is paused.
+    bool? markOf(_Item item) =>
+        current != null && isPlayedFrom(current, item.place) ? playing : null;
     // Nothing is saved where nothing can be, as in a web browser.
     final downloadsAvailable = ref.watch(downloadsAvailableProvider);
     final order = ref.watch(sidebarLayoutProvider).order;
@@ -636,7 +640,10 @@ class _Library extends ConsumerWidget {
                         child: SizedBox(
                           height: _foldedRow,
                           child: Center(
-                            child: CollectionArtView(art: item.art, size: 48),
+                            child: _MarkedArt(
+                              art: item.art,
+                              playing: markOf(item),
+                            ),
                           ),
                         ),
                       ),
@@ -839,9 +846,7 @@ class _Library extends ConsumerWidget {
                   itemCount: items.length,
                   itemBuilder: (context, index) => _LibraryRow(
                     item: items[index],
-                    playing:
-                        playingAlbum != null &&
-                        items[index].albumId == playingAlbum,
+                    playing: markOf(items[index]),
                   ),
                 ),
         ),
@@ -855,8 +860,9 @@ class _LibraryRow extends ConsumerWidget {
 
   final _Item item;
 
-  /// Whether what is playing is from it.
-  final bool playing;
+  /// Whether what is playing is from it, and if so, whether it plays or
+  /// is paused; `null` if it is not.
+  final bool? playing;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -869,7 +875,7 @@ class _LibraryRow extends ConsumerWidget {
         padding: const EdgeInsets.all(Space.sm),
         child: Row(
           children: [
-            CollectionArtView(art: item.art, size: 48),
+            _MarkedArt(art: item.art, playing: playing),
             const SizedBox(width: Space.md),
             Expanded(
               child: Column(
@@ -880,7 +886,7 @@ class _LibraryRow extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall?.copyWith(
-                      color: playing ? colors.accent : null,
+                      color: playing != null ? colors.accent : null,
                     ),
                   ),
                   Text(
@@ -892,16 +898,42 @@ class _LibraryRow extends ConsumerWidget {
                 ],
               ),
             ),
-            if (playing)
-              Icon(
-                Icons.volume_up,
-                size: 18,
-                color: colors.accent,
-                semanticLabel: 'Playing',
-              ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// A cover in the sidebar, with the mark of what is playing over it, as a
+/// track's row has, while what plays is from it: [playing] says whether it
+/// plays or is paused, and `null` that it is not from it.
+class _MarkedArt extends StatelessWidget {
+  const _MarkedArt({required this.art, required this.playing});
+
+  final CollectionArt art;
+  final bool? playing;
+
+  static const _size = 48.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = CollectionArtView(art: art, size: _size);
+    final playing = this.playing;
+    if (playing == null) return cover;
+    final mark = CoverMark(child: PlayingBars(playing: playing));
+    return Stack(
+      children: [
+        cover,
+        Positioned.fill(
+          child: art is PhotoArt
+              ? ClipOval(child: mark)
+              : ClipRRect(
+                  borderRadius: BorderRadius.circular(artCorner(_size)),
+                  child: mark,
+                ),
+        ),
+      ],
     );
   }
 }

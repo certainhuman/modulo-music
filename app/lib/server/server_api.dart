@@ -783,6 +783,24 @@ class ServerApi {
   Future<AlbumFetch> requestAlbumFetch(String albumId) async =>
       AlbumFetch.fromJson(await _post(_fetchPath(albumId), null));
 
+  static List<String> _playlistFetchPath(String playlistId) => [
+    'api',
+    'v1',
+    'playlists',
+    playlistId,
+    'fetch',
+  ];
+
+  /// How the server's fetching of audio stands for a playlist's tracks, as
+  /// [albumFetch] for an album's.
+  Future<AlbumFetch> playlistFetch(String playlistId) async =>
+      AlbumFetch.fromJson(await _get(_playlistFetchPath(playlistId)));
+
+  /// Asks the server to fetch audio for every track of the playlist that
+  /// has none, as [requestAlbumFetch] for an album's.
+  Future<AlbumFetch> requestPlaylistFetch(String playlistId) async =>
+      AlbumFetch.fromJson(await _post(_playlistFetchPath(playlistId), null));
+
   // --- Playing straight from a search ----------------------------------------
 
   /// Makes sure a recording can be played now, streaming it if the server

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/features/library/list_actions.dart' show Acting;
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/features/admin/admin_format.dart';
@@ -81,9 +82,8 @@ Future<void> upgradeTrack(BuildContext context, ListedTrack listed) async {
 
 /// Asks the server to look for better audio for every track of an album.
 /// Each of its rows then says where it is in line.
-Future<void> upgradeAlbum(BuildContext context, AlbumDetail album) async {
-  final messenger = ScaffoldMessenger.of(context);
-  final container = ProviderScope.containerOf(context, listen: false);
+Future<void> upgradeAlbum(Acting acting, AlbumDetail album) async {
+  final (:messenger, :container) = acting;
   try {
     await container.read(serverApiProvider).requestAlbumUpgrade(album.album.id);
   } on ServerException catch (error) {

@@ -276,6 +276,7 @@ under `/api/v1`:
 | `POST /catalog/albums/{id}/fetch` | Queue a fetch of audio for each of the album's tracks that has none. |
 | `POST /catalog/albums/{id}/refresh` | Read the album again from wherever it came from: MusicBrainz, the music folder, the page it was added from. Answers `{"album", "refreshed", "problems", "added"}`. See Refreshing an album. |
 | `GET /catalog/albums/{id}/fetch` | Whether the server can fetch at all (`available`), and which of the album's tracks are `queued`, `running` or `failed`, with the reason. |
+| `POST /playlists/{id}/fetch`, `GET /playlists/{id}/fetch` | The same for a playlist's tracks, in its order, for a playlist of yours or shared with you (404 `not_found` otherwise). |
 | `GET /catalog/artists`, `GET /catalog/artists/{id}` | List artists; one artist with their albums. |
 | `GET /catalog/artists/{id}/youtube-music` | A catalog artist's page from their page on YouTube Music, for an artist some of whose songs came from there, which the app shows when MusicBrainz does not know them or lists nothing of theirs: `catalog_id`, `name`, `page` (their page there), `picture` (the wide one at its top), whether you are `following` them, `releases` (their albums, then their singles and EPs, as album search offers YouTube Music's: `link`, `title`, `artist`, `kind`, `year`, `picture`, and `catalog_id` if it was added already) and `popular`, as on `GET /metadata/artists/{id}`. The artist is found through their songs that came from YouTube, which say which artist on YouTube Music they are; for an artist with none, `page` is `null` and `releases` empty. What YouTube Music says is kept for an hour. 503 `youtube_music_unavailable` when YouTube Music cannot be asked directly. |
 | `GET /catalog/tracks/{id}` | One track, with its renditions. |
@@ -651,8 +652,8 @@ have none, from YouTube Music, by running
 What you fetch is your responsibility. Check that you are allowed to, for
 the music in question and where you live.
 
-A fetch is asked for per album and worked through in the background, one
-track at a time, about ten seconds each. For each track the server:
+A fetch is asked for per album or per playlist and worked through in the
+background, one track at a time, about ten seconds each. For each track the server:
 
 1. Searches YouTube Music's songs for the artist and title, and looks at the
    first four results. The search is asked of YouTube Music directly (see
@@ -1170,6 +1171,11 @@ clears it. Where the system asks for less movement, nothing moves that
 need not: the bars by the playing track, the light passing over what loads,
 and the bars behind the mini player, which are not drawn at all.
 
+What is playing is marked the same wherever it shows: three bars that
+bounce while it plays and the pause sign while it is paused, by its row in
+a list (on its cover, for a row with one), and on the cover of the album or
+playlist it plays from in the sidebar, folded or not.
+
 Everything fits a phone 360 wide with text 1.3 times its usual size, and
 every button that is only an icon says what it does when pointed at, and
 to screen readers.
@@ -1482,13 +1488,22 @@ chip only what is downloaded to the device, as the Library always does
 without the server. In a wide window, lists of songs show each song's album in a
 column, under the heads of the columns.
 
-An album's page has Play and Shuffle under its title, and "Add to library"
-when it is in the catalog but not in yours; its menu refreshes it, saying
-what it gained and what could not be read again, and removes it. A
-refreshed album's cover changes where it is shown at once, on the device
-too for an album downloaded. An
-artist's page has Follow, and the ticks on their releases mark what is in
-your library.
+An album's page and a playlist's have the same row under the title,
+whether or not the album or playlist is yours: Play (Pause while one of
+its songs plays), Shuffle, a plus that adds it to your library or saves it
+among your playlists and a tick that takes it out again (asking first for
+a playlist), Download, and a menu with Play next, Add to queue, Start
+radio and "Keep on server" (or "Get audio" where the server cannot
+stream). An album's menu also finds better audio for it, refreshes it,
+saying what it gained and what could not be read again, and removes it; a
+playlist's renames, shares or deletes it, or, shared with you, saves a
+copy or stops showing it. None of it needs the album added first; what
+keeps audio (downloading, keeping on the server, finding better audio)
+adds it, so the server keeps it too. Favourite songs have the row too,
+without the plus; their Download is the setting that downloads every
+favourite. A refreshed album's cover changes where it is shown at once,
+on the device too for an album downloaded. An artist's page has Follow,
+and the ticks on their releases mark what is in your library.
 
 ### Finding and adding music
 
@@ -1711,6 +1726,11 @@ library instead.
 - Downloaded audio is always played from the device, online or not.
 - Tracks the server streams cannot be played offline, unless they were
   downloaded after the server kept a copy.
+- Albums and playlists download from their page. A track the server has no
+  audio for yet is asked of it, and downloads once it arrives, whether or
+  not the page is still open; one added to a downloaded playlist later
+  downloads too, one taken out goes unless something else downloaded has
+  it, and a deleted playlist takes its download with it.
 - Downloads are the server's best rendition as it is, so lossless albums take
   lossless space. Each download remembers which rendition it is. When the
   server later has a better one, as after an upgrade, opening the album

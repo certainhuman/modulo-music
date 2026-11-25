@@ -531,6 +531,20 @@ impl Fetcher {
         Ok(queued)
     }
 
+    /// Queues a request for each track of the playlist that has no audio.
+    /// Returns how many were queued.
+    pub async fn request_playlist(
+        &self,
+        playlist_id: Uuid,
+        requested_by: Option<Uuid>,
+    ) -> sqlx::Result<u32> {
+        let queued = jobs::enqueue_playlist(&self.db, playlist_id, requested_by).await?;
+        if queued > 0 {
+            self.wake.notify_one();
+        }
+        Ok(queued)
+    }
+
     /// Works on the request that has waited longest. Returns `false` if
     /// none was waiting.
     ///

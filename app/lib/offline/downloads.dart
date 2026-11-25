@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/library/collections.dart'
+    show playlistsProvider;
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_limit.dart';
@@ -17,11 +19,16 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 
+/// How often a download whose audio the server is getting is looked at
+/// again, while it is: see [Downloads.followFetch].
+const fetchFollowEvery = Duration(seconds: 30);
+
 /// Whether this app can save music on the device it runs on. A web browser
 /// cannot, so the web app shows no way to.
 final downloadsAvailableProvider = Provider<bool>((ref) => true);
 
-/// How far along the audio of one album is in being saved to this device.
+/// How far along the audio of one album, or one playlist, is in being
+/// saved to this device.
 class AlbumDownload {
   const AlbumDownload({
     required this.wanted,
@@ -33,7 +40,7 @@ class AlbumDownload {
     this.waitingForRoom = false,
   });
 
-  /// How many of the album's tracks the person asked to keep.
+  /// How many of its tracks the person asked to keep.
   final int wanted;
   final int saved;
 
@@ -63,10 +70,21 @@ class AlbumDownload {
 /// whole library go by. Watched through [DownloadsState.savedAudio], they
 /// are not filtered and sorted again each time a download moves on.
 class SavedAudio {
-  const SavedAudio(this._wanted, this._saved);
+  const SavedAudio(this._wanted, this._saved, [this._playlists = const {}]);
 
   final Map<String, List<String>> _wanted;
   final Map<String, Uri> _saved;
+  final Map<String, List<String>> _playlists;
+
+  /// Whether every track asked for of the playlist is saved.
+  bool hasAllOfPlaylist(String playlistId) {
+    final tracks = _playlists[playlistId] ?? const <String>[];
+    return tracks.isNotEmpty && tracks.every(_saved.containsKey);
+  }
+
+  /// Whether any of the tracks asked for of the playlist is saved.
+  bool hasAnyOfPlaylist(String playlistId) =>
+      (_playlists[playlistId] ?? const []).any(_saved.containsKey);
 
   bool isSaved(String trackId) => _saved.containsKey(trackId);
 
@@ -90,11 +108,15 @@ class SavedAudio {
   bool operator ==(Object other) =>
       other is SavedAudio &&
       identical(other._wanted, _wanted) &&
-      identical(other._saved, _saved);
+      identical(other._saved, _saved) &&
+      identical(other._playlists, _playlists);
 
   @override
-  int get hashCode =>
-      Object.hash(identityHashCode(_wanted), identityHashCode(_saved));
+  int get hashCode => Object.hash(
+    identityHashCode(_wanted),
+    identityHashCode(_saved),
+    identityHashCode(_playlists),
+  );
 }
 
 class DownloadsState {
@@ -102,6 +124,7 @@ class DownloadsState {
     this.saved = const {},
     this.renditions = const {},
     this.wanted = const {},
+    this.playlists = const {},
     this.favourites = const {},
     this.leaving = const {},
     this.active,
@@ -123,6 +146,11 @@ class DownloadsState {
 
   /// The tracks the person asked to keep, by album.
   final Map<String, List<String>> wanted;
+
+  /// The tracks kept for being in a playlist the person asked to keep, by
+  /// playlist: those of them the server has audio for, as the playlist
+  /// last stood.
+  final Map<String, List<String>> playlists;
 
   /// The tracks kept for being favourites, while the setting to download
   /// them is on: see [downloadFavouritesProvider].
@@ -153,9 +181,9 @@ class DownloadsState {
   /// whether or not anything is left to download.
   final bool waitingForWiFi;
 
-  /// The cover kept on the device for each track in [favourites] or
-  /// [leaving], by the key it is kept under, where it has one: see
-  /// [ArtSource.key]. A downloaded album's is known by the album.
+  /// The cover kept on the device for each track in [favourites],
+  /// [leaving] or [playlists], by the key it is kept under, where it has
+  /// one: see [ArtSource.key]. A downloaded album's is known by the album.
   final Map<String, String> covers;
 
   /// How many bytes the downloaded audio takes up on the device, once
@@ -168,14 +196,23 @@ class DownloadsState {
 
   bool isSaved(String trackId) => saved.containsKey(trackId);
 
-  SavedAudio get savedAudio => SavedAudio(wanted, saved);
+  SavedAudio get savedAudio => SavedAudio(wanted, saved, playlists);
 
-  /// Every track something keeps on the device: a downloaded album, or
-  /// being a favourite, now or until lately.
+  /// Every track something keeps on the device: a downloaded album or
+  /// playlist, or being a favourite, now or until lately.
   Set<String> get kept => {
     for (final tracks in wanted.values) ...tracks,
+    for (final tracks in playlists.values) ...tracks,
     ...favourites,
     ...leaving.keys,
+  };
+
+  /// The tracks whose cover is noted in [covers]: those kept one by one,
+  /// for being a favourite or in a playlist, rather than with their album.
+  Set<String> get keptOneByOne => {
+    ...favourites,
+    ...leaving.keys,
+    for (final tracks in playlists.values) ...tracks,
   };
 
   /// The rendition that [trackId] plays from on this device: `null` if it
@@ -188,8 +225,19 @@ class DownloadsState {
       active?.trackId == trackId ||
       waiting.any((job) => job.trackId == trackId);
 
-  AlbumDownload album(String albumId) {
-    final tracks = wanted[albumId] ?? const <String>[];
+  AlbumDownload album(String albumId) =>
+      _of(wanted[albumId] ?? const <String>[]);
+
+  /// How far along the favourites are, while the setting downloads them:
+  /// see [downloadFavouritesProvider].
+  AlbumDownload get favouritesDownload => _of([...favourites]);
+
+  /// How far along a playlist asked to be kept is, as [album] says of an
+  /// album.
+  AlbumDownload playlist(String playlistId) =>
+      _of(playlists[playlistId] ?? const <String>[]);
+
+  AlbumDownload _of(List<String> tracks) {
     final inProgress = tracks.any(isQueued);
     return AlbumDownload(
       wanted: tracks.length,
@@ -206,6 +254,7 @@ class DownloadsState {
     Map<String, Uri>? saved,
     Map<String, String>? renditions,
     Map<String, List<String>>? wanted,
+    Map<String, List<String>>? playlists,
     Set<String>? favourites,
     Map<String, DateTime>? leaving,
     List<DownloadJob>? waiting,
@@ -219,6 +268,7 @@ class DownloadsState {
     saved: saved ?? this.saved,
     renditions: renditions ?? this.renditions,
     wanted: wanted ?? this.wanted,
+    playlists: playlists ?? this.playlists,
     favourites: favourites ?? this.favourites,
     leaving: leaving ?? this.leaving,
     active: active,
@@ -237,6 +287,7 @@ class DownloadsState {
         saved: saved,
         renditions: renditions,
         wanted: wanted,
+        playlists: playlists,
         favourites: favourites,
         leaving: leaving,
         active: active,
@@ -255,9 +306,9 @@ final downloadsProvider = NotifierProvider<Downloads, DownloadsState>(
   Downloads.new,
 );
 
-/// Saves albums' audio to this device, one track at a time, and remembers
-/// which albums the person asked to keep. With the setting on, it keeps the
-/// person's favourite tracks too.
+/// Saves albums' and playlists' audio to this device, one track at a time,
+/// and remembers which the person asked to keep. With the setting on, it
+/// keeps the person's favourite tracks too.
 ///
 /// Everything it is doing is saved as it goes, so a download interrupted by
 /// a lost connection or a closed app carries on, from where it stopped, as
@@ -290,8 +341,8 @@ class Downloads extends Notifier<DownloadsState> {
   }
 
   /// The documents the downloads need, as the list of them saved in
-  /// [store] says: that list, and the pages of their albums and their
-  /// tracks' lyrics. Levels are apart, see [LevelsLibrary].
+  /// [store] says: that list, the pages of their albums and playlists, and
+  /// their tracks' lyrics. Levels are apart, see [LevelsLibrary].
   static Future<Set<String>> keptDocuments(OfflineStore store) async {
     final document = await store.readDocument(_document);
     final albums = document?['albums'];
@@ -300,6 +351,13 @@ class Downloads extends Notifier<DownloadsState> {
       if (albums is Json)
         for (final MapEntry(key: albumId, value: tracks) in albums.entries) ...[
           LibraryRepository.albumDocument(albumId),
+          for (final track in tracks as List<dynamic>)
+            LibraryRepository.lyricsDocument(track as String),
+        ],
+      if (document?['playlists'] case final Json playlists)
+        for (final MapEntry(key: playlistId, value: tracks)
+            in playlists.entries) ...[
+          LibraryRepository.playlistDocument(playlistId),
           for (final track in tracks as List<dynamic>)
             LibraryRepository.lyricsDocument(track as String),
         ],
@@ -337,6 +395,17 @@ class Downloads extends Notifier<DownloadsState> {
   /// Goes off when the first of [DownloadsState.leaving] is due to go.
   Timer? _leavingTimer;
 
+  /// Whether kept playlists are followed as the list of playlists changes,
+  /// in this era: see [_followPlaylists].
+  bool _followingPlaylists = false;
+
+  /// The kept albums and playlists whose audio the server is getting, as
+  /// `album:<id>` or `playlist:<id>`: looked at again every
+  /// [fetchFollowEvery] until the server is done, so that each track is
+  /// downloaded as its audio arrives, whether or not its page is open.
+  final _fetching = <String>{};
+  Timer? _fetchTimer;
+
   DateTime _now() => ref.read(clockProvider)();
 
   @override
@@ -353,10 +422,14 @@ class Downloads extends Notifier<DownloadsState> {
     if (_signIn != null && signIn != _signIn) unawaited(_transport.reset());
     _signIn = signIn;
     final era = ++_era;
+    _followingPlaylists = false;
+    _fetching.clear();
     // Work begun in this era stops when the provider goes, too.
     ref.onDispose(() {
       _era++;
       _leavingTimer?.cancel();
+      _fetchTimer?.cancel();
+      _fetchTimer = null;
     });
     // Whoever is signed in, if anyone: it is the device's setting, and a
     // transport may hold downloads the app left it.
@@ -430,6 +503,12 @@ class Downloads extends Notifier<DownloadsState> {
           for (final MapEntry(key: albumId, value: tracks) in albums.entries)
             albumId: [...(tracks as List<dynamic>).cast<String>()],
       },
+      playlists: {
+        if (document?['playlists'] case final Json playlists)
+          for (final MapEntry(key: playlistId, value: tracks)
+              in playlists.entries)
+            playlistId: [...(tracks as List<dynamic>).cast<String>()],
+      },
       favourites: {
         if (document?['favourites'] case final List<dynamic> favourites)
           ...favourites.cast<String>(),
@@ -460,11 +539,53 @@ class Downloads extends Notifier<DownloadsState> {
     );
     if (finished.isNotEmpty) await _save();
     _watchLeaving();
+    _watchPlaylists(era);
     unawaited(_work());
+  }
+
+  /// Once a playlist is kept, follows the list of playlists: as it changes,
+  /// each kept playlist is looked at again and its download brought in line
+  /// with it, and one no longer listed (deleted, or no longer shared with
+  /// the person) is removed.
+  void _watchPlaylists(int era) {
+    if (_followingPlaylists || state.playlists.isEmpty || !_current(era)) {
+      return;
+    }
+    _followingPlaylists = true;
+    ref.listen(playlistsProvider, (_, next) {
+      if (next case AsyncData(:final value) when !next.isLoading) {
+        unawaited(_followPlaylists(value, era));
+      }
+    });
+  }
+
+  Future<void> _followPlaylists(List<Playlist> listed, int era) async {
+    await _ready;
+    if (!_current(era)) return;
+    final ids = {for (final playlist in listed) playlist.id};
+    final library = ref.read(libraryRepositoryProvider);
+    for (final id in state.playlists.keys.toList()) {
+      if (!_current(era)) return;
+      if (!ids.contains(id)) {
+        // Only as the server says: a copy kept offline may be behind.
+        if (ref.read(onlineProvider)) await removePlaylist(id);
+        continue;
+      }
+      try {
+        await followPlaylist(await library.playlist(id));
+      } on ServerException catch (error) {
+        log(
+          'Could not look again at a kept playlist',
+          name: 'modulo.downloads',
+          error: error,
+        );
+      }
+    }
   }
 
   Future<void> _save() => _store.writeDocument(_document, {
     'albums': state.wanted,
+    'playlists': state.playlists,
     'favourites': [...state.favourites],
     'leaving': {
       for (final MapEntry(:key, :value) in state.leaving.entries)
@@ -480,12 +601,12 @@ class Downloads extends Notifier<DownloadsState> {
   });
 
   /// Keeps an album on this device: every track of it that the server has
-  /// audio for. Calling it again retries whatever is still missing.
+  /// audio for, and each of the rest once it has (see [checkForNewer]).
+  /// Calling it again retries whatever is still missing.
   Future<void> keepAlbum(AlbumDetail album) async {
     final jobs = [
       for (final entry in album.tracks) ?DownloadJob.best(entry.track),
     ];
-    if (jobs.isEmpty) return;
     // Its cover too, so the album looks the same offline, and its lyrics.
     unawaited(
       ref
@@ -513,6 +634,97 @@ class Downloads extends Notifier<DownloadsState> {
     await _save();
     unawaited(_work());
     unawaited(_keepLevels(jobs));
+  }
+
+  /// Keeps a playlist on this device: every track of it that the server
+  /// has audio for, with the cover of each track's album and its lyrics.
+  /// Calling it again retries whatever is still missing.
+  Future<void> keepPlaylist(PlaylistDetail playlist) async {
+    await _ready;
+    if (_signIn == null) return;
+    await _keepPlaylist(playlist, retry: true);
+  }
+
+  /// Brings a kept playlist's download in line with [playlist] as it now
+  /// stands: tracks added to it are downloaded, those taken out are let go
+  /// unless something else keeps them, and better audio is fetched. A
+  /// playlist not kept is left alone.
+  Future<void> followPlaylist(PlaylistDetail playlist) async {
+    await _ready;
+    if (!ref.mounted || _signIn == null) return;
+    if (!state.playlists.containsKey(playlist.playlist.id)) return;
+    await _keepPlaylist(playlist, retry: false);
+  }
+
+  Future<void> _keepPlaylist(
+    PlaylistDetail playlist, {
+    required bool retry,
+  }) async {
+    final id = playlist.playlist.id;
+    final best = <String, DownloadJob>{};
+    final listed = <String, ListedTrack>{};
+    for (final entry in playlist.entries) {
+      final track = entry.listed.track;
+      if (DownloadJob.best(track) case final job?) {
+        best[track.id] = job;
+        listed[track.id] = entry.listed;
+      }
+    }
+    final before = state.playlists[id];
+    final now = best.keys.toList();
+    final added = now.toSet().difference({...?before});
+    final gone = {...?before}.difference(now.toSet());
+    final queue = [
+      for (final MapEntry(key: trackId, value: job) in best.entries)
+        if (!state.isQueued(trackId) &&
+            (!state.isSaved(trackId)
+                ? retry ||
+                      added.contains(trackId) ||
+                      !state.failed.containsKey(trackId)
+                // Better audio than what was saved; audio saved before
+                // renditions were noted is left alone.
+                : state.renditions[trackId] != null &&
+                      state.renditions[trackId] != job.renditionId))
+          job,
+    ];
+    if (before != null && added.isEmpty && gone.isEmpty && queue.isEmpty) {
+      return;
+    }
+    _cancelled.removeAll(now);
+    state = state.copyWith(
+      playlists: {...state.playlists, id: now},
+      covers: {
+        ...state.covers,
+        for (final MapEntry(key: trackId, value: one) in listed.entries)
+          if (_coverOf(one) case final cover?) trackId: cover.key(_coverSize),
+      },
+      waiting: [...state.waiting, ...queue],
+      failed: {
+        for (final MapEntry(:key, :value) in state.failed.entries)
+          if (!(retry && best.containsKey(key))) key: value,
+      },
+    );
+    await _forget(gone);
+    _watchPlaylists(_era);
+    unawaited(_work());
+    unawaited(_keepLevels(queue));
+    final keeping = [
+      for (final MapEntry(key: trackId, value: one) in listed.entries)
+        if (before == null || added.contains(trackId)) one,
+    ];
+    unawaited(_keepCovers(keeping));
+    unawaited(_keepLyrics([for (final one in keeping) one.track.id]));
+  }
+
+  /// Removes a playlist's audio from this device. A track that something
+  /// else keeps stays: a kept album or playlist that has it, or its being
+  /// a favourite.
+  Future<void> removePlaylist(String playlistId) async {
+    await _ready;
+    if (_signIn == null) return;
+    final tracks = state.playlists[playlistId] ?? const <String>[];
+    state = state.copyWith(playlists: {...state.playlists}..remove(playlistId));
+    await _forget(tracks.toSet());
   }
 
   /// Keeps the levels of each track's audio on the device, for the bars
@@ -548,14 +760,21 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
-  /// Looks at what the server now says about an album, and if it has
-  /// better audio than what is saved for a track of it, downloads that. The
+  /// Looks at what the server now says about a kept album: a track of it
+  /// that has come to have audio since is downloaded too, and where the
+  /// server has better audio than what is saved for a track, that is. The
   /// saved audio stays playable until the better audio has arrived.
   Future<void> checkForNewer(AlbumDetail album) async {
     await _ready;
     if (!ref.mounted || _signIn == null) return;
     final kept = state.wanted[album.album.id];
     if (kept == null) return;
+    final arrived = {
+      for (final entry in album.tracks)
+        if (DownloadJob.best(entry.track) case final best?
+            when !kept.contains(best.trackId))
+          best.trackId: best,
+    };
     final newer = [
       for (final entry in album.tracks)
         if (DownloadJob.best(entry.track) case final best?
@@ -567,10 +786,69 @@ class Downloads extends Notifier<DownloadsState> {
                 state.renditions[best.trackId] != best.renditionId)
           best,
     ];
-    if (newer.isEmpty) return;
-    state = state.copyWith(waiting: [...state.waiting, ...newer]);
+    if (arrived.isEmpty && newer.isEmpty) return;
+    _cancelled.removeAll(arrived.keys);
+    state = state.copyWith(
+      wanted: {
+        ...state.wanted,
+        album.album.id: [...kept, ...arrived.keys],
+      },
+      waiting: [
+        ...state.waiting,
+        for (final job in arrived.values)
+          if (!state.isSaved(job.trackId) && !state.isQueued(job.trackId)) job,
+        ...newer,
+      ],
+    );
     await _save();
     unawaited(_work());
+    unawaited(_keepLevels([...arrived.values]));
+    unawaited(_keepLyrics([...arrived.keys]));
+  }
+
+  /// Follows the server getting audio for a kept album or playlist: until
+  /// it is done, they are looked at again every [fetchFollowEvery], and
+  /// each track downloaded as its audio arrives.
+  void followFetch({String? albumId, String? playlistId}) {
+    assert((albumId == null) != (playlistId == null));
+    _fetching.add(albumId != null ? 'album:$albumId' : 'playlist:$playlistId');
+    final era = _era;
+    _fetchTimer ??= Timer(fetchFollowEvery, () => unawaited(_lookAgain(era)));
+  }
+
+  Future<void> _lookAgain(int era) async {
+    _fetchTimer = null;
+    if (!_current(era)) return;
+    if (ref.read(onlineProvider)) {
+      final api = ref.read(serverApiProvider);
+      final library = ref.read(libraryRepositoryProvider);
+      for (final key in _fetching.toList()) {
+        if (!_current(era)) return;
+        final id = key.substring(key.indexOf(':') + 1);
+        try {
+          // How the fetch stands before the list is read, so that once it
+          // is done, the list read after has all the audio it brought.
+          if (key.startsWith('album:')) {
+            final fetch = await api.albumFetch(id);
+            await checkForNewer(await library.album(id));
+            if (fetch.waiting == 0) _fetching.remove(key);
+          } else {
+            final fetch = await api.playlistFetch(id);
+            await followPlaylist(await library.playlist(id));
+            if (fetch.waiting == 0) _fetching.remove(key);
+          }
+        } on ServerException catch (error) {
+          log(
+            'Could not look again at a download the server is getting',
+            name: 'modulo.downloads',
+            error: error,
+          );
+        }
+      }
+    }
+    if (_fetching.isNotEmpty && _current(era)) {
+      _fetchTimer = Timer(fetchFollowEvery, () => unawaited(_lookAgain(era)));
+    }
   }
 
   /// Removes an album's audio from this device. A track that another kept
@@ -615,14 +893,13 @@ class Downloads extends Notifier<DownloadsState> {
       ...covers,
       for (final id in tracks) ?state.covers[id],
     };
-    // Covers are noted for what is kept for being a favourite, now or
-    // lately, and for nothing else.
-    final favourite = {...state.favourites, ...state.leaving.keys};
-    if (state.covers.keys.any((id) => !favourite.contains(id))) {
+    // Covers are noted for what is kept one by one, and for nothing else.
+    final oneByOne = state.keptOneByOne;
+    if (state.covers.keys.any((id) => !oneByOne.contains(id))) {
       state = state.copyWith(
         covers: {
           for (final MapEntry(:key, :value) in state.covers.entries)
-            if (favourite.contains(key)) key: value,
+            if (oneByOne.contains(key)) key: value,
         },
       );
     }
@@ -689,6 +966,9 @@ class Downloads extends Notifier<DownloadsState> {
     for (final albumId in state.wanted.keys.toList()) {
       await removeAlbum(albumId);
     }
+    for (final playlistId in state.playlists.keys.toList()) {
+      await removePlaylist(playlistId);
+    }
     await _letGoOfFavourites();
   }
 
@@ -730,10 +1010,17 @@ class Downloads extends Notifier<DownloadsState> {
       }
     }
     // Those of tracks that are no longer favourites stay noted while they
-    // are leaving; the rest are let go by [_forget].
+    // are leaving, as do those of playlists' tracks; the rest are let go by
+    // [_forget].
+    final inPlaylists = {
+      for (final tracks in state.playlists.values) ...tracks,
+    };
     final covers = {
       for (final MapEntry(:key, :value) in state.covers.entries)
-        if (state.leaving.containsKey(key) || gone.contains(key)) key: value,
+        if (state.leaving.containsKey(key) ||
+            gone.contains(key) ||
+            inPlaylists.contains(key))
+          key: value,
       for (final listed in tracks)
         if (_coverOf(listed) case final cover?)
           listed.track.id: cover.key(_coverSize),

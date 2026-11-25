@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/features/library/playlist_sharing.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/server/models.dart';
@@ -101,9 +104,15 @@ final playlistsProvider = FutureProvider<List<Playlist>>(
   (ref) => ref.watch(libraryRepositoryProvider).playlists(),
 );
 
-final playlistProvider = FutureProvider.family<PlaylistDetail, String>(
-  (ref, id) => ref.watch(libraryRepositoryProvider).playlist(id),
-);
+final playlistProvider = FutureProvider.family<PlaylistDetail, String>((
+  ref,
+  id,
+) async {
+  final playlist = await ref.watch(libraryRepositoryProvider).playlist(id);
+  // A kept playlist's download follows it as it now stands.
+  unawaited(ref.read(downloadsProvider.notifier).followPlaylist(playlist));
+  return playlist;
+});
 
 /// Changes the signed-in person's playlists on the server, and has whatever
 /// shows them look again. Each method throws a `ServerException` if the

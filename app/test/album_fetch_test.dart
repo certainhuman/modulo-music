@@ -41,9 +41,29 @@ Future<TestApp> _openOkComputer(
   return app;
 }
 
+/// How long a menu takes to open or close.
+const _menuMoves = Duration(milliseconds: 400);
+
+Future<void> _openMenu(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Album options'));
+  await tester.pump();
+  await tester.pump(_menuMoves);
+}
+
 Future<void> _askForAudio(WidgetTester tester) async {
+  await _openMenu(tester);
   await tester.tap(find.text('Get audio'));
+  await tester.pump(_menuMoves);
   await _redraw(tester);
+}
+
+/// Whether the album's menu offers to get audio. The menu is closed again.
+Future<bool> _offered(WidgetTester tester) async {
+  await _openMenu(tester);
+  final offered = find.text('Get audio').evaluate().isNotEmpty;
+  await tester.tapAt(const Offset(4, 4));
+  await tester.pump(_menuMoves);
+  return offered;
 }
 
 ListTile _tile(WidgetTester tester, String title) => tester.widget(
@@ -58,14 +78,8 @@ void main() {
   testWidgets('an album missing audio offers to get it', (tester) async {
     final app = await _openOkComputer(tester);
 
-    expect(find.widgetWithText(FilledButton, 'Get audio'), findsOneWidget);
-    expect(
-      find.byTooltip(
-        'Have your server get audio for the 11 tracks without any',
-      ),
-      findsOneWidget,
-    );
-    // Nothing is asked for until the button is pressed.
+    expect(await _offered(tester), isTrue);
+    // Nothing is asked for until it is chosen.
     expect(app.server.fetchRequests, isEmpty);
     expect(trackStatus('No audio  4:44'), findsOneWidget);
   });
@@ -75,7 +89,7 @@ void main() {
   ) async {
     await _openOkComputer(tester, fetchAvailable: false);
 
-    expect(find.text('Get audio'), findsNothing);
+    expect(await _offered(tester), isFalse);
     expect(trackStatus('No audio  4:44'), findsOneWidget);
   });
 
@@ -88,7 +102,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('Back'), findsOneWidget);
-    expect(find.text('Get audio'), findsNothing);
+    expect(await _offered(tester), isFalse);
     // It is not even asked about.
     expect(
       server.requests.where((url) => url.path.endsWith('/fetch')),
@@ -173,13 +187,10 @@ void main() {
 
     expect(find.textContaining('to go'), findsNothing);
     expect(trackStatus('OPUS  4:44'), findsOneWidget);
-    final askAgain = find.byTooltip(
-      'Have your server get audio for the track without any',
-    );
-    expect(askAgain, findsOneWidget);
+    expect(await _offered(tester), isTrue);
     await scrollTo(tester, find.text(reason));
     expect(find.text(reason), findsOneWidget);
-    await scrollTo(tester, askAgain, up: true);
+    await scrollTo(tester, find.byTooltip('Album options'), up: true);
     final looks = _looks(app);
 
     // With nothing waiting, the server is left alone.
@@ -197,7 +208,7 @@ void main() {
 
     // Everything has audio: there is nothing left to offer.
     expect(find.textContaining('to go'), findsNothing);
-    expect(find.text('Get audio'), findsNothing);
+    expect(await _offered(tester), isFalse);
     expect(find.text('No audio'), findsNothing);
   });
 
@@ -245,7 +256,7 @@ void main() {
 
   testWidgets('offline, getting audio is not offered', (tester) async {
     await _openOkComputer(tester);
-    expect(find.text('Get audio'), findsOneWidget);
+    expect(await _offered(tester), isTrue);
 
     // The app finds out that the server cannot be reached.
     ProviderScope.containerOf(tester.element(find.byType(ModuloApp)))
@@ -255,7 +266,7 @@ void main() {
 
     expect(find.textContaining('Offline.'), findsOneWidget);
     expect(find.byTooltip('Back'), findsOneWidget);
-    expect(find.text('Get audio'), findsNothing);
+    expect(await _offered(tester), isFalse);
   });
 
   testWidgets('on a phone, the fetch fits beside the title', (tester) async {

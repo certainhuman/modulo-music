@@ -382,7 +382,8 @@ class ServerApi {
 
   /// Some of the songs on the signed-in person's albums, as the server sent
   /// them: those with every one of [words] in their title, artist or album,
-  /// ordered by [order] (`added`, `title`, `artist` or `album`), from
+  /// ordered by [order] (`added`, `title`, `artist`, `album`, or `plays`
+  /// where [Capabilities.topSongs]), from
   /// [offset] on.
   Future<Json> songPageDocument({
     String words = '',

@@ -206,6 +206,9 @@ pub struct Capabilities {
     /// Whether the library's songs come a page at a time, from
     /// `GET /me/songs/page`.
     song_pages: bool,
+    /// Whether those pages can be ordered by how often the account played
+    /// each song, `order=plays`.
+    top_songs: bool,
 }
 
 pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
@@ -216,5 +219,6 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
             .as_ref()
             .is_some_and(|fetcher| fetcher.can_upgrade()),
         song_pages: true,
+        top_songs: true,
     })
 }

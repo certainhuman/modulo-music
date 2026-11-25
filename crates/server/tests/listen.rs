@@ -438,7 +438,7 @@ async fn the_server_says_whether_it_can_stream() {
     let (_, can) = get(&setup.app, "/api/v1/capabilities").await;
     assert_eq!(
         can,
-        json!({ "streaming": true, "upgrades": false, "song_pages": true })
+        json!({ "streaming": true, "upgrades": false, "song_pages": true, "top_songs": true })
     );
 
     let musicbrainz = MockServer::start().await;
@@ -446,6 +446,6 @@ async fn the_server_says_whether_it_can_stream() {
     let (_, cannot) = get(&plain, "/api/v1/capabilities").await;
     assert_eq!(
         cannot,
-        json!({ "streaming": false, "upgrades": false, "song_pages": true })
+        json!({ "streaming": false, "upgrades": false, "song_pages": true, "top_songs": true })
     );
 }

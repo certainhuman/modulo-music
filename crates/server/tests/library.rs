@@ -364,9 +364,65 @@ async fn songs_are_ordered_by_text_as_the_app_orders_them() {
         ["Bridge", "Éclair", "Apple", "night Drive", "the Zebra"]
     );
     let (status, _) = setup
-        .call(Method::GET, "/me/songs/page?order=plays", ADMIN_TOKEN, None)
+        .call(
+            Method::GET,
+            "/me/songs/page?order=loudest",
+            ADMIN_TOKEN,
+            None,
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn songs_are_ordered_by_how_often_each_person_played_them() {
+    let setup = two_albums().await;
+    let all = setup.get("/me/songs", ADMIN_TOKEN).await;
+    let id = |title: &str| {
+        all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|song| song["title"] == title)
+            .unwrap()["id"]
+            .clone()
+    };
+    let play = |track: Value, at: i64| json!({ "track_id": track, "played_at": at, "listened_ms": 120_000 });
+    let (apple, zebra, eclair) = (id("Apple"), id("the Zebra"), id("Éclair"));
+    // The Zebra and Éclair twice each, Éclair last; Apple once.
+    let plays = json!({ "plays": [
+        play(zebra.clone(), 1_000),
+        play(eclair.clone(), 2_000),
+        play(apple, 3_000),
+        play(zebra.clone(), 4_000),
+        play(eclair.clone(), 5_000),
+    ]});
+    let (status, body) = setup
+        .call(Method::POST, "/plays", ADMIN_TOKEN, Some(plays))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Someone else's count for nothing here.
+    let (status, body) = setup
+        .call(
+            Method::POST,
+            "/plays",
+            SAM,
+            Some(json!({ "plays": [play(zebra, 6_000), play(id("Bridge"), 7_000)] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let page = setup.get("/me/songs/page?order=plays", ADMIN_TOKEN).await;
+    assert_eq!(
+        titles(&page),
+        ["Éclair", "the Zebra", "Apple", "Bridge", "night Drive"]
+    );
+    let found = setup
+        .get("/me/songs/page?order=plays&q=fix", ADMIN_TOKEN)
+        .await;
+    assert_eq!(titles(&found), ["the Zebra", "night Drive"]);
+    let capabilities = setup.get("/capabilities", ADMIN_TOKEN).await;
+    assert_eq!(capabilities["top_songs"], true);
 }
 
 #[tokio::test]

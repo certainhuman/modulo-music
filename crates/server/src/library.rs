@@ -195,6 +195,9 @@ pub enum SongOrder {
     Title,
     Artist,
     Album,
+    /// The account's most played first; of those played as often, the one
+    /// played last first; and those never played after, as added.
+    Plays,
 }
 
 /// What a page of the library's songs is asked for.
@@ -357,7 +360,7 @@ pub async fn song_page(
         .map(str::to_owned)
         .collect();
     let key: Option<fn(&SongText) -> &str> = match query.order {
-        SongOrder::Added => None,
+        SongOrder::Added | SongOrder::Plays => None,
         SongOrder::Title => Some(|song| &song.title),
         SongOrder::Artist => Some(|song| &song.artist),
         SongOrder::Album => Some(|song| song.album.as_deref().unwrap_or("")),
@@ -391,6 +394,21 @@ pub async fn song_page(
             .collect();
         keyed.sort_by(|(a, _), (b, _)| a.cmp(b));
         shown = keyed.into_iter().map(|(_, song)| song).collect();
+    }
+    if query.order == SongOrder::Plays {
+        let heard: HashMap<Uuid, (i64, i64)> = sqlx::query_as::<_, (Uuid, i64, i64)>(
+            "SELECT track_id, COUNT(*), MAX(played_at) FROM play
+             WHERE account_id = ? GROUP BY track_id",
+        )
+        .bind(account)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|(track, plays, last)| (track, (plays, last)))
+        .collect();
+        // A stable sort: songs played alike, and those never played, stay
+        // in the order they were added.
+        shown.sort_by_key(|song| std::cmp::Reverse(heard.get(&song.id).copied().unwrap_or((0, 0))));
     }
 
     let page: Vec<&IndexedSong> = shown

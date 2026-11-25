@@ -320,6 +320,17 @@ class SongQuery {
   int get hashCode => Object.hash(words, order);
 }
 
+/// Counts the times the server has taken plays from this device: songs
+/// ordered by how often they were played are asked for again each time.
+class PlaysHeard extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void more() => state++;
+}
+
+final playsHeardProvider = NotifierProvider<PlaysHeard, int>(PlaysHeard.new);
+
 /// The songs a [SongQuery] finds, as far as they have been fetched: a page
 /// at a time, as they are scrolled to.
 class SongPages {
@@ -385,6 +396,8 @@ class SongPagesNotifier extends AsyncNotifier<SongPages> {
 
   @override
   Future<SongPages> build() async {
+    // Played more since, the most played may be others.
+    if (query.order == 'plays') ref.watch(playsHeardProvider);
     final generation = ++_generation;
     _asked.clear();
     final repository = ref.watch(libraryRepositoryProvider);

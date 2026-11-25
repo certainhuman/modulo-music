@@ -102,6 +102,9 @@ enum ArtistOrder {
 
 enum SongOrder {
   added('Recently added'),
+
+  /// Only where the server counts plays: [Capabilities.topSongs].
+  plays('Most played'),
   title('Title'),
   artist('Artist'),
   album('Album');
@@ -496,11 +499,13 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
                   ],
                   LibraryView.songs => [
                     for (final order in SongOrder.values)
-                      CheckedPopupMenuItem(
-                        checked: options.songOrder == order,
-                        value: () => change.orderSongs(order),
-                        child: Text(order.label),
-                      ),
+                      if (order != SongOrder.plays ||
+                          ref.read(_topSongsProvider))
+                        CheckedPopupMenuItem(
+                          checked: options.songOrder == order,
+                          value: () => change.orderSongs(order),
+                          child: Text(order.label),
+                        ),
                   ],
                   LibraryView.all || LibraryView.playlists => const [],
                 },
@@ -619,9 +624,9 @@ const _songsTogether = 5;
 /// go on.
 const _narrowCover = 132.0;
 
-/// A little of each of the library's lists, together: shelves of albums
-/// and artists, the first songs, and a shelf of playlists, each with a way
-/// to the rest. The filter and "Downloaded" cut them all down at once.
+/// A little of each of the library's lists, together: shelves of
+/// playlists, albums and artists, and the songs played most, each with a
+/// way to the rest. The filter and "Downloaded" cut them all down at once.
 class _EverythingView extends StatelessWidget {
   const _EverythingView();
 
@@ -642,11 +647,14 @@ class _Everything extends ConsumerStatefulWidget {
   ConsumerState<_Everything> createState() => _EverythingState();
 }
 
-/// The first songs, how many there are in all, and how to play from one.
+/// The first songs, how many there are in all, and how to play from one;
+/// and whether they are those played most, or the first as the Songs list
+/// has them, where the server cannot say which are.
 typedef _SomeSongs = ({
   List<ListedTrack> first,
   int total,
   void Function(int index) play,
+  bool top,
 });
 
 class _EverythingState extends ConsumerState<_Everything> {
@@ -654,7 +662,8 @@ class _EverythingState extends ConsumerState<_Everything> {
   /// come, as the Songs list keeps them.
   SongQuery? _songsOf;
 
-  /// The first songs as the Songs list has them, or `null` until they come.
+  /// The songs played most, or else the first as the Songs list has them;
+  /// `null` until they come.
   _SomeSongs? _songs() {
     final playback = ref.read(playbackProvider.notifier);
     final fromServer =
@@ -676,9 +685,14 @@ class _EverythingState extends ConsumerState<_Everything> {
         play: (index) => playback.playList([
           for (final listed in shown) QueueItem.listed(listed),
         ], startAt: index),
+        top: false,
       );
     }
-    var query = ref.watch(_songQueryProvider);
+    final top = ref.watch(_topSongsProvider);
+    final asked = ref.watch(_songQueryProvider);
+    var query = top
+        ? SongQuery(words: asked.words, order: SongOrder.plays.name)
+        : asked;
     var pages = ref.watch(songPagesProvider(query)).value;
     if (pages != null) {
       _songsOf = query;
@@ -705,6 +719,7 @@ class _EverythingState extends ConsumerState<_Everything> {
           for (final song in around) QueueItem.listed(song.listed),
         ], startAt: startAt);
       },
+      top: top,
     );
   }
 
@@ -723,6 +738,14 @@ class _EverythingState extends ConsumerState<_Everything> {
     Widget showAll(LibraryView view) =>
         TextButton(onPressed: () => show(view), child: const Text('Show all'));
     final parts = <Widget>[
+      if (playlists.isNotEmpty)
+        Shelf(
+          title: 'Playlists',
+          tileWidth: cover,
+          action: showAll(LibraryView.playlists),
+          count: playlists.length,
+          tile: (index) => playlists[index],
+        ),
       if (albums.isNotEmpty)
         Shelf(
           title: 'Albums',
@@ -741,22 +764,25 @@ class _EverythingState extends ConsumerState<_Everything> {
         ),
       if (songs != null && songs.first.isNotEmpty) ...[
         SectionTitle(
-          'Songs',
+          songs.top ? 'Top songs' : 'Songs',
           trailing: songs.total > songs.first.length
-              ? showAll(LibraryView.songs)
+              ? TextButton(
+                  // All of them, in the same order.
+                  onPressed: () {
+                    if (songs.top) {
+                      ref
+                          .read(libraryOptionsProvider.notifier)
+                          .orderSongs(SongOrder.plays);
+                    }
+                    show(LibraryView.songs);
+                  },
+                  child: const Text('Show all'),
+                )
               : null,
         ),
         for (final (index, listed) in songs.first.indexed)
           ListedTrackTile(listed: listed, onPlay: () => songs.play(index)),
       ],
-      if (playlists.isNotEmpty)
-        Shelf(
-          title: 'Playlists',
-          tileWidth: cover,
-          action: showAll(LibraryView.playlists),
-          count: playlists.length,
-          tile: (index) => playlists[index],
-        ),
     ];
 
     if (parts.isEmpty) {
@@ -1189,11 +1215,17 @@ class _SongQueryNotifier extends Notifier<SongQuery> {
 
   Timer? _typed;
 
-  static SongQuery _of(LibraryOptions options) =>
-      SongQuery(words: options.filter.trim(), order: options.songOrder.name);
+  SongQuery _of(LibraryOptions options) => SongQuery(
+    words: options.filter.trim(),
+    // Chosen where the server could, and asked of one that cannot.
+    order: options.songOrder == SongOrder.plays && !ref.read(_topSongsProvider)
+        ? SongOrder.added.name
+        : options.songOrder.name,
+  );
 
   @override
   SongQuery build() {
+    ref.watch(_topSongsProvider);
     ref.onDispose(() => _typed?.cancel());
     ref.listen(libraryOptionsProvider, (_, options) {
       _typed?.cancel();
@@ -1214,6 +1246,16 @@ class _SongQueryNotifier extends Notifier<SongQuery> {
 
 final _songQueryProvider = NotifierProvider<_SongQueryNotifier, SongQuery>(
   _SongQueryNotifier.new,
+);
+
+/// Whether the songs come from the server, which can order them by how
+/// often they were played: not without it, or when only what is downloaded
+/// is listed, from the copy kept on the device.
+final _topSongsProvider = Provider<bool>(
+  (ref) =>
+      !ref.watch(_savedOnlyProvider) &&
+      ref.watch(onlineProvider) &&
+      (ref.watch(capabilitiesProvider).value?.topSongs ?? false),
 );
 
 /// The songs a page at a time, found and ordered by the server.
@@ -1338,7 +1380,8 @@ List<ListedTrack> _songsShown(WidgetRef ref, List<SavedSong> songs) {
         song.listed,
   ];
   switch (options.songOrder) {
-    case SongOrder.added:
+    // How often each was played is the server's to know: as added here.
+    case SongOrder.added || SongOrder.plays:
       break;
     case SongOrder.title:
       shown.sort((a, b) => _byText(a.track.title, b.track.title));

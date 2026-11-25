@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -771,6 +772,9 @@ class FakeServer {
   /// servers since 0.1.13 do. Older ones send them all at once only.
   bool songPagesAvailable = true;
 
+  /// Whether those pages can be ordered by plays, most first.
+  bool topSongsAvailable = true;
+
   /// The recordings asked for to listen to, in order.
   final listens = <String>[];
 
@@ -928,7 +932,31 @@ class FakeServer {
               song,
         ];
         final order = query['order'] ?? 'added';
-        if (order != 'added') {
+        if (order == 'plays') {
+          if (!topSongsAvailable) {
+            return _error(400, 'bad_request', 'no such order');
+          }
+          // Most played first, then the one played last; ordered alike, as
+          // added, as the server does.
+          final heard = <String, (int, int)>{};
+          for (final play in plays) {
+            final (count, last) = heard[play['track_id']] ?? (0, 0);
+            heard[play['track_id'] as String] = (
+              count + 1,
+              math.max(last, play['played_at'] as int),
+            );
+          }
+          (int, int) of(Map<String, dynamic> song) =>
+              heard[song['id']] ?? (0, 0);
+          final added = {for (final (at, song) in found.indexed) song: at};
+          found.sort((a, b) {
+            final (aCount, aLast) = of(a);
+            final (bCount, bLast) = of(b);
+            if (aCount != bCount) return bCount.compareTo(aCount);
+            if (aLast != bLast) return bLast.compareTo(aLast);
+            return added[a]!.compareTo(added[b]!);
+          });
+        } else if (order != 'added') {
           String key(Map<String, dynamic> song) {
             final lower = text(song, order).toLowerCase();
             return lower.startsWith('the ') ? lower.substring(4) : lower;
@@ -2208,6 +2236,7 @@ class FakeServer {
           'streaming': streamingAvailable,
           'upgrades': upgradesAvailable,
           if (songPagesAvailable) 'song_pages': true,
+          if (topSongsAvailable) 'top_songs': true,
         });
       case ('POST', ['api', 'v1', 'listen', 'link']):
         linksListened.add(body);

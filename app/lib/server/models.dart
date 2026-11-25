@@ -1411,12 +1411,14 @@ class Capabilities {
     this.streaming = false,
     this.upgrades = false,
     this.songPages = false,
+    this.topSongs = false,
   });
 
   factory Capabilities.fromJson(Json json) => Capabilities(
     streaming: json['streaming'] as bool? ?? false,
     upgrades: json['upgrades'] as bool? ?? false,
     songPages: json['song_pages'] as bool? ?? false,
+    topSongs: json['top_songs'] as bool? ?? false,
   );
 
   /// Whether tracks without audio play by streaming them from a source.
@@ -1428,6 +1430,10 @@ class Capabilities {
   /// Whether the library's songs can be asked for a page at a time, found
   /// and ordered by the server. Older servers send them all at once.
   final bool songPages;
+
+  /// Whether those pages can be ordered by how often the signed-in person
+  /// played each song, most first.
+  final bool topSongs;
 }
 
 /// A song to play after another, which may not be in the catalog yet.

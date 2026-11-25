@@ -6,6 +6,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -297,6 +298,10 @@ class Outbox extends AsyncNotifier<List<Pending>> {
         );
         if (delivery == _Delivery.later) {
           return (sentAll: false, favourites: favourites);
+        }
+        // Songs ordered by plays may be in another order now.
+        if (delivery == _Delivery.taken) {
+          ref.read(playsHeardProvider.notifier).more();
         }
         done.addAll(batch);
       }

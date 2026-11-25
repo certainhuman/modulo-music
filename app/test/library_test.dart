@@ -102,12 +102,13 @@ List<String> _parts(WidgetTester tester) => [
     title.title,
 ];
 
-/// The titles of the covers in the part of the library titled [part].
+/// The titles of the covers in the part of the library titled [part], on
+/// screen or just under it.
 List<String> _shelf(WidgetTester tester, String part) => [
   for (final cover in tester.widgetList<CoverTile>(
     find.descendant(
-      of: find.widgetWithText(Shelf, part),
-      matching: find.byType(CoverTile),
+      of: find.widgetWithText(Shelf, part, skipOffstage: false),
+      matching: find.byType(CoverTile, skipOffstage: false),
     ),
   ))
     cover.title,
@@ -127,20 +128,20 @@ void main() {
         libraryView: null,
       );
 
-      // The playlists further down, built once scrolled to.
-      expect(_parts(tester), ['Albums', 'Artists', 'Songs']);
+      // The songs further down, built once scrolled to.
+      expect(_parts(tester), ['Playlists', 'Albums', 'Artists']);
+      expect(_shelf(tester, 'Playlists'), ['Favourite songs', 'Mix']);
       expect(_shelf(tester, 'Albums'), ['Fixtures', 'OK Computer']);
       expect(_shelf(tester, 'Artists'), contains('Radiohead'));
-      await scrollTo(tester, find.widgetWithText(SectionTitle, 'Songs'));
+      await scrollTo(tester, find.widgetWithText(SectionTitle, 'Top songs'));
+      expect(_parts(tester).last, 'Top songs');
       expect(
         find.byType(ListedTrackTile, skipOffstage: false),
         findsNWidgets(5),
       );
-      await scrollTo(tester, find.text('Mix'));
-      expect(_parts(tester).last, 'Playlists');
-      expect(_shelf(tester, 'Playlists'), ['Favourite songs', 'Mix']);
       expect(tester.takeException(), isNull);
 
+      await scrollTo(tester, find.text('Mix'), up: true);
       await tester.tap(find.text('Mix'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Back'), findsOneWidget);
@@ -151,7 +152,7 @@ void main() {
         of: find.widgetWithText(Shelf, 'Artists'),
         matching: find.text('Show all'),
       );
-      await scrollTo(tester, showArtists, up: true);
+      await scrollTo(tester, showArtists);
       await tester.tap(showArtists);
       await tester.pumpAndSettle();
       expect(
@@ -173,10 +174,10 @@ void main() {
       await _filter(tester, 'radiohead');
       expect(_shelf(tester, 'Albums'), ['OK Computer']);
       expect(_shelf(tester, 'Artists'), ['Radiohead']);
-      expect(_parts(tester), ['Albums', 'Artists', 'Songs']);
+      expect(_parts(tester), ['Albums', 'Artists', 'Top songs']);
 
       await _filter(tester, 'paranoid');
-      expect(_parts(tester), ['Songs']);
+      expect(_parts(tester), ['Top songs']);
       expect(_songs(tester), ['Paranoid Android']);
       await tester.tap(find.text('Paranoid Android'));
       await tester.pumpAndSettle();
@@ -187,6 +188,69 @@ void main() {
 
       await _filter(tester, 'nothing like this');
       expect(find.text('Nothing matches "nothing like this"'), findsOneWidget);
+    });
+
+    testWidgets('have the songs played most, by this person anywhere, and '
+        'all of them in that order', (tester) async {
+      Map<String, dynamic> play(String track, int at) => {
+        'track_id': track,
+        'played_at': at,
+        'listened_ms': 120000,
+      };
+      final server = FakeServer()
+        ..plays.addAll([
+          play(karmaPoliceTrackId, 1000),
+          play(airbagTrackId, 2000),
+          play(karmaPoliceTrackId, 3000),
+        ]);
+      final app = await pumpApp(
+        tester,
+        phone,
+        server: server,
+        libraryView: null,
+      );
+      final top = find.widgetWithText(SectionTitle, 'Top songs');
+      await scrollTo(tester, top);
+      expect(_songs(tester).take(2), ['Karma Police', 'Airbag']);
+
+      // Played more since, as the server is told.
+      server.plays.addAll([
+        play(nightDriveTrackId, 4000),
+        play(nightDriveTrackId, 5000),
+        play(nightDriveTrackId, 6000),
+      ]);
+      _container(tester).read(playsHeardProvider.notifier).more();
+      await tester.pumpAndSettle();
+      expect(_songs(tester).take(3), ['Night Drive', 'Karma Police', 'Airbag']);
+
+      await tester.tap(
+        find.descendant(of: top, matching: find.text('Show all')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Songs'))
+            .selected,
+        isTrue,
+      );
+      expect(app.preferences.getString('library_song_order'), 'plays');
+      expect(_songs(tester).take(3), ['Night Drive', 'Karma Police', 'Airbag']);
+    });
+
+    testWidgets('have the first songs instead, from a server that does not '
+        'count plays', (tester) async {
+      final server = FakeServer()..topSongsAvailable = false;
+      await pumpApp(tester, phone, server: server, libraryView: null);
+
+      await scrollTo(tester, find.widgetWithText(SectionTitle, 'Songs'));
+      expect(_parts(tester).last, 'Songs');
+
+      await tester.tap(chip('Songs'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Order'));
+      await tester.pumpAndSettle();
+      expect(find.text('Recently added'), findsOneWidget);
+      expect(find.text('Most played'), findsNothing);
     });
 
     testWidgets('fit on a phone, and on its side', (tester) async {

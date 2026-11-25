@@ -339,24 +339,26 @@ class _SidebarState extends ConsumerState<Sidebar> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _Panel(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: Space.sm),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (!collapsed) const _Wordmark(),
-                      for (final destination in [
-                        Destination.home,
-                        Destination.search,
-                      ])
-                        _NavItem(
-                          destination: destination,
-                          selected: widget.selected == destination,
-                          collapsed: collapsed,
-                          onTap: () => widget.onSelected(destination),
-                        ),
-                    ],
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!collapsed) const _Wordmark(),
+                    // Each answers to the panel's edges, with no gap.
+                    _NavItem(
+                      destination: Destination.home,
+                      selected: widget.selected == Destination.home,
+                      collapsed: collapsed,
+                      above: collapsed ? Space.sm : 0,
+                      onTap: () => widget.onSelected(Destination.home),
+                    ),
+                    _NavItem(
+                      destination: Destination.search,
+                      selected: widget.selected == Destination.search,
+                      collapsed: collapsed,
+                      below: Space.sm,
+                      onTap: () => widget.onSelected(Destination.search),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: Space.sm),
@@ -433,7 +435,7 @@ class _Wordmark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(20, 6, 16, 10),
+    padding: const EdgeInsets.fromLTRB(20, 6 + Space.sm, 16, 10),
     child: const ExcludeSemantics(child: Wordmark()),
   );
 }
@@ -444,12 +446,19 @@ class _NavItem extends StatelessWidget {
     required this.selected,
     required this.collapsed,
     required this.onTap,
+    this.above = 0,
+    this.below = 0,
   });
 
   final Destination destination;
   final bool selected;
   final bool collapsed;
   final VoidCallback onTap;
+
+  /// Room above and below, inside it: at the panel's edge it reaches the
+  /// edge, where the panel rounds its corners.
+  final double above;
+  final double below;
 
   @override
   Widget build(BuildContext context) {
@@ -466,11 +475,12 @@ class _NavItem extends StatelessWidget {
       button: true,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(Radii.cover),
         child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: collapsed ? 0 : 20,
-            vertical: 10,
+          padding: EdgeInsets.fromLTRB(
+            collapsed ? 0 : 20,
+            10 + above,
+            collapsed ? 0 : 20,
+            10 + below,
           ),
           child: collapsed
               ? Tooltip(
@@ -494,6 +504,9 @@ class _NavItem extends StatelessWidget {
     );
   }
 }
+
+/// How big a cover is in the folded sidebar.
+const _foldedCover = 48.0;
 
 /// The library, in the sidebar: what to show of it, and the list.
 class _Library extends ConsumerWidget {
@@ -635,25 +648,37 @@ class _Library extends ConsumerWidget {
               onPressed: unfold,
               icon: const Icon(Icons.chevron_right),
             ),
+          // As many covers as fit whole, without scrolling; the rest are
+          // in the library unfolded, or on its page.
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: Space.sm),
-              children: [
-                for (final item in items)
-                  Tooltip(
-                    message: item.title,
-                    child: InkWell(
-                      onTap: () => openInLibrary(ref, item.place),
-                      borderRadius: BorderRadius.circular(Radii.cover),
-                      child: Padding(
-                        padding: const EdgeInsets.all(Space.sm),
-                        child: Center(
-                          child: CollectionArtView(art: item.art, size: 48),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                const row = _foldedCover + 2 * Space.sm;
+                final fit = constraints.maxHeight.isFinite
+                    ? ((constraints.maxHeight - Space.sm) / row).floor()
+                    : items.length;
+                return Column(
+                  children: [
+                    for (final item in items.take(fit))
+                      SizedBox(
+                        height: row,
+                        child: Tooltip(
+                          message: item.title,
+                          child: InkWell(
+                            onTap: () => openInLibrary(ref, item.place),
+                            borderRadius: BorderRadius.circular(Radii.cover),
+                            child: Center(
+                              child: CollectionArtView(
+                                art: item.art,
+                                size: _foldedCover,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ],

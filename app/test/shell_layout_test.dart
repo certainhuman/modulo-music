@@ -11,6 +11,7 @@ import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/collection_page.dart';
 
 import 'support/app_harness.dart';
@@ -154,6 +155,77 @@ void main() {
         moreOrLessEquals(middle),
       );
     });
+
+    testWidgets('folded, shows the covers that fit whole, and no more', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      for (var count = 0; count < 20; count++) {
+        server.addPlaylist('Mix $count');
+      }
+      await pumpApp(tester, const Size(1280, 700), server: server);
+      final sidebar = find.byType(Sidebar);
+      final covers = _inSidebar(find.byType(CollectionArtView));
+
+      // Nothing to scroll, so no scroll bar.
+      expect(_inSidebar(find.byType(Scrollable)), findsNothing);
+      final shown = covers.evaluate().length;
+      expect(shown, inInclusiveRange(1, 20));
+      final last = tester.getRect(covers.last);
+      final bottom = tester.getBottomLeft(sidebar).dy;
+      expect(last.bottom, lessThanOrEqualTo(bottom));
+      // Another, with the room around it, would not.
+      expect(last.bottom + Space.sm + 48 + 2 * Space.sm, greaterThan(bottom));
+
+      // A taller window shows more.
+      resize(tester, const Size(1280, 900));
+      await tester.pumpAndSettle();
+      expect(covers.evaluate().length, greaterThan(shown));
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final folded in [true, false]) {
+      testWidgets('Home and Search answer to the edges of their panel, '
+          '${folded ? 'folded' : 'unfolded'}', (tester) async {
+        await pumpApp(tester, desktop, sidebarFolded: folded);
+        Finder row(String label) => find
+            .ancestor(of: inNavigation(label), matching: find.byType(InkWell))
+            .first;
+        final home = tester.getRect(row('Home'));
+        final search = tester.getRect(row('Search'));
+        final panel = tester.getRect(
+          find.ancestor(of: row('Home'), matching: find.byType(Material)).first,
+        );
+
+        expect(home.left, panel.left);
+        expect(home.right, panel.right);
+        expect(search.left, panel.left);
+        expect(search.right, panel.right);
+        expect(search.top, home.bottom);
+        expect(search.bottom, panel.bottom);
+        // Unfolded, the name of the app is above Home.
+        if (folded) expect(home.top, panel.top);
+
+        // Pointed at and pressed at the very edges, clear of the corners.
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(
+          location: panel.bottomCenter - const Offset(0, 1),
+        );
+        await tester.pumpAndSettle();
+        await mouse.down(panel.bottomCenter - const Offset(0, 1));
+        await mouse.up();
+        await tester.pumpAndSettle();
+        expect(currentSection(tester), Destination.search);
+        final top = home.topCenter + const Offset(0, 1);
+        await mouse.moveTo(top);
+        await tester.pumpAndSettle();
+        await mouse.down(top);
+        await mouse.up();
+        await tester.pumpAndSettle();
+        expect(currentSection(tester), Destination.home);
+        await mouse.removePointer();
+      });
+    }
 
     testWidgets('its edge stays under the pointer as it is dragged', (
       tester,

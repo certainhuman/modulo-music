@@ -7,6 +7,7 @@ import 'package:modulo/features/admin/accounts_section.dart';
 import 'package:modulo/features/admin/admin_providers.dart';
 import 'package:modulo/features/admin/admin_widgets.dart';
 import 'package:modulo/features/admin/attention.dart';
+import 'package:modulo/features/admin/cache_card.dart';
 import 'package:modulo/features/admin/contact_card.dart';
 import 'package:modulo/features/admin/fetches_card.dart';
 import 'package:modulo/features/admin/library_card.dart';
@@ -203,6 +204,7 @@ class _DashboardState extends ConsumerState<_Dashboard> {
           LibraryCard(),
           FetchesCard(),
           StorageCard(),
+          CacheCard(),
         ];
         const people = [AccountsSection(), SourcesSection(), ContactCard()];
         return ListView(

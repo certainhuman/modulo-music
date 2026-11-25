@@ -157,8 +157,19 @@ impl Kind {
 }
 
 type Key = (Kind, Uuid, u32);
-/// An `artwork` row: file, media type, credit, and when it was fetched.
-type Row = (Option<String>, Option<String>, Option<String>, i64);
+/// An `artwork` row: file, media type, credit, when it was fetched, and
+/// when it was last served.
+type Row = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+    Option<i64>,
+);
+
+/// How stale `artwork.used_at` may get before it is written again: a
+/// picture served all day is written once.
+const USED_AT_EVERY: i64 = 24 * 60 * 60;
 type Lookup = Arc<OnceCell<Result<Option<Picture>, String>>>;
 
 fn unix_now() -> i64 {
@@ -406,6 +417,124 @@ impl Art {
         Ok(())
     }
 
+    /// Removes the pictures of catalog albums that are no longer there, with
+    /// their files. Returns how many files went.
+    pub async fn forget_gone_albums(&self) -> Result<usize, String> {
+        let files: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT file FROM artwork
+             WHERE kind = 'album' AND file IS NOT NULL
+               AND key NOT IN (SELECT id FROM album)",
+        )
+        .fetch_all(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
+        sqlx::query(
+            "DELETE FROM artwork WHERE kind = 'album' AND key NOT IN (SELECT id FROM album)",
+        )
+        .execute(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
+        Ok(self.remove_files(&files).await)
+    }
+
+    /// Removes kept pictures nothing saved needs, least recently used
+    /// first, until those left take no more than `budget` bytes. Pictures
+    /// of albums in someone's library, or holding someone's favourite or
+    /// playlist song, and of the artists of those or followed, are kept
+    /// whatever their size. Returns how many files went, and their bytes.
+    pub async fn trim(&self, budget: u64) -> Result<(usize, u64), String> {
+        let rows: Vec<(String, Uuid, i64, String, i64)> = sqlx::query_as(
+            "WITH saved_album AS (
+                 SELECT album_id AS id FROM library_album
+                 UNION SELECT at.album_id FROM album_track at
+                       JOIN favourite_track f ON f.track_id = at.track_id
+                 UNION SELECT at.album_id FROM album_track at
+                       JOIN playlist_entry e ON e.track_id = at.track_id
+             ),
+             saved_key AS (
+                 SELECT 'album' AS kind, id AS key FROM saved_album
+                 UNION SELECT 'release_group', a.mb_release_group_id FROM album a
+                       WHERE a.id IN (SELECT id FROM saved_album)
+                         AND a.mb_release_group_id IS NOT NULL
+                 UNION SELECT 'release', a.mb_release_id FROM album a
+                       WHERE a.id IN (SELECT id FROM saved_album) AND a.mb_release_id IS NOT NULL
+                 UNION SELECT 'artist', ar.mb_artist_id FROM artist ar
+                       WHERE ar.mb_artist_id IS NOT NULL
+                         AND (ar.id IN (SELECT artist_id FROM library_artist)
+                              OR ar.id IN (SELECT c.artist_id FROM album_artist c
+                                           WHERE c.album_id IN (SELECT id FROM saved_album)))
+             )
+             SELECT kind, key, size, file, COALESCE(used_at, fetched_at) AS used
+             FROM artwork w
+             WHERE file IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM saved_key s WHERE s.kind = w.kind AND s.key = w.key)
+             ORDER BY used DESC",
+        )
+        .fetch_all(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
+        // Newest used first: what is past the budget, counting from there,
+        // goes. Fitted sizes may share their file, which is counted once.
+        let mut counted = std::collections::HashSet::new();
+        let mut taken = 0u64;
+        let mut going = Vec::new();
+        for (kind, key, size, file, _) in rows {
+            let bytes = if counted.insert(file.clone()) {
+                tokio::fs::metadata(self.folder.join(&file))
+                    .await
+                    .map(|metadata| metadata.len())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            if taken + bytes <= budget && !going.iter().any(|(_, _, _, f, _)| f == &file) {
+                taken += bytes;
+            } else {
+                going.push((kind, key, size, file, bytes));
+            }
+        }
+        let mut freed = 0u64;
+        let mut files = Vec::new();
+        for (kind, key, size, file, bytes) in &going {
+            sqlx::query("DELETE FROM artwork WHERE kind = ? AND key = ? AND size = ?")
+                .bind(kind)
+                .bind(key)
+                .bind(size)
+                .execute(&self.db)
+                .await
+                .map_err(|error| error.to_string())?;
+            freed += bytes;
+            files.push(file.clone());
+        }
+        // A file another size still uses stays.
+        let mut unused = Vec::new();
+        for file in files {
+            let still: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM artwork WHERE file = ?)")
+                    .bind(&file)
+                    .fetch_one(&self.db)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            if !still {
+                unused.push(file);
+            }
+        }
+        let removed = self.remove_files(&unused).await;
+        Ok((removed, freed))
+    }
+
+    async fn remove_files(&self, files: &[String]) -> usize {
+        let mut removed = 0;
+        for file in files {
+            match tokio::fs::remove_file(self.folder.join(file)).await {
+                Ok(()) => removed += 1,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => tracing::debug!(%error, file, "could not remove a picture"),
+            }
+        }
+        removed
+    }
+
     /// A photo of a MusicBrainz artist, from Wikimedia Commons, with its
     /// credit.
     pub async fn artist(&self, mbid: Uuid, size: Size) -> Result<Option<Picture>, String> {
@@ -462,7 +591,7 @@ impl Art {
     /// not knowing.
     async fn kept(&self, (kind, id, size): Key) -> Result<Option<Option<Picture>>, String> {
         let row: Option<Row> = sqlx::query_as(
-            "SELECT file, mime_type, credit, fetched_at FROM artwork \
+            "SELECT file, mime_type, credit, fetched_at, used_at FROM artwork \
              WHERE kind = ? AND key = ? AND size = ?",
         )
         .bind(kind.as_str())
@@ -472,10 +601,24 @@ impl Art {
         .await
         .map_err(|error| error.to_string())?;
         Ok(match row {
-            Some((Some(file), mime_type, credit, _)) => {
+            Some((Some(file), mime_type, credit, fetched_at, used_at)) => {
                 let path = self.folder.join(&file);
                 // A file that has gone is fetched again.
-                path.is_file().then(|| {
+                let found = path.is_file();
+                let now = unix_now();
+                if found && now - used_at.unwrap_or(fetched_at) >= USED_AT_EVERY {
+                    // That it was used is only worth a write once a day.
+                    let _ = sqlx::query(
+                        "UPDATE artwork SET used_at = ? WHERE kind = ? AND key = ? AND size = ?",
+                    )
+                    .bind(now)
+                    .bind(kind.as_str())
+                    .bind(id)
+                    .bind(i64::from(size))
+                    .execute(&self.db)
+                    .await;
+                }
+                found.then(|| {
                     Some(Picture {
                         path,
                         mime_type: mime_type.unwrap_or_else(|| "image/jpeg".to_owned()),
@@ -483,7 +626,7 @@ impl Art {
                     })
                 })
             }
-            Some((None, _, _, fetched_at))
+            Some((None, _, _, fetched_at, _))
                 if unix_now() - fetched_at < RETRY_MISSING_AFTER.as_secs() as i64 =>
             {
                 Some(None)

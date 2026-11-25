@@ -135,6 +135,9 @@ pub struct Storage {
     /// The database, with what is yet to be written into it.
     pub database_bytes: u64,
     pub fetched_bytes: u64,
+    /// Of that, the audio of songs nobody saved: what the room set for
+    /// streamed audio holds (see docs/persistence.md).
+    pub cached_audio_bytes: u64,
     pub pictures_bytes: u64,
     pub streaming_bytes: u64,
     /// The audio in the music folder, as last scanned. `None` without one.
@@ -246,10 +249,12 @@ impl Overview {
         } else {
             None
         };
+        let cached_audio_bytes = crate::housekeeping::cached_audio_bytes(db).await?;
         let places = self.places.clone();
-        let storage = tokio::task::spawn_blocking(move || measure(&places, music_bytes))
-            .await
-            .map_err(|error| sqlx::Error::Io(std::io::Error::other(error)))?;
+        let storage =
+            tokio::task::spawn_blocking(move || measure(&places, music_bytes, cached_audio_bytes))
+                .await
+                .map_err(|error| sqlx::Error::Io(std::io::Error::other(error)))?;
         *kept = Some((Instant::now(), storage.clone()));
         Ok(storage)
     }
@@ -280,7 +285,7 @@ fn ffmpeg_version(printed: &str) -> Option<String> {
     after.split_whitespace().next().map(str::to_owned)
 }
 
-fn measure(places: &Places, music_bytes: Option<u64>) -> Storage {
+fn measure(places: &Places, music_bytes: Option<u64>, cached_audio_bytes: u64) -> Storage {
     let database_bytes = ["", "-wal", "-shm"]
         .iter()
         .map(|suffix| {
@@ -296,6 +301,7 @@ fn measure(places: &Places, music_bytes: Option<u64>) -> Storage {
     Storage {
         database_bytes,
         fetched_bytes: folder_bytes(&places.audio),
+        cached_audio_bytes,
         pictures_bytes: folder_bytes(&places.pictures),
         streaming_bytes: folder_bytes(&places.streaming),
         music_bytes,

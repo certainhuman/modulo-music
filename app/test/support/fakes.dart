@@ -319,6 +319,7 @@ class FakeServer {
   final Map<String, dynamic> storage = <String, dynamic>{
     'database_bytes': 52 * 1024 * 1024,
     'fetched_bytes': 12 * 1024 * 1024 * 1024,
+    'cached_audio_bytes': 3 * 1024 * 1024 * 1024,
     'pictures_bytes': 340 * 1024 * 1024,
     'streaming_bytes': 0,
     'music_bytes': 800 * 1024 * 1024 * 1024,
@@ -337,6 +338,17 @@ class FakeServer {
 
   /// The contact set in Administration, if any.
   String? contact;
+
+  /// How much room what the server caches may take, and for how long.
+  Map<String, dynamic> limits = {
+    'stream_keep_hours': 6,
+    'popular_keep_days': 30,
+    'stream_budget_gb': 20,
+    'picture_budget_gb': 2,
+  };
+
+  /// Each set of limits an administrator sent, in turn.
+  final limitChanges = <Map<String, dynamic>>[];
 
   /// What MODULO_CONTACT says on the server, if anything: something, so
   /// that nothing needs attention unless a test says otherwise.
@@ -1968,6 +1980,14 @@ class FakeServer {
       case ('GET', ['api', 'v1', 'admin', 'contact']):
         if (!me.isAdmin) return forbidden;
         return _json(_contact);
+      case ('GET', ['api', 'v1', 'admin', 'limits']):
+        if (!me.isAdmin) return forbidden;
+        return _json(limits);
+      case ('PUT', ['api', 'v1', 'admin', 'limits']):
+        if (!me.isAdmin) return forbidden;
+        limits = {...body};
+        limitChanges.add(limits);
+        return _json(limits);
       case ('PUT', ['api', 'v1', 'admin', 'contact']):
         if (!me.isAdmin) return forbidden;
         final text = (body['contact'] as String? ?? '').trim();

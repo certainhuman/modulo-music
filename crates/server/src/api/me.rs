@@ -37,13 +37,16 @@ pub async fn add_album(
 }
 
 /// Takes an album out of the library, whether or not it was there. The
-/// catalog keeps it.
+/// catalog keeps it while anything else holds it: another library, a song
+/// of it played, made a favourite or in a playlist (see
+/// docs/persistence.md).
 pub async fn remove_album(
     State(state): State<AppState>,
     Extension(session): Extension<CurrentSession>,
     Path(album): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     library::remove_album(&state.db, session.user.id, album).await?;
+    state.housekeeping.soon();
     Ok(StatusCode::NO_CONTENT)
 }
 

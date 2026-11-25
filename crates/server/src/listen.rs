@@ -125,8 +125,10 @@ impl ListenCache {
         }
         let release = import::chosen_release(musicbrainz, release_group).await?;
         self.remember(&import::recordings_of(&release));
-        self.lock()
-            .albums
+        let mut kept = self.lock();
+        kept.albums
+            .retain(|_, (_, at)| at.elapsed() < KEEP_ALBUMS_FOR);
+        kept.albums
             .insert(release_group, (release.clone(), Instant::now()));
         Ok(release)
     }

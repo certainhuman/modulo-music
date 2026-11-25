@@ -21,10 +21,10 @@ Four rules follow from that:
   album that stays, as if the album were shorter than it is. (An album
   from the music folder is the folder's files: a file deleted there takes
   its song with it.)
-- **One cleanup, on the server, once a day**, decides what cached things
-  go, whether or not there is a music folder. It keeps anything kept,
-  played, in a device's queue, waited on by a job, or used lately, and
-  removes the rest.
+- **One cleanup, on the server, every hour** (and soon after something is
+  no longer saved), decides what cached things go, whether or not there is
+  a music folder. It keeps anything kept, played, in a device's queue,
+  waited on by a job, or added in the last hour, and removes the rest.
 
 ## On the server
 
@@ -34,7 +34,7 @@ Four rules follow from that:
 | Audio of anything in a library, favourites or a playlist; the music folder's files | Kept | Until removed there |
 | Audio streamed but not saved | Cached | 6 hours after it was last played; 30 days after its last play for a song played 3 times or more in 30 days; within a size limit, 20 GB by default. All three are set in Administration. |
 | Catalog entries (songs, albums, artists) of what was neither saved nor played | Not made | A song comes into the catalog as it starts to play, whether from MusicBrainz, YouTube Music or a link; an album or playlist comes in whole only when added or saved |
-| Catalog entries of what was saved, and is not any more, and was never played | Cached | Removed when it is no longer saved (out of every library, favourites and playlist), whole albums at a time |
+| Catalog entries of what was saved, and is not any more, and was never played | Cached | Removed soon after it is no longer saved (out of every library, favourites and playlist), whole albums at a time |
 | Pictures | Kept for saved albums and artists; otherwise cached | Within a size limit, 2 GB by default, set in Administration |
 | Lyrics | Cached with their song | As long as the song is |
 | Discovery (similar artists, their albums, new releases) | Cached | As now: refreshed weekly, new releases daily, a year of them |
@@ -62,8 +62,7 @@ Four rules follow from that:
       playlist or played (0.3.1).
 - [x] Songs from YouTube Music or a link come into the catalog one by one
       as they play, not their whole album or playlist.
-- [ ] What is no longer saved is removed then; the daily cleanup, with when
-      things were last used, the audio and picture limits, and their
-      settings in Administration.
-- [ ] Ended jobs, sessions and passing caches given their limits.
+- [x] What is no longer saved is removed; the hourly cleanup, the audio
+      and picture limits, and their settings in Administration.
+- [x] Ended jobs, sessions and passing caches given their limits.
 - [ ] The devices' side.

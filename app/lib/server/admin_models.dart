@@ -343,6 +343,7 @@ class ServerStorage {
     required this.pictures,
     required this.streaming,
     required this.disks,
+    this.cachedAudio,
     this.music,
   });
 
@@ -351,6 +352,7 @@ class ServerStorage {
     fetched: json['fetched_bytes'] as int,
     pictures: json['pictures_bytes'] as int,
     streaming: json['streaming_bytes'] as int,
+    cachedAudio: json['cached_audio_bytes'] as int?,
     music: json['music_bytes'] as int?,
     disks: ServerDisk.eachOnce(_each(json['disks'], ServerDisk.fromJson)),
   );
@@ -360,9 +362,63 @@ class ServerStorage {
   final int pictures;
   final int streaming;
 
+  /// Of [fetched], the audio of songs nobody saved: what the room for
+  /// streamed audio holds. `null` from a server older than that.
+  final int? cachedAudio;
+
   /// `null` without a music folder.
   final int? music;
   final List<ServerDisk> disks;
+}
+
+/// How much room what the server caches may take, and for how long (see
+/// docs/persistence.md).
+class ServerLimits {
+  const ServerLimits({
+    required this.streamKeepHours,
+    required this.popularKeepDays,
+    required this.streamBudgetGb,
+    required this.pictureBudgetGb,
+  });
+
+  factory ServerLimits.fromJson(Json json) => ServerLimits(
+    streamKeepHours: json['stream_keep_hours'] as int,
+    popularKeepDays: json['popular_keep_days'] as int,
+    streamBudgetGb: json['stream_budget_gb'] as int,
+    pictureBudgetGb: json['picture_budget_gb'] as int,
+  );
+
+  /// Hours the audio of a song streamed and not saved is kept after it
+  /// last played.
+  final int streamKeepHours;
+
+  /// Days it is kept instead for a song played often.
+  final int popularKeepDays;
+
+  /// Gigabytes such audio may take.
+  final int streamBudgetGb;
+
+  /// Gigabytes pictures nothing saved needs may take.
+  final int pictureBudgetGb;
+
+  Json toJson() => {
+    'stream_keep_hours': streamKeepHours,
+    'popular_keep_days': popularKeepDays,
+    'stream_budget_gb': streamBudgetGb,
+    'picture_budget_gb': pictureBudgetGb,
+  };
+
+  ServerLimits copyWith({
+    int? streamKeepHours,
+    int? popularKeepDays,
+    int? streamBudgetGb,
+    int? pictureBudgetGb,
+  }) => ServerLimits(
+    streamKeepHours: streamKeepHours ?? this.streamKeepHours,
+    popularKeepDays: popularKeepDays ?? this.popularKeepDays,
+    streamBudgetGb: streamBudgetGb ?? this.streamBudgetGb,
+    pictureBudgetGb: pictureBudgetGb ?? this.pictureBudgetGb,
+  );
 }
 
 /// A fetch or upgrade that failed and has not worked since.

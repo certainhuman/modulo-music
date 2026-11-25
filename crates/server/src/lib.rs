@@ -15,7 +15,9 @@ pub mod devices;
 pub mod discover;
 pub mod fetch;
 pub mod filing;
+pub mod housekeeping;
 pub mod library;
+pub mod limits;
 pub mod links;
 pub mod listen;
 pub mod listenbrainz;
@@ -101,4 +103,8 @@ pub struct AppState {
     pub overview: Arc<Overview>,
     /// Who outside services are told to contact about the server.
     pub contact: Arc<Contact>,
+    /// How much room what the server caches may take, and for how long.
+    pub limits: Arc<limits::Limits>,
+    /// Clears away what the server need not keep.
+    pub housekeeping: Arc<housekeeping::Housekeeping>,
 }

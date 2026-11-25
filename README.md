@@ -240,8 +240,10 @@ under `/api/v1`:
 | `POST /users/{id}/password` | Reset someone else's password and sign them out everywhere. Body: `{"new_password"}`. Not your own (409 `cannot_reset_self`): that is `POST /auth/password`. Administrators only. |
 | `GET /admin/status` | How the server is, cheap enough to ask every few seconds: `server_version`, `core_version`, `uptime_seconds`; `library` (`albums`, `tracks`, `tracks_with_audio`); `scan`, as `GET /library/scan` gives it, or null without a music folder; `loudness`, as `GET /library/loudness` gives it; `queues`, `fill` and `upgrade`, each only `waiting` and `running` counts; and `youtube_music`: whether it is `enabled`, and how asking it directly goes for `streams` and for `searches`, which rest separately, each `{"state", "resting_seconds"}` with a state of `untried`, `answering`, `unreachable`, `refusing` or `resting`, or null where it is not asked directly. Administrators only. |
 | `GET /admin/tools` | Whether `ytdlp` and `ffmpeg` run, each `{"state", "version"}` with a state of `ready`, `not_set`, `not_found` or `failed`, and `checked_at`. Found by running them, at most every five minutes; `?refresh=true` runs them now. Administrators only. |
-| `GET /admin/storage` | Bytes taken: `database_bytes`, `fetched_bytes`, `pictures_bytes`, `streaming_bytes`, and `music_bytes` as last scanned (null without a music folder). And `disks`, the data folder's and the music folder's, each `{"holds", "free_bytes", "total_bytes", "low"}`, low being under 5 GiB free. Counted at most once a minute; `?refresh=true` counts now. Administrators only. |
+| `GET /admin/storage` | Bytes taken: `database_bytes`, `fetched_bytes` (of which `cached_audio_bytes` is the audio of songs nobody saved), `pictures_bytes`, `streaming_bytes`, and `music_bytes` as last scanned (null without a music folder). And `disks`, the data folder's and the music folder's, each `{"holds", "free_bytes", "total_bytes", "low"}`, low being under 5 GiB free. Counted at most once a minute; `?refresh=true` counts now. Administrators only. |
 | `GET /admin/failures` | The last 20 fetches and upgrades that failed and have not worked since, as `{"items": [{"kind", "title", "artist", "error", "failed_at"}]}`. Every one names its song, copies of what streamed and favourites' fetches included, and never who asked. `artist` is null only for a song that credits nobody. `error` has secrets taken out: the sources' secret settings as they now are, whatever follows a name such as key, token or password given with `:` or `=`, and all of an address after its scheme. Administrators only. |
+| `GET /admin/limits` | How much room what the server caches may take, and for how long: `{"stream_keep_hours", "popular_keep_days", "stream_budget_gb", "picture_budget_gb"}`, by default 6, 30, 20 and 2. See docs/persistence.md. Administrators only. |
+| `PUT /admin/limits` | Set all four, as `GET` gives them: hours 1 to 168, days 1 to 365, gigabytes 1 to 2000. Kept in the database, and held to from the next housekeeping, which this brings forward. Answers as `GET` does. Administrators only. |
 | `GET /admin/contact` | Who outside services are told to contact about the server, in the User-Agent of every request to MusicBrainz, the Cover Art Archive, Wikimedia, ListenBrainz and LRCLIB: `{"value", "environment", "in_use", "from", "user_agent"}`. `value` is what Administration set and `environment` what `MODULO_CONTACT` says, each null if not set; `in_use` is `value` when it is set and `environment` otherwise, and `from` says which (`administration`, `environment` or null). Administrators only. |
 | `PUT /admin/contact` | Set the contact. Body: `{"contact": "..."}`, trimmed, at most 200 characters and no control characters; `null` or empty text clears it, so that `MODULO_CONTACT` is sent again. The field must be given. Sent from the next request on, without a restart, and kept in the database. Answers as `GET` does. Administrators only, and still one once the body has arrived. |
 | `GET /admin/sources` | Every source of audio: whether it is `enabled` and `available` (and if not, `unavailable_reason`), its `lane` (`fill` or `upgrade`) and its settings. Secret settings are only said to be set (`is_set`), never given. Administrators only. |
@@ -1118,6 +1120,15 @@ column on a phone, in two in a wide window.
   reasons.
 - **Storage:** what the music, fetched audio, pictures, songs being
   streamed and database take, and how full their disks are.
+- **Cache:** how much audio of songs nobody saved the server keeps, against
+  the room it may take, and four limits stepped in place: how long a
+  streamed song is kept after it last played (6 hours), how long one played
+  three times or more in a month is (30 days), and the room for streamed
+  songs (20 GB) and for pictures nothing saved needs (2 GB). Every hour the
+  server lets go of what is past them, of albums and songs nobody saved or
+  played, whole albums at a time, of upgrades and fetches ended a month
+  ago, and of sign-ins unused for half a year; what is saved is never let
+  go. See docs/persistence.md.
 - **Accounts:** add one, and from the menu beside anyone's but your own,
   make them an administrator or no longer, disable or enable the account,
   reset its password (which lets you sign in as them and see what is

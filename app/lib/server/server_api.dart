@@ -321,6 +321,21 @@ class ServerApi {
         ),
       );
 
+  /// How much room what the server caches may take, and for how long.
+  Future<ServerLimits> limits() async =>
+      ServerLimits.fromJson(await _getAdmin('limits'));
+
+  /// Sets all four limits at once.
+  Future<ServerLimits> setLimits(ServerLimits limits) async =>
+      ServerLimits.fromJson(
+        await _send('PUT', [
+          'api',
+          'v1',
+          'admin',
+          'limits',
+        ], body: limits.toJson()),
+      );
+
   /// Starts a scan of the music folder, unless one is running.
   Future<void> startScan() => _post(['api', 'v1', 'library', 'scan'], null);
 

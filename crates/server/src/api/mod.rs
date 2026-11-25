@@ -10,6 +10,7 @@ mod devices;
 mod error;
 mod fetch;
 mod library;
+mod limits;
 mod links;
 mod listen;
 mod me;
@@ -81,6 +82,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/storage", get(admin::storage))
         .route("/admin/failures", get(admin::failures))
         .route("/admin/contact", get(contact::show).put(contact::update))
+        .route("/admin/limits", get(limits::show).put(limits::update))
         .route("/admin/sources", get(sources::list))
         .route("/admin/sources/order", put(sources::reorder))
         .route("/admin/sources/{key}", put(sources::update))

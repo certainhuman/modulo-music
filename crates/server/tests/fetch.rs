@@ -591,3 +591,26 @@ async fn audio_the_music_folder_cannot_take_is_kept_by_the_server() {
     assert_eq!(album["tracks"][0]["renditions"][0]["provider"], "fake");
     assert_eq!(setup.stored_files().len(), 1);
 }
+
+#[tokio::test]
+async fn audio_of_a_song_nobody_keeps_stays_out_of_the_music_folder() {
+    let (setup, music) = setup_saving(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    setup.request().await;
+    // Out of the library before its audio arrives: what comes is a cache,
+    // which the server keeps where it can let it go (docs/persistence.md).
+    let (status, _) = common::send(
+        &setup.app,
+        axum::http::Request::delete(format!("/api/v1/me/albums/{}", setup.album))
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    assert!(setup.fetcher.run_next().await.unwrap());
+
+    let album = setup.album().await;
+    assert_eq!(album["tracks"][0]["renditions"][0]["provider"], "fake");
+    assert_eq!(setup.stored_files().len(), 1);
+    assert!(!music.path("Radiohead").exists());
+}

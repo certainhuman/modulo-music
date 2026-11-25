@@ -36,6 +36,12 @@ final adminContactProvider = FutureProvider.autoDispose<ServerContact>(
   retry: _once,
 );
 
+/// How much room what the server caches may take, and for how long.
+final adminLimitsProvider = FutureProvider.autoDispose<ServerLimits>(
+  (ref) => ref.watch(serverApiProvider).limits(),
+  retry: _once,
+);
+
 /// Every account on the server.
 final adminAccountsProvider = FutureProvider.autoDispose<List<ManagedAccount>>(
   (ref) => ref.watch(serverApiProvider).accounts(),

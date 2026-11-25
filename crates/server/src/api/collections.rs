@@ -82,6 +82,7 @@ pub async fn remove_favourite(
     Path(track_id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     collections::remove_favourite(&state.db, session.user.id, track_id).await?;
+    state.housekeeping.soon();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -136,6 +137,7 @@ pub async fn delete_playlist(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     collections::delete_playlist(&state.db, session.user.id, id).await?;
+    state.housekeeping.soon();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -232,6 +234,7 @@ pub async fn remove_from_playlist(
     Path((id, entry_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     if collections::remove_from_playlist(&state.db, session.user.id, id, entry_id).await? {
+        state.housekeeping.soon();
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound("playlist entry"))

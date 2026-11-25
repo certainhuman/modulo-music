@@ -117,6 +117,16 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
     ));
     let devices_db = db.clone();
     let contact_db = db.clone();
+    let limits = Arc::new(modulo_server::limits::Limits::with(
+        db.clone(),
+        modulo_server::limits::Settings::default(),
+    ));
+    let housekeeping = Arc::new(modulo_server::housekeeping::Housekeeping::new(
+        db.clone(),
+        Arc::clone(&audio),
+        Arc::clone(&art),
+        Arc::clone(&limits),
+    ));
     let mut state = AppState {
         sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
         streams: Arc::new(StreamResolver::new(None)),
@@ -158,9 +168,22 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         devices: Arc::new(Devices::new(devices_db)),
         overview: Arc::new(Overview::new(Places::default(), None, "ffmpeg".into())),
         contact: Arc::new(Contact::load(contact_db, None).await.unwrap()),
+        limits,
+        housekeeping,
     };
     remeasure_with(&mut state, "ffmpeg");
     state
+}
+
+/// Gives `state` fresh housekeeping over its current audio store, pictures
+/// and limits. Call it after changing any of them.
+pub fn rehouse(state: &mut AppState) {
+    state.housekeeping = Arc::new(modulo_server::housekeeping::Housekeeping::new(
+        state.db.clone(),
+        Arc::clone(&state.audio),
+        Arc::clone(&state.art),
+        Arc::clone(&state.limits),
+    ));
 }
 
 /// Gives `state` a fresh loudness worker that reads from its current music

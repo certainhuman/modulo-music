@@ -736,7 +736,9 @@ impl Fetcher {
 
     /// Moves a fetched file that has been read into the music folder or
     /// the audio store, records it as a rendition of the track, and says
-    /// where it went.
+    /// where it went. Only audio of a song someone keeps goes into the music
+    /// folder: a song streamed and not saved is a cache, kept in the store,
+    /// where it may be let go (see docs/persistence.md).
     async fn keep_read(
         &self,
         track_id: Uuid,
@@ -747,6 +749,7 @@ impl Fetcher {
     ) -> Result<Kept, Box<dyn std::error::Error + Send + Sync>> {
         if self.save_to_music
             && let Some(music) = &self.music
+            && store::is_saved(&self.db, track_id).await.unwrap_or(true)
         {
             match self
                 .save_into(music, track_id, provider, candidate, &file, audio)

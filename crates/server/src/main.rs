@@ -181,6 +181,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // What is cached, and for how long, as the Administration page says;
+    // what need not be kept is cleared away every hour.
+    let limits = Arc::new(modulo_server::limits::Limits::load(db.clone()).await?);
+    let housekeeping = Arc::new(modulo_server::housekeeping::Housekeeping::new(
+        db.clone(),
+        Arc::clone(&audio),
+        Arc::clone(&art),
+        Arc::clone(&limits),
+    ));
+    housekeeping.start();
+
     let devices = Arc::new(Devices::new(db.clone()));
     let overview = Arc::new(Overview::new(
         Places {
@@ -218,6 +229,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         devices,
         overview,
         contact,
+        limits,
+        housekeeping,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;

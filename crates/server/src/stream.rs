@@ -12,7 +12,7 @@
 //! A track that streams is also fetched in the background, the same video,
 //! so the next time it plays from the server's own copy.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -41,6 +41,10 @@ pub const READ_IDLE: Duration = Duration::from_secs(30);
 /// early and again when it is reached, and an app asking why it failed, all
 /// get the same answer at once instead of a lookup each.
 const REMEMBER_FAILURES_FOR: Duration = Duration::from_secs(2 * 60);
+/// How long a track kept from a stream is not asked to be kept again.
+const KEEP_ASKED_FOR: Duration = Duration::from_secs(60 * 60);
+/// The most tracks pinned to their own pages at once.
+const MOST_PINNED: usize = 1000;
 
 /// What is looked up: a catalog track, or a MusicBrainz recording that may
 /// not be in the catalog yet. A track with a recording ID is looked up by
@@ -91,7 +95,7 @@ pub struct StreamResolver {
     /// See [`READ_IDLE`].
     read_idle: Duration,
     /// Tracks a copy has been asked for since the server started.
-    kept: Mutex<HashSet<Uuid>>,
+    kept: Mutex<HashMap<Uuid, Instant>>,
     /// The very match of tracks added from a link: their own pages, which
     /// are streamed from rather than searched for.
     pinned: Mutex<HashMap<StreamKey, Candidate>>,
@@ -110,7 +114,7 @@ impl StreamResolver {
             looking: Mutex::new(HashMap::new()),
             permits: Semaphore::new(LOOKUPS_AT_ONCE),
             read_idle: READ_IDLE,
-            kept: Mutex::new(HashSet::new()),
+            kept: Mutex::new(HashMap::new()),
             pinned: Mutex::new(HashMap::new()),
         }
     }
@@ -125,10 +129,16 @@ impl StreamResolver {
     /// Has `key` stream from `candidate`, its own page, rather than from
     /// what a search finds.
     pub fn pin(&self, key: StreamKey, candidate: Candidate) {
-        self.pinned
+        let mut pinned = self
+            .pinned
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(key, candidate);
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Pinned again each time such a track streams, so letting them all
+        // go now and then costs nothing but bounds them.
+        if pinned.len() >= MOST_PINNED {
+            pinned.clear();
+        }
+        pinned.insert(key, candidate);
     }
 
     pub fn fetcher(&self) -> Option<&Arc<Fetcher>> {
@@ -178,10 +188,14 @@ impl StreamResolver {
             .remove(&key);
         match &result {
             Ok(found) => {
-                self.found
+                let mut kept = self
+                    .found
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .insert(key, found.clone());
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                // What can no longer be used goes as more is found.
+                let now = now();
+                kept.retain(|_, found| found.usable_until > now);
+                kept.insert(key, found.clone());
             }
             Err(reason) => {
                 let mut failed = self
@@ -200,13 +214,14 @@ impl StreamResolver {
         self.remembered(key)
     }
 
-    /// Whether a copy of the track has been asked for since the server
-    /// started: it will have audio of its own, and levels with it.
+    /// Whether a copy of the track has been asked for in the last hour: it
+    /// will have audio of its own, and levels with it.
     pub fn is_kept(&self, track_id: Uuid) -> bool {
         self.kept
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(&track_id)
+            .get(&track_id)
+            .is_some_and(|at| at.elapsed() < KEEP_ASKED_FOR)
     }
 
     /// Whether looking `key` up failed lately.
@@ -403,16 +418,21 @@ impl StreamResolver {
     }
 
     /// Has the server keep its own copy of a track that streamed: the very
-    /// match that streamed, fetched in the background. Asked once per track.
+    /// match that streamed, fetched in the background. Asked once per track
+    /// an hour: housekeeping may let the copy go later, and a track that
+    /// streams again then is kept again.
     pub async fn keep(&self, track_id: Uuid, found: &Found) {
         let Some(fetcher) = &self.fetcher else {
             return;
         };
-        let first = self
-            .kept
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(track_id);
+        let first = {
+            let mut kept = self
+                .kept
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            kept.retain(|_, at| at.elapsed() < KEEP_ASKED_FOR);
+            kept.insert(track_id, Instant::now()).is_none()
+        };
         if !first {
             return;
         }

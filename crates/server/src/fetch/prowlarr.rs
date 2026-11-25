@@ -210,6 +210,8 @@ impl Prowlarr {
             .setting_up
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Torrents nobody is setting up just now need no lock kept.
+        setting_up.retain(|_, held| Arc::strong_count(held) > 1);
         Arc::clone(setting_up.entry(hash.to_owned()).or_default())
     }
 

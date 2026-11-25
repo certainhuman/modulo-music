@@ -1,8 +1,8 @@
 //! What the server lets go of, as docs/persistence.md sets out: catalog
-//! entries nothing saved or played holds, the audio of songs streamed and
-//! not saved once it has not played for a while, pictures nothing saved
-//! needs past their room, upgrades and fetches long ended, and sign-ins
-//! long unused.
+//! entries nothing saved, sent or played holds, the audio of songs streamed
+//! and not saved once it has not played for a while, pictures nothing saved
+//! needs past their room, upgrades and fetches long ended, things sent long
+//! ago, and sign-ins long unused.
 //!
 //! It runs every hour, first a few minutes after the server starts, and
 //! again soon after something is no longer saved. Each run logs what it
@@ -44,6 +44,7 @@ pub struct Report {
     pub pictures: u64,
     pub picture_bytes: u64,
     pub jobs: u64,
+    pub sends: u64,
     pub sessions: u64,
 }
 
@@ -126,6 +127,11 @@ impl Housekeeping {
         .execute(&self.db)
         .await?
         .rows_affected();
+        report.sends = sqlx::query("DELETE FROM send WHERE created_at < ?")
+            .bind(now_s - crate::sends::KEPT.as_secs() as i64)
+            .execute(&self.db)
+            .await?
+            .rows_affected();
         report.sessions = sqlx::query("DELETE FROM session WHERE last_used_at < ?")
             .bind(now_s - SESSIONS_KEPT.as_secs() as i64)
             .execute(&self.db)
@@ -156,9 +162,9 @@ impl Housekeeping {
     }
 
     /// Removes albums, songs and artists nothing holds: albums in nobody's
-    /// library whose songs nobody has made a favourite, put in a playlist,
-    /// played, queued or is fetching, and that have no music-folder file;
-    /// each album whole. See docs/persistence.md.
+    /// library, nor sent to anyone, whose songs nobody has made a favourite,
+    /// put in a playlist, sent, played, queued or is fetching, and that have
+    /// no music-folder file; each album whole. See docs/persistence.md.
     async fn forget_unsaved(&self, now: SystemTime, report: &mut Report) -> sqlx::Result<()> {
         let fresh_since = now.checked_sub(GRACE).unwrap_or(UNIX_EPOCH);
         let fresh = |id: &Uuid| created(id).is_none_or(|at| at > fresh_since);
@@ -167,6 +173,7 @@ impl Housekeeping {
              WHERE EXISTS (SELECT 1 FROM favourite_track f WHERE f.track_id = t.id)
                 OR EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = t.id)
                 OR EXISTS (SELECT 1 FROM play p WHERE p.track_id = t.id)
+                OR EXISTS (SELECT 1 FROM send s WHERE s.kind = 'track' AND s.item_id = t.id)
                 OR EXISTS (SELECT 1 FROM fetch_job j
                            WHERE j.track_id = t.id AND j.state IN ('queued', 'running'))
                 OR EXISTS (SELECT 1 FROM rendition r
@@ -183,12 +190,14 @@ impl Housekeeping {
             .await?;
         held.extend(tracks.iter().filter(|id| fresh(id)).copied());
 
-        let saved: HashSet<Uuid> =
-            sqlx::query_scalar("SELECT DISTINCT album_id FROM library_album")
-                .fetch_all(&self.db)
-                .await?
-                .into_iter()
-                .collect();
+        let saved: HashSet<Uuid> = sqlx::query_scalar(
+            "SELECT album_id FROM library_album
+             UNION SELECT item_id FROM send WHERE kind = 'album'",
+        )
+        .fetch_all(&self.db)
+        .await?
+        .into_iter()
+        .collect();
         let places: Vec<(Uuid, Uuid)> =
             sqlx::query_as("SELECT album_id, track_id FROM album_track")
                 .fetch_all(&self.db)

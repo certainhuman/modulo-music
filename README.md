@@ -234,7 +234,8 @@ under `/api/v1`:
 | `POST /auth/password` | Change your own password. Body: `{"current_password", "new_password"}`. |
 | `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing`, `error` while it could not play, and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
 | `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
-| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. |
+| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. It also carries listen parties (see Listen parties) and word of what was sent to you (`sent`). |
+| Listen party frames | On the same WebSocket. `clock {t}` is answered `clock {t, now}`, to compare clocks. The host's device sends `party_start {mode}` (`host`, `add` or `everyone`: who besides the host may change the music), `party_mode {mode}`, `party_invite {accounts}`, `party_remove {account}` and `party_end`; an invited account's device `party_join {party}` and `party_leave`. The server sends `party` (the party: its host, mode and `people`, and what the host plays) to the host and those listening whenever it changes, `party_state` to those listening whenever the host says what it plays (its `position_at` is when, by the server's clock), `party_invited` to every device of an account invited, `party_ended {reason}` and `party_refused {reason}`. A listener's commands reach the host's device as far as the mode allows (`command_failed` `not_allowed` otherwise); the host's answers reach them back. The welcome carries the device's `party` and the account's `invites`. Parties are kept in memory only. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Each listed is `{"id", "username", "is_admin", "disabled", "created_at", "last_seen_at", "devices"}`: when a signed-in device of it was last heard from, to within five minutes, and how many there are. Your own cannot be deleted (409 `cannot_delete_self`). Administrators only. |
 | `PATCH /users/{id}` | Make an account an administrator or no longer one, and disable or enable it. Body: `{"is_admin", "disabled"}`, either or both; what is left out stays. Disabling signs it out everywhere. Answers the account as `GET /users` lists it. Not your own (409 `cannot_change_self`). Administrators only. |
 | `POST /users/{id}/password` | Reset someone else's password and sign them out everywhere. Body: `{"new_password"}`. Not your own (409 `cannot_reset_self`): that is `POST /auth/password`. Administrators only. |
@@ -321,7 +322,10 @@ from the music folder has no `musicbrainz_id`.
 | `PATCH /playlists/{id}`, `DELETE /playlists/{id}` | Rename a playlist (`{"name"}`); delete it. |
 | `POST /playlists/{id}/tracks` | Add a track at the end. Body: `{"track_id"}`. A track can be in a playlist more than once. |
 | `DELETE /playlists/{id}/tracks/{entry_id}` | Take one place out of a playlist. |
-| `GET /accounts` | Everyone else on the server, as `{"id", "username"}`, to share playlists with. |
+| `GET /accounts` | Everyone else on the server who can sign in, as `{"id", "username"}`, to share playlists with, send things to and invite to a listen party. |
+| `POST /sends` | Send a track, an album or a playlist of your own to others: `{"to": [account IDs], "kind": "track" \| "album" \| "playlist", "id"}`. A playlist is shared with them to listen to, if it was not shared already. Their devices are told at once. 404 for an account or item that is not there, 403 for a playlist not yours. |
+| `GET /sends` | What was sent to you, the newest first: each with its `id`, who it is `from`, its `kind`, `sent_at` (Unix seconds), whether it was `seen`, and the `track`, `album` or `playlist` itself. What has gone since, such as a playlist no longer shared, is left out. |
+| `POST /sends/{id}/seen`, `DELETE /sends/{id}` | Note that you opened something sent to you, or put it away. Yours only. Sends go after 30 days in any case. |
 | `GET /playlists/{id}/shares` | Whom your playlist is shared with. Owner only. |
 | `PUT /playlists/{id}/shares/{account_id}`, `DELETE /playlists/{id}/shares/{account_id}` | Share your playlist with someone (`{"can_edit"}`), or stop. Someone it is shared with can delete their own share, to stop seeing it. Refusals answer 403 with the code `not_allowed`. |
 | `POST /playlists/{id}/copy` | Make your own copy of a playlist you can see. Body: `{"name"}`, optional. |
@@ -1402,6 +1406,48 @@ whichever it was controlling, and nothing is tried until the server is
 back. The server keeps what each device last played, even through a
 restart, until the device signs out.
 
+### Listen parties
+
+Under the devices in the list is the **listen party**: others on the
+server listening to what one device plays, each on a device of their own,
+in step. **Start a listen party** makes this device its host. Under it,
+in place, the host chooses who besides them may change the music (**Only
+me**, **Add songs** or **Everyone**), **Invite** lists everyone else on
+the server to invite one by one, and each person invited shows as
+invited, listening or away, with a cross that takes them out. **End**
+ends it for everyone.
+
+An invitation is said when it comes ("sam invited you to a listen party",
+with **Join**), and waits in the list until joined. Joined, this device
+plays what the host plays: the same queue and track, as far in, playing
+or paused as the host is, and it seeks back into step when it drifts more
+than a second from the host. Songs the host adds come in without
+stopping what plays. The player says "Listening with sam"; the host's
+says how many listen.
+
+What a listener does to the player goes to the host's device as far as
+the host allows. With **Only me**, nothing does, and that is said;
+pausing pauses only this device, which sits the party out until played
+again, when it catches up. With **Add songs**, Play next and Add to queue
+go to the host too. With **Everyone**, everything does but the volume,
+which is always each device's own. **Leave** stops following; what plays
+plays on. Joining on another of your devices moves you there.
+
+A party lasts until its host ends it, signs out, or has been away for a
+minute; the server does not keep parties through a restart. It needs the
+server, and those listening need audio the server can stream.
+
+### Sending
+
+**Send to…**, in the menu of a song, an album, or a playlist of your own,
+lists everyone else on the server: tap one to send it to them. A playlist
+sent is shared with them to listen to, unless it is shared with them
+already. What is sent to you comes first on Home, under **Sent to you**,
+with who it is from and a mark until opened, and is said when it arrives
+("sam sent you OK Computer", with **Open**). Opening one opens the album
+or playlist, or plays the song; its menu puts it away. Sends go after 30
+days, and while one is kept, so is the album or song it is of.
+
 ### Getting around
 
 Each section (Home, Search, Library) keeps its own trail of pages: an
@@ -1618,8 +1664,9 @@ it has audio for (`track_count`, `tracks_with_audio` in
 
 ### Home
 
-The app opens on **Home**, with a greeting for the time of day and up to
-eight shortcuts, two to four across: your favourite songs, the albums you
+The app opens on **Home**, with a greeting for the time of day, what
+others on the server sent you (see Sending), and up to eight shortcuts,
+two to four across: your favourite songs, the albums you
 played and added lately, and your playlists, each once. In a window, an
 album's shortcut has a play button that comes up when pointed at. Then
 rows of covers, each scrolling sideways: **New from artists you follow**,

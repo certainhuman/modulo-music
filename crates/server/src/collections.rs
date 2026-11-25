@@ -672,12 +672,15 @@ pub async fn copy_playlist(
     Ok(copy)
 }
 
-/// Everyone on the server but the account, to share playlists with.
+/// Everyone on the server but the account, to share playlists with, send
+/// things to and invite to a listen party: those who can sign in.
 pub async fn others(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Person>> {
-    sqlx::query_as("SELECT id, username FROM account WHERE id <> ? ORDER BY username")
-        .bind(account)
-        .fetch_all(db)
-        .await
+    sqlx::query_as(
+        "SELECT id, username FROM account WHERE id <> ? AND disabled = 0 ORDER BY username",
+    )
+    .bind(account)
+    .fetch_all(db)
+    .await
 }
 
 /// What became of adding a track to a playlist.

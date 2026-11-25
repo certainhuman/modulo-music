@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
@@ -12,6 +14,8 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/social/sends.dart';
+import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
@@ -46,7 +50,10 @@ class HomePage extends ConsumerWidget {
       );
     final sections = recommendations.value ?? const <RecommendationSection>[];
     final shortcuts = _shortcuts(context, ref, sections, added);
+    final sent = ref.watch(sendsProvider).value ?? const <Send>[];
     final rows = <Widget>[
+      // What others sent first, while there is anything.
+      if (sent.isNotEmpty) _SentToYou(sent: sent),
       if (shortcuts.isNotEmpty) ShortcutGrid(shortcuts: shortcuts),
       // What is new first: it changes most.
       for (final section in sections.where((s) => s.kind == 'new_releases'))
@@ -96,7 +103,9 @@ class HomePage extends ConsumerWidget {
 
     final content = RefreshIndicator(
       onRefresh: () {
-        ref.invalidate(albumsProvider);
+        ref
+          ..invalidate(albumsProvider)
+          ..invalidate(sendsProvider);
         return ref.refresh(recommendationsProvider.future);
       },
       child: switch (recommendations) {
@@ -282,6 +291,58 @@ class _ArtistRow extends ConsumerWidget {
               musicbrainzId: artist.musicbrainzId,
             ),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// Songs, albums and playlists others on the server sent, the newest
+/// first, each saying who from; those not yet opened are marked.
+class _SentToYou extends ConsumerWidget {
+  const _SentToYou({required this.sent});
+
+  final List<Send> sent;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sends = ref.read(sendsProvider.notifier);
+    return Shelf(
+      title: 'Sent to you',
+      count: sent.length,
+      tile: (index) {
+        final send = sent[index];
+        final album = send.album;
+        return CoverTile(
+          art: switch (send.kind) {
+            SendKind.album => album == null ? null : ArtSource.album(album.id),
+            SendKind.track => send.track?.art,
+            SendKind.playlist => send.playlist?.art.sources.firstOrNull,
+          },
+          icon: switch (send.kind) {
+            SendKind.album => Icons.album,
+            SendKind.track => Icons.music_note,
+            SendKind.playlist => Icons.queue_music,
+          },
+          title: send.title,
+          detail: 'From ${send.from.username}',
+          titleLines: 1,
+          badge: send.seen
+              ? null
+              : (icon: Icons.circle, label: 'Not opened yet', muted: false),
+          onTap: () => sends.open(send),
+          onPlay: album == null
+              ? null
+              : () {
+                  sends.open(send);
+                  playAlbum(context, ref, album);
+                },
+          menu: (context) => [
+            PopupMenuItem(
+              value: () => unawaited(sends.dismiss(send)),
+              child: const Text('Dismiss'),
+            ),
+          ],
         );
       },
     );

@@ -9,6 +9,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/player_showing.dart';
+import 'package:modulo/social/party_section.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
@@ -322,6 +323,8 @@ class DevicesList extends ConsumerWidget {
           'up here.',
           color: colors.textSecondary,
         ),
+      // Who else listens, beside where it plays.
+      const PartySection(),
     ];
     const padding = EdgeInsets.symmetric(
       horizontal: Space.sm,

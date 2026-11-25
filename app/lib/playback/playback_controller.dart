@@ -632,6 +632,23 @@ class PlaybackController extends Notifier<PlaybackState> {
     String? startedBy,
   }) async {
     if (startAt < 0 || startAt >= items.length) return;
+    if (!here && state.remote == null && _following) {
+      // The party's host plays it, if it lets those listening.
+      _toParty(
+        'play',
+        QueueWindow.fit(
+          PlayerSnapshot(
+            queue: items,
+            index: startAt,
+            position: at,
+            playing: play,
+            repeat: state.repeat,
+            radio: radio,
+          ),
+        ).toJson(),
+      );
+      return;
+    }
     if (!here && state.remote != null) {
       final asked = QueueWindow.fit(
         PlayerSnapshot(
@@ -726,8 +743,9 @@ class PlaybackController extends Notifier<PlaybackState> {
     final wasPlaying = state.queue.isNotEmpty;
     final added = await enqueue(items, next: next);
     if (added == 0) {
-      // Said already: the device controlled is out of touch.
-      if (state.remote != null) return;
+      // Said already: the device controlled is out of touch, or the
+      // party's host does not let those listening add songs.
+      if (state.remote != null || _following) return;
       say('Nothing of "$what" can be played now.');
     } else if (wasPlaying) {
       say(next ? 'Playing "$what" next.' : 'Added "$what" to the queue.');
@@ -754,6 +772,13 @@ class PlaybackController extends Notifier<PlaybackState> {
         'next': next,
       });
       return asked ? items.length : 0;
+    }
+    if (!here && _following) {
+      final asked = _toParty('enqueue', {
+        'items': [for (final item in items) queueItemToJson(item)],
+        'next': next,
+      });
+      if (asked != null) return asked ? items.length : 0;
     }
     // What another device queues may stream, which may not be known yet.
     if (here && !items.every(_canPlay())) {
@@ -852,6 +877,39 @@ class PlaybackController extends Notifier<PlaybackState> {
     for (var index = last; index >= keep; index--) {
       await _engine.remove(index);
     }
+  }
+
+  /// Takes [queue] as this device's own where it differs only after the
+  /// track playing, which is at [index] in it and plays on as it is: what
+  /// a listen party's host added, took out or put in another order.
+  /// Returns whether it could; nothing changes where it could not.
+  Future<bool> adoptUpNext(List<QueueItem> queue, int index) async {
+    final local = _local;
+    if (local.current == null ||
+        index != local.index ||
+        queue.length <= index ||
+        local.queue.length <= index) {
+      return false;
+    }
+    for (var at = 0; at <= index; at++) {
+      if (queue[at].track.id != local.queue[at].track.id) return false;
+    }
+    final keep = index + 1;
+    final upNext = queue.sublist(keep);
+    final last = local.queue.length - 1;
+    _local = local.copyWith(queue: [...local.queue.take(keep), ...upNext]);
+    _unshuffled = null;
+    for (var at = last; at >= keep; at--) {
+      await _engine.remove(at);
+    }
+    if (upNext.isNotEmpty) {
+      await _engine.append(
+        [for (final item in upNext) _urlOf(item)],
+        headers: ref.read(serverApiProvider).authHeaders,
+        stored: _storedOf(upNext),
+      );
+    }
+    return true;
   }
 
   /// Plays the track at [index] in the queue from its start.
@@ -1420,6 +1478,10 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   Future<void> previous({bool here = false}) async {
+    if (!here && state.remote == null && _following) {
+      _toParty('previous');
+      return;
+    }
     final remote = here ? null : state.remote;
     if (remote != null) {
       final position = remote.positionAt(ref.read(clockProvider)());
@@ -1598,12 +1660,22 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Sends [action] to the device the app controls, if it controls one.
   /// Returns whether it controls one: what is meant for that device is
   /// never done here instead, even while it is out of touch.
+  ///
+  /// While this device listens to a listen party it goes to the party's
+  /// host instead, unless it is to be done here all the same.
   bool _toRemote(String action, [Json arguments = const {}]) {
     final remote = state.remote;
-    if (remote == null) return false;
+    if (remote == null) return _toParty(action, arguments) != null;
     ref.read(remoteLinkProvider).command(remote, action, arguments);
     return true;
   }
+
+  /// Whether this device listens to a listen party.
+  bool get _following => ref.read(remoteLinkProvider).toParty != null;
+
+  /// Asks a listen party's host to do [action]: see [RemoteLink.toParty].
+  bool? _toParty(String action, [Json arguments = const {}]) =>
+      ref.read(remoteLinkProvider).toParty?.call(action, arguments);
 
   /// For commands that name a place in the other device's queue: its count
   /// of changes to it, and the track that is there, by which it can still

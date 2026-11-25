@@ -15,6 +15,13 @@ class RemoteLink {
   /// asked.
   void Function(RemoteDevice device)? outOfTouch;
 
+  /// While this device listens to a listen party, where what is done to
+  /// the player goes: to the host's device, as far as the host allows.
+  /// Gives whether [action] was asked of the host (`false`: it was not
+  /// allowed, which is said), or `null` for it to be done here all the
+  /// same. `null` itself while this device listens to none.
+  bool? Function(String action, Json arguments)? toParty;
+
   /// Asks [device] to do [action]. Returns whether it was asked: one out of
   /// touch is not, and the person is told. Nothing is ever done here in its
   /// place.

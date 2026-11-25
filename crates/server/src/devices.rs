@@ -10,17 +10,24 @@
 //! another device can carry on from it after the device has gone, or the
 //! server has restarted. Who is online is not: every connection ends with
 //! the server.
+//!
+//! Devices of other accounts hear from one another only in a listen party
+//! (see `party`).
+
+mod party;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+pub use party::{MAX_INVITED, PartyMode, Refused};
 
 /// The most entries a queue may have.
 pub const MAX_QUEUE: usize = 2000;
@@ -71,6 +78,11 @@ pub struct PlayerState {
     pub index: u64,
     #[serde(default)]
     pub position_ms: u64,
+    /// When the device was at `position_ms`, by the server's clock (Unix
+    /// milliseconds), as near as the device can tell it: what members of a
+    /// party it hosts keep in step by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_at: Option<i64>,
     #[serde(default)]
     pub duration_ms: u64,
     #[serde(default)]
@@ -223,20 +235,34 @@ impl Account {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionId(u64);
 
+/// Every account's devices and the listen parties under way, under one
+/// lock.
+#[derive(Default)]
+struct Hub {
+    accounts: HashMap<Uuid, Account>,
+    parties: HashMap<Uuid, party::Party>,
+}
+
 /// Every account's devices, as far as the server knows.
 pub struct Devices {
     db: SqlitePool,
-    accounts: Mutex<HashMap<Uuid, Account>>,
+    hub: Mutex<Hub>,
     next_connection: AtomicU64,
+    /// How long a party waits for its host's device to come back, in
+    /// milliseconds.
+    party_grace_ms: AtomicU64,
 }
 
 /// Why a command could not be passed on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Undelivered {
-    /// No device of the account has that ID.
+    /// No device of the account has that ID, nor of a party it is in.
     UnknownDevice,
     /// The device is not connected.
     Offline,
+    /// The device is in a party, whose host has not let its members do
+    /// that.
+    NotAllowed,
 }
 
 impl Undelivered {
@@ -244,6 +270,7 @@ impl Undelivered {
         match self {
             Self::UnknownDevice => "unknown_device",
             Self::Offline => "offline",
+            Self::NotAllowed => "not_allowed",
         }
     }
 }
@@ -252,23 +279,36 @@ impl Devices {
     pub fn new(db: SqlitePool) -> Self {
         Self {
             db,
-            accounts: Mutex::new(HashMap::new()),
+            hub: Mutex::new(Hub::default()),
             next_connection: AtomicU64::new(1),
+            party_grace_ms: AtomicU64::new(60_000),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Account>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Hub> {
         // A panic while holding the lock leaves nothing half-done that
         // matters more than carrying on.
-        self.accounts
+        self.hub
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// How long a party waits for its host's device to come back before
+    /// it ends.
+    pub fn party_grace(&self) -> Duration {
+        Duration::from_millis(self.party_grace_ms.load(Ordering::Relaxed))
+    }
+
+    /// Sets [`Self::party_grace`], as tests do.
+    pub fn set_party_grace(&self, grace: Duration) {
+        let millis = u64::try_from(grace.as_millis()).unwrap_or(u64::MAX);
+        self.party_grace_ms.store(millis, Ordering::Relaxed);
     }
 
     /// Reads what the database remembers of `account`'s devices, the first
     /// time the account is asked about since the server started.
     async fn load(&self, account: Uuid) -> sqlx::Result<()> {
-        if self.lock().contains_key(&account) {
+        if self.lock().accounts.contains_key(&account) {
             return Ok(());
         }
         let rows: Vec<SavedDevice> = sqlx::query_as(
@@ -282,7 +322,8 @@ impl Devices {
         .bind(account)
         .fetch_all(&self.db)
         .await?;
-        let mut accounts = self.lock();
+        let mut hub = self.lock();
+        let accounts = &mut hub.accounts;
         // Another request may have loaded it meanwhile; what it has is newer.
         if accounts.contains_key(&account) {
             return Ok(());
@@ -316,8 +357,8 @@ impl Devices {
     pub async fn list(&self, account: Uuid) -> sqlx::Result<Vec<DeviceView>> {
         self.load(account).await?;
         let now = now_ms();
-        let accounts = self.lock();
-        let Some(found) = accounts.get(&account) else {
+        let hub = self.lock();
+        let Some(found) = hub.accounts.get(&account) else {
             return Ok(Vec::new());
         };
         let mut devices: Vec<(i64, DeviceView)> = found
@@ -354,8 +395,8 @@ impl Devices {
         let (sender, receiver) = mpsc::channel(OUTBOX);
         let id = self.next_connection.fetch_add(1, Ordering::Relaxed);
         let now = now_ms();
-        let mut accounts = self.lock();
-        let found = accounts.entry(account).or_default();
+        let mut hub = self.lock();
+        let found = hub.accounts.entry(account).or_default();
         let device = found.devices.entry(session).or_insert_with(|| Device {
             name: name.to_owned(),
             platform: None,
@@ -375,44 +416,163 @@ impl Devices {
         device.seen_at = now;
         let frame = device_frame(&device.view(session, now, true));
         found.broadcast(&frame, Some(session));
+        // Back in a party it hosts, or listens to.
+        if let Some(id) = hub.hosted_by(session) {
+            if let Some(party) = hub.parties.get_mut(&id) {
+                party.host_gone_since = None;
+            }
+            hub.tell_party(id);
+        } else if let Some((id, on)) = hub.joined_by(account)
+            && on == session
+        {
+            hub.tell_party(id);
+        }
         Ok((ConnectionId(id), receiver))
     }
 
     /// The `welcome` frame for a device just connected: its own ID, every
-    /// device of the account, queues and all, and the server's time (Unix
-    /// milliseconds), which commands are dated by.
+    /// device of the account, queues and all, the server's time (Unix
+    /// milliseconds), which commands are dated by, the party it is in, if
+    /// any, and the parties its account is invited to.
     pub async fn welcome(&self, account: Uuid, session: Uuid) -> sqlx::Result<String> {
         let devices = self.list(account).await?;
+        let (party, invites) = self.lock().parties_for(account, session);
         Ok(json!({
             "type": "welcome",
             "device_id": session,
             "devices": devices,
             "now": now_ms(),
+            "party": party,
+            "invites": invites,
         })
         .to_string())
     }
 
     /// Notes that a connection has ended, unless it was replaced already.
-    pub fn disconnect(&self, account: Uuid, session: Uuid, connection: ConnectionId) {
+    /// Gives the party the device hosts, if any, and since when it has been
+    /// gone, for [`Self::end_party_if_host_gone`] once
+    /// [`Self::party_grace`] has passed.
+    pub fn disconnect(
+        &self,
+        account: Uuid,
+        session: Uuid,
+        connection: ConnectionId,
+    ) -> Option<(Uuid, i64)> {
         let now = now_ms();
-        let mut accounts = self.lock();
-        let Some(found) = accounts.get_mut(&account) else {
-            return;
-        };
-        let Some(device) = found.devices.get_mut(&session) else {
-            return;
-        };
+        let mut hub = self.lock();
+        let found = hub.accounts.get_mut(&account)?;
+        let device = found.devices.get_mut(&session)?;
         if device
             .connection
             .as_ref()
             .is_none_or(|current| current.id != connection.0)
         {
-            return;
+            return None;
         }
         device.connection = None;
         device.seen_at = now;
         let frame = device_frame(&device.view(session, now, false));
         found.broadcast(&frame, Some(session));
+        if let Some(id) = hub.hosted_by(session) {
+            if let Some(party) = hub.parties.get_mut(&id) {
+                party.host_gone_since = Some(now);
+            }
+            hub.tell_party(id);
+            return Some((id, now));
+        }
+        if let Some((id, on)) = hub.joined_by(account)
+            && on == session
+        {
+            hub.tell_party(id);
+        }
+        None
+    }
+
+    /// Ends party `id` if its host's device has been gone since `since`,
+    /// and has not come back meanwhile.
+    pub fn end_party_if_host_gone(&self, id: Uuid, since: i64) {
+        let mut hub = self.lock();
+        if hub
+            .parties
+            .get(&id)
+            .is_some_and(|party| party.host_gone_since == Some(since))
+        {
+            hub.end_party(id, "host_gone");
+        }
+    }
+
+    /// Sends `frame` to every connected device of `account`, as when
+    /// something is sent to it.
+    pub fn tell(&self, account: Uuid, frame: &str) {
+        self.lock().send_to_account(account, frame);
+    }
+
+    /// Starts a listen party hosted by `session` of `account`, whose
+    /// username is `username`, or changes the mode of the one it hosts.
+    pub fn party_start(&self, account: Uuid, session: Uuid, username: &str, mode: PartyMode) {
+        self.lock().start_party(account, session, username, mode);
+    }
+
+    /// Changes who may change what the party `session` hosts plays.
+    pub fn party_mode(&self, session: Uuid, mode: PartyMode) -> Result<(), Refused> {
+        let mut hub = self.lock();
+        let id = hub.hosted_here(session)?;
+        if let Some(party) = hub.parties.get_mut(&id) {
+            party.mode = mode;
+        }
+        hub.tell_party(id);
+        Ok(())
+    }
+
+    /// Invites `accounts` to the party `session` hosts: those who can sign
+    /// in, but for the host.
+    pub async fn party_invite(
+        &self,
+        session: Uuid,
+        accounts: &[Uuid],
+    ) -> sqlx::Result<Result<(), Refused>> {
+        if let Err(refused) = self.lock().hosted_here(session) {
+            return Ok(Err(refused));
+        }
+        let mut people = Vec::new();
+        for account in accounts.iter().take(MAX_INVITED + 1) {
+            let username: Option<String> =
+                sqlx::query_scalar("SELECT username FROM account WHERE id = ? AND disabled = 0")
+                    .bind(account)
+                    .fetch_optional(&self.db)
+                    .await?;
+            if let Some(username) = username {
+                people.push((*account, username));
+            }
+        }
+        Ok(self.lock().invite(session, &people))
+    }
+
+    /// Takes `who` out of the party `session` hosts.
+    pub fn party_remove(&self, session: Uuid, who: Uuid) -> Result<(), Refused> {
+        self.lock().remove_from_party(session, who)
+    }
+
+    /// Ends the party `session` hosts.
+    pub fn party_end(&self, session: Uuid) -> Result<(), Refused> {
+        let mut hub = self.lock();
+        let id = hub.hosted_here(session)?;
+        hub.end_party(id, "ended");
+        Ok(())
+    }
+
+    /// Has `session` of `account` listen to party `id`.
+    pub fn party_join(&self, account: Uuid, session: Uuid, id: Uuid) -> Result<(), Refused> {
+        self.lock().join(account, session, id)
+    }
+
+    /// Has `account` stop listening to its party, if it listens on
+    /// `session`.
+    pub fn party_leave(&self, account: Uuid, session: Uuid) {
+        let mut hub = self.lock();
+        if hub.joined_by(account).is_some_and(|(_, on)| on == session) {
+            hub.leave_party(account, Some("left"));
+        }
     }
 
     /// Takes what a device says it plays now, tells the account's other
@@ -432,8 +592,8 @@ impl Devices {
             .as_ref()
             .map(|queue| serde_json::to_string(queue).unwrap_or_default());
         let (saved, platform) = {
-            let mut accounts = self.lock();
-            let Some(found) = accounts.get_mut(&account) else {
+            let mut hub = self.lock();
+            let Some(found) = hub.accounts.get_mut(&account) else {
                 return Ok(());
             };
             let Some(device) = found.devices.get_mut(&session) else {
@@ -454,9 +614,28 @@ impl Devices {
             device.state = Some(state);
             device.updated_at = Some(now);
             device.seen_at = now;
-            let frame = device_frame(&device.view(session, now, sent_queue));
+            let view = device.view(session, now, sent_queue);
+            let frame = device_frame(&view);
             let platform = device.platform.clone();
             found.broadcast(&frame, Some(session));
+            // Those listening along hear it too.
+            if let Some(id) = hub.hosted_by(session) {
+                let frame = json!({
+                    "type": "party_state",
+                    "party": id,
+                    "state": view.state,
+                    "updated_ms_ago": 0,
+                })
+                .to_string();
+                let members: Vec<(Uuid, Uuid)> = hub
+                    .parties
+                    .get(&id)
+                    .map(|party| party.members.iter().map(|(a, s)| (*a, *s)).collect())
+                    .unwrap_or_default();
+                for (member, on) in members {
+                    hub.send_to(member, on, &frame);
+                }
+            }
             (saved, platform)
         };
         match self.save(session, platform, saved, queue, now).await {
@@ -509,11 +688,13 @@ impl Devices {
         tx.commit().await
     }
 
-    /// Passes a command from `from` to the device `to` of the same account.
+    /// Passes a command from `from` to the device `to` of the same account,
+    /// or between a party's members and its host as the party allows.
     /// `command` is the frame as sent, which is given the sender's ID and
-    /// name, and when the server passed it on: a device that was asleep gets
-    /// what was sent meanwhile all at once as it wakes, and can tell by that
-    /// what is too old to do.
+    /// name (a member's username), the party it came through if any, and
+    /// when the server passed it on: a device that was asleep gets what was
+    /// sent meanwhile all at once as it wakes, and can tell by that what is
+    /// too old to do.
     pub fn command(
         &self,
         account: Uuid,
@@ -521,18 +702,33 @@ impl Devices {
         to: Uuid,
         mut command: serde_json::Map<String, Value>,
     ) -> Result<(), Undelivered> {
-        let mut accounts = self.lock();
-        let found = accounts
-            .get_mut(&account)
-            .ok_or(Undelivered::UnknownDevice)?;
-        let from_name = found
-            .devices
-            .get(&from)
-            .map(|device| device.name.clone())
-            .unwrap_or_default();
-        let target = found
-            .devices
-            .get_mut(&to)
+        let action = command
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let mut hub = self.lock();
+        let own = hub.accounts.get(&account).and_then(|found| {
+            found.devices.contains_key(&to).then(|| {
+                found
+                    .devices
+                    .get(&from)
+                    .map(|device| device.name.clone())
+                    .unwrap_or_default()
+            })
+        });
+        let (target_account, from_name) = match own {
+            Some(name) => (account, name),
+            None => {
+                let (target, name, party) = hub.party_route(account, from, to, &action)?;
+                command.insert("party".to_owned(), json!(party));
+                (target, name)
+            }
+        };
+        let target = hub
+            .accounts
+            .get_mut(&target_account)
+            .and_then(|found| found.devices.get_mut(&to))
             .ok_or(Undelivered::UnknownDevice)?;
         let connection = target.connection.as_ref().ok_or(Undelivered::Offline)?;
         command.insert("type".to_owned(), json!("command"));
@@ -557,8 +753,8 @@ impl Devices {
             .await?;
         self.load(account).await?;
         let now = now_ms();
-        let mut accounts = self.lock();
-        let Some(found) = accounts.get_mut(&account) else {
+        let mut hub = self.lock();
+        let Some(found) = hub.accounts.get_mut(&account) else {
             return Ok(());
         };
         let device = found.devices.entry(session).or_insert_with(|| Device {
@@ -578,8 +774,8 @@ impl Devices {
     /// Forgets a session that has been signed out, closing its connection
     /// and telling the account's other devices.
     pub fn signed_out(&self, account: Uuid, session: Uuid) {
-        let mut accounts = self.lock();
-        let Some(found) = accounts.get_mut(&account) else {
+        let mut hub = self.lock();
+        let Some(found) = hub.accounts.get_mut(&account) else {
             return;
         };
         let Some(device) = found.devices.remove(&session) else {
@@ -590,14 +786,21 @@ impl Devices {
         }
         let frame = json!({ "type": "device_removed", "id": session }).to_string();
         found.broadcast(&frame, None);
+        // A party it hosted ends; one it listened to goes on without it.
+        if let Some(id) = hub.hosted_by(session) {
+            hub.end_party(id, "ended");
+        }
+        if hub.joined_by(account).is_some_and(|(_, on)| on == session) {
+            hub.leave_party(account, None);
+        }
     }
 
     /// Forgets every session of `account` but `keep`, as after a password
     /// change; with `None`, the whole account, as after deleting it.
     pub fn signed_out_everywhere(&self, account: Uuid, keep: Option<Uuid>) {
         let sessions: Vec<Uuid> = {
-            let accounts = self.lock();
-            let Some(found) = accounts.get(&account) else {
+            let hub = self.lock();
+            let Some(found) = hub.accounts.get(&account) else {
                 return;
             };
             found
@@ -611,7 +814,7 @@ impl Devices {
             self.signed_out(account, session);
         }
         if keep.is_none() {
-            self.lock().remove(&account);
+            self.lock().accounts.remove(&account);
         }
     }
 }
@@ -621,7 +824,8 @@ fn device_frame(view: &DeviceView) -> String {
     json!({ "type": "device", "device": view }).to_string()
 }
 
-fn now_ms() -> i64 {
+/// The server's time, in Unix milliseconds.
+pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))

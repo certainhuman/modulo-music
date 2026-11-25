@@ -18,7 +18,7 @@ use super::auth::SignedInByCookie;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::{self, CurrentSession};
-use crate::devices::{ConnectionId, DeviceView, Outgoing, PlayerState};
+use crate::devices::{self, ConnectionId, DeviceView, Outgoing, PartyMode, PlayerState, Refused};
 
 /// The largest frame a device may send: a long queue, with room to spare.
 const MAX_FRAME: usize = 1 << 20;
@@ -192,16 +192,15 @@ async fn run(state: AppState, session: CurrentSession, mut socket: WebSocket) {
     };
     tracing::debug!(%device, "device connected");
 
-    let ended = serve(
-        &state,
-        account,
-        device,
-        connection,
-        &mut socket,
-        &mut outbox,
-    )
-    .await;
-    state.devices.disconnect(account, device, connection);
+    let ended = serve(&state, &session, connection, &mut socket, &mut outbox).await;
+    if let Some((party, since)) = state.devices.disconnect(account, device, connection) {
+        // A party whose host has gone waits a while for it to come back.
+        let hub = state.devices.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(hub.party_grace()).await;
+            hub.end_party_if_host_gone(party, since);
+        });
+    }
     match ended {
         Ended::Replaced => close(&mut socket, CLOSE_REPLACED, "replaced").await,
         Ended::SignedOut => close(&mut socket, CLOSE_SIGNED_OUT, "signed out").await,
@@ -218,12 +217,13 @@ enum Ended {
 
 async fn serve(
     state: &AppState,
-    account: Uuid,
-    device: Uuid,
+    session: &CurrentSession,
     connection: ConnectionId,
     socket: &mut WebSocket,
     outbox: &mut tokio::sync::mpsc::Receiver<Outgoing>,
 ) -> Ended {
+    let account = session.user.id;
+    let device = session.id;
     match state.devices.welcome(account, device).await {
         Ok(welcome) => {
             if socket.send(Message::Text(welcome.into())).await.is_err() {
@@ -252,7 +252,7 @@ async fn serve(
                 heard = Instant::now();
                 match message {
                     Message::Text(text) => {
-                        let reply = handle(state, account, device, connection, &text).await;
+                        let reply = handle(state, session, connection, &text).await;
                         if let Some(reply) = reply
                             && socket.send(Message::Text(reply.into())).await.is_err()
                         {
@@ -298,15 +298,82 @@ async fn serve(
 /// Acts on one frame from a device, returning what to answer, if anything.
 async fn handle(
     state: &AppState,
-    account: Uuid,
-    device: Uuid,
+    session: &CurrentSession,
     connection: ConnectionId,
     text: &str,
 ) -> Option<String> {
+    let account = session.user.id;
+    let device = session.id;
     let Ok(Value::Object(frame)) = serde_json::from_str::<Value>(text) else {
         return Some(error_frame("frames must be JSON objects"));
     };
+    let mode = || -> Result<PartyMode, String> {
+        serde_json::from_value(frame.get("mode").cloned().unwrap_or(json!("host")))
+            .map_err(|_| "a party's `mode` is host, add or everyone".to_owned())
+    };
+    let id = |key: &str| {
+        frame
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok())
+    };
     match frame.get("type").and_then(Value::as_str) {
+        // For the device to tell how far the server's clock is from its
+        // own: `t` is its own time as it sent this.
+        Some("clock") => Some(
+            json!({
+                "type": "clock",
+                "t": frame.get("t").cloned().unwrap_or(Value::Null),
+                "now": devices::now_ms(),
+            })
+            .to_string(),
+        ),
+        Some("party_start") => match mode() {
+            Ok(mode) => {
+                state
+                    .devices
+                    .party_start(account, device, &session.user.username, mode);
+                None
+            }
+            Err(message) => Some(error_frame(&message)),
+        },
+        Some("party_mode") => match mode() {
+            Ok(mode) => refused(state.devices.party_mode(device, mode)),
+            Err(message) => Some(error_frame(&message)),
+        },
+        Some("party_invite") => {
+            let accounts: Vec<Uuid> = frame
+                .get("accounts")
+                .and_then(Value::as_array)
+                .map(|accounts| {
+                    accounts
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter_map(|id| Uuid::parse_str(id).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            match state.devices.party_invite(device, &accounts).await {
+                Ok(result) => refused(result),
+                Err(error) => {
+                    tracing::warn!(%error, "could not look up those invited");
+                    None
+                }
+            }
+        }
+        Some("party_remove") => match id("account") {
+            Some(who) => refused(state.devices.party_remove(device, who)),
+            None => Some(error_frame("whom to remove goes in `account`")),
+        },
+        Some("party_end") => refused(state.devices.party_end(device)),
+        Some("party_join") => match id("party") {
+            Some(party) => refused(state.devices.party_join(account, device, party)),
+            None => Some(error_frame("which party to join goes in `party`")),
+        },
+        Some("party_leave") => {
+            state.devices.party_leave(account, device);
+            None
+        }
         Some("state") => {
             let parsed = match serde_json::from_value::<StateFrame>(Value::Object(frame)) {
                 Ok(parsed) => parsed.state,
@@ -347,6 +414,11 @@ async fn handle(
         // Something a newer app knows of; nothing to do.
         _ => None,
     }
+}
+
+/// The answer to something asked of a party: nothing if it was done.
+fn refused(result: Result<(), Refused>) -> Option<String> {
+    result.err().map(Refused::frame)
 }
 
 fn error_frame(message: &str) -> String {

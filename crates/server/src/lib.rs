@@ -30,6 +30,7 @@ pub mod names;
 pub mod plays;
 pub mod proxy;
 pub mod radio;
+pub mod sends;
 pub mod source_fetch;
 pub mod source_levels;
 pub mod sources;

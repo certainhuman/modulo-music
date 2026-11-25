@@ -14,6 +14,7 @@ import 'package:modulo/offline/old_pages.dart';
 import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/kept_queue.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/social/party.dart';
 import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/desktop_shell.dart';
 import 'package:modulo/shell/destination.dart';
@@ -81,11 +82,32 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     ref.watch(oldPagesProvider);
     // What waits to be sent goes once signed in, as after signing in again.
     ref.listen(outboxProvider, (_, _) {});
+    // An invitation said in passing is done with once its party is joined.
+    ref.listen(partyProvider.select((party) => party.party?.id), (was, now) {
+      if (now != null && now != was) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
+    });
     ref.listen(deviceNoticeProvider, (_, notice) {
       if (notice == null) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(notice.message)));
+        ..showSnackBar(
+          SnackBar(
+            content: Text(notice.message),
+            // Said in passing, with or without something to do about it:
+            // what it offers is in the devices list or on Home as well.
+            persist: false,
+            duration: notice.action == null
+                ? const Duration(seconds: 4)
+                : const Duration(seconds: 8),
+            action: switch ((notice.action, notice.onAction)) {
+              (final String label, final void Function() pressed) =>
+                SnackBarAction(label: label, onPressed: pressed),
+              _ => null,
+            },
+          ),
+        );
     });
     // Changes of device are spoken, where the platform speaks such things;
     // where not, what the player says of where its music is says them.

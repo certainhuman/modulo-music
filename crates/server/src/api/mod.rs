@@ -19,6 +19,7 @@ mod plays;
 mod radio;
 mod recommend;
 mod refresh;
+mod sends;
 mod sources;
 mod upgrade;
 
@@ -173,6 +174,9 @@ pub fn router(state: AppState) -> Router {
         .route("/me/artists", get(me::artists).post(me::follow_musicbrainz))
         .route("/me/artists/{id}", put(me::follow).delete(me::unfollow))
         .route("/accounts", get(collections::people))
+        .route("/sends", get(sends::received).post(sends::send))
+        .route("/sends/{id}", delete(sends::dismiss))
+        .route("/sends/{id}/seen", post(sends::seen))
         .route("/playlists/{id}/copy", post(collections::copy_playlist))
         .route(
             "/playlists/{id}/fetch",

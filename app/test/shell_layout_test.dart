@@ -198,6 +198,44 @@ void main() {
       });
     }
 
+    testWidgets('folded, its library and unfold buttons span the column as '
+        'the covers do', (tester) async {
+      await pumpApp(tester, desktop, start: Destination.home);
+      Rect tile(String tooltip) => tester.getRect(
+        find.descendant(
+          of: find.byTooltip(tooltip).first,
+          matching: find.byType(InkWell),
+        ),
+      );
+      final library = tile('Your library');
+      final unfold = tile('Show your library');
+      final cover = tile('Favourite songs');
+
+      expect(library.left, cover.left);
+      expect(library.right, cover.right);
+      expect(library.height, cover.height);
+      expect(unfold.left, cover.left);
+      expect(unfold.right, cover.right);
+
+      // Pressed at their edges, by a mouse; the right edge is the handle
+      // that drags the sidebar's width.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      Future<void> press(Offset at) async {
+        await mouse.moveTo(at);
+        await tester.pumpAndSettle();
+        await mouse.down(at);
+        await mouse.up();
+        await tester.pumpAndSettle();
+      }
+
+      await mouse.addPointer(location: library.centerLeft);
+      await press(library.centerLeft + const Offset(2, 0));
+      expect(currentSection(tester), Destination.library);
+      await press(unfold.centerLeft + const Offset(2, 0));
+      expect(_inSidebar(find.text('Your library')), findsOneWidget);
+      await mouse.removePointer();
+    });
+
     testWidgets('its edge stays under the pointer as it is dragged', (
       tester,
     ) async {

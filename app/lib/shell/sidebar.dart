@@ -505,6 +505,10 @@ class _NavItem extends StatelessWidget {
   }
 }
 
+/// How tall a cover's row is in the folded sidebar, and the library's above
+/// them.
+const _foldedRow = 48 + 2 * Space.sm;
+
 /// The library, in the sidebar: what to show of it, and the list.
 class _Library extends ConsumerWidget {
   const _Library({
@@ -569,81 +573,50 @@ class _Library extends ConsumerWidget {
       color: selected ? theme.colorScheme.onSurface : colors.textSecondary,
     );
     // The icon leads to the library's page, folded or not, as Home's and
-    // Search's do to theirs; the chevron beside it folds and unfolds.
-    final heading = Row(
-      // Folded, the icon alone, over the covers.
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        if (collapsed)
-          IconButton(
-            tooltip: 'Your library',
-            onPressed: onLibrary,
-            icon: libraryIcon,
-          )
-        else ...[
-          Expanded(
-            child: InkWell(
-              onTap: onLibrary,
-              borderRadius: BorderRadius.circular(Radii.cover),
-              child: Row(
-                children: [
-                  // Where the folded sidebar's button puts it.
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: libraryIcon,
-                  ),
-                  Expanded(
-                    child: Text(
-                      'Your library',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: selected
-                            ? theme.colorScheme.onSurface
-                            : colors.textSecondary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+    // Search's do to theirs; the chevron folds and unfolds.
+    if (collapsed) {
+      // Across the whole column and rounded, as the covers below are.
+      Widget tile({
+        required String tooltip,
+        required double height,
+        required VoidCallback onTap,
+        required Widget icon,
+        bool? selected,
+      }) => Semantics(
+        button: true,
+        selected: selected,
+        child: Tooltip(
+          message: tooltip,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(Radii.cover),
+            child: SizedBox(
+              height: height,
+              child: Center(child: icon),
             ),
           ),
-          // Playlists and music from links are kept on the server.
-          PopupMenuButton<VoidCallback>(
-            tooltip: 'Add to your library',
-            enabled: ref.watch(onlineProvider),
-            icon: const Icon(Icons.add),
-            onSelected: (run) => run(),
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: () => _newPlaylist(context, ref),
-                child: const Text('New playlist'),
-              ),
-              PopupMenuItem(
-                value: () => showAddFromLink(context),
-                child: const Text('Add from a link'),
-              ),
-            ],
-          ),
-          IconButton(
-            tooltip: 'Fold your library away',
-            iconSize: 20,
-            onPressed: onCollapse,
-            icon: const Icon(Icons.chevron_left),
-          ),
-        ],
-      ],
-    );
-    if (collapsed) {
+        ),
+      );
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(padding: const EdgeInsets.all(Space.sm), child: heading),
+          tile(
+            tooltip: 'Your library',
+            height: _foldedRow,
+            onTap: onLibrary,
+            icon: libraryIcon,
+            selected: selected,
+          ),
           if (onCollapse case final unfold?)
-            IconButton(
+            tile(
               tooltip: 'Show your library',
-              iconSize: 20,
-              onPressed: unfold,
-              icon: const Icon(Icons.chevron_right),
+              height: 40,
+              onTap: unfold,
+              icon: Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           // Every cover, scrolled by the wheel or a finger, with no scroll
           // bar: there is no room for one beside them.
@@ -660,8 +633,8 @@ class _Library extends ConsumerWidget {
                       child: InkWell(
                         onTap: () => openInLibrary(ref, item.place),
                         borderRadius: BorderRadius.circular(Radii.cover),
-                        child: Padding(
-                          padding: const EdgeInsets.all(Space.sm),
+                        child: SizedBox(
+                          height: _foldedRow,
                           child: Center(
                             child: CollectionArtView(art: item.art, size: 48),
                           ),
@@ -675,6 +648,56 @@ class _Library extends ConsumerWidget {
         ],
       );
     }
+    final heading = Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: onLibrary,
+            borderRadius: BorderRadius.circular(Radii.cover),
+            child: Row(
+              children: [
+                Padding(padding: const EdgeInsets.all(12), child: libraryIcon),
+                Expanded(
+                  child: Text(
+                    'Your library',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: selected
+                          ? theme.colorScheme.onSurface
+                          : colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        // Playlists and music from links are kept on the server.
+        PopupMenuButton<VoidCallback>(
+          tooltip: 'Add to your library',
+          enabled: ref.watch(onlineProvider),
+          icon: const Icon(Icons.add),
+          onSelected: (run) => run(),
+          itemBuilder: (context) => [
+            PopupMenuItem(
+              value: () => _newPlaylist(context, ref),
+              child: const Text('New playlist'),
+            ),
+            PopupMenuItem(
+              value: () => showAddFromLink(context),
+              child: const Text('Add from a link'),
+            ),
+          ],
+        ),
+        IconButton(
+          tooltip: 'Fold your library away',
+          iconSize: 20,
+          onPressed: onCollapse,
+          icon: const Icon(Icons.chevron_left),
+        ),
+      ],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

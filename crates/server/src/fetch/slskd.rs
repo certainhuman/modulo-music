@@ -8,8 +8,15 @@
 //!
 //! Soulseek is people sharing their own files, which can take minutes or
 //! hours to arrive, so it works in the upgrade queue.
+//!
+//! A track on an album is looked for in folders of that album first: one
+//! search for the artist and album serves all the tracks of an album
+//! upgraded together. Only a track none of those folders has is searched
+//! for by its own title.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::{StatusCode, Url};
@@ -20,7 +27,7 @@ use tokio::time::Instant;
 
 use super::downloaded::{arrived, copy_into, last_part, quality_of};
 use super::progress::{self, Report};
-use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted};
+use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted, words};
 
 /// The provider key of audio fetched from Soulseek.
 pub const PROVIDER: &str = "soulseek";
@@ -33,6 +40,9 @@ const SEARCH_TIME: Duration = Duration::from_secs(15);
 /// Responses kept from one search, and files looked at.
 const MOST_RESPONSES: u32 = 100;
 const MOST_FILES: u32 = 1000;
+/// How long what an album's search found is used again for its other
+/// tracks.
+const ALBUM_SEARCH_KEPT: Duration = Duration::from_secs(10 * 60);
 /// How long a download may take unless the administrator says otherwise.
 pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
 /// The most downloads slskd queues at once, for everyone using it: it turns
@@ -81,6 +91,11 @@ pub struct Slskd {
     /// And queues [`MOST_QUEUED_AT_ONCE`] downloads; the server asks for
     /// fewer, as the administrator says.
     queuing: Semaphore,
+    /// What albums' searches found lately, by what was searched for.
+    albums_found: Mutex<HashMap<String, (Instant, Arc<Vec<Response>>)>>,
+    /// Held while an album is searched for, so that its other tracks wait
+    /// for that search rather than start the same one.
+    searching_album: tokio::sync::Mutex<()>,
 }
 
 /// What identifies a file on Soulseek: who shares it, and its path there.
@@ -113,6 +128,8 @@ impl Slskd {
             polling: Polling::default(),
             searching: Semaphore::new(1),
             queuing: Semaphore::new(1),
+            albums_found: Mutex::default(),
+            searching_album: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -244,6 +261,37 @@ impl Slskd {
             let _ = request.send().await;
         }
         Ok(responses)
+    }
+
+    /// What a search for an album found: from the last few minutes' search
+    /// for it, if there was one, so that the album's tracks upgraded
+    /// together search for it once.
+    async fn search_album(&self, text: &str) -> Result<Arc<Vec<Response>>, SourceError> {
+        let key = text.to_lowercase();
+        let lately = || {
+            self.albums_found
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&key)
+                .filter(|(at, _)| at.elapsed() < ALBUM_SEARCH_KEPT)
+                .map(|(_, found)| Arc::clone(found))
+        };
+        if let Some(found) = lately() {
+            return Ok(found);
+        }
+        let _alone = self.searching_album.lock().await;
+        // Another of its tracks may have searched for it meanwhile.
+        if let Some(found) = lately() {
+            return Ok(found);
+        }
+        let found = Arc::new(self.search(text).await?);
+        let mut albums_found = self
+            .albums_found
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        albums_found.retain(|_, (at, _)| at.elapsed() < ALBUM_SEARCH_KEPT);
+        albums_found.insert(key, (Instant::now(), Arc::clone(&found)));
+        Ok(found)
     }
 
     /// Where slskd says a download of `file` from `user` stands, if it has
@@ -411,18 +459,30 @@ impl Source for Slskd {
         wanted: &'a Wanted,
     ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
         Box::pin(async move {
-            let responses = self
-                .search(&format!("{} {}", wanted.artist, wanted.title))
-                .await?;
-            let mut candidates: Vec<(Rank, Candidate)> = responses
-                .iter()
-                .flat_map(|response| {
-                    response
-                        .files
-                        .iter()
-                        .filter_map(move |file| candidate(response, file))
-                })
-                .collect();
+            // In the album's folders first. Should that search fail, the
+            // track's own may still work.
+            let mut candidates = match &wanted.album {
+                Some(album) => self
+                    .search_album(&format!("{} {album}", wanted.artist))
+                    .await
+                    .map(|responses| in_folders(&responses, &wanted.title))
+                    .unwrap_or_default(),
+                None => Vec::new(),
+            };
+            if candidates.is_empty() {
+                let responses = self
+                    .search(&format!("{} {}", wanted.artist, wanted.title))
+                    .await?;
+                candidates = responses
+                    .iter()
+                    .flat_map(|response| {
+                        response
+                            .files
+                            .iter()
+                            .filter_map(move |file| candidate(response, file))
+                    })
+                    .collect();
+            }
             candidates.sort_by(|(a, _), (b, _)| b.cmp(a));
             Ok(candidates
                 .into_iter()
@@ -554,6 +614,39 @@ fn candidate(response: &Response, file: &ResponseFile) -> Option<(Rank, Candidat
             detail: Some(format!("{}, {slot}", response.username)),
         },
     ))
+}
+
+/// The track among the folders an album's search found: in each folder,
+/// the audio file whose name has every word of the track's title, and of
+/// several, the shortest name ("Victory" before "Victory (Reprise)").
+fn in_folders(responses: &[Response], title: &str) -> Vec<(Rank, Candidate)> {
+    let wanted: Vec<String> = words(title).collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for response in responses {
+        let mut by_folder: BTreeMap<&str, (usize, (Rank, Candidate))> = BTreeMap::new();
+        for file in &response.files {
+            let name = last_part(&file.filename);
+            let theirs: Vec<String> = words(name).collect();
+            if !wanted.iter().all(|word| theirs.contains(word)) {
+                continue;
+            }
+            let Some(offered) = candidate(response, file) else {
+                continue;
+            };
+            let folder = &file.filename[..file.filename.len() - name.len()];
+            match by_folder.get(folder) {
+                Some((shortest, _)) if *shortest <= name.len() => {}
+                _ => {
+                    by_folder.insert(folder, (name.len(), offered));
+                }
+            }
+        }
+        found.extend(by_folder.into_values().map(|(_, offered)| offered));
+    }
+    found
 }
 
 /// A Soulseek username as one segment of a URL path.

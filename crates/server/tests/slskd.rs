@@ -13,7 +13,7 @@ use modulo_server::fetch::progress::{Report, Transfer};
 use modulo_server::fetch::slskd::{self, Polling, Slskd};
 use modulo_server::fetch::{Candidate, Lane, Source, Wanted};
 use serde_json::json;
-use wiremock::matchers::{body_json, header, method, path};
+use wiremock::matchers::{body_json, body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const KEY: &str = "slskd-test-key";
@@ -903,4 +903,184 @@ async fn a_search_slskd_does_not_end_when_asked_is_said_so_and_left() {
     let error = source.find(&wanted()).await.unwrap_err();
 
     assert_eq!(error.0, "slskd did not end the search when asked.");
+}
+
+/// A track of OK Computer, as an upgrade of the album looks for it.
+fn on_ok_computer(title: &str) -> Wanted {
+    Wanted {
+        title: title.into(),
+        artist: "Radiohead".into(),
+        duration_ms: None,
+        album: Some("OK Computer".into()),
+    }
+}
+
+/// slskd searching for `text` as search `id`, which ends at once with
+/// `responses`. The search is started `starts` times.
+async fn mount_search_for(
+    server: &MockServer,
+    id: &str,
+    text: &str,
+    responses: serde_json::Value,
+    starts: u64,
+) {
+    Mock::given(method("POST"))
+        .and(path("/api/v0/searches"))
+        .and(body_partial_json(json!({ "searchText": text })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": id, "searchText": text, "state": "InProgress", "isComplete": false
+        })))
+        .expect(starts)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v0/searches/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": id, "state": "Completed, TimedOut", "isComplete": true,
+            "endedAt": "2026-11-25T01:00:00Z"
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v0/searches/{id}/responses")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(responses))
+        .mount(server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/api/v0/searches/{id}")))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+}
+
+/// Two people's folders of OK Computer, one of them without Paranoid
+/// Android unless `with_paranoid_android`.
+fn ok_computer_folders(with_paranoid_android: bool) -> serde_json::Value {
+    let mut lossless = vec![
+        json!({ "filename": r"Music\Radiohead\OK Computer\01 Airbag.flac", "size": 30_000_000,
+                "sampleRate": 44100, "bitDepth": 16, "length": 284 }),
+        json!({ "filename": r"Music\Radiohead\OK Computer\cover.jpg", "size": 80_000 }),
+    ];
+    if with_paranoid_android {
+        lossless.extend([
+            json!({ "filename": r"Music\Radiohead\OK Computer\02 Paranoid Android.flac",
+                    "size": 40_000_000, "sampleRate": 44100, "bitDepth": 16, "length": 384 }),
+            // A longer name with the same words, in the same folder.
+            json!({ "filename": r"Music\Radiohead\OK Computer\02 Paranoid Android (Live).flac",
+                    "size": 42_000_000, "sampleRate": 44100, "bitDepth": 16, "length": 410 }),
+        ]);
+    }
+    json!([
+        {
+            "username": "whole_albums", "hasFreeUploadSlot": true,
+            "queueLength": 0, "uploadSpeed": 900000, "files": lossless
+        },
+        {
+            "username": "mp3_albums", "hasFreeUploadSlot": true,
+            "queueLength": 0, "uploadSpeed": 500000,
+            "files": if with_paranoid_android {
+                json!([
+                    { "filename": "Albums/OK Computer/01 - Airbag.mp3", "size": 7_000_000,
+                      "bitRate": 320, "length": 284 },
+                    { "filename": "Albums/OK Computer/02 - Paranoid Android.mp3",
+                      "size": 9_200_000, "bitRate": 320, "length": 383 }
+                ])
+            } else {
+                json!([
+                    { "filename": "Albums/OK Computer/01 - Airbag.mp3", "size": 7_000_000,
+                      "bitRate": 320, "length": 284 }
+                ])
+            }
+        }
+    ])
+}
+
+fn titles(candidates: &[Candidate]) -> Vec<&str> {
+    candidates.iter().map(|c| c.title.as_str()).collect()
+}
+
+#[tokio::test]
+async fn an_album_s_tracks_are_found_in_its_folders_with_one_search() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    mount_search_for(
+        &server,
+        "album-1",
+        "Radiohead OK Computer",
+        ok_computer_folders(true),
+        1,
+    )
+    .await;
+
+    let paranoid = source
+        .find(&on_ok_computer("Paranoid Android"))
+        .await
+        .unwrap();
+    let airbag = source.find(&on_ok_computer("Airbag")).await.unwrap();
+
+    // Each folder's file of the track, lossless first; not the live one.
+    assert_eq!(
+        titles(&paranoid),
+        ["02 Paranoid Android", "02 - Paranoid Android"]
+    );
+    assert_eq!(paranoid[0].duration_ms, Some(384_000));
+    assert_eq!(titles(&airbag), ["01 Airbag", "01 - Airbag"]);
+}
+
+#[tokio::test]
+async fn tracks_of_one_album_looked_for_together_share_its_search() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    mount_search_for(
+        &server,
+        "album-1",
+        "Radiohead OK Computer",
+        ok_computer_folders(true),
+        1,
+    )
+    .await;
+
+    let (paranoid, airbag) = (on_ok_computer("Paranoid Android"), on_ok_computer("Airbag"));
+    let (paranoid, airbag) = tokio::join!(source.find(&paranoid), source.find(&airbag));
+
+    assert_eq!(paranoid.unwrap().len(), 2);
+    assert_eq!(airbag.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_track_no_folder_of_its_album_has_is_searched_for_by_its_title() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    mount_search_for(
+        &server,
+        "album-1",
+        "Radiohead OK Computer",
+        ok_computer_folders(false),
+        1,
+    )
+    .await;
+    mount_search_for(
+        &server,
+        "track-1",
+        "Radiohead Paranoid Android",
+        json!([{
+            "username": "lossless_lover", "hasFreeUploadSlot": false,
+            "queueLength": 3, "uploadSpeed": 400000,
+            "files": [{ "filename": FLAC, "size": 40_000, "sampleRate": 44100,
+                        "bitDepth": 16, "length": 384 }]
+        }]),
+        1,
+    )
+    .await;
+
+    let candidates = source
+        .find(&on_ok_computer("Paranoid Android"))
+        .await
+        .unwrap();
+
+    assert_eq!(titles(&candidates), ["02 Paranoid Android"]);
+    assert_eq!(
+        candidates[0].detail.as_deref(),
+        Some("lossless_lover, 3 waiting")
+    );
 }

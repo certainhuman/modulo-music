@@ -489,10 +489,16 @@ with:
 - optionally, how many downloads it asks slskd to queue at once: 1 (the
   default) or 2.
 
-For a track, the server searches Soulseek for its artist and title until
-peers have been quiet for 15 seconds, stopping the search after 25 if they
-keep answering, and reads what it found once slskd has saved it; it ranks
-the audio files offered: lossless first, then by bit
+For a track on an album, the server searches Soulseek for the artist and
+album, and takes from each folder found the audio file whose name has every
+word of the track's title (the shortest such name, so not "Victory
+(Reprise)" for "Victory"). What that search found serves the album's other
+tracks for ten minutes, so an album upgraded together is searched for once,
+and while it is under way the other tracks wait for it. A track none of
+those folders has, or one on no album, is searched for by artist and title.
+A search goes on until peers have been quiet for 15 seconds, and is stopped
+after 25 if they keep answering; the server reads what it found once slskd
+has saved it, and ranks the audio files offered: lossless first, then by bit
 depth, sample rate and bitrate, then people with a free upload slot, a short
 queue and a fast connection. It asks slskd to download its choice, waits
 for it, and copies the finished file out of slskd's folder; slskd keeps its

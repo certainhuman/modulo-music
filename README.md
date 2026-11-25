@@ -985,6 +985,10 @@ Tracks' lyrics come from, in order:
    Requests carry the server's contact in the User-Agent, two at most at
    once.
 
+Lyrics that are only "[Instrumental]", as taggers write for a song without
+words, mark it instrumental, and a last line saying where they were found
+("Source: https://lrclib.net/api/get/…", as beets adds) is left out.
+
 What LRCLIB says is kept in the database: lyrics for good, that there are
 none for two weeks, and that it could not be reached for five minutes.
 Lyrics in the music folder are read afresh each time, so editing an `.lrc`

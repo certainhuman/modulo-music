@@ -87,10 +87,21 @@ pub struct Found {
 
 impl Found {
     /// From lyrics as written: LRC if any line has a time, otherwise plain.
+    /// "[Instrumental]" alone, as taggers write for a song without words, is
+    /// an instrumental, and a last line saying where they were found
+    /// ("Source: https://lrclib.net/api/get/…", as beets adds) is left out.
     fn from_text(text: &str, source: Source) -> Option<Self> {
-        let text = text.trim_start_matches('\u{feff}').trim();
+        let text = without_source_line(text.trim_start_matches('\u{feff}').trim());
         if text.is_empty() {
             return None;
+        }
+        if is_instrumental_mark(text) {
+            return Some(Self {
+                lines: None,
+                plain: None,
+                instrumental: true,
+                source,
+            });
         }
         let lines = parse_lrc(text);
         Some(if lines.is_empty() {
@@ -109,6 +120,32 @@ impl Found {
             }
         })
     }
+}
+
+/// Lyrics without a last line that says where they came from: "Source:"
+/// and a web address, and nothing else.
+fn without_source_line(text: &str) -> &str {
+    let Some((before, last)) = text.rsplit_once('\n') else {
+        return text;
+    };
+    let last = last.trim();
+    let address = last
+        .get(..7)
+        .filter(|start| start.eq_ignore_ascii_case("source:"))
+        .map(|_| last[7..].trim());
+    match address {
+        Some(address) if address.starts_with("http") && !address.contains(char::is_whitespace) => {
+            before.trim_end()
+        }
+        _ => text,
+    }
+}
+
+/// Whether lyrics are only a mark that the song has no words:
+/// "[Instrumental]", "(Instrumental)" or "Instrumental".
+fn is_instrumental_mark(text: &str) -> bool {
+    text.trim_matches(|c: char| matches!(c, '[' | ']' | '(' | ')') || c.is_whitespace())
+        .eq_ignore_ascii_case("instrumental")
 }
 
 /// The words of timed lines, without the times.
@@ -615,6 +652,42 @@ mod tests {
         assert_eq!(found.lines, None);
         assert_eq!(found.plain.as_deref(), Some("One line\nAnother"));
         assert_eq!(Found::from_text("  \n", Source::Tags), None);
+    }
+
+    #[test]
+    fn a_tagger_s_instrumental_mark_is_an_instrumental() {
+        let found = Found::from_text(
+            "[Instrumental]\n\nSource: https://lrclib.net/api/get/8826907",
+            Source::Tags,
+        )
+        .unwrap();
+        assert!(found.instrumental);
+        assert_eq!((found.lines, found.plain), (None, None));
+        assert!(
+            Found::from_text("(instrumental)", Source::File)
+                .unwrap()
+                .instrumental
+        );
+    }
+
+    #[test]
+    fn where_lyrics_were_found_is_not_part_of_them() {
+        let found = Found::from_text(
+            "One line\nAnother\n\nSource: https://lrclib.net/api/get/1",
+            Source::Tags,
+        )
+        .unwrap();
+        assert_eq!(found.plain.as_deref(), Some("One line\nAnother"));
+        assert!(!found.instrumental);
+        // A line of the song that only begins so stays.
+        let kept = Found::from_text("Words\nSource: of all my sorrow", Source::Tags).unwrap();
+        assert_eq!(
+            kept.plain.as_deref(),
+            Some("Words\nSource: of all my sorrow")
+        );
+        // As do words about being instrumental.
+        let song = Found::from_text("Instrumental to my heart", Source::Tags).unwrap();
+        assert!(!song.instrumental);
     }
 
     #[test]

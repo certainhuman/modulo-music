@@ -143,7 +143,12 @@ class _UpgradeMarkState extends State<UpgradeMark>
   UpgradeLook? get _look => upgradeLook(widget.status);
 
   void _keepMoving() {
-    final moves = (_look?.moves ?? false) && !Motion.reduced(context);
+    // A download whose ring fills as it arrives has nothing else to move.
+    final filling =
+        _look == UpgradeLook.downloading &&
+        widget.status.stage?.transfer?.fraction != null;
+    final moves =
+        (_look?.moves ?? false) && !filling && !Motion.reduced(context);
     if (moves && !_motion.isAnimating) {
       _motion.repeat();
     } else if (!moves && _motion.isAnimating) {
@@ -201,7 +206,7 @@ class _UpgradeMarkState extends State<UpgradeMark>
         builder: (context, _) {
           final slow = _motion.value;
           final quick = (slow * _quick) % 1;
-          // Breathing and bobbing, once a quick turn.
+          // Breathing, once a quick turn.
           final wave = math.sin(quick * 2 * math.pi);
           final (icon, iconColor) = switch (look) {
             UpgradeLook.inLine => (Icons.hourglass_empty, colors.textMuted),
@@ -236,18 +241,9 @@ class _UpgradeMarkState extends State<UpgradeMark>
             _ => _Ring(color: accent, track: track, sweep: 0.25, turned: quick),
           };
           Widget glyph = Icon(icon, size: small, color: iconColor);
-          if (_motion.isAnimating) {
-            glyph = switch (look) {
-              UpgradeLook.downloading => Transform.translate(
-                offset: Offset(0, wave * size * 0.06),
-                child: glyph,
-              ),
-              UpgradeLook.searching || UpgradeLook.checking => Opacity(
-                opacity: 0.7 + 0.3 * wave,
-                child: glyph,
-              ),
-              _ => glyph,
-            };
+          if (_motion.isAnimating &&
+              (look == UpgradeLook.searching || look == UpgradeLook.checking)) {
+            glyph = Opacity(opacity: 0.7 + 0.3 * wave, child: glyph);
           }
           return CustomPaint(
             painter: ring,

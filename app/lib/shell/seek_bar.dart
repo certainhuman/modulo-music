@@ -8,7 +8,11 @@ import 'package:modulo/widgets/format.dart';
 /// While it is being dragged it shows the dragged position, and only seeks
 /// when released, so the audio does not stutter through every step.
 class SeekBar extends ConsumerStatefulWidget {
-  const SeekBar({super.key});
+  const SeekBar({super.key, this.forThumb = false});
+
+  /// On a phone: as high as a thumb needs to take hold of, rather than as
+  /// high as it looks.
+  final bool forThumb;
 
   @override
   ConsumerState<SeekBar> createState() => _SeekBarState();
@@ -47,20 +51,25 @@ class _SeekBarState extends ConsumerState<SeekBar> {
         ),
         Expanded(
           child: SliderOverlay(
-            child: Slider(
-              value: value,
-              max: max > 0 ? max : 1,
-              semanticFormatterCallback: (value) =>
-                  formatDuration(Duration(milliseconds: value.round())),
-              onChanged: enabled
-                  ? (value) => setState(() => _dragged = value)
-                  : null,
-              onChangeEnd: (value) {
-                setState(() => _dragged = null);
-                ref
-                    .read(playbackProvider.notifier)
-                    .seek(Duration(milliseconds: value.round()));
-              },
+            // A slider is as high as what it is given, and otherwise as
+            // high as it looks.
+            child: SizedBox(
+              height: widget.forThumb ? kMinInteractiveDimension : null,
+              child: Slider(
+                value: value,
+                max: max > 0 ? max : 1,
+                semanticFormatterCallback: (value) =>
+                    formatDuration(Duration(milliseconds: value.round())),
+                onChanged: enabled
+                    ? (value) => setState(() => _dragged = value)
+                    : null,
+                onChangeEnd: (value) {
+                  setState(() => _dragged = null);
+                  ref
+                      .read(playbackProvider.notifier)
+                      .seek(Duration(milliseconds: value.round()));
+                },
+              ),
             ),
           ),
         ),

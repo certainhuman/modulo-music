@@ -1768,9 +1768,8 @@ void main() {
       await control(tester);
       showFullPlayer(tester.element(find.byType(NowPlayingBar))).ignore();
       await tester.pumpAndSettle();
-      // The wide player does not fit so little height, with devices or
-      // without: the line must not make that worse.
-      tester.takeException();
+      // The player lies on its side there, and fits.
+      expect(tester.takeException(), isNull);
       final line = inPlayer(find.byType(PlayingElsewhere));
       expect(line, findsOneWidget);
       expect(tester.getBottomLeft(line).dy, lessThan(80));

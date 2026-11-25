@@ -1,23 +1,115 @@
 // Every main screen fits a small phone, 360 by 640, and a window, with
 // text at the size it is and 1.3 times larger: nothing runs over its edge.
 // A row or column that overflows reports an error, which fails the test.
+// The player fits a phone on its side too, and the narrowest phone.
 //
 // Text is set in the app's own typeface here, rather than the test font,
 // whose every letter is a square as wide as it is high, so that what is
 // measured is what people see.
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/app.dart';
+import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/devices/playback_sync.dart';
+import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/typography.dart';
+import 'package:modulo/widgets/art_image.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
 
 const _smallPhone = Size(360, 640);
+
+/// Phones on their side: some as wide as a window, and all of them short.
+const _onItsSide = [Size(914, 411), Size(844, 390), Size(780, 360)];
+
+/// What a phone on its side keeps clear of: the status bar along its top,
+/// its camera at one side and the gesture bar along its foot.
+const _sideInsets = FakeViewPadding(left: 36, top: 28, bottom: 24);
+
+void _keepClearOf(WidgetTester tester, FakeViewPadding insets) {
+  tester.view.padding = insets;
+  tester.view.viewPadding = insets;
+  addTearDown(tester.view.resetPadding);
+  addTearDown(tester.view.resetViewPadding);
+}
+
+void _textAt(WidgetTester tester, double scale) {
+  tester.platformDispatcher.textScaleFactorTestValue = scale;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+}
+
+Finder _inPlayer(Finder matching) =>
+    find.descendant(of: find.byType(FullPlayer), matching: matching);
+
+/// Another device, with a name as long as they come, playing a song with
+/// a title as long.
+FakeServer _withAnotherDevice() => FakeServer()
+  ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId])
+  ..devices.setDevice(
+    'pc',
+    name: "Somebody's Samsung Galaxy S24 Ultra",
+    state: fakePlayerState(
+      queue: [
+        fakeQueueEntry(
+          'remote-1',
+          'A Song With a Title That Goes On for Quite a While',
+          artist: 'The Artist & Their Many Friends',
+        ),
+        fakeQueueEntry('remote-2', 'The Tourist'),
+      ],
+      volume: 0.5,
+    ),
+  );
+
+/// Has the app control the other device, as when it is chosen.
+Future<void> _control(WidgetTester tester) async {
+  final container = ProviderScope.containerOf(
+    tester.element(find.byType(ModuloApp)),
+  );
+  final device = container.read(devicesProvider).devices['pc']!;
+  await container.read(playbackSyncProvider).control(device);
+  await tester.pumpAndSettle();
+}
+
+/// Plays "Paranoid Android" here, from favourites.
+Future<void> _playHere(WidgetTester tester) async {
+  await tester.tap(chip('Playlists'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Favourite songs'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Paranoid Android'));
+  await tester.pumpAndSettle();
+}
+
+/// Opens the full player from the mini player or the player bar.
+Future<void> _openPlayer(WidgetTester tester) async {
+  showFullPlayer(tester.element(find.byType(NowPlayingBar))).ignore();
+  await tester.pumpAndSettle();
+  expect(find.byType(FullPlayer), findsOneWidget);
+}
+
+/// Each way of filling the cover's place, and the cover again.
+Future<void> _showEach(WidgetTester tester) async {
+  for (final pill in ['Lyrics', 'Up next']) {
+    await tester.tap(_inPlayer(find.text(pill)).last);
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(_inPlayer(find.byType(DevicesButton)));
+  await tester.pumpAndSettle();
+  expect(_inPlayer(find.byType(DevicesList)), findsOneWidget);
+  await tester.tap(_inPlayer(find.byType(DevicesButton)));
+  await tester.pumpAndSettle();
+  expect(_inPlayer(find.byType(DevicesList)), findsNothing);
+}
 
 /// Scrolls the page down to its end and back, so all of it is laid out.
 Future<void> _scrollThrough(WidgetTester tester) async {
@@ -213,4 +305,237 @@ void main() {
       });
     }
   }
+
+  group('on its side', () {
+    for (final size in _onItsSide) {
+      for (final scale in [1.0, 1.3]) {
+        final at = '${size.width.round()}×${size.height.round()}, text ×$scale';
+
+        testWidgets('the player fits at $at, turned while playing here', (
+          tester,
+        ) async {
+          _textAt(tester, scale);
+          await pumpApp(tester, size.flipped, server: _withAnotherDevice());
+          await _playHere(tester);
+          await _openPlayer(tester);
+          // Turned on its side with the player open.
+          resize(tester, size);
+          _keepClearOf(tester, _sideInsets);
+          await tester.pumpAndSettle();
+          expect(find.byType(FullPlayer), findsOneWidget);
+
+          // The cover at the left; the names and controls at the right.
+          final width = size.width;
+          expect(
+            tester.getCenter(_inPlayer(find.byType(ArtImage)).last).dx,
+            lessThan(width / 2),
+          );
+          expect(
+            tester.getCenter(_inPlayer(find.text('Paranoid Android'))).dx,
+            greaterThan(width / 2),
+          );
+          expect(
+            tester.getCenter(_inPlayer(find.byTooltip('Pause'))).dx,
+            greaterThan(width / 2),
+          );
+          await _showEach(tester);
+        });
+
+        testWidgets('the player fits at $at, controlling another device', (
+          tester,
+        ) async {
+          _textAt(tester, scale);
+          await pumpApp(tester, size.flipped, server: _withAnotherDevice());
+          await _control(tester);
+          await _openPlayer(tester);
+          resize(tester, size);
+          _keepClearOf(tester, _sideInsets);
+          await tester.pumpAndSettle();
+          expect(_inPlayer(find.byType(PlayingElsewhere)), findsOneWidget);
+          await _showEach(tester);
+        });
+      }
+    }
+
+    for (final size in [_onItsSide.first, _onItsSide.last]) {
+      testWidgets('at ${size.width.round()}×${size.height.round()}, what is '
+          'pressed is under the right thumb, and as large as a thumb needs', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        await pumpApp(tester, size, server: _withAnotherDevice());
+        await _control(tester);
+        await _openPlayer(tester);
+
+        final line = _inPlayer(
+          find.descendant(
+            of: find.byType(PlayingElsewhere),
+            matching: find.byType(InkWell),
+          ),
+        );
+        for (final (what, target) in [
+          ('the line about devices', line),
+          ('Devices', _inPlayer(find.byType(DevicesButton))),
+          ('previous', _inPlayer(find.byTooltip('Previous'))),
+          ('play', _inPlayer(find.byTooltip('Pause'))),
+          ('next', _inPlayer(find.byTooltip('Next'))),
+          ('shuffle', _inPlayer(find.byTooltip('Shuffle up next'))),
+          ('repeat', _inPlayer(find.byTooltip('Repeat: off'))),
+          ('the seek bar', _inPlayer(find.byType(Slider))),
+        ]) {
+          expect(target, findsOneWidget, reason: what);
+          expect(
+            tester.getCenter(target).dx,
+            greaterThan(size.width / 2),
+            reason: what,
+          );
+          // As large as what assistive technology, and a finger, is given
+          // to press.
+          final box = tester.getSemantics(target).rect.size;
+          expect(box.height, greaterThanOrEqualTo(48), reason: what);
+          expect(box.width, greaterThanOrEqualTo(48), reason: what);
+        }
+        // The line is at the top, beside the menu, and takes no height
+        // from what is under it.
+        expect(tester.getBottomLeft(line).dy, lessThanOrEqualTo(48));
+
+        // Pressed, it shows the devices, as assistive technology is told.
+        expect(
+          tester.getSemantics(
+            find.bySemanticsLabel(
+              "Playing on Somebody's Samsung Galaxy S24 Ultra. Choose a "
+              'device',
+            ),
+          ),
+          isSemantics(isButton: true, hasTapAction: true),
+        );
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await tester.tap(line);
+        await tester.pumpAndSettle();
+        expect(_inPlayer(find.byType(DevicesList)), findsOneWidget);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets("a window as tall as a desktop's keeps its own player", (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, server: _withAnotherDevice());
+      await _control(tester);
+      await _openPlayer(tester);
+      expect(_inPlayer(find.byType(TabBar)), findsOneWidget);
+      expect(
+        _inPlayer(find.widgetWithText(OutlinedButton, 'Lyrics')),
+        findsNothing,
+      );
+
+      // Short, it lies on its side as a phone's does, however wide.
+      resize(tester, const Size(1280, 480));
+      await tester.pumpAndSettle();
+      expect(_inPlayer(find.byType(TabBar)), findsNothing);
+      expect(_inPlayer(find.text('Lyrics')), findsOneWidget);
+    });
+
+    testWidgets('moving: grows out of the mini player, and goes back into '
+        'it', (tester) async {
+      const size = Size(780, 360);
+      await pumpApp(tester, size.flipped, server: _withAnotherDevice());
+      await _playHere(tester);
+      // As for everyone who has not asked for less motion. With music
+      // playing and things moving nothing settles: frame by frame from
+      // here.
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures();
+      resize(tester, size);
+      Future<void> run(Duration time) async {
+        const frame = Duration(milliseconds: 16);
+        for (var passed = Duration.zero; passed < time; passed += frame) {
+          await tester.pump(frame);
+        }
+      }
+
+      await run(const Duration(seconds: 1));
+      double risen() =>
+          tester.widget<PlayerMorph>(find.byType(PlayerMorph)).progress.value;
+
+      await tester.tap(find.byType(NowPlayingBar));
+      await tester.pump();
+      await run(const Duration(milliseconds: 100));
+      expect(risen(), inExclusiveRange(0, 1));
+      await run(const Duration(seconds: 1));
+      expect(risen(), 1);
+      expect(
+        tester.getCenter(_inPlayer(find.byType(ArtImage)).last).dx,
+        lessThan(size.width / 2),
+      );
+      expect(
+        tester.getCenter(_inPlayer(find.text('Paranoid Android')).last).dx,
+        greaterThan(size.width / 2),
+      );
+
+      await tester.tap(find.byTooltip('Close the player'));
+      await tester.pump();
+      await run(const Duration(milliseconds: 150));
+      expect(risen(), inExclusiveRange(0, 1));
+      await run(const Duration(seconds: 1));
+      expect(find.byType(FullPlayer), findsNothing);
+    });
+
+    testWidgets('with as little motion as can be, it is simply there', (
+      tester,
+    ) async {
+      await pumpApp(tester, const Size(780, 360), server: _withAnotherDevice());
+      await _control(tester);
+      await tester.tap(find.byType(NowPlayingBar));
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(find.byType(PlayerMorph), findsNothing);
+    });
+  });
+
+  testWidgets("the narrowest phone's player fits, its buttons as large as a "
+      'thumb needs', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpApp(tester, const Size(320, 640), server: _withAnotherDevice());
+    await _playHere(tester);
+    await tester.tap(find.byType(NowPlayingBar));
+    await tester.pumpAndSettle();
+    for (final tooltip in [
+      'Shuffle up next',
+      'Previous',
+      'Pause',
+      'Next',
+      'Repeat: off',
+    ]) {
+      final button = tester.getSemantics(_inPlayer(find.byTooltip(tooltip)));
+      expect(button.rect.width, greaterThanOrEqualTo(48), reason: tooltip);
+      expect(
+        tester.getRect(_inPlayer(find.byTooltip(tooltip))).right,
+        lessThanOrEqualTo(320),
+        reason: tooltip,
+      );
+    }
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    semantics.dispose();
+  });
+
+  testWidgets('the mini player fits 360 wide with text twice as large', (
+    tester,
+  ) async {
+    _textAt(tester, 2);
+    await pumpApp(tester, _smallPhone, server: _withAnotherDevice());
+    await _control(tester);
+    expect(
+      find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.text("Playing on Somebody's Samsung Galaxy S24 Ultra"),
+      ),
+      findsOneWidget,
+    );
+    // Higher, for the larger text, and no higher than that.
+    final card = tester.getSize(find.byKey(miniPlayerCard));
+    expect(card.height, greaterThan(56));
+    expect(card.height, lessThan(100));
+  });
 }

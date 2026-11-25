@@ -12,10 +12,25 @@ class TransportControls extends ConsumerWidget {
     super.key,
     this.large = false,
     this.showPrevious = true,
+    this.gap,
   });
 
   final bool large;
   final bool showPrevious;
+
+  /// Between each button and the next; left out, as far apart as they
+  /// usually are.
+  final double? gap;
+
+  /// How large the large ones are: previous and next, and play.
+  static const _largeSkip = 40.0 + 16;
+  static const _largePlay = 72.0;
+
+  /// The gap between the large ones for them to take no more than [width]:
+  /// the usual one where there is the room, less where there is not, and
+  /// none at the least.
+  static double gapWithin(double width) =>
+      ((width - 2 * _largeSkip - _largePlay) / 2).clamp(0.0, 16.0);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -23,8 +38,9 @@ class TransportControls extends ConsumerWidget {
     final controller = ref.read(playbackProvider.notifier);
     final hasTrack = playback.current != null;
     final colors = ModuloColors.of(context);
-    final size = large ? 40.0 : 26.0;
-    final play = large ? 72.0 : 36.0;
+    final size = large ? _largeSkip - 16 : 26.0;
+    final play = large ? _largePlay : 36.0;
+    final gap = this.gap ?? (large ? 16.0 : 4.0);
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -37,7 +53,7 @@ class TransportControls extends ConsumerWidget {
             icon: const Icon(Icons.skip_previous_rounded),
             onPressed: hasTrack ? controller.previous : null,
           ),
-        SizedBox(width: large ? 16 : 4),
+        SizedBox(width: gap),
         // Light on dark, the one thing that stands out in the bar.
         IconButton.filled(
           tooltip: playback.playing ? 'Pause' : 'Play',
@@ -54,7 +70,7 @@ class TransportControls extends ConsumerWidget {
           ),
           onPressed: hasTrack ? controller.togglePlaying : null,
         ),
-        SizedBox(width: large ? 16 : 4),
+        SizedBox(width: gap),
         IconButton(
           tooltip: 'Next',
           iconSize: size,

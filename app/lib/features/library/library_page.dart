@@ -9,15 +9,17 @@ import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
-import 'package:modulo/features/library/playlists_view.dart';
+import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/art_placeholder.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -46,14 +48,12 @@ enum LibraryView {
   albums('Albums', 'Filter albums'),
   artists('Artists', 'Filter artists'),
   songs('Songs', 'Filter songs'),
-  playlists('Playlists', null);
+  playlists('Playlists', 'Filter playlists');
 
   const LibraryView(this.label, this.filterHint);
 
   final String label;
-
-  /// `null` for a list that is not filtered.
-  final String? filterHint;
+  final String filterHint;
 }
 
 /// The list the library shows: all of them together until another is
@@ -122,6 +122,7 @@ class LibraryOptions {
     this.artistOrder = ArtistOrder.name,
     this.songOrder = SongOrder.added,
     this.albumGrid = true,
+    this.playlistGrid = false,
     this.savedOnly = false,
   });
 
@@ -134,6 +135,9 @@ class LibraryOptions {
   /// Albums as covers, or as a list.
   final bool albumGrid;
 
+  /// Playlists as covers, or as a list.
+  final bool playlistGrid;
+
   /// Only what is downloaded to this device.
   final bool savedOnly;
 
@@ -143,6 +147,7 @@ class LibraryOptions {
     ArtistOrder? artistOrder,
     SongOrder? songOrder,
     bool? albumGrid,
+    bool? playlistGrid,
     bool? savedOnly,
   }) => LibraryOptions(
     filter: filter ?? this.filter,
@@ -150,6 +155,7 @@ class LibraryOptions {
     artistOrder: artistOrder ?? this.artistOrder,
     songOrder: songOrder ?? this.songOrder,
     albumGrid: albumGrid ?? this.albumGrid,
+    playlistGrid: playlistGrid ?? this.playlistGrid,
     savedOnly: savedOnly ?? this.savedOnly,
   );
 
@@ -162,13 +168,14 @@ class LibraryOptions {
   }
 }
 
-/// How the library's lists are shown. The orders and the album layout are
+/// How the library's lists are shown. The orders and the layouts are
 /// remembered on the device; the filter lasts until signing out.
 class LibraryOptionsNotifier extends Notifier<LibraryOptions> {
   static const _albumOrder = 'library_album_order';
   static const _artistOrder = 'library_artist_order';
   static const _songOrder = 'library_song_order';
   static const _albumGrid = 'library_album_grid';
+  static const _playlistGrid = 'library_playlist_grid';
 
   @override
   LibraryOptions build() {
@@ -181,6 +188,7 @@ class LibraryOptionsNotifier extends Notifier<LibraryOptions> {
       artistOrder: named(ArtistOrder.values, _artistOrder, ArtistOrder.name),
       songOrder: named(SongOrder.values, _songOrder, SongOrder.added),
       albumGrid: saved.getBool(_albumGrid) ?? true,
+      playlistGrid: saved.getBool(_playlistGrid) ?? false,
     );
   }
 
@@ -204,6 +212,11 @@ class LibraryOptionsNotifier extends Notifier<LibraryOptions> {
   void showAlbumsAsGrid({required bool grid}) {
     state = state.copyWith(albumGrid: grid);
     ref.read(sharedPreferencesProvider).setBool(_albumGrid, grid);
+  }
+
+  void showPlaylistsAsGrid({required bool grid}) {
+    state = state.copyWith(playlistGrid: grid);
+    ref.read(sharedPreferencesProvider).setBool(_playlistGrid, grid);
   }
 
   void onlySaved({required bool only}) =>
@@ -293,10 +306,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ? EdgeInsets.zero
           : const EdgeInsets.fromLTRB(16, 4, 16, 12),
       oneLine: oneLine,
-      more: [
-        if (view.filterHint != null && ref.watch(downloadsAvailableProvider))
-          const _SavedChip(),
-      ],
+      more: [if (ref.watch(downloadsAvailableProvider)) const _SavedChip()],
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -306,7 +316,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           _Toolbar(view: view, chips: chips)
         else ...[
           chips,
-          if (view.filterHint != null) _Toolbar(view: view),
+          _Toolbar(view: view),
         ],
         Expanded(
           child: PageView(
@@ -323,7 +333,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     LibraryView.albums => const _AlbumsView(),
                     LibraryView.artists => const _ArtistsView(),
                     LibraryView.songs => const _SongsView(),
-                    LibraryView.playlists => const PlaylistsView(),
+                    LibraryView.playlists => const _PlaylistsView(),
                   },
                 ),
             ],
@@ -406,24 +416,19 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
     final change = ref.read(libraryOptionsProvider.notifier);
     final view = widget.view;
     final chips = widget.chips;
-    if (view.filterHint == null) {
-      return Padding(
-        padding: EdgeInsets.fromLTRB(16, 4, PageTitle.endRoom(context, 16), 4),
-        child: SizedBox(
-          height: kMinInteractiveDimension,
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: chips,
-          ),
-        ),
-      );
-    }
-    // Each list has an order; all of them together go as each does.
-    final buttons = switch (view) {
-      LibraryView.all => 0,
-      LibraryView.albums => 2,
-      _ => 1,
+    // All of them together go as each list does, and playlists as they
+    // were made.
+    final ordered = switch (view) {
+      LibraryView.albums || LibraryView.artists || LibraryView.songs => true,
+      LibraryView.all || LibraryView.playlists => false,
     };
+    // As covers or as a list.
+    final grid = switch (view) {
+      LibraryView.albums => options.albumGrid,
+      LibraryView.playlists => options.playlistGrid,
+      _ => null,
+    };
+    final buttons = (ordered ? 1 : 0) + (grid == null ? 0 : 1);
     return Padding(
       padding: chips == null
           ? const EdgeInsets.fromLTRB(16, 0, 8, 8)
@@ -475,7 +480,7 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
               ),
             ),
             const SizedBox(width: 4),
-            if (buttons > 0)
+            if (ordered)
               PopupMenuButton<VoidCallback>(
                 tooltip: 'Order',
                 icon: const Icon(Icons.sort),
@@ -510,16 +515,13 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
                   LibraryView.all || LibraryView.playlists => const [],
                 },
               ),
-            if (view == LibraryView.albums)
+            if (grid != null)
               IconButton(
-                tooltip: options.albumGrid
-                    ? 'Show as a list'
-                    : 'Show as covers',
-                icon: Icon(
-                  options.albumGrid ? Icons.view_list : Icons.grid_view,
-                ),
-                onPressed: () =>
-                    change.showAlbumsAsGrid(grid: !options.albumGrid),
+                tooltip: grid ? 'Show as a list' : 'Show as covers',
+                icon: Icon(grid ? Icons.view_list : Icons.grid_view),
+                onPressed: () => view == LibraryView.albums
+                    ? change.showAlbumsAsGrid(grid: !grid)
+                    : change.showPlaylistsAsGrid(grid: !grid),
               ),
           ],
         ),
@@ -730,7 +732,7 @@ class _EverythingState extends ConsumerState<_Everything> {
       ref,
       ref.watch(libraryArtistsProvider).value ?? const [],
     );
-    final playlists = _playlistShelf(ref);
+    final playlists = _playlistShelf(context, ref);
     final songs = _songs();
     final saved = ref.watch(_savedAudio);
     final show = ref.read(libraryViewProvider.notifier).show;
@@ -814,56 +816,301 @@ class _EverythingState extends ConsumerState<_Everything> {
 }
 
 /// The playlists shown together, favourite songs first, as covers.
-List<Widget> _playlistShelf(WidgetRef ref) {
-  final options = ref.watch(libraryOptionsProvider);
-  // Those with songs downloaded to this device.
-  final downloads = ref.watch(_savedOnlyProvider)
-      ? ref.watch(downloadsProvider)
-      : null;
+List<Widget> _playlistShelf(BuildContext context, WidgetRef ref) {
   final favourites = ref.watch(favouritesProvider).value;
-  final playlists = ref.watch(playlistsProvider).value ?? const <Playlist>[];
-  Widget cover({
-    required String title,
-    required String detail,
-    required CollectionArt art,
-    required Place place,
-  }) => CoverTile(
-    key: ValueKey(place),
-    art: null,
-    picture: (size, standIn) =>
-        CollectionArtView(art: art, size: size, standIn: standIn),
-    title: title,
-    detail: detail,
-    titleLines: 1,
-    onTap: () => openPlace(ref, place),
+  final shown = _playlistsShown(
+    ref,
+    ref.watch(playlistsProvider).value ?? const [],
   );
   return [
-    if (favourites != null &&
-        favourites.isNotEmpty &&
-        (downloads == null || downloads.favouritesDownload.saved > 0) &&
-        options.matches(['Favourite songs']))
-      cover(
-        title: 'Favourite songs',
-        detail: trackCount(favourites.length),
-        art: const FavouritesArt(),
-        place: const FavouritesPlace(),
-      ),
+    if (favourites != null && favourites.isNotEmpty && shown.favourites)
+      _favouritesCover(context, ref, favourites.length),
     // Those made here first, then those shared, as their list has them.
-    for (final playlist in [
-      ...playlists.where((playlist) => playlist.isOwner),
-      ...playlists.where((playlist) => !playlist.isOwner),
-    ].take(_onAShelf))
-      if ((downloads == null || downloads.playlist(playlist.id).saved > 0) &&
-          options.matches([playlist.name, playlist.owner]))
-        cover(
-          title: playlist.name,
-          detail: playlist.isOwner
-              ? trackCount(playlist.trackCount)
-              : 'From ${playlist.owner}',
-          art: playlist.art,
-          place: PlaylistPlace(playlist.id),
-        ),
+    for (final playlist in [...shown.mine, ...shown.shared].take(_onAShelf))
+      _playlistCover(context, ref, playlist),
   ];
+}
+
+// --- Playlists --------------------------------------------------------------
+
+/// The playlists shown of [playlists]: whether the favourite songs are, and
+/// those made here and those shared with the signed-in person, as their
+/// list has them. The filter cuts them down, and so does asking for only
+/// what is downloaded; but not being without the server, when those opened
+/// before show as they were, with whatever of them is downloaded.
+typedef _ShownPlaylists = ({
+  bool favourites,
+  List<Playlist> mine,
+  List<Playlist> shared,
+});
+
+_ShownPlaylists _playlistsShown(WidgetRef ref, List<Playlist> playlists) {
+  final options = ref.watch(libraryOptionsProvider);
+  // Those with songs downloaded to this device.
+  final downloads = options.savedOnly && ref.watch(downloadsAvailableProvider)
+      ? ref.watch(downloadsProvider)
+      : null;
+  bool shown(Playlist playlist) =>
+      (downloads == null || downloads.playlist(playlist.id).saved > 0) &&
+      options.matches([playlist.name, playlist.owner]);
+  return (
+    favourites:
+        (downloads == null || downloads.favouritesDownload.saved > 0) &&
+        options.matches(['Favourite songs']),
+    mine: [
+      for (final playlist in playlists)
+        if (playlist.isOwner && shown(playlist)) playlist,
+    ],
+    shared: [
+      for (final playlist in playlists)
+        if (!playlist.isOwner && shown(playlist)) playlist,
+    ],
+  );
+}
+
+/// A playlist, or the favourite songs at [place], as a cover with a button
+/// to play it.
+Widget _collectionCover(
+  BuildContext context,
+  WidgetRef ref, {
+  required String title,
+  required String detail,
+  required CollectionArt art,
+  required Place place,
+}) => CoverTile(
+  key: ValueKey(place),
+  art: null,
+  picture: (size, standIn) =>
+      CollectionArtView(art: art, size: size, standIn: standIn),
+  title: title,
+  detail: detail,
+  titleLines: 1,
+  onPlay: () => playPlaylist(context, ref, place, name: title),
+  onTap: () => openPlace(ref, place),
+);
+
+Widget _favouritesCover(BuildContext context, WidgetRef ref, int? count) =>
+    _collectionCover(
+      context,
+      ref,
+      title: 'Favourite songs',
+      detail: count == null ? '' : trackCount(count),
+      art: const FavouritesArt(),
+      place: const FavouritesPlace(),
+    );
+
+Widget _playlistCover(BuildContext context, WidgetRef ref, Playlist playlist) =>
+    _collectionCover(
+      context,
+      ref,
+      title: playlist.name,
+      detail: playlist.isOwner
+          ? trackCount(playlist.trackCount)
+          : 'From ${playlist.owner}',
+      art: playlist.art,
+      place: PlaylistPlace(playlist.id),
+    );
+
+/// Asks for a name and makes a playlist of it.
+Future<void> _makePlaylist(BuildContext context, WidgetRef ref) async {
+  final name = await askPlaylistName(
+    context,
+    title: 'New playlist',
+    action: 'Create',
+  );
+  if (name == null || !context.mounted) return;
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await ref.read(playlistEditorProvider).create(name);
+  } on ServerException catch (error) {
+    messenger.showSnackBar(SnackBar(content: Text(error.message)));
+  }
+}
+
+/// The signed-in person's playlists, as a list or as covers, and a way to
+/// make another.
+class _PlaylistsView extends ConsumerWidget {
+  const _PlaylistsView();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final online = ref.watch(onlineProvider);
+    final answer = ref.watch(playlistsProvider);
+    final playlists = answer.value;
+    if (playlists == null) {
+      return answer.hasError
+          ? (online
+                ? ErrorState(
+                    message: '${answer.error}',
+                    onRetry: () => ref.invalidate(playlistsProvider),
+                  )
+                : const _NoPlaylists())
+          : const SkeletonFill(child: SkeletonRows(trailing: false));
+    }
+    final shown = _playlistsShown(ref, playlists);
+    final cutDown = ref.watch(
+      libraryOptionsProvider.select(
+        (options) => options.filter.trim().isNotEmpty || options.savedOnly,
+      ),
+    );
+    // Playlists are kept on the server, so making one needs it; and it is
+    // not among what is filtered for.
+    final canMake = online && !cutDown;
+    if (!shown.favourites &&
+        shown.mine.isEmpty &&
+        shown.shared.isEmpty &&
+        !canMake) {
+      return _nothingShown(
+        ref,
+        total: playlists.length + 1,
+        empty: const _NoPlaylists(),
+      );
+    }
+    final favourites = ref.watch(favouritesProvider).value?.length;
+    final theme = Theme.of(context);
+    final none = playlists.isEmpty && !cutDown
+        ? Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'Playlists you make are kept here. Add tracks to one from '
+              'the menu at the end of a track.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          )
+        : null;
+    final grid = ref.watch(
+      libraryOptionsProvider.select((options) => options.playlistGrid),
+    );
+    if (grid) {
+      final mine = [
+        if (shown.favourites) _favouritesCover(context, ref, favourites),
+        if (canMake)
+          CoverTile(
+            key: const ValueKey('New playlist'),
+            art: null,
+            picture: (size, _) => _NewPlaylistArt(size: size),
+            title: 'New playlist',
+            titleLines: 1,
+            onTap: () => _makePlaylist(context, ref),
+          ),
+        for (final playlist in shown.mine)
+          _playlistCover(context, ref, playlist),
+      ];
+      return RefreshIndicator(
+        onRefresh: () => ref.refresh(playlistsProvider.future),
+        child: CustomScrollView(
+          slivers: [
+            CoverGrid(
+              count: mine.length,
+              titleLines: 1,
+              tile: (index) => mine[index],
+            ),
+            if (shown.shared.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: SectionTitle('Shared with you')),
+              CoverGrid(
+                count: shown.shared.length,
+                titleLines: 1,
+                tile: (index) =>
+                    _playlistCover(context, ref, shown.shared[index]),
+              ),
+            ],
+            if (none != null) SliverToBoxAdapter(child: none),
+            const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: () => ref.refresh(playlistsProvider.future),
+      child: ListView(
+        children: [
+          if (shown.favourites)
+            ListTile(
+              leading: const ArtPlaceholder(icon: Icons.favorite),
+              title: const Text('Favourite songs'),
+              subtitle: favourites == null
+                  ? null
+                  : Text(trackCount(favourites)),
+              onTap: () => openPlace(ref, const FavouritesPlace()),
+            ),
+          if (canMake)
+            ListTile(
+              leading: const ArtPlaceholder(icon: Icons.add),
+              title: const Text('New playlist'),
+              onTap: () => _makePlaylist(context, ref),
+            ),
+          for (final playlist in shown.mine) _PlaylistRow(playlist: playlist),
+          if (shown.shared.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text('Shared with you', style: theme.textTheme.titleSmall),
+            ),
+            for (final playlist in shown.shared)
+              _PlaylistRow(playlist: playlist),
+          ],
+          ?none,
+        ],
+      ),
+    );
+  }
+}
+
+/// Where a cover would be, on the cover that makes a new playlist.
+class _NewPlaylistArt extends StatelessWidget {
+  const _NewPlaylistArt({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(Radii.cover),
+      ),
+      child: Icon(Icons.add, size: size * 0.3, color: colors.onSurfaceVariant),
+    );
+  }
+}
+
+class _PlaylistRow extends ConsumerWidget {
+  const _PlaylistRow({required this.playlist});
+
+  final Playlist playlist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ListTile(
+      leading: CollectionArtView(art: playlist.art, size: 48),
+      title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [
+          if (!playlist.isOwner) 'From ${playlist.owner}',
+          trackCount(playlist.trackCount),
+        ].join(' · '),
+      ),
+      onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
+    );
+  }
+}
+
+class _NoPlaylists extends StatelessWidget {
+  const _NoPlaylists();
+
+  @override
+  Widget build(BuildContext context) {
+    return const EmptyState(
+      icon: Icons.cloud_off,
+      title: 'No playlists are downloaded to this device',
+      message: 'Playlists you have opened while connected show up here.',
+    );
+  }
 }
 
 // --- Albums -----------------------------------------------------------------

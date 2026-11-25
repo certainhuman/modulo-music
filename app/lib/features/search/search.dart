@@ -62,7 +62,7 @@ class Search extends Notifier<SearchRequest> {
 final searchProvider = NotifierProvider<Search, SearchRequest>(Search.new);
 
 /// Whether the search field has been asked to take the keyboard, as by
-/// Ctrl+K, and has not yet: the search page puts the cursor in it, now or
+/// Ctrl+F, and has not yet: the search page puts the cursor in it, now or
 /// as soon as it is shown.
 class SearchFieldRequests extends Notifier<bool> {
   @override

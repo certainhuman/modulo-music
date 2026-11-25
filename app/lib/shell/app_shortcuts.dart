@@ -3,13 +3,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/library/library_search.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/page_stack.dart';
 
 /// The keys that work anywhere in the app while someone is signed in:
 ///
 /// - Space plays or pauses;
-/// - Ctrl+K or Ctrl+F goes to Search, ready to type;
+/// - Ctrl+K searches the library, over whatever is on screen, and closes
+///   that search again;
+/// - Ctrl+F goes to Search, ready to type;
 /// - Alt+← goes back a page, or closes the player;
 /// - Ctrl+← and Ctrl+→ go to the previous and the next track.
 ///
@@ -39,7 +42,7 @@ class AppShortcuts extends ConsumerWidget {
     return {
       const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
           const PlayPauseIntent(),
-      command(LogicalKeyboardKey.keyK): const GoToSearchIntent(),
+      command(LogicalKeyboardKey.keyK): const SearchLibraryIntent(),
       command(LogicalKeyboardKey.keyF): const GoToSearchIntent(),
       const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
           const GoBackIntent(),
@@ -66,6 +69,10 @@ class AppShortcuts extends ConsumerWidget {
           PlayPauseIntent: _KeyAction<PlayPauseIntent>(
             enabled: () => playing() && !_typing() && !_onAButton(),
             run: playback.togglePlaying,
+          ),
+          SearchLibraryIntent: _KeyAction<SearchLibraryIntent>(
+            enabled: () => navigatorKey.currentState != null,
+            run: () => toggleLibrarySearch(navigatorKey.currentState!),
           ),
           GoToSearchIntent: _KeyAction<GoToSearchIntent>(
             enabled: () => true,
@@ -113,6 +120,10 @@ bool _onAButton() {
 
 class PlayPauseIntent extends Intent {
   const PlayPauseIntent();
+}
+
+class SearchLibraryIntent extends Intent {
+  const SearchLibraryIntent();
 }
 
 class GoToSearchIntent extends Intent {

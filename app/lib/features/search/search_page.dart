@@ -81,6 +81,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Searched for from elsewhere, as from the library's search.
+    ref.listen(searchProvider.select((request) => request.text), (_, text) {
+      if (_text.text.trim() != text) _text.text = text;
+    });
     ref.listen(searchFieldRequestsProvider, (_, asked) {
       // Once Search is what shows: asked from another section, it is
       // still out of the keyboard's reach until the next frame.

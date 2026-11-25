@@ -1,5 +1,6 @@
-// The keys that work anywhere: Space, Ctrl+K and Ctrl+F, Alt+←, and
-// Ctrl+← and Ctrl+→; and that they leave text fields and buttons alone.
+// The keys that work anywhere: Space, Ctrl+F, Alt+←, and Ctrl+← and Ctrl+→;
+// and that they leave text fields and buttons alone. (Ctrl+K, which
+// searches the library, is in library_search_test.dart.)
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,11 +80,11 @@ void main() {
     expect(app.engine.calls, isEmpty);
   });
 
-  testWidgets('Ctrl+K goes to Search, ready to type', (tester) async {
+  testWidgets('Ctrl+F goes to Search, ready to type', (tester) async {
     await pumpApp(tester, desktop);
     expect(currentSection(tester), Destination.library);
 
-    await _press(tester, LogicalKeyboardKey.keyK);
+    await _press(tester, LogicalKeyboardKey.keyF);
     expect(currentSection(tester), Destination.search);
     final searchField = find.widgetWithText(
       TextField,
@@ -92,7 +93,7 @@ void main() {
     expect(_typingIn(tester, searchField), isTrue);
   });
 
-  testWidgets('Ctrl+F does too, from over the player', (tester) async {
+  testWidgets('Ctrl+F goes there from over the player too', (tester) async {
     await pumpApp(tester, desktop);
     await _playParanoidAndroid(tester);
     await tester.tap(
@@ -111,7 +112,7 @@ void main() {
 
   testWidgets('keys typed in a text field stay there', (tester) async {
     final app = await _playFavourites(tester);
-    await _press(tester, LogicalKeyboardKey.keyK);
+    await _press(tester, LogicalKeyboardKey.keyF);
     app.engine.calls.clear();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.space);

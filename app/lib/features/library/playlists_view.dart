@@ -17,7 +17,6 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/tokens.dart';
-import 'package:modulo/widgets/art_placeholder.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
@@ -38,124 +37,6 @@ Future<void> _attempt(
     await change();
   } on ServerException catch (error) {
     messenger.showSnackBar(SnackBar(content: Text(error.message)));
-  }
-}
-
-/// The signed-in person's playlists, and a way to make another.
-class PlaylistsView extends ConsumerWidget {
-  const PlaylistsView({super.key});
-
-  Future<void> _create(BuildContext context, WidgetRef ref) async {
-    final name = await askPlaylistName(
-      context,
-      title: 'New playlist',
-      action: 'Create',
-    );
-    if (name == null || !context.mounted) return;
-    await _attempt(
-      context,
-      () => ref.read(playlistEditorProvider).create(name),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final online = ref.watch(onlineProvider);
-    final answer = ref.watch(playlistsProvider);
-    final playlists = answer.value;
-    if (playlists == null) {
-      return answer.hasError
-          ? (online
-                ? ErrorState(
-                    message: '${answer.error}',
-                    onRetry: () => ref.invalidate(playlistsProvider),
-                  )
-                : const _NoPlaylists())
-          : const SkeletonFill(child: SkeletonRows(trailing: false));
-    }
-
-    return RefreshIndicator(
-      onRefresh: () => ref.refresh(playlistsProvider.future),
-      child: ListView(
-        children: [
-          ListTile(
-            leading: const ArtPlaceholder(icon: Icons.favorite),
-            title: const Text('Favourite songs'),
-            subtitle: switch (ref.watch(favouritesProvider).value?.length) {
-              null => null,
-              final count => Text(trackCount(count)),
-            },
-            onTap: () => openPlace(ref, const FavouritesPlace()),
-          ),
-          // Playlists are kept on the server, so making one needs it.
-          if (online)
-            ListTile(
-              leading: const ArtPlaceholder(icon: Icons.add),
-              title: const Text('New playlist'),
-              onTap: () => _create(context, ref),
-            ),
-          for (final playlist in playlists.where((p) => p.isOwner))
-            _PlaylistTile(playlist: playlist),
-          if (playlists.any((playlist) => !playlist.isOwner)) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(
-                'Shared with you',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ),
-            for (final playlist in playlists.where((p) => !p.isOwner))
-              _PlaylistTile(playlist: playlist),
-          ],
-          if (playlists.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                'Playlists you make are kept here. Add tracks to one from '
-                'the menu at the end of a track.',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PlaylistTile extends ConsumerWidget {
-  const _PlaylistTile({required this.playlist});
-
-  final Playlist playlist;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return ListTile(
-      leading: CollectionArtView(art: playlist.art, size: 48),
-      title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        [
-          if (!playlist.isOwner) 'From ${playlist.owner}',
-          trackCount(playlist.trackCount),
-        ].join(' · '),
-      ),
-      onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
-    );
-  }
-}
-
-class _NoPlaylists extends StatelessWidget {
-  const _NoPlaylists();
-
-  @override
-  Widget build(BuildContext context) {
-    return const EmptyState(
-      icon: Icons.cloud_off,
-      title: 'No playlists are downloaded to this device',
-      message: 'Playlists you have opened while connected show up here.',
-    );
   }
 }
 

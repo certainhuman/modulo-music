@@ -1206,7 +1206,8 @@ On a computer, these work anywhere in the app, over the full player too:
 | Keys | What they do |
 |---|---|
 | Space | Play or pause |
-| Ctrl+K, Ctrl+F | Go to Search, ready to type |
+| Ctrl+K | Search your library, over the page; again to close |
+| Ctrl+F | Go to Search, ready to type |
 | Alt+← | Back a page, or close the full player |
 | Ctrl+←, Ctrl+→ | The previous or the next track |
 | Esc | Close the full player |
@@ -1464,8 +1465,12 @@ an album someone else added, or the server's music folder has, is added to
 yours at once, without asking MusicBrainz, and its audio is shared. Albums
 in the music folder are in everyone's library from the start.
 
-The Library has four lists:
+The Library has five lists:
 
+- **All**, the first until another is chosen (remembered): shelves of
+  playlists, albums and artists, and your top songs (those you play
+  most, where the server counts plays; otherwise the first songs), each
+  with **Show all**.
 - **Albums**, as covers or as a list (remembered), most recently added
   first, or by title,
   artist or year. A cover's menu, from its button (not on a phone), a long
@@ -1479,13 +1484,24 @@ The Library has four lists:
   their photos, by name or by how many albums.
 - **Songs**: every track of your albums, most recently added first, or by
   title, artist or album. Tapping one plays the list as it is shown.
-- **Playlists**, with your favourite songs first.
+- **Playlists**, as a list or as covers (remembered), with your favourite
+  songs first.
+
+Pointed at, an album's or a playlist's cover shows a button that plays it
+without opening it.
 
 Chips at the top choose the list. The filter under them keeps what matches
-every word typed, in its title, artist or album, and the **Downloaded**
+every word typed, in its title, artist, album or name, and the **Downloaded**
 chip only what is downloaded to the device, as the Library always does
 without the server. In a wide window, lists of songs show each song's album in a
 column, under the heads of the columns.
+
+Ctrl+K searches the whole library from anywhere, over the page: up to a
+few playlists, albums, artists and songs whose names have the words typed,
+the best answers first. The arrow keys choose, Enter opens the one chosen
+(or plays a song), and the button at the end of a playlist or album plays
+it. While the server is there, the last choice searches for the words
+under Search, beyond the library.
 
 An album's page and a playlist's have the same row under the title,
 whether or not the album or playlist is yours: Play (Pause while one of

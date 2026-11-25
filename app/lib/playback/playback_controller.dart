@@ -578,8 +578,13 @@ class PlaybackController extends Notifier<PlaybackState> {
         ),
     ];
     if (shuffle) items.shuffle(_random);
-    final canPlay = _canPlay();
-    final start = items.indexWhere(canPlay);
+    return playFromStart(items);
+  }
+
+  /// Plays [items] from the first that can be played, as a playlist's
+  /// cover does. Returns whether any could be.
+  Future<bool> playFromStart(List<QueueItem> items) async {
+    final start = items.indexWhere(_canPlay());
     if (start < 0) return false;
     await playList(items, startAt: start);
     return true;
@@ -587,13 +592,8 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Plays [items] all in a random order, from the first that can be
   /// played. Returns whether any could be.
-  Future<bool> playShuffled(List<QueueItem> items) async {
-    final shuffled = [...items]..shuffle(_random);
-    final start = shuffled.indexWhere(_canPlay());
-    if (start < 0) return false;
-    await playList(shuffled, startAt: start);
-    return true;
-  }
+  Future<bool> playShuffled(List<QueueItem> items) =>
+      playFromStart([...items]..shuffle(_random));
 
   final _random = math.Random();
 

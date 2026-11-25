@@ -2,6 +2,7 @@
 // filtered and shown as covers or a list; adding to it and taking out of
 // it; and following artists.
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,7 +11,9 @@ import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -874,6 +877,102 @@ void main() {
         ),
         findsNothing,
       );
+    });
+  });
+
+  group('playlists', () {
+    FakeServer withPlaylists() => FakeServer()
+      ..favourites.add(paranoidAndroidTrackId)
+      ..addPlaylist('Mix', [nightDriveTrackId])
+      ..sharedWithAdmin('kim', "Kim's picks", trackIds: [airbagTrackId]);
+
+    testWidgets('can be covers instead, which is remembered, with those '
+        'shared apart', (tester) async {
+      final app = await pumpApp(tester, desktop, server: withPlaylists());
+      await _show(tester, 'Playlists');
+      expect(find.byType(CoverTile), findsNothing);
+
+      await tester.tap(find.byTooltip('Show as covers'));
+      await tester.pumpAndSettle();
+
+      expect(_shown(tester), [
+        'Favourite songs',
+        'New playlist',
+        'Mix',
+        "Kim's picks",
+      ]);
+      expect(_parts(tester), ['Shared with you']);
+      expect(app.preferences.getBool('library_playlist_grid'), isTrue);
+      // The albums keep their own way.
+      expect(app.preferences.getBool('library_album_grid'), isNull);
+
+      await tester.tap(find.text('Mix'));
+      await tester.pumpAndSettle();
+      expect(find.text('Night Drive'), findsOneWidget);
+    });
+
+    testWidgets("pointed at, a playlist's cover plays it without opening it", (
+      tester,
+    ) async {
+      final server = withPlaylists();
+      final app = await pumpApp(tester, desktop, server: server);
+      await _show(tester, 'Playlists');
+      await tester.tap(find.byTooltip('Show as covers'));
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      await mouse.moveTo(tester.getCenter(find.text('Mix')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Play Mix'));
+      await tester.pumpAndSettle();
+
+      final playback = _container(tester).read(playbackProvider);
+      expect(playback.current?.track.title, 'Night Drive');
+      expect(
+        isPlayedFrom(playback.current!, PlaylistPlace(server.playlists[0].id)),
+        isTrue,
+      );
+      expect(find.byTooltip('Back'), findsNothing);
+      expect(app.engine.queue, hasLength(1));
+    });
+
+    testWidgets('on the shelf, the favourite songs play from their cover', (
+      tester,
+    ) async {
+      await pumpApp(
+        tester,
+        desktop,
+        server: withPlaylists(),
+        libraryView: null,
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      await mouse.moveTo(tester.getCenter(find.text('Favourite songs')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Play Favourite songs'));
+      await tester.pumpAndSettle();
+
+      final playback = _container(tester).read(playbackProvider);
+      expect(playback.current?.track.title, 'Paranoid Android');
+      expect(isPlayedFrom(playback.current!, const FavouritesPlace()), isTrue);
+    });
+
+    testWidgets('are filtered, as covers or as a list', (tester) async {
+      await pumpApp(tester, desktop, server: withPlaylists());
+      await _show(tester, 'Playlists');
+
+      await _filter(tester, 'kim');
+      expect(_shown(tester), ["Kim's picks"]);
+      await tester.tap(find.byTooltip('Show as covers'));
+      await tester.pumpAndSettle();
+      expect(_shown(tester), ["Kim's picks"]);
+
+      await _filter(tester, 'nothing like it');
+      expect(find.text('Nothing matches "nothing like it"'), findsOneWidget);
     });
   });
 

@@ -55,12 +55,40 @@ class LibraryRepository {
   static const _recommendations = 'recommendations';
   static const _capabilities = 'capabilities';
   static const _playlists = 'playlists';
-  static String _playlist(String id) => 'playlist-$id';
+  static String _playlist(String id) => playlistDocument(id);
 
   /// The names the saved copies of an album, and of a track's lyrics, go
   /// by: what a download keeps of them for use without the server.
   static String albumDocument(String id) => 'album-$id';
   static String lyricsDocument(String trackId) => 'lyrics-$trackId';
+  static String playlistDocument(String id) => 'playlist-$id';
+
+  /// Whether the document called [name] is the copy of a page, kept as it
+  /// was last looked at: an album, a playlist or a track's lyrics.
+  static bool isPage(String name) =>
+      name.startsWith(albumDocument('')) ||
+      name.startsWith(playlistDocument('')) ||
+      name.startsWith(lyricsDocument(''));
+
+  /// The pages saved in [store] that are of something the person keeps:
+  /// their library's albums, and their playlists, as last listed.
+  static Future<Set<String>> savedPages(OfflineStore store) async {
+    final albums = await store.readDocument(_albums);
+    final playlists = await store.readDocument(_playlists);
+    try {
+      return {
+        if (albums != null)
+          for (final album in ServerApi.parseAlbums(albums))
+            albumDocument(album.id),
+        if (playlists != null)
+          for (final playlist in ServerApi.parsePlaylists(playlists))
+            playlistDocument(playlist.id),
+      };
+    } on Object catch (error) {
+      // Not what this version saves: nothing can be told to be kept.
+      throw StateError('The saved library cannot be read: $error');
+    }
+  }
 
   /// The signed-in person's albums, most recently added first.
   Future<List<Album>> albums() async =>

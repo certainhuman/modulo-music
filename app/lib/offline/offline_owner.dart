@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -122,7 +123,8 @@ class KeptDownloads extends Notifier<OfflineOwner?> {
     final store = ref.read(offlineStoreProvider);
     final preferences = ref.read(sharedPreferencesProvider);
     state = null;
-    await store.clear();
+    // What waits to be sent is no download.
+    await Outbox.keptThrough(store, store.clear);
     await OfflineOwner.forget(preferences);
   }
 }

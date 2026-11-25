@@ -1177,8 +1177,10 @@ title bar as before. The window can be made no smaller than 360 by 560.
 Albums show their covers wherever they appear: the library, search
 results, Home, the album's own page (large), favourites and playlists,
 and the player. The app keeps the pictures it has shown on the device, up
-to about 300 MB, dropping those not shown for longest, so they show offline
-too. Downloading an album keeps its cover for good, beside its audio.
+to about 300 MB (50 MB in a web browser, which holds them in memory),
+dropping those not shown for longest, so they show offline too.
+Downloading an album keeps its cover for good, beside its audio, until the
+download is removed.
 
 ### Keyboard
 
@@ -1714,8 +1716,25 @@ library instead.
   own folder when the app next runs. Signing out stops them.
 - Everything saved lives under the app's own data folder, in `offline/`:
   `documents/` holds the server's JSON and `audio/` one file per track.
-- Signing out removes all of it, so the next person to sign in on the device
-  starts clean. Settings shows how many tracks are saved and can remove them.
+- Settings shows how many tracks are downloaded and how much room they take
+  up, and can remove them all. It can also set a limit (2, 5, 10, 20 or
+  50 GB; off at first): past it, new downloads wait, and Settings and the
+  album say so, until a limit is raised or something is removed. With a
+  limit set, an Android phone hands the system one track at a time, so
+  downloads no longer carry on while the app is closed.
+- Removing a download removes its lyrics and its kept cover too, unless
+  another download still needs them, as a downloaded favourite on the same
+  album does.
+- Pages looked at but not saved (albums outside the library, playlists not
+  listed, lyrics) are kept a week for use offline, then removed: at start-up
+  and once a day. The library's albums, the playlists listed and what
+  downloads need stay. Online, every page is asked for again when it opens.
+- Signing out keeps the downloads for 30 days, for the same account to find
+  again, and removes everything else saved for the account; another account
+  signing in on the device has them removed first.
+- The queue is saved a moment after each change, and comes back paused,
+  where it was, when the app starts, before the account's other devices
+  are told what this one plays. It goes when the account signs out.
 - The first sign-in on a device needs the server. After that the app
   remembers who was signed in and trusts that while offline.
 - Favourites and the playlists you have opened are shown from the saved
@@ -1733,6 +1752,10 @@ library instead.
   heard, not counting what was skipped by seeking; tracks under 30 seconds
   never count. Plays are sent to the server for recommendations, and wait
   on the device while it is out of reach.
+- Plays and favourite changes still waiting belong to the account that made
+  them. Signing out gives them a last try of up to three seconds; whatever
+  is left stays on the device and is sent when the same account signs in
+  there again. Another account signing in drops them unsent.
 
 Playback goes through media_kit (libmpv). Windows, macOS and Android builds
 bundle it. On Linux, install it first, for example

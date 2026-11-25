@@ -5,9 +5,11 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/sign_out.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/devices/device_name_tile.dart';
+import 'package:modulo/features/admin/admin_format.dart' show formatBytes;
 import 'package:modulo/features/settings/password_dialog.dart';
 import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/download_limit.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/favourite_downloads.dart';
 import 'package:modulo/offline/offline_owner.dart';
@@ -82,6 +84,7 @@ class SettingsPage extends ConsumerWidget {
                           title: 'On this device',
                           children: [
                             const _DownloadsTile(),
+                            const _DownloadLimitTile(),
                             const _FavouritesTile(),
                             if (ref.watch(wifiOnlyAvailableProvider))
                               const _WiFiOnlyTile(),
@@ -174,29 +177,41 @@ class _AccountTile extends ConsumerWidget {
   }
 }
 
-/// How much audio is downloaded to this device, how much more is on the
-/// way or waits for Wi-Fi, and how long it stays, with a way to free the
-/// space.
+/// How much audio is downloaded to this device and how much room it takes
+/// up, how much more is on the way or waits, for Wi-Fi or for room, and how
+/// long it stays, with a way to free the space.
 class _DownloadsTile extends ConsumerWidget {
   const _DownloadsTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (count, coming, wifi) = ref.watch(
+    final (count, coming, wifi, size, full) = ref.watch(
       downloadsProvider.select(
         (downloads) => (
           downloads.saved.length,
           downloads.waiting.length + (downloads.active == null ? 0 : 1),
           downloads.waitingForWiFi,
+          downloads.size,
+          downloads.full,
         ),
       ),
     );
+    final limit = ref.watch(downloadLimitProvider);
+    final taken = switch (size) {
+      null => '',
+      final size when limit != null => ', ${formatBytes(size)} of $limit GB',
+      final size => ', ${formatBytes(size)}',
+    };
     final saved = switch (count) {
       0 => 'Nothing yet',
-      1 => '1 track',
-      _ => '$count tracks',
+      1 => '1 track$taken',
+      _ => '$count tracks$taken',
     };
-    final how = wifi ? 'waiting for Wi-Fi' : 'on the way';
+    final how = full
+        ? 'waiting for room'
+        : wifi
+        ? 'waiting for Wi-Fi'
+        : 'on the way';
     final more = switch (coming) {
       0 => '',
       _ when count == 0 => ', $coming $how',
@@ -218,6 +233,43 @@ class _DownloadsTile extends ConsumerWidget {
               onPressed: () => ref.read(downloadsProvider.notifier).removeAll(),
               child: const Text('Remove all'),
             ),
+    );
+  }
+}
+
+/// The most downloads may take up here, if anything: past it, new ones
+/// wait.
+class _DownloadLimitTile extends ConsumerWidget {
+  const _DownloadLimitTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final limit = ref.watch(downloadLimitProvider);
+    final setting = ref.read(downloadLimitProvider.notifier);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const ListTile(
+          leading: Icon(Icons.sd_storage_outlined),
+          title: Text('Limit downloads'),
+          subtitle: Text('Past it, new downloads wait.'),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(56, 0, Space.lg, Space.md),
+          child: Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              for (final choice in [null, ...DownloadLimit.choices])
+                ChoiceChip(
+                  label: Text(choice == null ? 'Off' : '$choice GB'),
+                  selected: limit == choice,
+                  onSelected: (_) => setting.set(choice),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

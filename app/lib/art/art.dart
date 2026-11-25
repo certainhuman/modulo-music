@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/offline_store.dart';
@@ -100,12 +101,30 @@ int artSizeFor(double pixels) => switch (pixels) {
   _ => 1200,
 };
 
+/// How many bytes of pictures not saved for offline play the device keeps:
+/// 300 MB, and less in a web browser, which holds them in memory (see
+/// `startup_web.dart`).
+final artOnDeviceProvider = Provider<int>((ref) => 300 * 1024 * 1024);
+
 /// Pictures, from memory, the device or the server, in that order. What
 /// comes from the server is kept on the device, so it shows offline too.
+///
+/// What it holds in memory is let go whenever the sign-in changes: signing
+/// out removes what was kept on the device, which would otherwise be
+/// written back from here.
 class ArtCache {
-  ArtCache(this._ref);
+  ArtCache(this._ref) {
+    _ref.listen(
+      sessionProvider.select((session) => session.value?.identity),
+      (_, _) => _reset(),
+    );
+  }
 
   final Ref _ref;
+
+  /// Bumped when the sign-in changes. What was being fetched before then is
+  /// neither remembered nor kept.
+  int _era = 0;
 
   /// Pictures in memory, most recently used last. `null` for one the server
   /// said it has none of, until the app is next started.
@@ -120,8 +139,13 @@ class ArtCache {
   static const _inMemory = 300;
   static const _creditsDocument = 'art-credits';
 
-  /// How much the device keeps of pictures not saved for offline play.
-  static const onDevice = 300 * 1024 * 1024;
+  void _reset() {
+    _era++;
+    _memory.clear();
+    _credits = null;
+    _forgotten.clear();
+    _keptSinceTrim = 0;
+  }
 
   /// What is in memory for [source] at [size]: the picture, `null` for
   /// none, or not known (the [Object] case is absent).
@@ -165,13 +189,14 @@ class ArtCache {
   }
 
   Future<Uint8List?> _fetch(ArtSource source, int size, String key) async {
+    final era = _era;
     final store = _ref.read(offlineStoreProvider);
     final forgotten = _forgotten.keys.where(key.startsWith).firstOrNull;
     final outOfDate =
         forgotten != null && !_forgotten[forgotten]!.contains(key);
     final stored = outOfDate ? null : await store.readArt(key);
     if (stored != null) {
-      _remember(key, stored);
+      if (era == _era) _remember(key, stored);
       return stored;
     }
     // Without the server there is nothing more to be had for now, but
@@ -186,10 +211,14 @@ class ArtCache {
       return null;
     }
     final bytes = picture?.bytes;
+    // Signed out or in as someone else meanwhile: what was kept for them
+    // is not added to.
+    if (era != _era) return bytes;
     if (forgotten != null) _forgotten[forgotten]?.add(key);
     _remember(key, bytes);
     if (picture?.credit case final credit?) {
       final credits = await _readCredits();
+      if (era != _era) return bytes;
       if (credits[key] != credit) {
         credits[key] = credit;
         await store.writeDocument(_creditsDocument, {...credits});
@@ -199,7 +228,7 @@ class ArtCache {
       await store.writeArt(key, bytes);
       if (++_keptSinceTrim >= 50) {
         _keptSinceTrim = 0;
-        unawaited(store.trimArt(onDevice));
+        unawaited(store.trimArt(_ref.read(artOnDeviceProvider)));
       }
     }
     return bytes;
@@ -221,13 +250,17 @@ class ArtCache {
 
   Future<Map<String, String>> _readCredits() async {
     if (_credits case final credits?) return credits;
+    final era = _era;
     final stored = await _ref
         .read(offlineStoreProvider)
         .readDocument(_creditsDocument);
-    return _credits ??= {
+    final read = {
       for (final MapEntry(:key, :value) in (stored ?? const {}).entries)
         if (value is String) key: value,
     };
+    // Read before the sign-in changed: of no use after.
+    if (era != _era) return read;
+    return _credits ??= read;
   }
 
   void _remember(String key, Uint8List? bytes) {

@@ -66,4 +66,8 @@ Four rules follow from that:
       things were last used, the audio and picture limits, and their
       settings in Administration.
 - [ ] Ended jobs, sessions and passing caches given their limits.
-- [ ] The devices' side.
+- [x] The devices' side: pages looked at kept a week, pictures within
+      300 MB (50 MB in a browser), the downloads' size and an optional
+      limit in Settings, a removed download taking its lyrics and cover,
+      unsent plays and favourites kept through sign-out for the same
+      account, and the queue restored, paused, at start.

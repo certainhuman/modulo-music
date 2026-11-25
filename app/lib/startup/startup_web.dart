@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/misc.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/logging/log.dart';
@@ -25,6 +26,8 @@ Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
     fixedServerUrlProvider.overrideWithValue(_pageServer()),
     cookieSessionProvider.overrideWithValue(true),
     downloadsAvailableProvider.overrideWithValue(false),
+    // The browser holds pictures in memory, with the rest of the page.
+    artOnDeviceProvider.overrideWithValue(50 * 1024 * 1024),
     coreVersionProvider.overrideWithValue(null),
   ];
 }

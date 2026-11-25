@@ -4,7 +4,11 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/app.dart';
+import 'package:modulo/offline/download_limit.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -231,7 +235,7 @@ void main() {
       await _downloadOkComputer(tester);
       await openSettings(tester);
       expect(
-        find.text('1 track. Signing out keeps it for 30 days.'),
+        find.text('1 track, 2.0 KB. Signing out keeps it for 30 days.'),
         findsOneWidget,
       );
 
@@ -241,6 +245,63 @@ void main() {
 
       expect(app.offline.audio, isEmpty);
       expect(find.textContaining('Nothing yet.'), findsOneWidget);
+    });
+
+    testWidgets('limit what downloads take up, and say why the rest wait', (
+      tester,
+    ) async {
+      final app = await pumpApp(
+        tester,
+        desktop,
+        overrides: [
+          // Whatever limit is chosen, one track fills it.
+          downloadLimitBytesProvider.overrideWith(
+            (ref) => ref.watch(downloadLimitProvider) == null ? null : 2000,
+          ),
+        ],
+      );
+      await openSettings(tester);
+      final off = find.widgetWithText(ChoiceChip, 'Off');
+      await scrollTo(tester, off);
+      expect(tester.widget<ChoiceChip>(off).selected, isTrue);
+
+      await tester.tap(find.widgetWithText(ChoiceChip, '2 GB'));
+      await tester.pumpAndSettle();
+      expect(app.preferences.getInt('download_limit_gb'), 2);
+
+      await tester.tap(inNavigation('Library'));
+      await tester.pumpAndSettle();
+      await _downloadOkComputer(tester);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await _open(tester, 'Fixtures');
+      await tester.tap(find.byTooltip('Download album'));
+      await tester.pumpAndSettle();
+      expect(app.offline.audio.keys, [_paranoidAndroid]);
+      expect(
+        find.text('Saved 0 of 1, the download limit is reached'),
+        findsOneWidget,
+      );
+
+      await openSettings(tester);
+      expect(
+        find.text(
+          '1 track, 2.0 KB of 2 GB, 1 more waiting for room. Signing out '
+          'keeps them for 30 days.',
+        ),
+        findsOneWidget,
+      );
+
+      // No limit: the rest comes.
+      await scrollTo(tester, off);
+      await tester.tap(off);
+      await tester.pumpAndSettle();
+      expect(app.offline.audio, hasLength(2));
+      expect(app.preferences.getInt('download_limit_gb'), isNull);
+      expect(
+        find.text('2 tracks, 3.9 KB. Signing out keeps them for 30 days.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('download favourites, once asked to', (tester) async {
@@ -349,7 +410,7 @@ void main() {
 
         expect(app.offline.audio.keys, [_paranoidAndroid]);
         expect(
-          find.text('1 track. Signing out keeps it for 30 days.'),
+          find.text('1 track, 2.0 KB. Signing out keeps it for 30 days.'),
           findsOneWidget,
         );
       });
@@ -397,6 +458,36 @@ void main() {
         ),
       ),
     );
+
+    testWidgets('sends what waits first', (tester) async {
+      final server = FakeServer();
+      final app = await pumpApp(tester, desktop, server: server);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ModuloApp)),
+      );
+      // A play the server could not take just now, to be tried again in a
+      // few seconds.
+      server.playsFailure = 503;
+      await container
+          .read(outboxProvider.notifier)
+          .add(
+            PlayReport(
+              trackId: _paranoidAndroid,
+              playedAt: DateTime.utc(2026, 11, 25),
+              listened: const Duration(minutes: 2),
+            ),
+          );
+      await tester.pump();
+      expect(server.plays, isEmpty);
+      server.playsFailure = null;
+
+      await signOutFromSettings(tester);
+
+      // Sent while still signed in, before the next try was due.
+      expect(server.plays, [containsPair('track_id', _paranoidAndroid)]);
+      expect(find.text('Sign in'), findsWidgets);
+      expect(app.offline.documents[Outbox.document]?['items'], isEmpty);
+    });
 
     testWidgets('says the downloads stay, and keeps them', (tester) async {
       final app = await pumpApp(tester, desktop);

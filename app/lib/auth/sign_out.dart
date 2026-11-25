@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_owner.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -18,6 +20,8 @@ import 'package:modulo/theme/tokens.dart';
 Future<void> signOutHere(BuildContext context, WidgetRef ref) async {
   final playback = ref.read(playbackProvider.notifier);
   final session = ref.read(sessionProvider.notifier);
+  final outbox = ref.read(outboxProvider.notifier);
+  final online = ref.read(onlineProvider);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final tracks = ref.read(downloadsAvailableProvider)
       ? ref.read(downloadsProvider).saved.length
@@ -33,6 +37,9 @@ Future<void> signOutHere(BuildContext context, WidgetRef ref) async {
   }
   // Stop the music first: it belongs to the account being left.
   await playback.stop();
+  // What the server has not been told yet gets a last try, briefly: what is
+  // still not sent waits for the account to sign in here again.
+  if (online) await outbox.sendBeforeLeaving();
   await _signOut(session, messenger, removeDownloads: removeDownloads);
 }
 

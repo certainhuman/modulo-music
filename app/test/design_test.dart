@@ -11,13 +11,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/auth/session.dart';
+import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -232,6 +236,68 @@ void main() {
       );
       addTearDown(again.dispose);
       expect(await again.read(artColorCacheProvider).colorsOf(cover), colors);
+    });
+
+    test('and what is kept of pictures goes when signing out', () async {
+      final server = FakeServer();
+      final store = MemoryOfflineStore();
+      final serverUrl = Uri.parse('http://server.test:4650');
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        retry: (_, _) => null,
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(preferences),
+          serverUrlProvider.overrideWithBuild((ref, notifier) => serverUrl),
+          httpClientProvider.overrideWithValue(server.client),
+          offlineStoreProvider.overrideWithValue(store),
+          tokenStoreProvider.overrideWithValue(
+            MemoryTokenStore({serverUrl: FakeServer.adminToken}),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(sessionProvider, (_, _) {});
+      await container.read(sessionProvider.future);
+      for (final name in ['first', 'second']) {
+        server.pictures['artist:$name'] = Uint8List.fromList([1]);
+        server.pictureCredits['artist:$name'] = 'Photo by $name';
+      }
+      store.art['album-first-250'] = await _picture(
+        const Color(0xFF2E7D32),
+        const Color(0xFF000000),
+      );
+      final art = container.read(artCacheProvider);
+      final colors = container.read(artColorCacheProvider);
+
+      expect(await art.credit(const ArtSource.artist('first'), 250), isNotNull);
+      await colors.colorsOf(const ArtSource.album('first'));
+      await Future<void>.delayed(Duration.zero);
+      expect(store.documents['art-credits']?.keys, ['artist-first-250']);
+      expect(store.documents['art-colors']?.keys, ['album-first-250']);
+
+      final session = container.read(sessionProvider.notifier);
+      await session.signOut();
+      expect(store.documents, isNot(contains('art-credits')));
+      expect(store.documents, isNot(contains('art-colors')));
+      await session.signIn(
+        username: 'admin',
+        password: FakeServer.adminPassword,
+      );
+
+      // What is kept from now on is what was had since, not before.
+      store.art['album-second-250'] = await _picture(
+        const Color(0xFFC62828),
+        const Color(0xFF000000),
+      );
+      expect(
+        await art.credit(const ArtSource.artist('second'), 250),
+        isNotNull,
+      );
+      await colors.colorsOf(const ArtSource.album('second'));
+      await Future<void>.delayed(Duration.zero);
+      expect(store.documents['art-credits']?.keys, ['artist-second-250']);
+      expect(store.documents['art-colors']?.keys, ['album-second-250']);
     });
 
     test('are none for something with no picture', () async {

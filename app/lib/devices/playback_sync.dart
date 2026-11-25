@@ -12,6 +12,7 @@ import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/playback/kept_queue.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
@@ -233,6 +234,10 @@ class PlaybackSync {
     _reconsider();
   }
 
+  /// How long connecting waits for the queue kept on the device to come
+  /// back: see [KeptQueue].
+  static const restoreWait = Duration(seconds: 10);
+
   /// The waits between tries to connect, the last repeated for as long as
   /// it takes.
   static const waits = [
@@ -434,6 +439,16 @@ class PlaybackSync {
   Future<void> _connect() async {
     _retry?.cancel();
     _connecting = true;
+    // The queue this device kept from when the app last ran comes back
+    // first, so the others are told of it rather than of an empty one.
+    await _ref
+        .read(keptQueueProvider)
+        .restored
+        .timeout(restoreWait, onTimeout: () {});
+    if (_disposed) {
+      _connecting = false;
+      return;
+    }
     final api = _ref.read(serverApiProvider);
     final connector = _ref.read(syncConnectorProvider);
     final identity = _ref.read(sessionProvider).value?.identity;

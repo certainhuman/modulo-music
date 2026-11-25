@@ -8,6 +8,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_owner.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -53,7 +54,8 @@ final needsSetupProvider = FutureProvider<bool>(
 /// completed a sign-in to remember.
 ///
 /// The music downloaded to the device outlasts a sign-out, for the same
-/// account to find again: see [OfflineOwner].
+/// account to find again: see [OfflineOwner]. So do plays and favourite
+/// changes the server has not been told of: see [Outbox].
 final sessionProvider = AsyncNotifierProvider<SessionController, Session?>(
   SessionController.new,
 );
@@ -217,7 +219,9 @@ class SessionController extends AsyncNotifier<Session?> {
 
   /// Signs out here and tells the server to forget this sign-in.
   ///
-  /// What is downloaded to this device for the account stays for
+  /// What waits to be sent and is not sent first (see `signOutHere`)
+  /// stays, for the account to send when it signs in here again. What is
+  /// downloaded to this device for the account stays for
   /// [keptAfterSigningOut], in case it signs in here again, unless
   /// [removeDownloads]. Everything else saved for it goes at once, as does
   /// everything in a web browser, which keeps no downloads.
@@ -264,9 +268,9 @@ class SessionController extends AsyncNotifier<Session?> {
   }
 
   /// Drops the token, the remembered user, and what is saved for the
-  /// account but its downloads, which are noted as left. They go as well if
-  /// [removeSaved], if this device keeps no downloads, or if it is not
-  /// known whose they are.
+  /// account but its downloads, which are noted as left, and what waits to
+  /// be sent. The downloads go as well if [removeSaved], if this device
+  /// keeps no downloads, or if it is not known whose they are.
   static Future<void> _leave(_Tools tools, {bool removeSaved = false}) async {
     await tools.tokens.delete(tools.server);
     await tools.preferences.remove(_userKey(tools.server));
@@ -277,7 +281,10 @@ class SessionController extends AsyncNotifier<Session?> {
     }
     // A request from before signing out can still come back refused.
     if (owner.leftAt != null) return;
-    await Downloads.keepOnlyDownloads(tools.offline);
+    await Outbox.keptThrough(
+      tools.offline,
+      () => Downloads.keepOnlyDownloads(tools.offline),
+    );
     final tracks = (await tools.offline.savedTracks()).length;
     await owner.signedOut(tools.now(), tracks: tracks).write(tools.preferences);
   }
@@ -306,8 +313,10 @@ class SessionController extends AsyncNotifier<Session?> {
     }
   }
 
+  /// Removes everything saved but what waits to be sent, which is for the
+  /// account it was made by to send, whenever it signs in here again.
   static Future<void> _removeSaved(_Tools tools) async {
-    await tools.offline.clear();
+    await Outbox.keptThrough(tools.offline, tools.offline.clear);
     await OfflineOwner.forget(tools.preferences);
   }
 }

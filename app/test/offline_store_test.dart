@@ -302,4 +302,64 @@ void main() {
     expect(await store.readArt('kept'), [1]);
     expect(await store.readArt('seen'), isNull);
   });
+
+  test('says when each document was last written', () async {
+    await store.writeDocument('album-../a', {'version': 1});
+    await store.writeDocument('lyrics-b', {'none': true});
+    final weekAgo = DateTime.now().subtract(const Duration(days: 7));
+    await File(
+      '${root.path}/offline/documents/${Uri.encodeComponent('lyrics-b')}.json',
+    ).setLastModified(weekAgo);
+    // A write cut short leaves its scratch file, which is no document.
+    File('${root.path}/offline/documents/playlist-c.json.tmp')
+        .writeAsStringSync('{');
+
+    final dates = await store.documentDates();
+
+    expect(dates.keys, unorderedEquals(['album-../a', 'lyrics-b']));
+    expect(dates['lyrics-b']!.difference(weekAgo).inSeconds.abs(), lessThan(2));
+    expect(
+      DateTime.now().difference(dates['album-../a']!).inMinutes,
+      lessThan(1),
+    );
+  });
+
+  test('says no documents were written before any are', () async {
+    expect(await store.documentDates(), isEmpty);
+  });
+
+  test('measures saved audio and parts, as they come and go', () async {
+    expect(await store.audioSize(), 0);
+    await store.saveAudio('track-1', Stream.value([1, 2, 3]), extension: 'mp3');
+    await store.writePart('track-2', 'r', Stream.value([1, 2]), append: false);
+    expect(await store.audioSize(), 5);
+
+    // A part grows; saved audio replaced by better is measured afresh.
+    await store.writePart('track-2', 'r', Stream.value([3]), append: true);
+    await store.saveAudio(
+      'track-1',
+      Stream.value([1, 2, 3, 4, 5, 6]),
+      extension: 'mp3',
+    );
+    expect(await store.audioSize(), 9);
+
+    await store.completePart('track-2', 'r', extension: 'flac');
+    await store.removeTrack('track-1');
+    expect(await store.audioSize(), 3);
+  });
+
+  test('removes a picture, kept for good or not', () async {
+    await store.writeArt('kept', Uint8List.fromList([1]), kept: true);
+    await store.writeArt('seen', Uint8List.fromList([2]));
+    await store.writeArt('other', Uint8List.fromList([3]), kept: true);
+
+    await store.removeArt('kept');
+    await store.removeArt('seen');
+    await store.removeArt('never-there');
+
+    expect(await store.readArt('kept'), isNull);
+    expect(await store.readArt('seen'), isNull);
+    expect(await store.artFile('kept'), isNull);
+    expect(await store.readArt('other'), [3]);
+  });
 }

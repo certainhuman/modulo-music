@@ -29,12 +29,15 @@ void main() {
       recording: 'mbid',
       albumMusicbrainzId: 'group',
       fromRadio: true,
+      playedFrom: 'playlist:p1',
     );
     final read = queueItemFromJson(queueItemToJson(upcoming))!;
     expect(read.recording, 'mbid');
     expect(read.isUpcoming, isTrue);
     expect(read.albumMusicbrainzId, 'group');
     expect(read.fromRadio, isTrue);
+    expect(read.playedFrom, 'playlist:p1');
+    expect(again.playedFrom, isNull);
 
     expect(queueItemFromJson('nonsense'), isNull);
     expect(queueItemFromJson({'track': 3}), isNull);

@@ -32,6 +32,7 @@ class QueueItem {
     this.recording,
     this.albumMusicbrainzId,
     this.fromRadio = false,
+    this.playedFrom,
   });
 
   /// A song to play next that the server may not have added yet: it adds
@@ -42,6 +43,7 @@ class QueueItem {
     required this.albumTitle,
     this.albumMusicbrainzId,
     this.fromRadio = false,
+    this.playedFrom,
   }) : track = Track(
          id: 'recording:${upcoming.musicbrainzId}',
          title: upcoming.title,
@@ -55,14 +57,17 @@ class QueueItem {
        recording = upcoming.musicbrainzId;
 
   /// From a track in a list of the person's own, such as a playlist.
-  QueueItem.listed(ListedTrack listed, {this.fromRadio = false})
-    : track = listed.track,
-      albumTitle = listed.album?.title ?? listed.releaseGroup?.title ?? '',
-      albumId = listed.album?.id,
-      recording = null,
-      albumMusicbrainzId = listed.album == null
-          ? listed.releaseGroup?.musicbrainzId
-          : null;
+  QueueItem.listed(
+    ListedTrack listed, {
+    this.fromRadio = false,
+    this.playedFrom,
+  }) : track = listed.track,
+       albumTitle = listed.album?.title ?? listed.releaseGroup?.title ?? '',
+       albumId = listed.album?.id,
+       recording = null,
+       albumMusicbrainzId = listed.album == null
+           ? listed.releaseGroup?.musicbrainzId
+           : null;
 
   final Track track;
 
@@ -79,6 +84,11 @@ class QueueItem {
 
   /// Put in the queue by a radio station rather than by the person.
   final bool fromRadio;
+
+  /// The list it was played from, as `kind:id`, for that list's page to
+  /// tell that its songs are playing: `playlist:…`, `artist:…`,
+  /// `favourites`. `null` for one put in the queue by itself.
+  final String? playedFrom;
 
   /// The cover of its album.
   ArtSource? get art => switch ((albumId, albumMusicbrainzId)) {
@@ -1049,6 +1059,7 @@ class PlaybackController extends Notifier<PlaybackState> {
         albumTitle: item.albumTitle,
         albumMusicbrainzId: item.albumMusicbrainzId,
         fromRadio: item.fromRadio,
+        playedFrom: item.playedFrom,
       );
       queue[at] = settled;
       final unshuffled = _unshuffled;

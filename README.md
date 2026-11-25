@@ -1393,8 +1393,10 @@ and a mouse drags nothing.
 
 An album's, artist's or playlist's page starts with its picture, what it
 is, its name as large as fits and who made it, over its colour; then a
-round play button and what else can be done with it. As the page scrolls,
-the name moves into the bar at the top.
+round play button and what else can be done with it. While the player is
+on a song played from that page (on an album's, any of its songs), the
+button pauses it, and paused, it plays on from there rather than from the
+start. As the page scrolls, the name moves into the bar at the top.
 
 Wherever a song or an album shows, the names in it lead somewhere: each
 credited artist opens their page, and an album's title opens the album, on

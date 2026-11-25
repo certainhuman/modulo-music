@@ -4,11 +4,11 @@ import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
-import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
@@ -23,7 +23,8 @@ class FavouritesPage extends ConsumerWidget {
     final favourites = ref.watch(favouritesProvider);
     final tracks = favourites.value;
     void playFrom(int index) => ref.read(playbackProvider.notifier).playList([
-      for (final listed in tracks!) QueueItem.listed(listed),
+      for (final listed in tracks!)
+        QueueItem.listed(listed, playedFrom: 'favourites'),
     ], startAt: index);
     Widget filling(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
@@ -40,9 +41,10 @@ class FavouritesPage extends ConsumerWidget {
             details: [?tracks == null ? null : trackCount(tracks.length)],
             actions: [
               if (tracks != null && tracks.isNotEmpty)
-                PlayButton(
-                  tooltip: 'Play favourite songs',
-                  onPressed: () => playFrom(0),
+                ListPlayButton(
+                  name: 'favourite songs',
+                  isOurs: (item) => item.playedFrom == 'favourites',
+                  onPlay: () => playFrom(0),
                 ),
             ],
           ),

@@ -10,6 +10,7 @@ Json queueItemToJson(QueueItem item) => {
   'recording': ?item.recording,
   'album_musicbrainz_id': ?item.albumMusicbrainzId,
   if (item.fromRadio) 'from_radio': true,
+  'played_from': ?item.playedFrom,
 };
 
 /// Read back from [queueItemToJson]; `null` for an entry that makes no
@@ -24,6 +25,7 @@ QueueItem? queueItemFromJson(Object? json) {
       recording: json['recording'] as String?,
       albumMusicbrainzId: json['album_musicbrainz_id'] as String?,
       fromRadio: json['from_radio'] as bool? ?? false,
+      playedFrom: json['played_from'] as String?,
     );
   } on Object {
     return null;

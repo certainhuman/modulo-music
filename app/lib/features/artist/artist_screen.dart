@@ -7,6 +7,7 @@ import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -16,7 +17,6 @@ import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
-import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
@@ -375,8 +375,11 @@ class _DiscographyState extends ConsumerState<_Discography> {
     final releases = section == null ? const <_Release>[] : sections[section]!;
     final popular = artist.popular.take(_morePopular ? 10 : 5).toList();
     final player = ref.read(playbackProvider.notifier);
+    final playedFrom =
+        'artist:${artist.musicbrainzId ?? artist.catalogId ?? artist.name}';
     void playPopular(int index) => player.playList([
-      for (final listed in popular) QueueItem.listed(listed),
+      for (final listed in popular)
+        QueueItem.listed(listed, playedFrom: playedFrom),
     ], startAt: index);
     final chips = FilterChips<ReleaseSection>(
       values: kinds,
@@ -398,9 +401,10 @@ class _DiscographyState extends ConsumerState<_Discography> {
         credit: artist.photoCredit,
         actions: [
           if (artist.popular.isNotEmpty)
-            PlayButton(
-              tooltip: 'Play their popular songs',
-              onPressed: () => playPopular(0),
+            ListPlayButton(
+              name: 'their popular songs',
+              isOurs: (item) => item.playedFrom == playedFrom,
+              onPlay: () => playPopular(0),
             ),
           _FollowButton(artist: artist),
           _ArtistMenu(artist: artist),

@@ -13,6 +13,7 @@ import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -171,9 +172,11 @@ class _Header extends ConsumerWidget {
       ],
       actions: [
         if (detail != null) ...[
-          PlayButton(
-            tooltip: 'Play ${detail.album.title}',
-            onPressed: () => playAlbum(context, ref, detail.album),
+          // One of its songs, however it came to play.
+          ListPlayButton(
+            name: detail.album.title,
+            isOurs: (item) => item.albumId == albumId,
+            onPlay: () => playAlbum(context, ref, detail.album),
           ),
           IconButton(
             tooltip: 'Shuffle',

@@ -7,6 +7,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/playlist_sharing.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -17,7 +18,6 @@ import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
-import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/theme/modulo_theme.dart';
@@ -222,7 +222,8 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     }
     final art = MosaicArt(covers);
     void playFrom(int index) => ref.read(playbackProvider.notifier).playList([
-      for (final entry in entries!) QueueItem.listed(entry.listed),
+      for (final entry in entries!)
+        QueueItem.listed(entry.listed, playedFrom: 'playlist:$_id'),
     ], startAt: index);
     Widget filling(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
@@ -415,7 +416,11 @@ class _Header extends ConsumerWidget {
       ],
       actions: [
         if (onPlay != null && playlist != null)
-          PlayButton(tooltip: 'Play ${playlist.name}', onPressed: onPlay),
+          ListPlayButton(
+            name: playlist.name,
+            isOurs: (item) => item.playedFrom == 'playlist:$playlistId',
+            onPlay: onPlay,
+          ),
         if (playlist != null)
           PopupMenuButton<_PlaylistAction>(
             tooltip: 'Playlist options',

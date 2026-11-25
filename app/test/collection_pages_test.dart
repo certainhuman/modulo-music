@@ -5,6 +5,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';
@@ -74,6 +75,78 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Title'), findsNothing);
     });
+  });
+
+  testWidgets("an album's play button pauses it while it plays, and plays "
+      'on from there', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openOkComputer(tester);
+    Finder header(String tooltip) => find.descendant(
+      of: find.byType(CollectionHeader),
+      matching: find.byTooltip(tooltip),
+    );
+    await tester.tap(header('Play OK Computer'));
+    await tester.pumpAndSettle();
+    final opened = app.engine.queue;
+
+    // Playing it, the button pauses it.
+    expect(header('Play OK Computer'), findsNothing);
+    await tester.tap(header('Pause OK Computer'));
+    await tester.pumpAndSettle();
+    expect(app.engine.calls.last, 'pause');
+
+    // Paused on it, the button plays on rather than starting it again.
+    final calls = app.engine.calls.length;
+    await tester.tap(header('Play OK Computer'));
+    await tester.pumpAndSettle();
+    expect(app.engine.calls.sublist(calls), ['play']);
+    expect(app.engine.queue, same(opened));
+    expect(header('Pause OK Computer'), findsOneWidget);
+
+    // Another album's button plays that album.
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fixtures'));
+    await tester.pumpAndSettle();
+    expect(header('Play Fixtures'), findsOneWidget);
+    expect(header('Pause OK Computer'), findsNothing);
+  });
+
+  testWidgets("a playlist's play button pauses it only while it plays from "
+      'that playlist', (tester) async {
+    final server = FakeServer()
+      ..addPlaylist('Mix', [paranoidAndroidTrackId, nightDriveTrackId])
+      ..addPlaylist('Other', [paranoidAndroidTrackId]);
+    final app = await pumpApp(tester, desktop, server: server);
+    Finder header(String tooltip) => find.descendant(
+      of: find.byType(CollectionHeader),
+      matching: find.byTooltip(tooltip),
+    );
+    Future<void> open(String name) async {
+      await tester.tap(chip('Playlists'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+    }
+
+    await open('Mix');
+    await tester.tap(header('Play Mix'));
+    await tester.pumpAndSettle();
+    expect(header('Pause Mix'), findsOneWidget);
+    await tester.tap(header('Pause Mix'));
+    await tester.pumpAndSettle();
+    expect(app.engine.calls.last, 'pause');
+    final calls = app.engine.calls.length;
+    await tester.tap(header('Play Mix'));
+    await tester.pumpAndSettle();
+    expect(app.engine.calls.sublist(calls), ['play']);
+
+    // The same song, played from another playlist, is not this one playing.
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await open('Other');
+    expect(header('Play Other'), findsOneWidget);
+    expect(header('Pause Other'), findsNothing);
   });
 
   testWidgets("an artist's menu queues their popular songs", (tester) async {

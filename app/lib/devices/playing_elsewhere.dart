@@ -151,11 +151,19 @@ class _UseThisDevice extends ConsumerWidget {
 /// pressed. It is part of the player, as the track's name is, and not
 /// something laid over the page; it takes no room with nothing to say.
 class PlayingElsewhere extends ConsumerWidget {
-  const PlayingElsewhere({super.key, this.inPlayer = false});
+  const PlayingElsewhere({
+    super.key,
+    this.inPlayer = false,
+    this.forThumb = false,
+  });
 
   /// In the full player, which is about what is in it: what other devices
   /// happen to play is left to the player bar outside.
   final bool inPlayer;
+
+  /// As high as a thumb needs, as along the top of a player, where there is
+  /// the room; otherwise as high as a line of text.
+  final bool forThumb;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -184,29 +192,32 @@ class PlayingElsewhere extends ConsumerWidget {
             child: InkWell(
               onTap: () => showDevices(context),
               borderRadius: BorderRadius.circular(4),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    whereMark(line, color),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        line.text,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(color: color),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: forThumb ? 48 : 0),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      whereMark(line, color),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          line.text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(color: color),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-        if (line.outOfTouch) const _UseThisDevice(),
+        if (line.outOfTouch) _UseThisDevice(forThumb: forThumb),
       ],
     );
   }

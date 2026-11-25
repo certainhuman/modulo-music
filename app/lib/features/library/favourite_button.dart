@@ -91,10 +91,19 @@ class _FoundFavouriteButtonState extends ConsumerState<FoundFavouriteButton> {
 
 /// A heart that makes a track a favourite, or no longer one.
 class FavouriteButton extends ConsumerWidget {
-  const FavouriteButton({super.key, required this.track, this.iconSize});
+  const FavouriteButton({
+    super.key,
+    required this.track,
+    this.iconSize,
+    this.forThumb = false,
+  });
 
   final ListedTrack track;
   final double? iconSize;
+
+  /// As large as a thumb needs, as in a phone's player, rather than as
+  /// close as a row's.
+  final bool forThumb;
 
   Future<void> _toggle(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -116,7 +125,9 @@ class FavouriteButton extends ConsumerWidget {
       child: IconButton(
         tooltip: isFavourite ? 'Remove from favourites' : 'Add to favourites',
         iconSize: iconSize,
-        visualDensity: VisualDensity.compact,
+        visualDensity: forThumb
+            ? VisualDensity.standard
+            : VisualDensity.compact,
         isSelected: isFavourite,
         icon: const Icon(Icons.favorite_border),
         selectedIcon: Icon(

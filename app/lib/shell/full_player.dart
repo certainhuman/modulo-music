@@ -38,7 +38,9 @@ import 'package:modulo/playback/start_radio.dart';
 /// with what is up next and the lyrics beside it. On a phone it is the
 /// mini player grown to fill the screen: the track in its cover's colour,
 /// every control at the foot within reach of the thumb, and the lyrics,
-/// what is up next or the devices in the cover's place.
+/// what is up next or the devices in the cover's place. A phone on its
+/// side, or any window as short, has the phone's, with the controls at the
+/// right of the cover.
 ///
 /// It opens on the cover unless [showing] says otherwise, as what leads to
 /// the devices does.
@@ -347,7 +349,8 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
     final current = ref.watch(
       playbackProvider.select((state) => state.current),
     );
-    final wide = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width >= desktopBreakpoint;
     final morph = wide ? null : PlayerMorph.maybeOf(context);
     if (current == null) {
       final nothing = Scaffold(
@@ -376,7 +379,8 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
             backgroundColor: morph == null
                 ? ModuloColors.of(context).canvas
                 : Colors.transparent,
-            body: wide
+            // On its side, it is a phone's, however wide.
+            body: wide && !_sideways(size)
                 ? Stack(
                     children: [
                       Positioned.fill(
@@ -537,10 +541,40 @@ class _Backdrop extends StatelessWidget {
 /// The track's title, who made it and its album, each name opening its
 /// page; the player goes out of the way of the page a name opens.
 class _Titles extends ConsumerWidget {
-  const _Titles({required this.current, this.large = false, this.around});
+  const _Titles({
+    required this.current,
+    this.large = false,
+    this.around,
+    this.lines = 2,
+    this.failedLines = 2,
+  });
 
   final QueueItem current;
   final bool large;
+
+  /// How many lines the title may take, and why it could not be played.
+  final int lines;
+  final int failedLines;
+
+  /// How high they are at most, with [lines] of title and [failedLines] of
+  /// why it could not be played, with text at the size it is.
+  static double heightOf(
+    BuildContext context, {
+    bool large = false,
+    int lines = 2,
+    int failedLines = 0,
+  }) {
+    final text = Theme.of(context).textTheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? style) =>
+        scaler.scale(style?.fontSize ?? 14) * (style?.height ?? 1.2);
+    return lines * line(large ? text.displaySmall : text.headlineSmall) +
+        Space.xs +
+        line(text.bodyLarge) +
+        (failedLines > 0 ? Space.sm + failedLines * line(text.bodySmall) : 0) +
+        // For rounding.
+        1;
+  }
 
   /// What to put around them: on a phone, what moves them into place as
   /// the player grows out of the mini player.
@@ -555,7 +589,7 @@ class _Titles extends ConsumerWidget {
       style: large
           ? theme.textTheme.displaySmall
           : theme.textTheme.headlineSmall,
-      maxLines: 2,
+      maxLines: lines,
       overflow: TextOverflow.ellipsis,
     );
     final credits = LinkedText(
@@ -572,7 +606,7 @@ class _Titles extends ConsumerWidget {
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.error,
             ),
-            maxLines: 2,
+            maxLines: failedLines,
             overflow: TextOverflow.ellipsis,
           );
     final names = Column(
@@ -684,9 +718,20 @@ class _PlayerMenu extends ConsumerWidget {
 }
 
 /// The least height with room, on a phone's player, for the line about
-/// devices under the track's name. Shorter, as a phone on its side is, the
-/// line goes at the top, in the place of where what plays is from.
+/// devices under the track's name. Shorter, the line goes at the top, in
+/// the place of where what plays is from.
 const _tallEnoughForLine = 480.0;
+
+/// The least height for the player standing up: on a phone the cover over
+/// the controls, and in a window the cover over the names beside what is up
+/// next. Shorter, and wider than high, as a phone on its side is even when
+/// it is as wide as a window, the player lies on its side: see
+/// [_PhonePlayer].
+const _tallEnoughUpright = 540.0;
+
+/// Whether the player for a screen of [size] lies on its side.
+bool _sideways(Size size) =>
+    size.width > size.height && size.height < _tallEnoughUpright;
 
 /// Whether a player has to say where its music is: on another device, or on
 /// its way to one.
@@ -743,6 +788,16 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
   Widget build(BuildContext context) {
     final current = widget.current;
     final onClose = widget.onClose;
+    final failed = ref.watch(
+      playbackProvider.select((state) => state.error != null),
+    );
+    // Under the cover, room for the names, at least as much as they take
+    // with text at its usual size, and more where it is larger.
+    final names = math.max(
+      140.0,
+      Space.xl +
+          _Titles.heightOf(context, large: true, failedLines: failed ? 2 : 0),
+    );
     // What leads to the devices from elsewhere in the player turns to
     // their tab.
     ref.listen(playerShowingProvider, (_, showing) {
@@ -791,7 +846,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
                         math.min(
                           math.min(
                             constraints.maxWidth,
-                            constraints.maxHeight - 140,
+                            constraints.maxHeight - names,
                           ),
                           560.0,
                         ),
@@ -951,7 +1006,9 @@ double? _grows(TextStyle? large, TextStyle? small) {
 }
 
 /// The player on a phone: the cover, or the lyrics or what is up next in
-/// its place, and every control below it.
+/// its place, and every control below it. On its side, in any window wider
+/// than high and too short for the player to stand up (see [_sideways]),
+/// the controls are beside the cover instead, at the right.
 ///
 /// It is the mini player grown: see [PlayerMorph]. With as little as can
 /// be to move there is none of that, and it is simply there.
@@ -1102,8 +1159,9 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     final colors = ModuloColors.of(context);
     final morph = _morph;
     final shown = ref.watch(playerShowingProvider);
-    Widget pill(String label, IconData icon, PlayerShowing showing) {
+    Widget pill(String label, IconData? icon, PlayerShowing showing) {
       final on = shown == showing;
+      final mark = icon == null ? null : Icon(icon, size: _pillIcon);
       return Padding(
         padding: const EdgeInsets.only(left: Space.sm),
         child: Semantics(
@@ -1115,18 +1173,22 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                     backgroundColor: Theme.of(context).colorScheme.onSurface,
                     foregroundColor: colors.panel,
                     minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: _pillPadding,
+                    ),
                   ),
-                  icon: Icon(icon, size: 18),
+                  icon: mark,
                   label: Text(label),
                 )
               : OutlinedButton.icon(
                   onPressed: () => _show(showing),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: _pillPadding,
+                    ),
                   ),
-                  icon: Icon(icon, size: 18),
+                  icon: mark,
                   label: Text(label),
                 ),
         ),
@@ -1175,11 +1237,41 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
   /// The least height with room for a volume above the pills.
   static const _tallEnoughForVolume = 600.0;
 
+  /// How large the pills' icons are, and the room either side of what is
+  /// in them.
+  static const _pillIcon = 18.0;
+  static const _pillPadding = 14.0;
+
+  /// How wide the pills are, with their icons or without, with text at the
+  /// size it is: for whether there is room for the icons.
+  static double _pillsWidth(BuildContext context, {required bool icons}) {
+    final style = Theme.of(context).outlinedButtonTheme.style?.textStyle
+        ?.resolve(const {});
+    var width = 0.0;
+    for (final label in const ['Lyrics', 'Up next']) {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      width +=
+          Space.sm +
+          2 * _pillPadding +
+          painter.width +
+          // The icon, and the gap after it.
+          (icons ? _pillIcon + Space.sm : 0);
+      painter.dispose();
+    }
+    // For what is rounded.
+    return width + Space.xs;
+  }
+
   Widget _content(
     BuildContext context,
     QueueItem current,
     PlayerShowing shown,
-    Widget Function(String label, IconData icon, PlayerShowing showing) pill,
+    Widget Function(String label, IconData? icon, PlayerShowing showing) pill,
   ) {
     final morph = _morph;
     final text = Theme.of(context).textTheme;
@@ -1219,9 +1311,314 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             ),
           );
 
-    final height = MediaQuery.sizeOf(context).height;
+    final size = MediaQuery.sizeOf(context);
+    final height = size.height;
+    final sideways = _sideways(size);
     final short = height < _tallEnoughForLine;
     final aboutDevices = _aboutDevices(ref);
+
+    // The cover, or the lyrics, what is up next or the devices fading in
+    // over it.
+    final inPlace = AnimatedSwitcher(
+      duration: Motion.reduced(context) ? Duration.zero : Motion.page,
+      layoutBuilder: (current, previous) =>
+          Stack(fit: StackFit.expand, children: [...previous, ?current]),
+      child: KeyedSubtree(
+        key: ValueKey(shown),
+        child: switch (shown) {
+          PlayerShowing.lyrics => arrives(const LyricsView()),
+          PlayerShowing.queue => arrives(const QueueView()),
+          PlayerShowing.devices => arrives(
+            // Their volume is under the buttons where there is room for it
+            // there.
+            DevicesList(volume: height < _tallEnoughForVolume, atFoot: true),
+          ),
+          PlayerShowing.cover => LayoutBuilder(
+            builder: (context, constraints) {
+              final cover = math.max(
+                120.0,
+                math.min(constraints.maxWidth - 48, constraints.maxHeight - 24),
+              );
+              // The covers of the queue side by side: swiped sideways, the
+              // one before or after comes with the finger, and its track
+              // plays.
+              return QueuePager(
+                // The cover is drawn outside these pages on its way from
+                // the mini player.
+                clipBehavior: morph == null ? Clip.hardEdge : Clip.none,
+                page: (context, item, current) {
+                  final art = ArtImage(
+                    source: item.art,
+                    size: cover,
+                    icon: Icons.music_note,
+                    // The mini player's, until this one is ready.
+                    standIn: current ? MiniPlayerSummary.artSize : null,
+                  );
+                  return Center(
+                    child: current && morph != null
+                        // It is the mini player's cover, grown. Its corners
+                        // are cut as round as a cover's are at each size.
+                        ? MorphFlight(
+                            progress: morph.progress,
+                            places: _places,
+                            piece: MorphPiece.cover,
+                            other: MorphPiece.smallCover,
+                            corners: const (4, 8),
+                            child: RepaintBoundary(child: art),
+                          )
+                        : art,
+                  );
+                },
+              );
+            },
+          ),
+        },
+      ),
+    );
+
+    // The track's names, with up to [lines] of title and [failedLines] of
+    // why it could not be played, and the heart beside them; under them,
+    // with [line], where it plays when that is not here.
+    Widget titled({
+      required EdgeInsets padding,
+      int lines = 2,
+      int failedLines = 2,
+      bool line = false,
+    }) => Padding(
+      padding: padding,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _Titles(
+                  current: current,
+                  around: names,
+                  lines: lines,
+                  failedLines: failedLines,
+                ),
+                if (line)
+                  arrives(
+                    const Padding(
+                      padding: EdgeInsets.only(top: Space.xs),
+                      child: PlayingElsewhere(inPlayer: true),
+                    ),
+                    byNames: true,
+                  ),
+              ],
+            ),
+          ),
+          arrives(
+            FavouriteButton(
+              track: current.listed,
+              iconSize: 28,
+              forThumb: true,
+            ),
+            byNames: true,
+          ),
+        ],
+      ),
+    );
+
+    // The seek bar and the buttons, at the foot where the thumb is, with
+    // [foot] around the last row of them.
+    Widget controls({required EdgeInsets foot}) => arrives(
+      byNames: true,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: Space.lg),
+            child: SeekBar(forThumb: true),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.md),
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const ShuffleButton(size: 26),
+                  TransportControls(
+                    large: true,
+                    // Closer together on the narrowest phones, which have
+                    // no room for more.
+                    gap: TransportControls.gapWithin(
+                      constraints.maxWidth - 2 * kMinInteractiveDimension,
+                    ),
+                  ),
+                  const RepeatButton(size: 26),
+                ],
+              ),
+            ),
+          ),
+          if (height >= _tallEnoughForVolume)
+            const DeviceVolume(
+              padding: EdgeInsets.symmetric(horizontal: Space.xl),
+            ),
+          Padding(
+            padding: foot,
+            child: Row(
+              children: [
+                _AddToPlaylist(current: current),
+                const DevicesButton(size: 24, forThumb: true),
+                // Without their icons where they would not fit with them,
+                // as on the narrowest phones; a little smaller only where
+                // they would not fit even so.
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final icons =
+                          _pillsWidth(context, icons: true) <=
+                          constraints.maxWidth;
+                      return FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            pill(
+                              'Lyrics',
+                              icons ? Icons.lyrics_outlined : null,
+                              PlayerShowing.lyrics,
+                            ),
+                            pill(
+                              'Up next',
+                              icons ? Icons.queue_music : null,
+                              PlayerShowing.queue,
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (sideways) {
+      // On its side, the cover, or what is in its place, at the left, and
+      // everything that is pressed at the right, under the right thumb:
+      // where the music is along the top, and the names over the controls
+      // at the foot.
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                arrives(
+                  Padding(
+                    padding: const EdgeInsets.only(left: Space.xs),
+                    child: Row(
+                      children: [
+                        _CloseButton(onPressed: widget.onClose),
+                        Expanded(
+                          child: Center(child: _PlayingFrom(current: current)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(child: inPlace),
+                const SizedBox(height: Space.sm),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                arrives(
+                  const Padding(
+                    padding: EdgeInsets.only(left: Space.lg, right: Space.xs),
+                    child: Row(
+                      children: [
+                        // As high as the bar, for the thumb.
+                        Expanded(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: PlayingElsewhere(
+                              inPlayer: true,
+                              forThumb: true,
+                            ),
+                          ),
+                        ),
+                        _PlayerMenu(),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // As many lines as there is the height for.
+                      Flexible(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            const padding = EdgeInsets.fromLTRB(
+                              Space.lg,
+                              Space.xs,
+                              Space.md,
+                              Space.xs,
+                            );
+                            final failed = ref.watch(
+                              playbackProvider.select(
+                                (state) => state.error != null,
+                              ),
+                            );
+                            final (lines, failedLines) =
+                                [
+                                  (2, failed ? 2 : 0),
+                                  (1, failed ? 2 : 0),
+                                  (1, failed ? 1 : 0),
+                                ].firstWhere(
+                                  (lines) =>
+                                      padding.vertical +
+                                          _Titles.heightOf(
+                                            context,
+                                            lines: lines.$1,
+                                            failedLines: lines.$2,
+                                          ) <=
+                                      constraints.maxHeight,
+                                  orElse: () => (1, failed ? 1 : 0),
+                                );
+                            return titled(
+                              padding: padding,
+                              lines: lines,
+                              failedLines: failedLines,
+                            );
+                          },
+                        ),
+                      ),
+                      controls(
+                        foot: const EdgeInsets.fromLTRB(
+                          Space.xs,
+                          0,
+                          Space.md,
+                          Space.sm,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1233,7 +1630,13 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                 _CloseButton(onPressed: widget.onClose),
                 Expanded(
                   child: short && aboutDevices
-                      ? const Center(child: PlayingElsewhere(inPlayer: true))
+                      // As high as the bar, for the thumb.
+                      ? const Center(
+                          child: PlayingElsewhere(
+                            inPlayer: true,
+                            forThumb: true,
+                          ),
+                        )
                       : Center(child: _PlayingFrom(current: current)),
                 ),
                 const _PlayerMenu(),
@@ -1241,171 +1644,23 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             ),
           ),
         ),
-        Expanded(
-          // The lyrics, what is up next or the devices fade in over the
-          // cover.
-          child: AnimatedSwitcher(
-            duration: Motion.reduced(context) ? Duration.zero : Motion.page,
-            layoutBuilder: (current, previous) =>
-                Stack(fit: StackFit.expand, children: [...previous, ?current]),
-            child: KeyedSubtree(
-              key: ValueKey(shown),
-              child: switch (shown) {
-                PlayerShowing.lyrics => arrives(const LyricsView()),
-                PlayerShowing.queue => arrives(const QueueView()),
-                PlayerShowing.devices => arrives(
-                  // Their volume is under the buttons where there is room
-                  // for it there.
-                  DevicesList(
-                    volume: height < _tallEnoughForVolume,
-                    atFoot: true,
-                  ),
-                ),
-                PlayerShowing.cover => LayoutBuilder(
-                  builder: (context, constraints) {
-                    final cover = math.max(
-                      120.0,
-                      math.min(
-                        constraints.maxWidth - 48,
-                        constraints.maxHeight - 24,
-                      ),
-                    );
-                    // The covers of the queue side by side: swiped
-                    // sideways, the one before or after comes with the
-                    // finger, and its track plays.
-                    return QueuePager(
-                      // The cover is drawn outside these pages on its way
-                      // from the mini player.
-                      clipBehavior: morph == null ? Clip.hardEdge : Clip.none,
-                      page: (context, item, current) {
-                        final art = ArtImage(
-                          source: item.art,
-                          size: cover,
-                          icon: Icons.music_note,
-                          // The mini player's, until this one is ready.
-                          standIn: current ? MiniPlayerSummary.artSize : null,
-                        );
-                        return Center(
-                          child: current && morph != null
-                              // It is the mini player's cover, grown. Its
-                              // corners are cut as round as a cover's are
-                              // at each size.
-                              ? MorphFlight(
-                                  progress: morph.progress,
-                                  places: _places,
-                                  piece: MorphPiece.cover,
-                                  other: MorphPiece.smallCover,
-                                  corners: const (4, 8),
-                                  child: RepaintBoundary(child: art),
-                                )
-                              : art,
-                        );
-                      },
-                    );
-                  },
-                ),
-              },
-            ),
-          ),
-        ),
-        Padding(
+        Expanded(child: inPlace),
+        titled(
           padding: const EdgeInsets.fromLTRB(
             Space.xl,
             Space.lg,
             Space.md,
             Space.sm,
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _Titles(current: current, around: names),
-                    // Where it plays, when that is not here.
-                    if (!short)
-                      arrives(
-                        const Padding(
-                          padding: EdgeInsets.only(top: Space.xs),
-                          child: PlayingElsewhere(inPlayer: true),
-                        ),
-                        byNames: true,
-                      ),
-                  ],
-                ),
-              ),
-              arrives(
-                FavouriteButton(track: current.listed, iconSize: 28),
-                byNames: true,
-              ),
-            ],
-          ),
+          // Where it plays, when that is not here.
+          line: !short,
         ),
-        arrives(
-          byNames: true,
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: Space.lg),
-                child: SeekBar(),
-              ),
-              // At the foot, where the thumb is.
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: Space.md),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    ShuffleButton(size: 26),
-                    TransportControls(large: true),
-                    RepeatButton(size: 26),
-                  ],
-                ),
-              ),
-              if (height >= _tallEnoughForVolume)
-                const DeviceVolume(
-                  padding: EdgeInsets.symmetric(horizontal: Space.xl),
-                ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  Space.md,
-                  Space.sm,
-                  Space.lg,
-                  Space.lg,
-                ),
-                child: Row(
-                  children: [
-                    _AddToPlaylist(current: current),
-                    const DevicesButton(size: 24, forThumb: true),
-                    // A little smaller, where they would not fit.
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            pill(
-                              'Lyrics',
-                              Icons.lyrics_outlined,
-                              PlayerShowing.lyrics,
-                            ),
-                            pill(
-                              'Up next',
-                              Icons.queue_music,
-                              PlayerShowing.queue,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+        controls(
+          foot: const EdgeInsets.fromLTRB(
+            Space.md,
+            Space.sm,
+            Space.lg,
+            Space.lg,
           ),
         ),
       ],

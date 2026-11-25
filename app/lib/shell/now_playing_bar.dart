@@ -317,6 +317,19 @@ class MiniPlayerSummary extends StatelessWidget {
   /// How large the cover is.
   static const artSize = 40.0;
 
+  /// How high it is to be: as high as a thumb needs, and higher where text
+  /// is large enough to need more for its two lines.
+  static double heightOf(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? style) =>
+        scaler.scale(style?.fontSize ?? 14) * (style?.height ?? 1.2);
+    return math.max(
+      56,
+      (line(text.titleSmall) + line(text.bodySmall) + Space.sm).ceilToDouble(),
+    );
+  }
+
   final QueueItem item;
 
   /// Why it could not be played, said in place of who made it.
@@ -446,7 +459,7 @@ class MiniPlayerFace extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: 56,
+          height: MiniPlayerSummary.heightOf(context),
           child: Padding(
             padding: const EdgeInsets.only(left: Space.sm),
             child: Row(

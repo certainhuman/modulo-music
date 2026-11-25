@@ -41,8 +41,12 @@ class PlayButton extends StatelessWidget {
     return IconButton.filled(
       tooltip: tooltip,
       onPressed: onPressed,
-      iconSize: size * 0.55,
+      // An even number of pixels, so that it starts on one.
+      iconSize: (size * 0.55 / 2).roundToDouble() * 2,
       style: IconButton.styleFrom(
+        // Centred by the circle alone: the usual padding leaves a small
+        // one less room than its icon, which then hangs off to one side.
+        padding: EdgeInsets.zero,
         backgroundColor: background,
         foregroundColor: colors.onAccent,
         fixedSize: Size.square(size),

@@ -991,8 +991,9 @@ Tracks' lyrics come from, in order:
    Requests carry the server's contact in the User-Agent, two at most at
    once.
 
-Lyrics that are only "[Instrumental]", as taggers write for a song without
-words, mark it instrumental, and a last line saying where they were found
+Lyrics that are only "[Instrumental]", as taggers and some of LRCLIB's
+write for a song without words, mark it instrumental, and in a file or
+beside it, a last line saying where they were found
 ("Source: https://lrclib.net/api/get/…", as beets adds) is left out.
 
 What LRCLIB says is kept in the database: lyrics for good, that there are

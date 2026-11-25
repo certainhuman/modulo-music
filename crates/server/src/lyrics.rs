@@ -601,6 +601,15 @@ fn found_from(
         .map(|plain| plain.trim().to_owned())
         .filter(|plain| !plain.is_empty())
         .or_else(|| lines.as_deref().map(plain_of));
+    // A song without words, said in words: LRCLIB has some like that.
+    if plain.as_deref().is_some_and(is_instrumental_mark) {
+        return Some(Found {
+            lines: None,
+            plain: None,
+            instrumental: true,
+            source,
+        });
+    }
     if lines.is_none() && plain.is_none() && !instrumental {
         return None;
     }
@@ -668,6 +677,30 @@ mod tests {
                 .unwrap()
                 .instrumental
         );
+    }
+
+    #[test]
+    fn lyrics_from_lrclib_that_only_say_instrumental_are_an_instrumental() {
+        let plain = found_from(None, Some("[Instrumental]".into()), false, Source::Lrclib).unwrap();
+        assert!(plain.instrumental);
+        assert_eq!((plain.lines, plain.plain), (None, None));
+        let timed = found_from(
+            Some("[00:00.00] (Instrumental)".into()),
+            None,
+            false,
+            Source::Lrclib,
+        )
+        .unwrap();
+        assert!(timed.instrumental);
+        assert_eq!((timed.lines, timed.plain), (None, None));
+        let words = found_from(
+            None,
+            Some("Instrumental to my heart".into()),
+            false,
+            Source::Lrclib,
+        )
+        .unwrap();
+        assert!(!words.instrumental);
     }
 
     #[test]

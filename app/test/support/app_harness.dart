@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
@@ -73,6 +74,7 @@ Future<TestApp> pumpApp(
   bool motion = false,
   String deviceName = 'test device',
   List<Override> overrides = const [],
+  LibraryView? libraryView = LibraryView.albums,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -96,6 +98,9 @@ Future<TestApp> pumpApp(
     // A device that has signed in before also remembers who as.
     if (token == FakeServer.adminToken && rememberUser)
       'user:$defaultServer': rememberedAdmin,
+    // The library's list chosen here before: most tests are of one list.
+    // Without one, the library shows a little of each together.
+    if (libraryView != null) SelectedLibraryView.preference: libraryView.name,
   });
   app.preferences = await SharedPreferences.getInstance();
   await prepare?.call(app);

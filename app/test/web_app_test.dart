@@ -40,7 +40,14 @@ void main() {
     testWidgets('has the server keep the token in a cookie, not the app', (
       tester,
     ) async {
-      final app = await pumpApp(tester, desktop, token: null, browser: true);
+      // A browser not used before, which has nothing else to remember.
+      final app = await pumpApp(
+        tester,
+        desktop,
+        token: null,
+        browser: true,
+        libraryView: null,
+      );
 
       await _signIn(tester);
 

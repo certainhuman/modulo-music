@@ -291,13 +291,19 @@ enum _Showing {
 /// A cover on its way between the tile that was tapped and the top of the
 /// page it opened.
 class _Flight {
-  _Flight(this.page, this.takeoff, ArtLandingState landing, this.from, this.to)
-    : corners = (takeoff.corner, landing.cornerAt(to.width)),
+  _Flight(this.page, this.takeoff, ArtLandingState landing, Rect from, this.to)
+    : from = ValueNotifier(from),
+      corners = (takeoff.corner, landing.cornerAt(to.width)),
       shadow = landing.shadow;
 
   final _OpenPage page;
-  final ArtTakeoffState takeoff;
-  final Rect from;
+
+  /// The picture that was tapped, kept out of sight while this is on its
+  /// way: or the one that has taken its place, as when its list changed.
+  ArtTakeoffState takeoff;
+
+  /// Where that is.
+  final ValueNotifier<Rect> from;
   final Rect to;
 
   /// How round its corners are where it was tapped, and at the top of the
@@ -336,7 +342,8 @@ class _SectionHostState extends ConsumerState<SectionHost>
   _OpenPage? _leaving;
 
   /// How far in the page on the move is: 1 in its place, 0 out of sight.
-  late final _slide = AnimationController(vsync: this, value: 1);
+  late final _slide = AnimationController(vsync: this, value: 1)
+    ..addListener(_follow);
 
   /// How far Android's back gesture has pulled the page on top away.
   late final _peek = AnimationController(vsync: this);
@@ -361,6 +368,9 @@ class _SectionHostState extends ConsumerState<SectionHost>
   final _rootArt = PageArt();
   final _rootBox = GlobalKey();
   double _width = 0;
+
+  /// The size the section was last laid out at: what is on screen.
+  Size _size = Size.zero;
   ModalRoute<Object?>? _route;
 
   PageStacks get _stacks => ref.read(pageStacksProvider.notifier);
@@ -497,19 +507,56 @@ class _SectionHostState extends ConsumerState<SectionHost>
   /// tapped and the top of the page, if both are there to be seen.
   void _takeOff(_OpenPage page) {
     _land();
-    final takeoff = page.art.takeoff;
+    final tapped = page.art.takeoff;
     final landing = page.art.landing;
-    if (takeoff == null || landing == null || !_narrow) return;
-    if (!takeoff.mounted || !landing.mounted || _peek.value > 0) return;
-    final from = ArtFlightScope.rectOf(takeoff.context);
-    final to = ArtFlightScope.rectOf(landing.context);
-    final size = context.size;
-    if (from == null || to == null || size == null) return;
-    final screen = Offset.zero & size;
-    if (!screen.overlaps(from) || !screen.overlaps(to)) return;
+    if (tapped == null || landing == null || !_narrow) return;
+    if (!landing.mounted || _peek.value > 0) return;
+    final to = _onScreen(landing);
+    final (takeoff, from) = _find(tapped) ?? (null, null);
+    if (takeoff == null || from == null || to == null) return;
     _flight = _Flight(page, takeoff, landing, from, to);
     takeoff.away = true;
     page.art.flying.value = true;
+  }
+
+  /// Keeps a picture on its way going to where the one tapped is now. The
+  /// page under one going back may only now be catching up with what
+  /// changed while it was out of sight, as the library does when an album
+  /// was taken out of it and put back: the tile tapped moves, or another
+  /// takes its place.
+  void _follow() {
+    final flight = _flight;
+    // Only on the way: not as everything is put where it ends up.
+    if (flight == null || !(_slide.isAnimating || _dragging)) return;
+    final (now, rect) = _find(flight.takeoff) ?? (null, null);
+    if (now == null || rect == null) {
+      // Gone from its list, or out of sight: the page's own picture stays
+      // on it.
+      setState(_land);
+      return;
+    }
+    if (now != flight.takeoff) {
+      flight.takeoff.away = false;
+      now.away = true;
+      flight.takeoff = now;
+    }
+    flight.from.value = rect;
+  }
+
+  /// The picture [tapped], or the one on screen that took its place, and
+  /// where it is.
+  (ArtTakeoffState, Rect)? _find(ArtTakeoffState tapped) {
+    for (final takeoff in tapped.current) {
+      if (_onScreen(takeoff) case final rect?) return (takeoff, rect);
+    }
+    return null;
+  }
+
+  /// Where [art] is on its page, if that is on screen at all.
+  Rect? _onScreen(State art) {
+    final rect = ArtFlightScope.rectOf(art.context);
+    if (rect == null) return null;
+    return (Offset.zero & _size).overlaps(rect) ? rect : null;
   }
 
   /// Puts a picture that was on its way back in its place.
@@ -672,6 +719,7 @@ class _SectionHostState extends ConsumerState<SectionHost>
       child: LayoutBuilder(
         builder: (context, constraints) {
           _width = constraints.maxWidth;
+          _size = constraints.biggest;
           return FingerDrag(
             axis: Axis.horizontal,
             // Only with a page to go back from: a section's own page

@@ -92,9 +92,14 @@ class CoverTile extends StatefulWidget {
     this.menu,
     this.menuTooltip = 'More',
     this.onPlay,
+    this.picture,
   });
 
   final ArtSource? art;
+
+  /// Draws the picture in place of [art], as a playlist's four covers are,
+  /// `size` across; as it is at `standIn` until it is ready at `size`.
+  final Widget Function(double size, double? standIn)? picture;
   final String title;
   final String detail;
   final VoidCallback onTap;
@@ -172,13 +177,16 @@ class _CoverTileState extends State<CoverTile> {
                       ArtTakeoff(
                         size: constraints.maxWidth,
                         circle: widget.circle,
-                        picture: (size, standIn) => ArtImage(
-                          source: widget.art,
-                          size: size,
-                          icon: widget.icon,
-                          circle: widget.circle,
-                          standIn: standIn,
-                        ),
+                        tag: widget.art,
+                        picture:
+                            widget.picture ??
+                            (size, standIn) => ArtImage(
+                              source: widget.art,
+                              size: size,
+                              icon: widget.icon,
+                              circle: widget.circle,
+                              standIn: standIn,
+                            ),
                       ),
                       if (widget.badge case final badge?)
                         Positioned(

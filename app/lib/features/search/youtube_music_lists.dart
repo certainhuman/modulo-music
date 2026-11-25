@@ -32,6 +32,7 @@ import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/widgets/toasts.dart';
 import 'package:modulo/widgets/track_row.dart';
 
 /// Where adding an album or saving a playlist from YouTube Music has got
@@ -134,12 +135,10 @@ Future<void> savePlaylistFromLink(
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          content: Text('Saved "${playlist.name}" to your playlists'),
-          action: SnackBarAction(
-            label: 'Open',
-            onPressed: () => openInLibrary(ref, PlaylistPlace(playlist.id)),
-          ),
+        actionToast(
+          'Saved "${playlist.name}" to your playlists',
+          label: 'Open',
+          onPressed: () => openInLibrary(ref, PlaylistPlace(playlist.id)),
         ),
       );
   } on ServerException catch (error) {
@@ -706,24 +705,15 @@ class _Header extends ConsumerWidget {
       return;
     }
     adds.set(place.link, null);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('Removed "${place.title}" from your library.'),
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () async {
-              try {
-                await editor.save(albumId);
-                adds.set(place.link, AlbumAdded(albumId));
-              } on ServerException catch (error) {
-                sayRefusal(messenger, error);
-              }
-            },
-          ),
-        ),
-      );
+    sayRemoved(
+      acting,
+      albumId,
+      'Removed "${place.title}" from your library.',
+      undo: () async {
+        await editor.save(albumId);
+        adds.set(place.link, AlbumAdded(albumId));
+      },
+    );
   }
 
   /// Deletes the playlist saved from here, once the person is sure.

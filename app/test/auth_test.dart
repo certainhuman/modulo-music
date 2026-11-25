@@ -61,7 +61,13 @@ void main() {
     testWidgets('the right password opens the library and is remembered', (
       tester,
     ) async {
-      final app = await pumpApp(tester, desktop, token: null);
+      // A device not used before, which has nothing else to remember.
+      final app = await pumpApp(
+        tester,
+        desktop,
+        token: null,
+        libraryView: null,
+      );
 
       await _fillIn(
         tester,

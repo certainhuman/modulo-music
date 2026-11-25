@@ -549,7 +549,8 @@ void main() {
     });
 
     testWidgets('can remove the downloads as well', (tester) async {
-      final app = await pumpApp(tester, desktop);
+      // A device not used before, which has nothing else to remember.
+      final app = await pumpApp(tester, desktop, libraryView: null);
       await _downloadOkComputer(tester);
 
       await signOutFromSettings(tester);

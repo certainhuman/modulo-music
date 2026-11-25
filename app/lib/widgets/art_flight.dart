@@ -1,5 +1,6 @@
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/widgets/art_image.dart';
 
@@ -21,6 +22,11 @@ class PageArt {
   /// Whether a picture is on its way to or from the top of the page, which
   /// keeps its own out of sight meanwhile.
   final flying = ValueNotifier(false);
+
+  /// The pictures on the page that can be tapped, by [ArtTakeoff.tag]:
+  /// where to find one again once its list has changed. The same thing may
+  /// be in more than one list on a page.
+  final _takeoffs = <Object, Set<ArtTakeoffState>>{};
 }
 
 /// Tells the pictures on a page which page that is, and whom to tell when
@@ -68,9 +74,16 @@ class ArtTakeoff extends StatefulWidget {
     required this.size,
     required this.picture,
     this.circle = false,
+    this.tag,
   });
 
   final double size;
+
+  /// What the picture is of, such as its [ArtSource]: the same on a page
+  /// only for the same thing. While the page it opened is on top, its list
+  /// may change, as when what it is of is taken out of the library and put
+  /// back; going back, the picture goes to where the list has it now.
+  final Object? tag;
 
   /// The picture, `size` across. While it is at a size it has not been
   /// drawn at yet, as on its way, it is drawn as it is at `standIn`
@@ -106,6 +119,50 @@ class ArtTakeoff extends StatefulWidget {
 
 class ArtTakeoffState extends State<ArtTakeoff> {
   bool _away = false;
+
+  /// The page the picture is on, and what it is of there.
+  PageArt? _page;
+  Object? _tag;
+
+  @override
+  void initState() {
+    super.initState();
+    _page = ArtFlightScope.maybeOf(context)?.art;
+    _note();
+  }
+
+  @override
+  void didUpdateWidget(ArtTakeoff oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.tag != _tag) {
+      _forget();
+      _note();
+    }
+  }
+
+  @override
+  void dispose() {
+    _forget();
+    super.dispose();
+  }
+
+  void _note() {
+    final tag = _tag = widget.tag;
+    if (tag != null) _page?._takeoffs.putIfAbsent(tag, () => {}).add(this);
+  }
+
+  void _forget() {
+    final takeoffs = _page?._takeoffs;
+    final same = takeoffs?[_tag];
+    if (same == null || !same.remove(this)) return;
+    if (same.isEmpty) takeoffs!.remove(_tag);
+  }
+
+  /// This picture while it is on its page, or else those of the same thing
+  /// there now, one of which took its place, as when its list changed.
+  Iterable<ArtTakeoffState> get current => mounted
+      ? [this]
+      : [...?_page?._takeoffs[_tag]?.where((same) => same.mounted)];
 
   /// Whether the picture has left its place to travel.
   set away(bool away) {
@@ -186,7 +243,8 @@ class ArtLandingState extends State<ArtLanding> {
 }
 
 /// A picture between where it was tapped, [from], and the top of the page
-/// it opened, [to], as far along as [progress] says.
+/// it opened, [to], as far along as [progress] says. Where it was tapped
+/// may change on the way, as the list it was in does.
 ///
 /// It is the picture as the page has it, scaled down, so that it is as
 /// sharp as that one when it gets there. Its corners are cut as round as
@@ -204,7 +262,7 @@ class ArtInFlight extends StatelessWidget {
     this.shadow = const [],
   });
 
-  final Rect from;
+  final ValueListenable<Rect> from;
   final Rect to;
 
   /// 0 where it was tapped, 1 at the top of the page.
@@ -220,10 +278,10 @@ class ArtInFlight extends StatelessWidget {
     child: IgnorePointer(
       child: ExcludeSemantics(
         child: AnimatedBuilder(
-          animation: progress,
+          animation: Listenable.merge([progress, from]),
           builder: (context, child) {
             final t = progress.value;
-            final rect = Rect.lerp(from, to, t)!;
+            final rect = Rect.lerp(from.value, to, t)!;
             final scale = to.width > 0 ? rect.width / to.width : 1.0;
             return Stack(
               children: [

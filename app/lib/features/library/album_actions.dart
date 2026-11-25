@@ -16,6 +16,7 @@ import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/widgets/toasts.dart';
 
 /// What can be done with an album in the library, as a menu's entries:
 /// playing it, shuffled or not, saving it on the device, going to its
@@ -255,38 +256,69 @@ Future<void> removeFromLibrary(
   WidgetRef ref,
   Album album,
 ) async {
-  final messenger = ScaffoldMessenger.of(context);
+  // What was pressed may go with the album, as its tile does.
+  final acting = actingOf(context);
   final editor = ref.read(libraryEditorProvider);
   final bool hadDownload;
   try {
     hadDownload = await editor.remove(album.id);
   } on ServerException catch (error) {
-    messenger.showSnackBar(
+    acting.messenger.showSnackBar(
       SnackBar(
         content: Text('Could not remove "${album.title}". ${error.message}'),
       ),
     );
     return;
   }
-  messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(
-          hadDownload
-              ? 'Removed "${album.title}" from your library and this device.'
-              : 'Removed "${album.title}" from your library.',
-        ),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () async {
-            try {
-              await editor.save(album.id);
-            } on ServerException catch (error) {
-              messenger.showSnackBar(SnackBar(content: Text(error.message)));
-            }
-          },
-        ),
-      ),
-    );
+  sayRemoved(
+    acting,
+    album.id,
+    hadDownload
+        ? 'Removed "${album.title}" from your library and this device.'
+        : 'Removed "${album.title}" from your library.',
+    undo: () => editor.save(album.id),
+  );
+}
+
+/// Says that the album [albumId] was taken out of the library, with a way
+/// to [undo] that. Put back by any other way meanwhile, as by adding it
+/// again from its page, there is nothing to undo, and the toast goes.
+void sayRemoved(
+  Acting acting,
+  String albumId,
+  String message, {
+  required Future<void> Function() undo,
+}) {
+  final (:container, :messenger) = acting;
+  // Whether the toast has come up yet, behind one going; and whether it
+  // is to go again as soon as it does.
+  var shown = false;
+  var back = false;
+  late final ScaffoldFeatureController<SnackBar, SnackBarClosedReason> toast;
+  // Only the toast on screen can be closed.
+  void close() => shown ? toast.close() : back = true;
+  toast = (messenger..hideCurrentSnackBar()).showSnackBar(
+    actionToast(
+      message,
+      label: 'Undo',
+      onPressed: () async {
+        try {
+          await undo();
+        } on ServerException catch (error) {
+          sayRefusal(messenger, error);
+        }
+      },
+      onVisible: () {
+        shown = true;
+        if (back) toast.close();
+      },
+    ),
+  );
+  final inLibrary = container.listen<bool>(
+    inLibraryProvider.select((ids) => ids.contains(albumId)),
+    (_, inLibrary) {
+      if (inLibrary) close();
+    },
+  );
+  toast.closed.whenComplete(inLibrary.close);
 }

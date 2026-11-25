@@ -17,6 +17,7 @@ import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/shelf.dart';
+import 'package:modulo/widgets/toasts.dart';
 import 'package:modulo/widgets/track_row.dart';
 
 /// Whether [text] is a link the server can add from: to YouTube, YouTube
@@ -50,12 +51,10 @@ void sayAdded(
 ) => messenger
   ..hideCurrentSnackBar()
   ..showSnackBar(
-    SnackBar(
-      content: Text('Added "$what" to your library'),
-      action: SnackBarAction(
-        label: 'Open',
-        onPressed: () => openInLibrary(ref, AlbumPlace(catalogId: albumId)),
-      ),
+    actionToast(
+      'Added "$what" to your library',
+      label: 'Open',
+      onPressed: () => openInLibrary(ref, AlbumPlace(catalogId: albumId)),
     ),
   );
 

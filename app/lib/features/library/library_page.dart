@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/album_actions.dart';
+import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/offline/connection.dart';
@@ -20,6 +22,7 @@ import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/shelf.dart';
@@ -37,8 +40,9 @@ import 'package:modulo/widgets/skeleton.dart';
 void _startAfreshOnSignIn(Ref ref) =>
     ref.watch(sessionProvider.select((session) => session.value?.identity));
 
-/// The lists the library can show.
+/// The lists the library can show, and a little of each together.
 enum LibraryView {
+  all('All', 'Filter your library'),
   albums('Albums', 'Filter albums'),
   artists('Artists', 'Filter artists'),
   songs('Songs', 'Filter songs'),
@@ -52,14 +56,24 @@ enum LibraryView {
   final String? filterHint;
 }
 
+/// The list the library shows: all of them together until another is
+/// chosen, which is remembered on the device.
 class SelectedLibraryView extends Notifier<LibraryView> {
+  /// Where the list chosen is remembered.
+  static const preference = 'library_view';
+
   @override
   LibraryView build() {
     _startAfreshOnSignIn(ref);
-    return LibraryView.albums;
+    final saved = ref.read(sharedPreferencesProvider).getString(preference);
+    return LibraryView.values.asNameMap()[saved] ?? LibraryView.all;
   }
 
-  void show(LibraryView view) => state = view;
+  void show(LibraryView view) {
+    if (view == state) return;
+    state = view;
+    ref.read(sharedPreferencesProvider).setString(preference, view.name);
+  }
 }
 
 final libraryViewProvider = NotifierProvider<SelectedLibraryView, LibraryView>(
@@ -302,6 +316,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               for (final list in LibraryView.values)
                 _Kept(
                   child: switch (list) {
+                    LibraryView.all => const _EverythingView(),
                     LibraryView.albums => const _AlbumsView(),
                     LibraryView.artists => const _ArtistsView(),
                     LibraryView.songs => const _SongsView(),
@@ -400,7 +415,12 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
         ),
       );
     }
-    final buttons = view == LibraryView.albums ? 2 : 1;
+    // Each list has an order; all of them together go as each does.
+    final buttons = switch (view) {
+      LibraryView.all => 0,
+      LibraryView.albums => 2,
+      _ => 1,
+    };
     return Padding(
       padding: chips == null
           ? const EdgeInsets.fromLTRB(16, 0, 8, 8)
@@ -452,38 +472,39 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
               ),
             ),
             const SizedBox(width: 4),
-            PopupMenuButton<VoidCallback>(
-              tooltip: 'Order',
-              icon: const Icon(Icons.sort),
-              onSelected: (run) => run(),
-              itemBuilder: (context) => switch (view) {
-                LibraryView.albums => [
-                  for (final order in AlbumOrder.values)
-                    CheckedPopupMenuItem(
-                      checked: options.albumOrder == order,
-                      value: () => change.orderAlbums(order),
-                      child: Text(order.label),
-                    ),
-                ],
-                LibraryView.artists => [
-                  for (final order in ArtistOrder.values)
-                    CheckedPopupMenuItem(
-                      checked: options.artistOrder == order,
-                      value: () => change.orderArtists(order),
-                      child: Text(order.label),
-                    ),
-                ],
-                LibraryView.songs => [
-                  for (final order in SongOrder.values)
-                    CheckedPopupMenuItem(
-                      checked: options.songOrder == order,
-                      value: () => change.orderSongs(order),
-                      child: Text(order.label),
-                    ),
-                ],
-                LibraryView.playlists => const [],
-              },
-            ),
+            if (buttons > 0)
+              PopupMenuButton<VoidCallback>(
+                tooltip: 'Order',
+                icon: const Icon(Icons.sort),
+                onSelected: (run) => run(),
+                itemBuilder: (context) => switch (view) {
+                  LibraryView.albums => [
+                    for (final order in AlbumOrder.values)
+                      CheckedPopupMenuItem(
+                        checked: options.albumOrder == order,
+                        value: () => change.orderAlbums(order),
+                        child: Text(order.label),
+                      ),
+                  ],
+                  LibraryView.artists => [
+                    for (final order in ArtistOrder.values)
+                      CheckedPopupMenuItem(
+                        checked: options.artistOrder == order,
+                        value: () => change.orderArtists(order),
+                        child: Text(order.label),
+                      ),
+                  ],
+                  LibraryView.songs => [
+                    for (final order in SongOrder.values)
+                      CheckedPopupMenuItem(
+                        checked: options.songOrder == order,
+                        value: () => change.orderSongs(order),
+                        child: Text(order.label),
+                      ),
+                  ],
+                  LibraryView.all || LibraryView.playlists => const [],
+                },
+              ),
             if (view == LibraryView.albums)
               IconButton(
                 tooltip: options.albumGrid
@@ -587,6 +608,238 @@ String _sortable(String text) {
   return lower.startsWith('the ') ? lower.substring(4) : lower;
 }
 
+// --- All of it --------------------------------------------------------------
+
+/// The most of each list shown together before its "Show all".
+const _onAShelf = 20;
+const _songsTogether = 5;
+
+/// How wide the covers on a shelf are in a window as narrow as a phone's:
+/// narrow enough that the next shows at the edge, and the shelf is seen to
+/// go on.
+const _narrowCover = 132.0;
+
+/// A little of each of the library's lists, together: shelves of albums
+/// and artists, the first songs, and a shelf of playlists, each with a way
+/// to the rest. The filter and "Downloaded" cut them all down at once.
+class _EverythingView extends StatelessWidget {
+  const _EverythingView();
+
+  @override
+  Widget build(BuildContext context) => _Loaded(
+    provider: albumsProvider,
+    shown: (albums) => _Everything(albums),
+    loading: const SkeletonShelves(),
+  );
+}
+
+class _Everything extends ConsumerStatefulWidget {
+  const _Everything(this.albums);
+
+  final List<Album> albums;
+
+  @override
+  ConsumerState<_Everything> createState() => _EverythingState();
+}
+
+/// The first songs, how many there are in all, and how to play from one.
+typedef _SomeSongs = ({
+  List<ListedTrack> first,
+  int total,
+  void Function(int index) play,
+});
+
+class _EverythingState extends ConsumerState<_Everything> {
+  /// The query whose songs are shown, kept on screen while the next one's
+  /// come, as the Songs list keeps them.
+  SongQuery? _songsOf;
+
+  /// The first songs as the Songs list has them, or `null` until they come.
+  _SomeSongs? _songs() {
+    final playback = ref.read(playbackProvider.notifier);
+    final fromServer =
+        !ref.watch(_savedOnlyProvider) && ref.watch(onlineProvider);
+    final capabilities = ref.watch(capabilitiesProvider);
+    // Worth waiting for, as the Songs list does, rather than fetching every
+    // song for nothing.
+    if (fromServer && !capabilities.hasValue && !capabilities.hasError) {
+      return null;
+    }
+    final paged = fromServer && (capabilities.value?.songPages ?? false);
+    if (!paged) {
+      final songs = ref.watch(songsProvider).value;
+      if (songs == null) return null;
+      final shown = _songsShown(ref, songs);
+      return (
+        first: shown.take(_songsTogether).toList(),
+        total: shown.length,
+        play: (index) => playback.playList([
+          for (final listed in shown) QueueItem.listed(listed),
+        ], startAt: index),
+      );
+    }
+    var query = ref.watch(_songQueryProvider);
+    var pages = ref.watch(songPagesProvider(query)).value;
+    if (pages != null) {
+      _songsOf = query;
+    } else if (_songsOf case final before? when before != query) {
+      pages = ref.watch(songPagesProvider(before)).value;
+      query = before;
+    }
+    if (pages == null) return null;
+    final songs = ref.read(songPagesProvider(query).notifier);
+    return (
+      first: [
+        for (
+          var index = 0;
+          index < math.min(_songsTogether, pages.total);
+          index++
+        )
+          ?pages[index]?.listed,
+      ],
+      total: pages.total,
+      play: (index) async {
+        final (around, startAt) = await songs.around(index);
+        if (around.isEmpty) return;
+        await playback.playList([
+          for (final song in around) QueueItem.listed(song.listed),
+        ], startAt: startAt);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final albums = _albumsShown(ref, widget.albums);
+    final artists = _artistsShown(
+      ref,
+      ref.watch(libraryArtistsProvider).value ?? const [],
+    );
+    final playlists = _playlistShelf(ref);
+    final songs = _songs();
+    final saved = ref.watch(_savedAudio);
+    final show = ref.read(libraryViewProvider.notifier).show;
+    final cover = MediaQuery.sizeOf(context).width < 600 ? _narrowCover : 168.0;
+    Widget showAll(LibraryView view) =>
+        TextButton(onPressed: () => show(view), child: const Text('Show all'));
+    final parts = <Widget>[
+      if (albums.isNotEmpty)
+        Shelf(
+          title: 'Albums',
+          tileWidth: cover,
+          action: showAll(LibraryView.albums),
+          count: math.min(albums.length, _onAShelf),
+          tile: (index) => _albumCover(context, ref, albums[index], saved),
+        ),
+      if (artists.isNotEmpty)
+        Shelf(
+          title: 'Artists',
+          tileWidth: cover,
+          action: showAll(LibraryView.artists),
+          count: math.min(artists.length, _onAShelf),
+          tile: (index) => _artistCover(ref, artists[index]),
+        ),
+      if (songs != null && songs.first.isNotEmpty) ...[
+        SectionTitle(
+          'Songs',
+          trailing: songs.total > songs.first.length
+              ? showAll(LibraryView.songs)
+              : null,
+        ),
+        for (final (index, listed) in songs.first.indexed)
+          ListedTrackTile(listed: listed, onPlay: () => songs.play(index)),
+      ],
+      if (playlists.isNotEmpty)
+        Shelf(
+          title: 'Playlists',
+          tileWidth: cover,
+          action: showAll(LibraryView.playlists),
+          count: playlists.length,
+          tile: (index) => playlists[index],
+        ),
+    ];
+
+    if (parts.isEmpty) {
+      // Songs that may yet match the words typed.
+      if (songs == null) return const SkeletonFill(child: SkeletonRows());
+      return _nothingShown(
+        ref,
+        total:
+            widget.albums.length +
+            (ref.watch(playlistsProvider).value?.length ?? 0),
+        empty: _noAlbums(ref),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: () {
+        ref
+          ..invalidate(libraryArtistsProvider)
+          ..invalidate(playlistsProvider)
+          ..invalidate(songsProvider)
+          ..invalidate(songPagesProvider);
+        return ref.refresh(albumsProvider.future);
+      },
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: Space.xl),
+        children: parts,
+      ),
+    );
+  }
+}
+
+/// The playlists shown together, favourite songs first, as covers.
+List<Widget> _playlistShelf(WidgetRef ref) {
+  final options = ref.watch(libraryOptionsProvider);
+  // Those with songs downloaded to this device.
+  final downloads = ref.watch(_savedOnlyProvider)
+      ? ref.watch(downloadsProvider)
+      : null;
+  final favourites = ref.watch(favouritesProvider).value;
+  final playlists = ref.watch(playlistsProvider).value ?? const <Playlist>[];
+  Widget cover({
+    required String title,
+    required String detail,
+    required CollectionArt art,
+    required Place place,
+  }) => CoverTile(
+    key: ValueKey(place),
+    art: null,
+    picture: (size, standIn) =>
+        CollectionArtView(art: art, size: size, standIn: standIn),
+    title: title,
+    detail: detail,
+    titleLines: 1,
+    onTap: () => openPlace(ref, place),
+  );
+  return [
+    if (favourites != null &&
+        favourites.isNotEmpty &&
+        (downloads == null || downloads.favouritesDownload.saved > 0) &&
+        options.matches(['Favourite songs']))
+      cover(
+        title: 'Favourite songs',
+        detail: trackCount(favourites.length),
+        art: const FavouritesArt(),
+        place: const FavouritesPlace(),
+      ),
+    // Those made here first, then those shared, as their list has them.
+    for (final playlist in [
+      ...playlists.where((playlist) => playlist.isOwner),
+      ...playlists.where((playlist) => !playlist.isOwner),
+    ].take(_onAShelf))
+      if ((downloads == null || downloads.playlist(playlist.id).saved > 0) &&
+          options.matches([playlist.name, playlist.owner]))
+        cover(
+          title: playlist.name,
+          detail: playlist.isOwner
+              ? trackCount(playlist.trackCount)
+              : 'From ${playlist.owner}',
+          art: playlist.art,
+          place: PlaylistPlace(playlist.id),
+        ),
+  ];
+}
+
 // --- Albums -----------------------------------------------------------------
 
 class _AlbumsView extends StatelessWidget {
@@ -600,6 +853,79 @@ class _AlbumsView extends StatelessWidget {
   );
 }
 
+/// The albums shown of [albums]: filtered, and in the order chosen.
+List<Album> _albumsShown(WidgetRef ref, List<Album> albums) {
+  final options = ref.watch(libraryOptionsProvider);
+  final savedOnly = ref.watch(_savedOnlyProvider);
+  final saved = ref.watch(_savedAudio);
+  final shown = [
+    for (final album in albums)
+      if ((!savedOnly || saved.hasAnyOf(album.id)) &&
+          options.matches([album.title, album.artist]))
+        album,
+  ];
+  switch (options.albumOrder) {
+    case AlbumOrder.added:
+      break;
+    case AlbumOrder.title:
+      shown.sort((a, b) => _byText(a.title, b.title));
+    case AlbumOrder.artist:
+      shown.sort(
+        (a, b) => switch (_byText(a.artist, b.artist)) {
+          0 => (a.firstReleaseDate ?? '').compareTo(b.firstReleaseDate ?? ''),
+          final order => order,
+        },
+      );
+    case AlbumOrder.year:
+      // Newest first; undated last.
+      shown.sort(
+        (a, b) =>
+            (b.firstReleaseDate ?? '').compareTo(a.firstReleaseDate ?? ''),
+      );
+  }
+  return shown;
+}
+
+void _openAlbum(WidgetRef ref, Album album) => openPlace(
+  ref,
+  AlbumPlace(catalogId: album.id, musicbrainzId: album.musicbrainzId),
+);
+
+/// An album of the library as a cover, marked as far as it is downloaded.
+Widget _albumCover(
+  BuildContext context,
+  WidgetRef ref,
+  Album album,
+  SavedAudio saved,
+) => CoverTile(
+  key: ValueKey(album.id),
+  art: ArtSource.album(album.id),
+  title: album.title,
+  detail: album.artist,
+  badge: albumBadge(
+    downloaded: saved.hasAllOf(album.id),
+    partlyDownloaded: saved.asksFor(album.id),
+    tracks: album.trackCount,
+    tracksWithAudio: album.tracksWithAudio,
+  ),
+  titleLines: 1,
+  menuTooltip: 'Album options',
+  menu: (context) => albumMenu(context, ref, album),
+  onPlay: () => playAlbum(context, ref, album),
+  onTap: () => _openAlbum(ref, album),
+);
+
+/// Says there are no albums at all.
+Widget _noAlbums(WidgetRef ref) => EmptyState(
+  icon: Icons.library_music_outlined,
+  title: 'Your library is empty',
+  message:
+      'Find albums to add under Search. Music in the server\'s '
+      'folder shows up here too.',
+  actionLabel: 'Find music',
+  onAction: () => goToSearch(ref),
+);
+
 class _Albums extends ConsumerWidget {
   const _Albums(this.albums);
 
@@ -607,82 +933,24 @@ class _Albums extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final options = ref.watch(libraryOptionsProvider);
-    final savedOnly = ref.watch(_savedOnlyProvider);
-    final saved = ref.watch(_savedAudio);
-    final shown = [
-      for (final album in albums)
-        if ((!savedOnly || saved.hasAnyOf(album.id)) &&
-            options.matches([album.title, album.artist]))
-          album,
-    ];
-    switch (options.albumOrder) {
-      case AlbumOrder.added:
-        break;
-      case AlbumOrder.title:
-        shown.sort((a, b) => _byText(a.title, b.title));
-      case AlbumOrder.artist:
-        shown.sort(
-          (a, b) => switch (_byText(a.artist, b.artist)) {
-            0 => (a.firstReleaseDate ?? '').compareTo(b.firstReleaseDate ?? ''),
-            final order => order,
-          },
-        );
-      case AlbumOrder.year:
-        // Newest first; undated last.
-        shown.sort(
-          (a, b) =>
-              (b.firstReleaseDate ?? '').compareTo(a.firstReleaseDate ?? ''),
-        );
-    }
-
-    if (shown.isEmpty) {
-      return _nothingShown(
-        ref,
-        total: albums.length,
-        empty: EmptyState(
-          icon: Icons.library_music_outlined,
-          title: 'Your library is empty',
-          message:
-              'Find albums to add under Search. Music in the server\'s '
-              'folder shows up here too.',
-          actionLabel: 'Find music',
-          onAction: () => goToSearch(ref),
-        ),
-      );
-    }
-    void open(Album album) => openPlace(
-      ref,
-      AlbumPlace(catalogId: album.id, musicbrainzId: album.musicbrainzId),
+    final grid = ref.watch(
+      libraryOptionsProvider.select((options) => options.albumGrid),
     );
+    final saved = ref.watch(_savedAudio);
+    final shown = _albumsShown(ref, albums);
+    if (shown.isEmpty) {
+      return _nothingShown(ref, total: albums.length, empty: _noAlbums(ref));
+    }
     return RefreshIndicator(
       onRefresh: () => ref.refresh(albumsProvider.future),
-      child: options.albumGrid
+      child: grid
           ? CustomScrollView(
               slivers: [
                 CoverGrid(
                   count: shown.length,
                   titleLines: 1,
-                  tile: (index) {
-                    final album = shown[index];
-                    return CoverTile(
-                      key: ValueKey(album.id),
-                      art: ArtSource.album(album.id),
-                      title: album.title,
-                      detail: album.artist,
-                      badge: albumBadge(
-                        downloaded: saved.hasAllOf(album.id),
-                        partlyDownloaded: saved.asksFor(album.id),
-                        tracks: album.trackCount,
-                        tracksWithAudio: album.tracksWithAudio,
-                      ),
-                      titleLines: 1,
-                      menuTooltip: 'Album options',
-                      menu: (context) => albumMenu(context, ref, album),
-                      onPlay: () => playAlbum(context, ref, album),
-                      onTap: () => open(album),
-                    );
-                  },
+                  tile: (index) =>
+                      _albumCover(context, ref, shown[index], saved),
                 ),
                 const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
               ],
@@ -693,7 +961,7 @@ class _Albums extends ConsumerWidget {
                 key: ValueKey(shown[index].id),
                 album: shown[index],
                 saved: saved,
-                onTap: () => open(shown[index]),
+                onTap: () => _openAlbum(ref, shown[index]),
               ),
             ),
     );
@@ -718,6 +986,7 @@ class _AlbumRow extends ConsumerWidget {
     return ListTile(
       leading: ArtTakeoff(
         size: 48,
+        tag: ArtSource.album(album.id),
         picture: (size, standIn) => ArtImage(
           source: ArtSource.album(album.id),
           size: size,
@@ -789,6 +1058,59 @@ class _ArtistsView extends StatelessWidget {
   );
 }
 
+/// The artists shown of [artists]: filtered, and in the order chosen.
+List<LibraryArtist> _artistsShown(WidgetRef ref, List<LibraryArtist> artists) {
+  final options = ref.watch(libraryOptionsProvider);
+  final savedOnly = ref.watch(_savedOnlyProvider);
+  // Those with an album downloaded to this device.
+  final Set<String>? saved;
+  if (savedOnly) {
+    final downloads = ref.watch(_savedAudio);
+    saved = {
+      for (final album in ref.watch(albumsProvider).value ?? const <Album>[])
+        if (downloads.hasAnyOf(album.id))
+          for (final credit in album.artists) ?credit.artistId,
+    };
+  } else {
+    saved = null;
+  }
+  final shown = [
+    for (final artist in artists)
+      if ((saved == null || saved.contains(artist.id)) &&
+          options.matches([artist.name, artist.disambiguation]))
+        artist,
+  ];
+  if (options.artistOrder == ArtistOrder.albums) {
+    shown.sort((a, b) => b.albums.compareTo(a.albums));
+  }
+  return shown;
+}
+
+/// An artist of the library as a round photo, with how many albums of
+/// theirs it has.
+Widget _artistCover(WidgetRef ref, LibraryArtist artist) => CoverTile(
+  key: ValueKey(artist.id),
+  // By the catalog's ID for one MusicBrainz does not know.
+  art: ArtSource.artist(artist.musicbrainzId ?? artist.id),
+  icon: Icons.person,
+  circle: true,
+  title: artist.name,
+  titleLines: 1,
+  detail: switch (artist.albums) {
+    0 => artist.following ? 'Following' : '',
+    1 => '1 album',
+    final albums => '$albums albums',
+  },
+  onTap: () => openPlace(
+    ref,
+    ArtistPlace(
+      name: artist.name,
+      catalogId: artist.id,
+      musicbrainzId: artist.musicbrainzId,
+    ),
+  ),
+);
+
 class _Artists extends ConsumerWidget {
   const _Artists(this.artists);
 
@@ -796,30 +1118,7 @@ class _Artists extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final options = ref.watch(libraryOptionsProvider);
-    final savedOnly = ref.watch(_savedOnlyProvider);
-    // Those with an album downloaded to this device.
-    final Set<String>? saved;
-    if (savedOnly) {
-      final downloads = ref.watch(_savedAudio);
-      saved = {
-        for (final album in ref.watch(albumsProvider).value ?? const <Album>[])
-          if (downloads.hasAnyOf(album.id))
-            for (final credit in album.artists) ?credit.artistId,
-      };
-    } else {
-      saved = null;
-    }
-    final shown = [
-      for (final artist in artists)
-        if ((saved == null || saved.contains(artist.id)) &&
-            options.matches([artist.name, artist.disambiguation]))
-          artist,
-    ];
-    if (options.artistOrder == ArtistOrder.albums) {
-      shown.sort((a, b) => b.albums.compareTo(a.albums));
-    }
-
+    final shown = _artistsShown(ref, artists);
     if (shown.isEmpty) {
       return _nothingShown(
         ref,
@@ -842,31 +1141,7 @@ class _Artists extends ConsumerWidget {
           CoverGrid(
             count: shown.length,
             titleLines: 1,
-            tile: (index) {
-              final artist = shown[index];
-              return CoverTile(
-                key: ValueKey(artist.id),
-                // By the catalog's ID for one MusicBrainz does not know.
-                art: ArtSource.artist(artist.musicbrainzId ?? artist.id),
-                icon: Icons.person,
-                circle: true,
-                title: artist.name,
-                titleLines: 1,
-                detail: switch (artist.albums) {
-                  0 => artist.following ? 'Following' : '',
-                  1 => '1 album',
-                  final albums => '$albums albums',
-                },
-                onTap: () => openPlace(
-                  ref,
-                  ArtistPlace(
-                    name: artist.name,
-                    catalogId: artist.id,
-                    musicbrainzId: artist.musicbrainzId,
-                  ),
-                ),
-              );
-            },
+            tile: (index) => _artistCover(ref, shown[index]),
           ),
           const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
         ],
@@ -1046,6 +1321,35 @@ class _NoSongs extends ConsumerWidget {
   );
 }
 
+/// The songs shown of [songs], from the copy kept on the device: filtered,
+/// and in the order chosen.
+List<ListedTrack> _songsShown(WidgetRef ref, List<SavedSong> songs) {
+  final options = ref.watch(libraryOptionsProvider);
+  final savedOnly = ref.watch(_savedOnlyProvider);
+  final saved = savedOnly ? ref.watch(_savedAudio) : null;
+  final shown = [
+    for (final song in songs)
+      if ((saved == null || saved.isSaved(song.listed.track.id)) &&
+          options.matches([
+            song.listed.track.title,
+            song.listed.track.artist,
+            song.listed.album?.title,
+          ]))
+        song.listed,
+  ];
+  switch (options.songOrder) {
+    case SongOrder.added:
+      break;
+    case SongOrder.title:
+      shown.sort((a, b) => _byText(a.track.title, b.track.title));
+    case SongOrder.artist:
+      shown.sort((a, b) => _byText(a.track.artist, b.track.artist));
+    case SongOrder.album:
+      shown.sort((a, b) => _byText(a.album?.title ?? '', b.album?.title ?? ''));
+  }
+  return shown;
+}
+
 class _Songs extends ConsumerWidget {
   const _Songs(this.songs);
 
@@ -1053,32 +1357,7 @@ class _Songs extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final options = ref.watch(libraryOptionsProvider);
-    final savedOnly = ref.watch(_savedOnlyProvider);
-    final saved = savedOnly ? ref.watch(_savedAudio) : null;
-    final shown = [
-      for (final song in songs)
-        if ((saved == null || saved.isSaved(song.listed.track.id)) &&
-            options.matches([
-              song.listed.track.title,
-              song.listed.track.artist,
-              song.listed.album?.title,
-            ]))
-          song.listed,
-    ];
-    switch (options.songOrder) {
-      case SongOrder.added:
-        break;
-      case SongOrder.title:
-        shown.sort((a, b) => _byText(a.track.title, b.track.title));
-      case SongOrder.artist:
-        shown.sort((a, b) => _byText(a.track.artist, b.track.artist));
-      case SongOrder.album:
-        shown.sort(
-          (a, b) => _byText(a.album?.title ?? '', b.album?.title ?? ''),
-        );
-    }
-
+    final shown = _songsShown(ref, songs);
     if (shown.isEmpty) {
       return _nothingShown(ref, total: songs.length, empty: const _NoSongs());
     }

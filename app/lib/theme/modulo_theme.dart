@@ -293,6 +293,8 @@ ThemeData moduloTheme() {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
+      // Swiped off to either side, as Android's own are.
+      dismissDirection: DismissDirection.horizontal,
       backgroundColor: Palette.text,
       contentTextStyle: text.bodyMedium!.copyWith(
         color: Palette.panel,

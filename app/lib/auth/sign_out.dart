@@ -10,6 +10,7 @@ import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/toasts.dart';
 
 /// Signs out, from the account menu or Settings.
 ///
@@ -54,13 +55,11 @@ Future<void> _signOut(
     await session.signOut(removeDownloads: removeDownloads);
   } on ServerException catch (error) {
     messenger?.showSnackBar(
-      SnackBar(
-        content: Text('Still signed in. ${error.message}'),
-        action: SnackBarAction(
-          label: 'Try again',
-          onPressed: () => unawaited(
-            _signOut(session, messenger, removeDownloads: removeDownloads),
-          ),
+      actionToast(
+        'Still signed in. ${error.message}',
+        label: 'Try again',
+        onPressed: () => unawaited(
+          _signOut(session, messenger, removeDownloads: removeDownloads),
         ),
       ),
     );

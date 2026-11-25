@@ -6,11 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';
@@ -92,7 +94,110 @@ Future<void> _filter(WidgetTester tester, String words) async {
   await tester.pumpAndSettle();
 }
 
+/// The titles over the parts of the library shown together.
+List<String> _parts(WidgetTester tester) => [
+  for (final title in tester.widgetList<SectionTitle>(
+    find.byType(SectionTitle, skipOffstage: false),
+  ))
+    title.title,
+];
+
+/// The titles of the covers in the part of the library titled [part].
+List<String> _shelf(WidgetTester tester, String part) => [
+  for (final cover in tester.widgetList<CoverTile>(
+    find.descendant(
+      of: find.widgetWithText(Shelf, part),
+      matching: find.byType(CoverTile),
+    ),
+  ))
+    cover.title,
+];
+
 void main() {
+  group('all of it together', () {
+    testWidgets('is where a device not used before starts: a little of each '
+        'list, each leading to the rest', (tester) async {
+      final server = FakeServer()
+        ..favourites.add(airbagTrackId)
+        ..addPlaylist('Mix', [nightDriveTrackId]);
+      final app = await pumpApp(
+        tester,
+        phone,
+        server: server,
+        libraryView: null,
+      );
+
+      // The playlists further down, built once scrolled to.
+      expect(_parts(tester), ['Albums', 'Artists', 'Songs']);
+      expect(_shelf(tester, 'Albums'), ['Fixtures', 'OK Computer']);
+      expect(_shelf(tester, 'Artists'), contains('Radiohead'));
+      await scrollTo(tester, find.widgetWithText(SectionTitle, 'Songs'));
+      expect(
+        find.byType(ListedTrackTile, skipOffstage: false),
+        findsNWidgets(5),
+      );
+      await scrollTo(tester, find.text('Mix'));
+      expect(_parts(tester).last, 'Playlists');
+      expect(_shelf(tester, 'Playlists'), ['Favourite songs', 'Mix']);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Mix'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Back'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+
+      final showArtists = find.descendant(
+        of: find.widgetWithText(Shelf, 'Artists'),
+        matching: find.text('Show all'),
+      );
+      await scrollTo(tester, showArtists, up: true);
+      await tester.tap(showArtists);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Artists'))
+            .selected,
+        isTrue,
+      );
+      // And chosen, it is where the library starts here from now on.
+      expect(
+        app.preferences.getString(SelectedLibraryView.preference),
+        'artists',
+      );
+    });
+
+    testWidgets('are filtered together, songs as well', (tester) async {
+      final app = await pumpApp(tester, phone, libraryView: null);
+
+      await _filter(tester, 'radiohead');
+      expect(_shelf(tester, 'Albums'), ['OK Computer']);
+      expect(_shelf(tester, 'Artists'), ['Radiohead']);
+      expect(_parts(tester), ['Albums', 'Artists', 'Songs']);
+
+      await _filter(tester, 'paranoid');
+      expect(_parts(tester), ['Songs']);
+      expect(_songs(tester), ['Paranoid Android']);
+      await tester.tap(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      expect(
+        app.engine.queue.single.path,
+        '/api/v1/catalog/tracks/$paranoidAndroidTrackId/stream',
+      );
+
+      await _filter(tester, 'nothing like this');
+      expect(find.text('Nothing matches "nothing like this"'), findsOneWidget);
+    });
+
+    testWidgets('fit on a phone, and on its side', (tester) async {
+      await pumpApp(tester, phone, libraryView: null);
+      expect(tester.takeException(), isNull);
+      await pumpApp(tester, const Size(800, 400), libraryView: null);
+      expect(tester.takeException(), isNull);
+      expect(_parts(tester), contains('Albums'));
+    });
+  });
+
   group('albums', () {
     testWidgets('are covers, the most recently added first', (tester) async {
       await pumpApp(tester, desktop);
@@ -224,6 +329,65 @@ void main() {
         'save $okComputerAlbumId',
       ]);
       expect(_shown(tester), contains('OK Computer'));
+    });
+
+    testWidgets('say one was taken out for a while, with time to undo it', (
+      tester,
+    ) async {
+      await pumpApp(tester, phone);
+      await tester.longPress(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove from library'));
+      await tester.pumpAndSettle();
+      final toast = find.text('Removed "OK Computer" from your library.');
+      expect(toast, findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(toast, findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(toast, findsNothing);
+    });
+
+    testWidgets('say one was taken out until it is swiped away', (
+      tester,
+    ) async {
+      await pumpApp(tester, phone);
+      await tester.longPress(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove from library'));
+      await tester.pumpAndSettle();
+      final toast = find.text('Removed "OK Computer" from your library.');
+      expect(toast, findsOneWidget);
+
+      await tester.fling(toast, const Offset(-300, 0), 1000);
+      await tester.pumpAndSettle();
+
+      expect(toast, findsNothing);
+    });
+
+    testWidgets('say one was taken out until it is put back, by any way', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, phone);
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remove from your library'));
+      await tester.pumpAndSettle();
+      final toast = find.text('Removed "OK Computer" from your library.');
+      expect(toast, findsOneWidget);
+
+      // Not by its button, but as it was first added.
+      await tester.tap(find.byTooltip('Add to your library'));
+      await tester.pumpAndSettle();
+
+      expect(app.server.libraryChanges, [
+        'remove $okComputerAlbumId',
+        'save $okComputerAlbumId',
+      ]);
+      expect(toast, findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('one taken out goes off the device too', (tester) async {

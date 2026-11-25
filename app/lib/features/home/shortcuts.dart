@@ -98,6 +98,7 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
                   ArtTakeoff(
                     size: height,
                     circle: shortcut.art is PhotoArt,
+                    tag: shortcut.place,
                     picture: (size, standIn) => CollectionArtView(
                       art: shortcut.art,
                       size: size,

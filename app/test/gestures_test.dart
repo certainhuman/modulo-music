@@ -1455,6 +1455,64 @@ void main() {
       });
     }
 
+    testWidgets('moving: goes back to where its album is now, after the '
+        'library changed under its page', (tester) async {
+      await pumpApp(tester, phone, motion: true);
+      Rect tile() => tester.getRect(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey(okComputerAlbumId)),
+              matching: find.byType(ArtTakeoff),
+            )
+            .first,
+      );
+      final before = tile();
+      await _openOkComputer(tester);
+
+      // Taken out and put back: the most recently added now, first.
+      await tester.tap(find.byTooltip('Remove from your library'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Add to your library'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pump();
+      final flight = find.byType(ArtInFlight);
+      Rect drawn() => tester.getRect(
+        find.descendant(of: flight, matching: find.byType(ClipRRect)).first,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(flight, findsOneWidget);
+      var last = drawn();
+      while (tester.any(flight)) {
+        last = drawn();
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      final now = tile();
+      expect(now.left, lessThan(before.left - 50));
+      // Where it lands is where the album is, with nothing to jump to.
+      expect(last, _near(now, 4));
+    });
+
+    testWidgets('moving: stays on its page when its album is gone from under '
+        'it', (tester) async {
+      await pumpApp(tester, phone, motion: true);
+      await _openOkComputer(tester);
+      await tester.tap(find.byTooltip('Remove from your library'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pump();
+      await _run(tester, const Duration(milliseconds: 80));
+
+      // Nowhere to go back to: the page's own goes off with the page.
+      expect(find.byType(ArtInFlight), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('Airbag'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('moving: comes back with a finger dragging its page away', (
       tester,
     ) async {

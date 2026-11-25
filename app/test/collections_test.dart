@@ -658,7 +658,8 @@ void main() {
       expect(_titles(tester), ['Favourite songs', 'New playlist', 'Mix']);
     });
 
-    testWidgets('whoever signs in next starts at the albums', (tester) async {
+    testWidgets('whoever signs in next starts with nothing open, at the list '
+        'chosen on this device', (tester) async {
       final server = FakeServer()..addPlaylist('Mix');
       await pumpApp(tester, desktop, server: server);
       await _show(tester, 'Playlists');
@@ -673,7 +674,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Back'), findsNothing);
-      expect(find.text('OK Computer'), findsOneWidget);
+      expect(find.text('Favourite songs'), findsOneWidget);
+      expect(find.text('Mix'), findsOneWidget);
     });
   });
 

@@ -15,9 +15,11 @@ import 'package:modulo/app.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
+import 'package:modulo/features/home/shortcuts.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/typography.dart';
@@ -80,15 +82,38 @@ Future<void> _control(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Chooses the chip saying [label], scrolled to first where the chips are
+/// on one line that does not show them all.
+Future<void> _choose(WidgetTester tester, String label) async {
+  await tester.ensureVisible(chip(label));
+  await tester.pumpAndSettle();
+  await tester.tap(chip(label));
+  await tester.pumpAndSettle();
+}
+
 /// Plays "Paranoid Android" here, from favourites.
 Future<void> _playHere(WidgetTester tester) async {
-  await tester.tap(chip('Playlists'));
-  await tester.pumpAndSettle();
+  await _choose(tester, 'Playlists');
   await tester.tap(find.text('Favourite songs'));
   await tester.pumpAndSettle();
+  // On its side, the page's header can take the screen's height.
+  await scrollTo(tester, find.text('Paranoid Android'));
   await tester.tap(find.text('Paranoid Android'));
   await tester.pumpAndSettle();
 }
+
+/// Phones on their side whose pages are checked: the narrowest, in the
+/// phone's shell, and one just wide enough for the desktop's.
+const _pagesOnItsSide = [Size(780, 360), Size(844, 390)];
+
+/// The tabs, along the foot of a phone.
+Finder get _tabs => find.byType(NavigationBar);
+
+/// The mini player's card.
+Finder get _miniPlayer => find.byKey(miniPlayerCard);
+
+/// The account button, wherever the shell has it.
+Finder get _account => find.byTooltip('Account');
 
 /// Opens the full player from the mini player or the player bar.
 Future<void> _openPlayer(WidgetTester tester) async {
@@ -491,6 +516,359 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(FullPlayer), findsOneWidget);
       expect(find.byType(PlayerMorph), findsNothing);
+    });
+  });
+
+  group('pages on its side', () {
+    for (final size in _pagesOnItsSide) {
+      for (final scale in [1.0, 1.3]) {
+        final at = '${size.width.round()}×${size.height.round()}, text ×$scale';
+
+        /// Starts the app on its side, clear of a phone's edges, and plays
+        /// something, so that the mini player, or the player bar, takes its
+        /// share of the height too.
+        Future<void> start(WidgetTester tester) async {
+          _textAt(tester, scale);
+          _keepClearOf(tester, _sideInsets);
+          await pumpApp(
+            tester,
+            size,
+            server: FakeServer()
+              ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+          );
+          await _playHere(tester);
+          expect(find.byType(NowPlayingBar), findsOneWidget);
+        }
+
+        testWidgets('Home fits at $at', (tester) async {
+          await start(tester);
+          await _tapSection(tester, 'Home');
+          await _scrollThrough(tester);
+        });
+
+        testWidgets('Search fits at $at, empty and with results', (
+          tester,
+        ) async {
+          await start(tester);
+          await _tapSection(tester, 'Search');
+          await _scrollThrough(tester);
+          await _search(tester, 'radiohead');
+          await _scrollThrough(tester);
+          for (final kind in ['Albums', 'Songs', 'Artists', 'Playlists']) {
+            await _choose(tester, kind);
+            await _scrollThrough(tester);
+          }
+        });
+
+        testWidgets('the library fits at $at, in each of its lists', (
+          tester,
+        ) async {
+          await start(tester);
+          await _tapSection(tester, 'Library');
+          for (final view in ['Albums', 'Artists', 'Songs', 'Playlists']) {
+            await _choose(tester, view);
+            await _scrollThrough(tester);
+          }
+          // Albums as a list, too.
+          await _choose(tester, 'Albums');
+          await tester.tap(find.byTooltip('Show as a list'));
+          await tester.pumpAndSettle();
+          await _scrollThrough(tester);
+        });
+
+        testWidgets('an album, an artist and favourites fit at $at', (
+          tester,
+        ) async {
+          await start(tester);
+          // Favourites, from playing.
+          await _scrollThrough(tester);
+
+          await _tapSection(tester, 'Library');
+          await _choose(tester, 'Albums');
+          await scrollTo(tester, find.text('OK Computer'));
+          await tester.tap(find.text('OK Computer'));
+          await tester.pumpAndSettle();
+          await _scrollThrough(tester);
+
+          await _tapSection(tester, 'Search');
+          await _search(tester, 'radiohead');
+          await _choose(tester, 'Artists');
+          await tester.tap(find.text('Radiohead').first);
+          await tester.pumpAndSettle();
+          await _scrollThrough(tester);
+        });
+
+        testWidgets('Settings and Administration fit at $at', (tester) async {
+          await start(tester);
+          await openSettings(tester);
+          await _scrollThrough(tester);
+          await openAdministration(tester);
+          await _scrollThrough(tester);
+        });
+      }
+    }
+
+    testWidgets('on a phone, the tabs and the mini player share one line at '
+        'the foot, and the page keeps the height', (tester) async {
+      const size = Size(780, 360);
+      final semantics = tester.ensureSemantics();
+      _keepClearOf(tester, _sideInsets);
+      await pumpApp(
+        tester,
+        size,
+        server: FakeServer()
+          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+      );
+      await _playHere(tester);
+      await _tapSection(tester, 'Library');
+      await _choose(tester, 'Songs');
+
+      // One line: the tabs at the left, the mini player beside them, both
+      // above the gesture bar.
+      final tabs = tester.getRect(_tabs);
+      final card = tester.getRect(_miniPlayer);
+      expect((tabs.center.dy - card.center.dy).abs(), lessThan(4));
+      expect(tabs.right, lessThanOrEqualTo(card.left));
+      expect(card.bottom, lessThanOrEqualTo(size.height - 24));
+      // Its play button under the right thumb.
+      expect(
+        tester
+            .getCenter(
+              find.descendant(
+                of: _miniPlayer,
+                matching: find.byTooltip('Pause'),
+              ),
+            )
+            .dx,
+        greaterThan(size.width * 0.8),
+      );
+      // The account button at the start of the line, clear of the camera,
+      // where the title is not.
+      final account = tester.getRect(_account);
+      expect(account.left, greaterThanOrEqualTo(36));
+      expect(account.center.dy, closeTo(tabs.center.dy, 4));
+      expect(find.text('Your library'), findsNothing);
+
+      // The tabs are named, for those who cannot see them.
+      for (final name in ['Home', 'Search', 'Library']) {
+        expect(
+          tester.getSemantics(inNavigation(name)).label,
+          contains(name),
+          reason: name,
+        );
+      }
+
+      // The chips, the filter and the buttons on one line; the list has
+      // the rest, with room for three songs and more.
+      final filter = tester.getRect(find.byType(TextField));
+      expect(
+        (tester.getRect(chip('Songs')).center.dy - filter.center.dy).abs(),
+        lessThan(4),
+      );
+      expect(
+        (tester.getRect(find.byTooltip('Order')).center.dy - filter.center.dy)
+            .abs(),
+        lessThan(4),
+      );
+      expect(filter.top, greaterThanOrEqualTo(28));
+      expect(tester.getRect(pageList).height, greaterThan(3 * 56));
+
+      // What the line and the header hold is as large as a thumb needs.
+      for (final (what, target) in [
+        ('account', _account),
+        for (final name in ['Home', 'Search', 'Library'])
+          (name, inNavigation(name)),
+        (
+          'heart',
+          find.descendant(
+            of: _miniPlayer,
+            matching: find.byTooltip('Remove from favourites'),
+          ),
+        ),
+        (
+          'play',
+          find.descendant(of: _miniPlayer, matching: find.byTooltip('Pause')),
+        ),
+        (
+          'Songs',
+          find.ancestor(of: chip('Songs'), matching: find.byType(ChoiceChip)),
+        ),
+        ('filter', find.byType(TextField)),
+        ('order', find.byTooltip('Order')),
+      ]) {
+        final box = tester.getSemantics(target).rect.size;
+        expect(box.height, greaterThanOrEqualTo(48), reason: what);
+        expect(box.width, greaterThanOrEqualTo(48), reason: what);
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('swiped to a list whose chip is out of view, the chips '
+        'scroll to it', (tester) async {
+      // A narrow phone, with text twice as large.
+      _textAt(tester, 2);
+      await pumpApp(
+        tester,
+        const Size(640, 360),
+        server: FakeServer()
+          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+      );
+      Rect line() => tester.getRect(
+        find.ancestor(
+          of: chip('Albums'),
+          matching: find.byType(SingleChildScrollView),
+        ),
+      );
+      expect(tester.getRect(chip('Songs')).right, greaterThan(line().right));
+      for (var i = 0; i < 2; i++) {
+        await tester.drag(find.byType(PageView), const Offset(-500, 0));
+        await tester.pumpAndSettle();
+      }
+      expect(find.widgetWithText(TextField, 'Filter songs'), findsOneWidget);
+      final shown = tester.getRect(chip('Songs'));
+      expect(shown.left, greaterThanOrEqualTo(line().left));
+      expect(shown.right, lessThanOrEqualTo(line().right));
+    });
+
+    testWidgets('Search puts its field and chips on one line', (tester) async {
+      await pumpApp(tester, const Size(780, 360), start: Destination.search);
+      final field = tester.getRect(find.byType(TextField));
+      expect(
+        (tester.getRect(chip('Albums')).center.dy - field.center.dy).abs(),
+        lessThan(4),
+      );
+      expect(field.width, greaterThanOrEqualTo(240));
+      expect(
+        find.descendant(
+          of: find.byType(PageTitle),
+          matching: find.text('Search'),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('the account menu opens from the foot, all of it on screen', (
+      tester,
+    ) async {
+      const size = Size(780, 360);
+      _keepClearOf(tester, _sideInsets);
+      await pumpApp(tester, size);
+      await tester.tap(_account);
+      await tester.pumpAndSettle();
+      for (final item in ['Devices', 'Upgrades', 'Settings', 'Sign out']) {
+        final rect = tester.getRect(find.text(item).last);
+        expect(rect.top, greaterThanOrEqualTo(0), reason: item);
+        expect(rect.bottom, lessThanOrEqualTo(size.height), reason: item);
+      }
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Account'), findsOneWidget);
+    });
+
+    testWidgets('with nothing playing here, the card for what another device '
+        "plays takes the mini player's place in the line", (tester) async {
+      await pumpApp(tester, const Size(780, 360), server: _withAnotherDevice());
+      final card = find.byType(PlayingElsewhereCard);
+      final tabs = tester.getRect(_tabs);
+      final shown = tester.getRect(
+        find.descendant(of: card, matching: find.byType(InkWell)).first,
+      );
+      expect(shown.left, greaterThanOrEqualTo(tabs.right));
+      expect((shown.center.dy - tabs.center.dy).abs(), lessThan(8));
+    });
+
+    testWidgets('turned upright and back, a page keeps what was typed, and '
+        'the title and the names of the tabs come back', (tester) async {
+      await pumpApp(
+        tester,
+        const Size(780, 360),
+        server: FakeServer()
+          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+      );
+      await _choose(tester, 'Songs');
+      await tester.enterText(find.byType(TextField), 'night');
+      // The songs are asked for once typing pauses.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('Night Drive'), findsOneWidget);
+      expect(find.text('Airbag'), findsNothing);
+
+      resize(tester, const Size(360, 780));
+      await tester.pumpAndSettle();
+      expect(find.text('Your library'), findsOneWidget);
+      expect(
+        find.descendant(of: _tabs, matching: find.text('Library')),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(TextField, 'night'), findsOneWidget);
+      expect(find.text('Night Drive'), findsOneWidget);
+      expect(find.text('Airbag'), findsNothing);
+
+      resize(tester, const Size(780, 360));
+      await tester.pumpAndSettle();
+      expect(find.text('Your library'), findsNothing);
+      expect(find.widgetWithText(TextField, 'night'), findsOneWidget);
+      expect(find.text('Airbag'), findsNothing);
+    });
+
+    testWidgets('a window on its side as wide as a desktop puts each page in '
+        'one line too, clear of the account button over its corner', (
+      tester,
+    ) async {
+      // Favourites too, so that Home has a shortcut in each column.
+      await pumpApp(
+        tester,
+        const Size(1280, 480),
+        server: FakeServer()
+          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+      );
+      expect(_tabs, findsNothing);
+      expect(find.text('Your library'), findsNothing);
+      final account = tester.getRect(_account);
+      for (final button in ['Order', 'Show as a list']) {
+        expect(
+          tester.getRect(find.byTooltip(button)).overlaps(account),
+          isFalse,
+          reason: button,
+        );
+      }
+      await _tapSection(tester, 'Search');
+      expect(tester.getRect(chip('Playlists')).overlaps(account), isFalse);
+      // Home has no line of its own at the top: its first row keeps clear,
+      // on a phone as wide as the desktop's shell too.
+      resize(tester, const Size(914, 411));
+      await _tapSection(tester, 'Home');
+      final corner = tester.getRect(_account);
+      final tiles = find.descendant(
+        of: find.byType(ShortcutGrid),
+        matching: find.byType(InkWell),
+      );
+      expect(tiles, findsWidgets);
+      for (final tile in tiles.evaluate()) {
+        final box = tile.renderObject! as RenderBox;
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        expect(rect.overlaps(corner), isFalse);
+      }
+    });
+
+    testWidgets("the desktop's shell keeps clear of a phone's edges", (
+      tester,
+    ) async {
+      const size = Size(914, 411);
+      _keepClearOf(tester, _sideInsets);
+      await pumpApp(
+        tester,
+        size,
+        server: FakeServer()
+          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+      );
+      await _playHere(tester);
+      final home = tester.getRect(inNavigation('Home'));
+      expect(home.left, greaterThanOrEqualTo(36));
+      expect(home.top, greaterThanOrEqualTo(28));
+      final bar = tester.getRect(find.byType(NowPlayingBar));
+      expect(bar.left, greaterThanOrEqualTo(36));
+      expect(bar.bottom, lessThanOrEqualTo(size.height - 24));
     });
   });
 

@@ -169,7 +169,8 @@ class _ShelfState extends State<Shelf> {
 }
 
 /// A row of chips, one of which is chosen: which part of a library or of
-/// search results is shown.
+/// search results is shown. They wrap onto more lines where they do not
+/// fit, or, [oneLine], stay on one and scroll along it.
 class FilterChips<T> extends StatelessWidget {
   const FilterChips({
     super.key,
@@ -179,6 +180,7 @@ class FilterChips<T> extends StatelessWidget {
     required this.onSelected,
     this.padding = const EdgeInsets.symmetric(horizontal: Space.lg),
     this.more = const [],
+    this.oneLine = false,
   });
 
   /// After the chips that choose: one that filters, say.
@@ -190,15 +192,16 @@ class FilterChips<T> extends StatelessWidget {
   final ValueChanged<T> onSelected;
   final EdgeInsetsGeometry padding;
 
+  /// On one line however many there are, for where the height is short.
+  final bool oneLine;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: padding,
-    child: Wrap(
-      spacing: Space.sm,
-      runSpacing: Space.sm,
-      children: [
-        for (final value in values)
-          ChoiceChip(
+  Widget build(BuildContext context) {
+    final chips = [
+      for (final value in values)
+        _InView(
+          chosen: oneLine && value == selected,
+          child: ChoiceChip(
             label: Text(label(value)),
             selected: value == selected,
             // Dark words on the light chip that is chosen.
@@ -210,8 +213,72 @@ class FilterChips<T> extends StatelessWidget {
             backgroundColor: Palette.selected,
             onSelected: (_) => onSelected(value),
           ),
-        ...more,
-      ],
-    ),
-  );
+        ),
+      ...more,
+    ];
+    if (oneLine) {
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: padding,
+        child: Row(spacing: Space.sm, children: chips),
+      );
+    }
+    return Padding(
+      padding: padding,
+      child: Wrap(spacing: Space.sm, runSpacing: Space.sm, children: chips),
+    );
+  }
+}
+
+/// A chip on a line of them that scrolls, brought into view once chosen,
+/// as by a swipe to its list, if it is out of view at either end.
+class _InView extends StatefulWidget {
+  const _InView({required this.chosen, required this.child});
+
+  final bool chosen;
+  final Widget child;
+
+  @override
+  State<_InView> createState() => _InViewState();
+}
+
+class _InViewState extends State<_InView> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.chosen) _bring(moving: false);
+  }
+
+  @override
+  void didUpdateWidget(_InView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.chosen && !oldWidget.chosen) _bring(moving: true);
+  }
+
+  void _bring({required bool moving}) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final line = Scrollable.maybeOf(context)?.position;
+        final chip = context.findRenderObject();
+        if (line == null || chip == null) return;
+        final duration = moving && !Motion.reduced(context)
+            ? Motion.slide
+            : Duration.zero;
+        for (final policy in [
+          ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ]) {
+          line
+              .ensureVisible(
+                chip,
+                alignmentPolicy: policy,
+                duration: duration,
+                curve: Motion.enter,
+              )
+              .ignore();
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

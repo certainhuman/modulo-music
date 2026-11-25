@@ -15,9 +15,12 @@ import 'package:modulo/theme/tokens.dart';
 /// asked for wait or are under way, it is marked with how many and how far
 /// along, and its menu's way to them says how they are going.
 class AccountButton extends ConsumerWidget {
-  const AccountButton({super.key, this.size = 32});
+  const AccountButton({super.key, this.size = 32, this.padding = 4});
 
   final double size;
+
+  /// Around the picture, inside what can be pressed.
+  final double padding;
 
   /// On a desktop the button sits at the top right of the page, over it:
   /// whatever runs along the page's top leaves this much room at its end.
@@ -96,7 +99,7 @@ class AccountButton extends ConsumerWidget {
       ],
       child: UpgradesMark(
         child: Padding(
-          padding: const EdgeInsets.all(4),
+          padding: EdgeInsets.all(padding),
           child: CircleAvatar(
             radius: size / 2,
             backgroundColor: colors.accent,

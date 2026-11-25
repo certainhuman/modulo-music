@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -263,23 +264,33 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       (_, view) => _bring(view, sliding: swiped && !Motion.reduced(context)),
     );
     final view = ref.watch(libraryViewProvider);
+    // On its side, the chips, the filter and the buttons share one line.
+    // (In a wide window the account button is over its end.)
+    final oneLine = onItsSide(MediaQuery.sizeOf(context));
+    final chips = FilterChips<LibraryView>(
+      values: LibraryView.values,
+      selected: view,
+      label: (view) => view.label,
+      onSelected: ref.read(libraryViewProvider.notifier).show,
+      padding: oneLine
+          ? EdgeInsets.zero
+          : const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      oneLine: oneLine,
+      more: [
+        if (view.filterHint != null && ref.watch(downloadsAvailableProvider))
+          const _SavedChip(),
+      ],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const PageTitle('Your library'),
-        FilterChips<LibraryView>(
-          values: LibraryView.values,
-          selected: view,
-          label: (view) => view.label,
-          onSelected: ref.read(libraryViewProvider.notifier).show,
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          more: [
-            if (view.filterHint != null &&
-                ref.watch(downloadsAvailableProvider))
-              const _SavedChip(),
-          ],
-        ),
-        if (view.filterHint != null) _Toolbar(view: view),
+        if (oneLine)
+          _Toolbar(view: view, chips: chips)
+        else ...[
+          chips,
+          if (view.filterHint != null) _Toolbar(view: view),
+        ],
         Expanded(
           child: PageView(
             controller: _lists,
@@ -327,20 +338,36 @@ class _KeptState extends State<_Kept> with AutomaticKeepAliveClientMixin {
   }
 }
 
-/// Filtering, ordering and how the list is shown.
+/// Filtering, ordering and how the list is shown; with [chips] before
+/// them on one line, in a window on its side.
 class _Toolbar extends ConsumerStatefulWidget {
-  const _Toolbar({required this.view});
+  const _Toolbar({required this.view, this.chips});
 
   final LibraryView view;
+
+  /// The lists to choose from, on the same line.
+  final Widget? chips;
+
+  /// The least the filter is given beside the chips, at the text's usual
+  /// size: room for what it asks for.
+  static const _fieldAtLeast = 192.0;
 
   @override
   ConsumerState<_Toolbar> createState() => _ToolbarState();
 }
 
 class _ToolbarState extends ConsumerState<_Toolbar> {
-  late final _filter = TextEditingController(
-    text: ref.read(libraryOptionsProvider).filter,
-  );
+  // Made at once: on its side the toolbar stands over a list that is not
+  // filtered, too, and may go without ever showing the field.
+  late final TextEditingController _filter;
+
+  @override
+  void initState() {
+    super.initState();
+    _filter = TextEditingController(
+      text: ref.read(libraryOptionsProvider).filter,
+    );
+  }
 
   @override
   void dispose() {
@@ -360,78 +387,116 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
     final options = ref.watch(libraryOptionsProvider);
     final change = ref.read(libraryOptionsProvider.notifier);
     final view = widget.view;
+    final chips = widget.chips;
+    if (view.filterHint == null) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(16, 4, PageTitle.endRoom(context, 16), 4),
+        child: SizedBox(
+          height: kMinInteractiveDimension,
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: chips,
+          ),
+        ),
+      );
+    }
+    final buttons = view == LibraryView.albums ? 2 : 1;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-      child: Row(
-        children: [
-          Flexible(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: TextField(
-                controller: _filter,
-                onChanged: change.filter,
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: view.filterHint,
-                  prefixIcon: const Icon(Icons.search, size: 20),
-                  suffixIcon: ListenableBuilder(
-                    listenable: _filter,
-                    builder: (context, _) => _filter.text.isEmpty
-                        ? const SizedBox.shrink()
-                        : IconButton(
-                            tooltip: 'Clear filter',
-                            icon: const Icon(Icons.close),
-                            onPressed: () {
-                              _filter.clear();
-                              change.filter('');
-                            },
-                          ),
+      padding: chips == null
+          ? const EdgeInsets.fromLTRB(16, 0, 8, 8)
+          : EdgeInsets.fromLTRB(16, 4, PageTitle.endRoom(context, 8), 4),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            if (chips != null) ...[
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(
+                    0,
+                    constraints.maxWidth -
+                        MediaQuery.textScalerOf(context)
+                            .scale(_Toolbar._fieldAtLeast) -
+                        Space.sm -
+                        buttons * kMinInteractiveDimension,
+                  ),
+                ),
+                child: chips,
+              ),
+              const SizedBox(width: Space.sm),
+            ],
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: TextField(
+                  controller: _filter,
+                  onChanged: change.filter,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: view.filterHint,
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    suffixIcon: ListenableBuilder(
+                      listenable: _filter,
+                      builder: (context, _) => _filter.text.isEmpty
+                          ? const SizedBox.shrink()
+                          : IconButton(
+                              tooltip: 'Clear filter',
+                              icon: const Icon(Icons.close),
+                              onPressed: () {
+                                _filter.clear();
+                                change.filter('');
+                              },
+                            ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          PopupMenuButton<VoidCallback>(
-            tooltip: 'Order',
-            icon: const Icon(Icons.sort),
-            onSelected: (run) => run(),
-            itemBuilder: (context) => switch (view) {
-              LibraryView.albums => [
-                for (final order in AlbumOrder.values)
-                  CheckedPopupMenuItem(
-                    checked: options.albumOrder == order,
-                    value: () => change.orderAlbums(order),
-                    child: Text(order.label),
-                  ),
-              ],
-              LibraryView.artists => [
-                for (final order in ArtistOrder.values)
-                  CheckedPopupMenuItem(
-                    checked: options.artistOrder == order,
-                    value: () => change.orderArtists(order),
-                    child: Text(order.label),
-                  ),
-              ],
-              LibraryView.songs => [
-                for (final order in SongOrder.values)
-                  CheckedPopupMenuItem(
-                    checked: options.songOrder == order,
-                    value: () => change.orderSongs(order),
-                    child: Text(order.label),
-                  ),
-              ],
-              LibraryView.playlists => const [],
-            },
-          ),
-          if (view == LibraryView.albums)
-            IconButton(
-              tooltip: options.albumGrid ? 'Show as a list' : 'Show as covers',
-              icon: Icon(options.albumGrid ? Icons.view_list : Icons.grid_view),
-              onPressed: () =>
-                  change.showAlbumsAsGrid(grid: !options.albumGrid),
+            const SizedBox(width: 4),
+            PopupMenuButton<VoidCallback>(
+              tooltip: 'Order',
+              icon: const Icon(Icons.sort),
+              onSelected: (run) => run(),
+              itemBuilder: (context) => switch (view) {
+                LibraryView.albums => [
+                  for (final order in AlbumOrder.values)
+                    CheckedPopupMenuItem(
+                      checked: options.albumOrder == order,
+                      value: () => change.orderAlbums(order),
+                      child: Text(order.label),
+                    ),
+                ],
+                LibraryView.artists => [
+                  for (final order in ArtistOrder.values)
+                    CheckedPopupMenuItem(
+                      checked: options.artistOrder == order,
+                      value: () => change.orderArtists(order),
+                      child: Text(order.label),
+                    ),
+                ],
+                LibraryView.songs => [
+                  for (final order in SongOrder.values)
+                    CheckedPopupMenuItem(
+                      checked: options.songOrder == order,
+                      value: () => change.orderSongs(order),
+                      child: Text(order.label),
+                    ),
+                ],
+                LibraryView.playlists => const [],
+              },
             ),
-        ],
+            if (view == LibraryView.albums)
+              IconButton(
+                tooltip: options.albumGrid
+                    ? 'Show as a list'
+                    : 'Show as covers',
+                icon: Icon(
+                  options.albumGrid ? Icons.view_list : Icons.grid_view,
+                ),
+                onPressed: () =>
+                    change.showAlbumsAsGrid(grid: !options.albumGrid),
+              ),
+          ],
+        ),
       ),
     );
   }

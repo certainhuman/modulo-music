@@ -467,7 +467,8 @@ class MiniPlayerFace extends ConsumerWidget {
                 Expanded(child: summary),
                 if (devices)
                   rest(const DevicesButton(size: 24, forThumb: true)),
-                if (heart) rest(FavouriteButton(track: current.listed)),
+                if (heart)
+                  rest(FavouriteButton(track: current.listed, forThumb: true)),
                 rest(
                   IconButton(
                     tooltip: playing ? 'Pause' : 'Play',

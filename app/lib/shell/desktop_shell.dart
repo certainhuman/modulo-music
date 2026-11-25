@@ -45,47 +45,55 @@ class DesktopShell extends ConsumerWidget {
     final underTitleBar = ref.watch(windowChromeProvider) != null;
     return Scaffold(
       backgroundColor: colors.canvas,
-      body: Padding(
-        padding: EdgeInsets.fromLTRB(
-          Space.sm,
-          underTitleBar ? 0 : Space.sm,
-          Space.sm,
-          0,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Sidebar(selected: selected, onSelected: onSelected),
-            const SizedBox(width: Space.sm),
-            Expanded(
-              child: rounded(
-                Stack(
-                  children: [
-                    Positioned.fill(child: child),
-                    const Positioned(
-                      top: Space.sm,
-                      right: Space.md,
-                      child: AccountButton(),
-                    ),
-                  ],
+      // Clear of what a phone or tablet keeps for itself at its edges: the
+      // status bar, a camera, the gesture bar. A desktop keeps nothing.
+      body: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            Space.sm,
+            underTitleBar ? 0 : Space.sm,
+            Space.sm,
+            0,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Sidebar(selected: selected, onSelected: onSelected),
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: rounded(
+                  Stack(
+                    children: [
+                      Positioned.fill(child: child),
+                      const Positioned(
+                        top: Space.sm,
+                        right: Space.md,
+                        child: AccountButton(),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            if (panel != null) ...[
-              const SizedBox(width: Space.sm),
-              SizedBox(
-                width: 340,
-                child: rounded(NowPlayingPanel(panel: panel)),
-              ),
+              if (panel != null) ...[
+                const SizedBox(width: Space.sm),
+                SizedBox(
+                  width: 340,
+                  child: rounded(NowPlayingPanel(panel: panel)),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
       // In this slot rather than in the body so that passing messages
       // appear above the player, not over its controls.
-      bottomNavigationBar: const Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [UpgradesNotes(), NowPlayingBar()],
+      bottomNavigationBar: const SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [UpgradesNotes(), NowPlayingBar()],
+        ),
       ),
     );
   }

@@ -10,6 +10,7 @@ import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
@@ -17,6 +18,7 @@ import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/theme/tokens.dart';
 
 /// What the server suggests to the signed-in person. From the server when
 /// it can be reached, and otherwise as it last said.
@@ -79,6 +81,18 @@ class HomePage extends ConsumerWidget {
         else
           _SuggestionRow(section: section),
     ];
+
+    // On its side there is no title over the first row: in a wide window
+    // it keeps clear of the account button over the page's corner.
+    final corner = PageTitle.endRoom(context, Space.lg) - Space.lg;
+    if (onItsSide(MediaQuery.sizeOf(context)) &&
+        corner > 0 &&
+        rows.isNotEmpty) {
+      rows[0] = Padding(
+        padding: EdgeInsetsDirectional.only(end: corner),
+        child: rows[0],
+      );
+    }
 
     final content = RefreshIndicator(
       onRefresh: () {

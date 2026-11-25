@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
@@ -13,6 +15,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -30,6 +33,10 @@ import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
+
+/// The least the search field is given beside the chips, in a window on its
+/// side, at the text's usual size: room for a few words.
+const _fieldAtLeast = 240.0;
 
 /// Finds albums, songs and artists on MusicBrainz, and what YouTube Music
 /// has that it lacks, playlists among them, to look at, play and add to
@@ -105,58 +112,97 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     final request = ref.watch(searchProvider);
     final search = ref.read(searchProvider.notifier);
+    // On its side, the field and the chips share one line.
+    final oneLine = onItsSide(MediaQuery.sizeOf(context));
+    final field = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 560),
+      child: TextField(
+        controller: _text,
+        focusNode: _field,
+        // Ready to type on arrival, but not when coming back to
+        // results, where the keyboard would cover them.
+        autofocus: request.text.isEmpty,
+        textInputAction: TextInputAction.search,
+        onSubmitted: search.submit,
+        decoration: InputDecoration(
+          hintText: 'What do you want to listen to?',
+          prefixIcon: const Icon(Icons.search),
+          border: const OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: const OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: const OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+            borderSide: BorderSide(color: Palette.text, width: 1.5),
+          ),
+          suffixIcon: ListenableBuilder(
+            listenable: _text,
+            builder: (context, _) => _text.text.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'Clear',
+                    icon: const Icon(Icons.close),
+                    onPressed: _text.clear,
+                  ),
+          ),
+        ),
+      ),
+    );
+    final chips = FilterChips<SearchKind>(
+      values: SearchKind.values,
+      selected: request.kind,
+      label: (kind) => kind.label,
+      onSelected: search.show,
+      padding: oneLine
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: Space.lg),
+      oneLine: oneLine,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const PageTitle('Search'),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: TextField(
-              controller: _text,
-              focusNode: _field,
-              // Ready to type on arrival, but not when coming back to
-              // results, where the keyboard would cover them.
-              autofocus: request.text.isEmpty,
-              textInputAction: TextInputAction.search,
-              onSubmitted: search.submit,
-              decoration: InputDecoration(
-                hintText: 'What do you want to listen to?',
-                prefixIcon: const Icon(Icons.search),
-                border: const OutlineInputBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: const OutlineInputBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: const OutlineInputBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
-                  borderSide: BorderSide(color: Palette.text, width: 1.5),
-                ),
-                suffixIcon: ListenableBuilder(
-                  listenable: _text,
-                  builder: (context, _) => _text.text.isEmpty
-                      ? const SizedBox.shrink()
-                      : IconButton(
-                          tooltip: 'Clear',
-                          icon: const Icon(Icons.close),
-                          onPressed: _text.clear,
-                        ),
-                ),
+        if (oneLine)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              4,
+              PageTitle.endRoom(context, 16),
+              4,
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  Expanded(child: field),
+                  const SizedBox(width: Space.sm),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(
+                        0,
+                        constraints.maxWidth -
+                            MediaQuery.textScalerOf(context)
+                                .scale(_fieldAtLeast) -
+                            Space.sm,
+                      ),
+                    ),
+                    child: chips,
+                  ),
+                ],
               ),
             ),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: field,
           ),
-        ),
-        FilterChips<SearchKind>(
-          values: SearchKind.values,
-          selected: request.kind,
-          label: (kind) => kind.label,
-          onSelected: search.show,
-        ),
-        const SizedBox(height: 8),
+          chips,
+          const SizedBox(height: 8),
+        ],
         Expanded(
           child: request.text.isEmpty
               ? _Recent(

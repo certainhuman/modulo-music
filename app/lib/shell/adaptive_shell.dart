@@ -23,6 +23,14 @@ import 'package:modulo/theme/tokens.dart';
 /// one. Matches the start of Material's "expanded" window size class.
 const double desktopBreakpoint = 840;
 
+/// Whether the window is on its side, as a phone turned over is: wider than
+/// high and too short to stack a title, the page's chips and fields, and
+/// what plays above one another. Pages then say in one line what they would
+/// say in three, and leave the title out: in the phone's shell the tabs and
+/// the mini player share one line too. The player lies on its side below
+/// the same height.
+bool onItsSide(Size size) => size.width > size.height && size.height < 540;
+
 /// Shows the selected section in the shell that fits the window.
 ///
 /// The shells only differ in chrome. The current page is the same widget in

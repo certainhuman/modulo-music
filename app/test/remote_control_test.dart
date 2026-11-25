@@ -72,6 +72,12 @@ Future<void> playHere(WidgetTester tester) async {
 /// player, which this opens.
 Future<void> openDevices(WidgetTester tester) async {
   if (find.byType(DevicesList).evaluate().isNotEmpty) return;
+  // A phone's mini player has their button only while another device is
+  // controlled; otherwise it is in the full player.
+  if (find.byType(DevicesButton).evaluate().isEmpty) {
+    await tester.tap(find.byType(NowPlayingBar));
+    await tester.pumpAndSettle();
+  }
   await tester.tap(find.byType(DevicesButton).last);
   await tester.pumpAndSettle();
 }
@@ -1349,13 +1355,15 @@ void main() {
       await pumpApp(tester, phone, server: server);
       await playHere(tester);
       await control(tester);
-      await tester.tap(find.byType(NowPlayingBar));
-      await tester.pumpAndSettle();
+      await openDevices(tester);
+      // On the row of the device controlled; the player's own is the seek
+      // bar.
+      expect(inList(find.byType(Slider)), findsOneWidget);
       expect(inPlayer(find.byType(Slider)), findsNWidgets(2));
 
       controllerOf(tester).controlThisDevice();
       await tester.pumpAndSettle();
-      expect(inPlayer(find.byType(Slider)), findsOneWidget);
+      expect(inList(find.byType(Slider)), findsNothing);
     });
 
     testWidgets('a phone turned down from elsewhere can be turned back up', (
@@ -1368,22 +1376,28 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();
+      // The player itself has only the seek bar.
+      expect(inPlayer(find.byType(Slider)), findsOneWidget);
 
-      final sliders = inPlayer(find.byType(Slider));
-      // The seek bar and the volume.
-      expect(sliders, findsNWidgets(2));
-      tester.widget<Slider>(sliders.last).onChanged!(1);
+      // The volume is on this device's row with the devices, once what
+      // was said of the other device turning it down has gone from over
+      // their button.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await openDevices(tester);
+      final volume = inList(find.byType(Slider));
+      expect(volume, findsOneWidget);
+      tester.widget<Slider>(volume).onChanged!(1);
       await tester.pumpAndSettle();
       expect(app.engine.volume, 1);
-      // It stays until the player closes, not going from under the finger.
-      expect(inPlayer(find.byType(Slider)), findsNWidgets(2));
+      // It stays until the list goes, not going from under the finger.
+      expect(inList(find.byType(Slider)), findsOneWidget);
     });
   });
 
   group('within reach', () {
-    testWidgets('the devices are on the mini player, with others to choose', (
-      tester,
-    ) async {
+    testWidgets('the devices are on the mini player while another is '
+        'controlled', (tester) async {
       final app = await pumpApp(tester, phone);
       await playHere(tester);
       final button = find.descendant(
@@ -1392,8 +1406,12 @@ void main() {
       );
       expect(button, findsNothing);
 
-      app.server.devices.setDevice('pc');
+      // Others to choose are not enough: they are in the full player.
+      app.server.devices.setDevice('pc', state: fakePlayerState());
       await tester.pumpAndSettle();
+      expect(button, findsNothing);
+
+      await control(tester);
       expect(button, findsOneWidget);
       final size = tester.getSize(button);
       expect(size.width, greaterThanOrEqualTo(48));
@@ -1401,6 +1419,11 @@ void main() {
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(find.byType(DevicesList), findsOneWidget);
+      await closePlayer(tester);
+
+      controllerOf(tester).controlThisDevice();
+      await tester.pumpAndSettle();
+      expect(button, findsNothing);
     });
 
     testWidgets('on the narrowest phone they take the place of the heart', (
@@ -1408,15 +1431,15 @@ void main() {
     ) async {
       final app = await pumpApp(tester, const Size(320, 640));
       await playHere(tester);
-      app.server.devices.setDevice('pc');
+      app.server.devices.setDevice('pc', state: fakePlayerState());
       await tester.pumpAndSettle();
-      expect(
-        find.descendant(
-          of: find.byType(NowPlayingBar),
-          matching: find.byType(FavouriteButton),
-        ),
-        findsNothing,
+      final heart = find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.byType(FavouriteButton),
       );
+      expect(heart, findsOneWidget);
+      await control(tester);
+      expect(heart, findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -1459,7 +1482,7 @@ void main() {
       await closePlayer(tester);
 
       // With something in the player here, the mini player has its place,
-      // and keeps to its own track: the devices are on its button.
+      // and keeps to its own track: the devices are in the full player.
       await playHere(tester);
       await controllerOf(tester).pause();
       await tester.pumpAndSettle();
@@ -1470,7 +1493,7 @@ void main() {
           of: find.byType(NowPlayingBar),
           matching: find.byType(DevicesButton),
         ),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
@@ -1681,7 +1704,7 @@ void main() {
       expect(find.textContaining('Moving to this device'), findsOneWidget);
     });
 
-    testWidgets('on a phone they come up with the player, and things move', (
+    testWidgets('on a phone they come up in the player, and things move', (
       tester,
     ) async {
       final server = FakeServer();
@@ -1699,13 +1722,10 @@ void main() {
       await tester.tap(find.text('Paranoid Android'));
       await aWhile();
 
-      await tester.tap(
-        find.descendant(
-          of: find.byType(NowPlayingBar),
-          matching: find.byType(DevicesButton),
-        ),
-      );
+      await tester.tap(find.byType(NowPlayingBar));
       // On its way up, and there.
+      await aWhile();
+      await tester.tap(inPlayer(find.byType(DevicesButton)));
       await aWhile();
       expect(tester.takeException(), isNull);
       expect(inPlayer(find.byType(DevicesList)), findsOneWidget);

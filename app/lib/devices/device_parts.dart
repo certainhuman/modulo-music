@@ -9,9 +9,7 @@ import 'package:modulo/theme/modulo_theme.dart';
 /// not full: a phone's own buttons are for the phone, and cannot undo
 /// Modulo having been turned down from another device.
 class DeviceVolume extends ConsumerStatefulWidget {
-  const DeviceVolume({super.key, this.padding = EdgeInsets.zero});
-
-  final EdgeInsetsGeometry padding;
+  const DeviceVolume({super.key});
 
   @override
   ConsumerState<DeviceVolume> createState() => _DeviceVolumeState();
@@ -35,34 +33,31 @@ class _DeviceVolumeState extends ConsumerState<DeviceVolume> {
       _shown = true;
     }
     if (!controlling && !_shown) return const SizedBox.shrink();
-    return Padding(
-      padding: widget.padding,
-      child: Row(
-        children: [
-          Icon(
-            volume == 0 ? Icons.volume_off : Icons.volume_up,
-            size: 20,
-            color: ModuloColors.of(context).textSecondary,
-          ),
-          // Named the way the player bar's is: a slider's own label shows
-          // in an overlay as it is dragged.
-          Expanded(
-            child: Semantics(
-              label: 'Volume',
-              // In something that moves into place, as the seek bar can
-              // be: the player coming up, or the devices fading in.
-              child: SliderOverlay(
-                child: Slider(
-                  value: volume,
-                  semanticFormatterCallback: (value) =>
-                      '${(value * 100).round()}%',
-                  onChanged: ref.read(volumeProvider.notifier).set,
-                ),
+    return Row(
+      children: [
+        Icon(
+          volume == 0 ? Icons.volume_off : Icons.volume_up,
+          size: 20,
+          color: ModuloColors.of(context).textSecondary,
+        ),
+        // Named the way the player bar's is: a slider's own label shows
+        // in an overlay as it is dragged.
+        Expanded(
+          child: Semantics(
+            label: 'Volume',
+            // In something that moves into place, as the seek bar can
+            // be: the player coming up, or the devices fading in.
+            child: SliderOverlay(
+              child: Slider(
+                value: volume,
+                semanticFormatterCallback: (value) =>
+                    '${(value * 100).round()}%',
+                onChanged: ref.read(volumeProvider.notifier).set,
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

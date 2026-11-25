@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
-import 'package:modulo/devices/device_parts.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
@@ -1234,9 +1233,6 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     );
   }
 
-  /// The least height with room for a volume above the pills.
-  static const _tallEnoughForVolume = 600.0;
-
   /// How large the pills' icons are, and the room either side of what is
   /// in them.
   static const _pillIcon = 18.0;
@@ -1328,11 +1324,9 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
         child: switch (shown) {
           PlayerShowing.lyrics => arrives(const LyricsView()),
           PlayerShowing.queue => arrives(const QueueView()),
-          PlayerShowing.devices => arrives(
-            // Their volume is under the buttons where there is room for it
-            // there.
-            DevicesList(volume: height < _tallEnoughForVolume, atFoot: true),
-          ),
+          // With the volume of the device the player controls on its row,
+          // the one place it is on a phone.
+          PlayerShowing.devices => arrives(const DevicesList(atFoot: true)),
           PlayerShowing.cover => LayoutBuilder(
             builder: (context, constraints) {
               final cover = math.max(
@@ -1455,10 +1449,6 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               ),
             ),
           ),
-          if (height >= _tallEnoughForVolume)
-            const DeviceVolume(
-              padding: EdgeInsets.symmetric(horizontal: Space.xl),
-            ),
           Padding(
             padding: foot,
             child: Row(

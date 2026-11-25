@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
-import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -411,9 +410,9 @@ class MiniPlayerSummary extends StatelessWidget {
 }
 
 /// What is on the mini player's card: [summary], the heart and play, with
-/// how far along the track is along the foot. With other devices to play
-/// on, their button too, which on the narrowest phones takes the heart's
-/// place.
+/// how far along the track is along the foot. While the app controls
+/// another device, the devices' button too, which on the narrowest phones
+/// takes the heart's place; otherwise they are in the full player.
 class MiniPlayerFace extends ConsumerWidget {
   const MiniPlayerFace({
     super.key,
@@ -445,14 +444,9 @@ class MiniPlayerFace extends ConsumerWidget {
     final playing = ref.watch(
       playbackProvider.select((state) => state.playing),
     );
-    final controlling = ref.watch(
+    final devices = ref.watch(
       playbackProvider.select((state) => state.remote != null),
     );
-    final devices =
-        ref.watch(
-          devicesProvider.select((devices) => devices.online.isNotEmpty),
-        ) ||
-        controlling;
     final heart = !devices || MediaQuery.sizeOf(context).width >= roomForBoth;
     Widget rest(Widget child) => this.rest?.call(child) ?? child;
     final row = Column(

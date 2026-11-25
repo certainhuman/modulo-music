@@ -1305,8 +1305,8 @@ so.
 
 Every device signed in as you tells the server what it plays, and hears
 what your other devices play. **Devices** is by the volume in the player
-bar, on the mini player and at the foot of the full player on a phone, and
-in the account menu. The devices are part of the player, and nothing opens
+bar, at the foot of the full player on a phone (and on the mini player
+while it controls another device), and in the account menu. The devices are part of the player, and nothing opens
 over it to show them: in a window they are a panel beside the page, like
 Up next and Lyrics, or a tab of the full-screen player where the window is
 too narrow for the panel; on a phone they show in the full player, in the
@@ -1356,8 +1356,7 @@ over the page: under it in the player bar and the full player, where
 pressing it shows the devices, and in place of the artist on a phone's mini
 player. The volume
 is the device's too, since a phone's volume buttons are for the phone: on
-a phone it is in the full player, under the buttons, or with the device in
-the list where the screen is too short for that, as is the phone's own
+a phone it is on the device's row in the list, as is the phone's own
 whenever that is not full, so that a phone turned down from another device
 can be turned back up.
 

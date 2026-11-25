@@ -17,6 +17,34 @@ app's tests, then builds the server image and each app in a job of its own,
 on two self-hosted runners on the release PC: one in its WSL Ubuntu 24.04,
 one on Windows (see "The release PC" below). Nothing is built on the NAS.
 
+## Choosing the version
+
+The server and the apps share one version, `MAJOR.MINOR.PATCH`, and are
+released together. Nothing compares versions: the app asks the server what
+it can do (`GET /capabilities`), and Android's version code is the release
+run's number, so it always goes up whatever the version.
+
+Before 1.0:
+
+- **Minor** (`0.2.0` after `0.1.14`): anything someone would notice: a new
+  feature, a change in how something behaves, something new in the API, and
+  **every new database migration**. A release that migrates the database
+  cannot be undone by going back to the previous image alone: the database
+  backed up before it is needed too, so back it up before putting a minor
+  release on the NAS (see below).
+- **Patch** (`0.2.1` after `0.2.0`): fixes alone, with no migration and
+  nothing new. Going back from one is only the image.
+
+A release with both features and fixes is a minor one.
+
+**1.0.0** comes when Modulo is ready for others to run and upgrade without
+manual steps. From then on, the major version goes up for a change that an
+older app or server cannot work with, or that needs something done by hand
+when upgrading; minor and patch mean as above.
+
+Releases up to 0.1.14 were all numbered as patches, whatever they held.
+Their tags stay as they are.
+
 ## Cutting a release
 
 1. Set the version in the workspace's `Cargo.toml` (`[workspace.package]`).

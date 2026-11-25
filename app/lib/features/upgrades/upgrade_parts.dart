@@ -13,19 +13,3 @@ Color upgradeToneColor(BuildContext context, UpgradeTone tone) {
     UpgradeTone.quiet => colors.textMuted,
   };
 }
-
-/// What is said of an upgrade, as a row's line under its title.
-class UpgradeWordsText extends StatelessWidget {
-  const UpgradeWordsText(this.words, {super.key, this.maxLines = 1});
-
-  final UpgradeWords words;
-  final int maxLines;
-
-  @override
-  Widget build(BuildContext context) => Text(
-    words.text,
-    maxLines: maxLines,
-    overflow: TextOverflow.ellipsis,
-    style: TextStyle(color: upgradeToneColor(context, words.tone)),
-  );
-}

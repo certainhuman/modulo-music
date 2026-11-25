@@ -8,8 +8,7 @@ import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/upgrade.dart';
-import 'package:modulo/features/upgrades/upgrade_parts.dart';
-import 'package:modulo/features/upgrades/upgrade_words.dart';
+import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
@@ -496,7 +495,6 @@ class _TrackTile extends ConsumerWidget {
                     .select((upgrade) => upgrade.value?.tracks[track.id]),
               ) ??
               mine?.status;
-    final upgrading = upgrade?.isBusy ?? false;
     // Whether the album is on its way to this device.
     final downloading = ref.watch(
       downloadsProvider.select(
@@ -515,7 +513,6 @@ class _TrackTile extends ConsumerWidget {
         FetchState.failed ||
         null => streaming ? Availability.streams : Availability.none,
       },
-      _ when upgrading => Availability.upgrading,
       _ when downloading => Availability.downloading,
       _ => Availability.onServer,
     };
@@ -529,15 +526,14 @@ class _TrackTile extends ConsumerWidget {
       _ => null,
     };
     final failure = fetch?.state == FetchState.failed ? fetch?.error : null;
-    // Where an upgrade has got to, or how it ended lately, in place of the
-    // artist.
-    final upgradeLine = upgrade == null || best == null
+    // Where an upgrade has got to, or that it got better audio lately, in
+    // place of where its audio is.
+    final upgradeMark = upgrade == null || best == null
         ? null
-        : upgradeWords(
+        : rowUpgradeMark(
             upgrade,
             now: ref.read(clockProvider)(),
             audio: mine?.audio ?? best.description,
-            endedFor: endedShownOnRows,
           );
     // The track as favourites and playlists hold one: with its album.
     final listed = ListedTrack(
@@ -559,7 +555,6 @@ class _TrackTile extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: theme.colorScheme.error),
         ),
-        _ when upgradeLine != null => UpgradeWordsText(upgradeLine),
         // The artist is only worth a line when it differs from the album's.
         _ when track.artist != album.album.artist => LinkedText(
           creditParts(track.artists, printed: track.artist),
@@ -569,6 +564,8 @@ class _TrackTile extends ConsumerWidget {
       status: description,
       format: best?.codec.toUpperCase(),
       availability: availability,
+      mark: upgradeMark,
+      progress: upgradeMark == null ? null : rowUpgradeProgress(upgrade!),
       duration: duration == null ? null : formatDuration(duration),
       favourite: FavouriteButton(track: listed),
       menu: TrackMenu(track: listed, onAlbum: true),

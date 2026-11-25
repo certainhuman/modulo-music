@@ -6,6 +6,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/features/upgrades/upgrades_status.dart';
 import 'package:modulo/shell/account_button.dart';
@@ -34,6 +35,21 @@ final _mark = find.descendant(
   of: find.byType(AccountButton),
   matching: find.byType(CircularProgressIndicator),
 );
+
+/// What marks it once they have ended, until they are looked at: a tick
+/// where any got better audio.
+final _ended = find.descendant(
+  of: find.byType(AccountButton),
+  matching: find.byIcon(Icons.check),
+);
+
+/// The mark in a track's row for how its upgrade stands, by what it says.
+Finder _marked(String title, String words) =>
+    find.descendant(of: _row(title), matching: find.byTooltip(words));
+
+/// What the account button says to a screen reader.
+String _accountSays(WidgetTester tester) =>
+    tester.getSemantics(find.byTooltip('Account').first).label;
 
 /// How many of them it counts.
 Finder _counts(int count) => find.descendant(
@@ -127,15 +143,17 @@ void main() {
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.byType(Dialog), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
-    // The row says where it is in line in place of the artist, and the
-    // account button, which leads to the upgrades, counts it. Nothing is
-    // laid over the page to say so.
+    // The row marks it in place of where its audio is, saying where it is
+    // in line when pointed at, and the account button, which leads to the
+    // upgrades, counts it. Nothing is laid over the page to say so, and the
+    // line under the title is the artist's still.
+    expect(_marked('Night Drive', 'Waiting to search · next'), findsOneWidget);
     expect(
       find.descendant(
         of: _row('Night Drive'),
-        matching: find.text('Waiting to search · next'),
+        matching: find.textContaining('Waiting'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(_counts(1), findsOneWidget);
     expect(find.textContaining('Upgrading'), findsNothing);
@@ -144,8 +162,11 @@ void main() {
     // with this one unfolded, and a way to change one's mind.
     await _pick(tester, entry: 'See how the upgrade is going');
     expect(find.byType(UpgradesPage), findsOneWidget);
-    expect(_onPage(find.text('Now: ALAC · 16-bit, 44.1 kHz')), findsOneWidget);
-    expect(_onPage(find.text('Waiting to search · next')), findsWidgets);
+    // Not the audio the track has: only what is on its way.
+    expect(_onPage(find.textContaining('ALAC')), findsNothing);
+    // Wide, the row says it in a word beside its mark.
+    expect(_onPage(find.byTooltip('Waiting to search · next')), findsOneWidget);
+    expect(_onPage(find.text('Next')), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, 'Stop'), findsOneWidget);
   });
 
@@ -162,13 +183,15 @@ void main() {
     await _openFixtures(tester);
     await _pick(tester, entry: 'See how the upgrade went');
 
-    expect(_says('Searched · 2 copies found'), findsOneWidget);
-    // The row says that it was upgraded, and under it, to what.
-    expect(_says('Upgraded to ALAC · 16-bit, 44.1 kHz'), findsOneWidget);
-    expect(_says('Now ALAC · 16-bit, 44.1 kHz'), findsOneWidget);
+    // The row marks that it was upgraded, and under it, to what.
+    expect(
+      _onPage(find.byTooltip('Upgraded to ALAC · 16-bit, 44.1 kHz')),
+      findsOneWidget,
+    );
+    expect(_says('ALAC'), findsNothing);
     // Folded away once it worked; one tap shows them.
     expect(find.text('03 Night Drive (hires)'), findsNothing);
-    await tester.tap(find.text('Copies found (2)'));
+    await tester.tap(find.text('Copies · 2'));
     await tester.pumpAndSettle();
 
     expect(find.text('03 Night Drive (hires)'), findsOneWidget);
@@ -219,18 +242,29 @@ void main() {
     await pumpApp(tester, desktop, server: server);
     await _openFixtures(tester);
 
-    // The row says so for a while after.
+    // The track plays as it did, so its row is as it was.
     expect(
       find.descendant(
         of: _row('Night Drive'),
-        matching: find.textContaining('Not upgraded: Soulseek'),
+        matching: find.byType(UpgradeMark),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: _row('Night Drive'),
+        matching: find.byTooltip('On your server · ALAC'),
       ),
       findsOneWidget,
     );
 
     await _pick(tester, entry: 'See how the upgrade went');
-    expect(find.text('Ended this week'), findsOneWidget);
-    expect(_says('No copy turned out better'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget);
+    expect(_onPage(find.text('Not upgraded')), findsOneWidget);
+    expect(
+      _onPage(find.byTooltip(RegExp('^Not upgraded: Soulseek'))),
+      findsOneWidget,
+    );
     // Why is said once: by the copy given up on.
     expect(
       _says(
@@ -239,7 +273,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(_says('No copy turned out better · '), findsNothing);
+    expect(_says('Soulseek: The download'), findsNothing);
     // With nothing better, what else was found is there to choose from.
     expect(find.byTooltip('Use this one'), findsOneWidget);
 
@@ -248,7 +282,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(server.upgrades[nightDriveTrackId]?['state'], 'queued');
-    expect(_onPage(find.text('Waiting')), findsOneWidget);
+    expect(_onPage(find.text('Next')), findsOneWidget);
+    expect(find.text('Today'), findsNothing);
     await tester.pumpAndSettle();
   });
 
@@ -260,39 +295,40 @@ void main() {
     final app = await pumpApp(tester, desktop, server: server);
     await _openFixtures(tester);
 
+    // Marked in place of where its audio is, a ring filling round it; on
+    // a desktop, with how fast it comes in place of its format, and no
+    // bar.
+    expect(
+      _marked('Night Drive', 'Downloading · 42% · 1.2 MB/s'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: _row('Night Drive'), matching: find.text('1.2 MB/s')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(
         of: _row('Night Drive'),
-        matching: find.text('Downloading · 42% · 1.2 MB/s'),
+        matching: find.byType(LinearProgressIndicator),
       ),
-      findsOneWidget,
+      findsNothing,
     );
 
     await _pick(tester, entry: 'See how the upgrade is going');
-    expect(find.text('Under way'), findsOneWidget);
-    expect(_says('Searched · 2 copies found'), findsOneWidget);
-    // The copy on its way, in one line: what it is, who has it, which try
-    // it is and when it is given up on. The row over it says how far
-    // along it is, once.
-    expect(
-      _says(
-        'FLAC · 24-bit, 96 kHz · 42 MB · Soulseek: someone, a free slot · '
-        'Copy 1 of up to 2 · ',
-      ),
-      findsOneWidget,
-    );
-    expect(_says('Gives up at'), findsOneWidget);
-    expect(_says('Downloading · 42% · 1.2 MB/s'), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
-    // What is still to come is not listed.
-    expect(_says('Check and put in place'), findsNothing);
+    // The row says how far along it is, once, beside its mark; unfolded,
+    // the audio it has and the copy on its way, in one line.
+    expect(_onPage(find.text('42% · 1.2 MB/s')), findsOneWidget);
+    expect(_onPage(find.byType(LinearProgressIndicator)), findsNothing);
+    expect(_says('FLAC · 24-bit, 96 kHz · 42 MB · Soulseek'), findsOneWidget);
+    expect(_says('Downloading'), findsNothing);
+    expect(_says('Gives up at'), findsNothing);
 
     await tester.tap(find.widgetWithText(OutlinedButton, 'Stop'));
     await tester.pump();
     await tester.pump();
 
     expect(app.server.upgradeStops, [nightDriveTrackId]);
-    expect(_says('Stopped while downloading'), findsOneWidget);
+    expect(_onPage(find.text('Stopped')), findsOneWidget);
     expect(find.text('Look again'), findsOneWidget);
     await tester.pumpAndSettle();
   });
@@ -335,11 +371,17 @@ void main() {
     expect(find.byType(UpgradesPage), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.byTooltip('Back'), findsOneWidget);
-    expect(find.text('Under way'), findsOneWidget);
-    expect(find.text('Waiting'), findsOneWidget);
-    expect(find.text('Downloading · 42% · 1.2 MB/s'), findsOneWidget);
-    expect(find.text('Waiting to search · 3rd in line'), findsOneWidget);
-    // Folded, each says how it stands in a line and no more.
+    // On a phone, each is marked, and says no more than that folded.
+    expect(
+      _onPage(find.byTooltip('Downloading · 42% · 1.2 MB/s')),
+      findsOneWidget,
+    );
+    expect(
+      _onPage(find.byTooltip('Waiting to search · 3rd in line')),
+      findsOneWidget,
+    );
+    expect(_onPage(find.textContaining('Downloading')), findsNothing);
+    expect(_onPage(find.textContaining('in line')), findsNothing);
     expect(find.text('Stop'), findsNothing);
 
     // One unfolds where it is, as high as a thumb needs.
@@ -359,14 +401,17 @@ void main() {
     await tester.tap(_upgradeOf('Night Drive'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(OutlinedButton, 'Stop'), findsOneWidget);
-    expect(_says('Searched · 2 copies found'), findsOneWidget);
+    // Unfolded, it says in words where it has got to.
+    expect(_says('Downloading · 42% · 1.2 MB/s'), findsOneWidget);
+    expect(_says('42 MB · Soulseek'), findsOneWidget);
 
     // Another unfolded folds the first: one is followed at a time.
     await tester.ensureVisible(_upgradeOf('Paranoid Android'));
     await tester.pumpAndSettle();
     await tester.tap(_upgradeOf('Paranoid Android'));
     await tester.pumpAndSettle();
-    expect(_says('Searched · 2 copies found'), findsNothing);
+    expect(_says('42 MB · Soulseek'), findsNothing);
+    expect(_says('Waiting to search · 3rd in line'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, 'Stop'), findsOneWidget);
 
     // And pressed again, it folds.
@@ -397,7 +442,7 @@ void main() {
           .first,
     );
     expect(row().label, contains('Night Drive'));
-    expect(row().label, contains('Downloading · 42% · 1.2 MB/s'));
+    expect(row().tooltip, 'Downloading · 42% · 1.2 MB/s');
     expect(row().flagsCollection.isExpanded, Tristate.isFalse);
 
     await tester.tap(_upgradeOf('Night Drive'));
@@ -452,7 +497,8 @@ void main() {
     expect(find.byType(UpgradesNotes), findsOneWidget);
   });
 
-  testWidgets('when upgrades end, one note says so', (tester) async {
+  testWidgets('when upgrades end, the account button says so until they '
+      'are looked at', (tester) async {
     final server = FakeServer();
     _downloading(server, nightDriveTrackId, 0.42);
     await pumpApp(tester, desktop, server: server);
@@ -463,17 +509,60 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     await tester.pump();
 
-    expect(
-      find.text('Night Drive upgraded to ALAC · 16-bit, 44.1 kHz'),
-      findsOneWidget,
-    );
+    // Nothing is laid over the page: the account button has a tick.
+    expect(find.byType(SnackBar), findsNothing);
     expect(_mark, findsNothing);
+    expect(_ended, findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    expect(
+      _accountSays(tester),
+      contains('Night Drive upgraded to ALAC · 16-bit, 44.1 kHz'),
+    );
+    semantics.dispose();
+
+    await tester.tap(find.byTooltip('Account').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Show'));
+    expect(find.text('1 upgraded'), findsOneWidget);
+    await tester.tap(find.text('Upgrades'));
     await tester.pumpAndSettle();
     expect(find.byType(UpgradesPage), findsOneWidget);
-    expect(find.text('Ended this week'), findsOneWidget);
-    expect(find.text('Upgraded to ALAC · 16-bit, 44.1 kHz'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget);
+    expect(
+      _onPage(find.byTooltip('Upgraded to ALAC · 16-bit, 44.1 kHz')),
+      findsOneWidget,
+    );
+
+    // Looked at, they are no longer marked.
+    expect(_ended, findsNothing);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(_ended, findsNothing);
+  });
+
+  testWidgets('those that ended before today are folded away', (tester) async {
+    final server = FakeServer();
+    _downloading(server, nightDriveTrackId, 0.42);
+    server.upgradeEnds(nightDriveTrackId);
+    // Three days before the day the test's clock says it is.
+    server.upgrades[nightDriveTrackId]!['finished_at'] =
+        tester.binding.clock
+            .now()
+            .subtract(const Duration(days: 3))
+            .millisecondsSinceEpoch ~/
+        1000;
+    await pumpApp(tester, desktop, server: server);
+    await tester.pumpAndSettle();
+    await _openUpgrades(tester);
+
+    expect(find.text('Today'), findsNothing);
+    expect(find.text('Earlier this week · 1'), findsOneWidget);
+    expect(_onPage(find.text('Night Drive')), findsNothing);
+
+    await tester.tap(find.text('Earlier this week · 1'));
+    await tester.pumpAndSettle();
+    expect(_upgradeOf('Night Drive'), findsOneWidget);
+    // Wide, the row says what changed beside its mark.
+    expect(_onPage(find.text('MP3 → ALAC')), findsOneWidget);
   });
 
   testWidgets('a row says what audio an upgrade got, though its list was '
@@ -489,10 +578,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.descendant(
-        of: _row('Night Drive'),
-        matching: find.text('Downloading · 42% · 1.2 MB/s'),
-      ),
+      _marked('Night Drive', 'Downloading · 42% · 1.2 MB/s'),
       findsOneWidget,
     );
 
@@ -501,18 +587,17 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     await tester.pump();
 
+    final semantics = tester.ensureSemantics();
     expect(
-      find.text('Night Drive upgraded to FLAC · 24-bit, 96 kHz'),
+      _accountSays(tester),
+      contains('Night Drive upgraded to FLAC · 24-bit, 96 kHz'),
+    );
+    semantics.dispose();
+    expect(
+      _marked('Night Drive', 'Upgraded to FLAC · 24-bit, 96 kHz'),
       findsOneWidget,
     );
-    expect(
-      find.descendant(
-        of: _row('Night Drive'),
-        matching: find.text('Upgraded to FLAC · 24-bit, 96 kHz'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.textContaining('Upgraded to ALAC'), findsNothing);
+    expect(find.byTooltip(RegExp('^Upgraded to ALAC')), findsNothing);
   });
 
   testWidgets('an album open when an upgrade of its track ends looks again', (
@@ -522,8 +607,9 @@ void main() {
     _downloading(server, nightDriveTrackId, 0.42);
     await pumpApp(tester, desktop, server: server);
     await _openFixtures(tester);
+    // While it downloads, how fast in place of its format.
     expect(
-      find.descendant(of: _row('Night Drive'), matching: find.text('ALAC')),
+      find.descendant(of: _row('Night Drive'), matching: find.text('1.2 MB/s')),
       findsOneWidget,
     );
 
@@ -533,10 +619,7 @@ void main() {
     await tester.pump();
 
     expect(
-      find.descendant(
-        of: _row('Night Drive'),
-        matching: find.text('Upgraded to FLAC · 24-bit, 96 kHz'),
-      ),
+      _marked('Night Drive', 'Upgraded to FLAC · 24-bit, 96 kHz'),
       findsOneWidget,
     );
     expect(
@@ -546,25 +629,52 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('several ending together are counted in one note', (
-    tester,
-  ) async {
+  testWidgets('several that ended are counted together', (tester) async {
     final server = FakeServer();
     _downloading(server, nightDriveTrackId, 0.42);
     _downloading(server, paranoidAndroidTrackId, 0.1);
     await pumpApp(tester, desktop, server: server);
     await tester.pumpAndSettle();
 
-    // One ends while the other goes on: nothing is said yet.
+    // One ends while the other goes on: the ring still counts what is
+    // under way.
     server.upgradeEnds(nightDriveTrackId);
     await tester.pump(const Duration(seconds: 4));
     await tester.pump();
-    expect(find.byType(SnackBar), findsNothing);
+    expect(_counts(1), findsOneWidget);
+    expect(_ended, findsNothing);
 
     server.upgradeEnds(paranoidAndroidTrackId, error: 'Nothing was found.');
     await tester.pump(const Duration(seconds: 4));
     await tester.pump();
-    expect(find.text('1 upgraded, 1 not'), findsOneWidget);
+    expect(_ended, findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    expect(_accountSays(tester), contains('1 upgraded, 1 not'));
+    semantics.dispose();
+  });
+
+  testWidgets('when none got better audio, the account button has a cross', (
+    tester,
+  ) async {
+    final server = FakeServer();
+    _downloading(server, nightDriveTrackId, 0.42);
+    await pumpApp(tester, desktop, server: server);
+    await tester.pumpAndSettle();
+
+    server.upgradeEnds(nightDriveTrackId, error: 'Nothing was found.');
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(_ended, findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AccountButton),
+        matching: find.byIcon(Icons.close),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Account').first);
+    await tester.pumpAndSettle();
+    expect(find.text('1 not upgraded'), findsOneWidget);
   });
 
   testWidgets('an upgrade someone stopped ends without a note', (tester) async {
@@ -581,6 +691,13 @@ void main() {
 
     expect(find.byType(SnackBar), findsNothing);
     expect(_mark, findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AccountButton),
+        matching: find.byType(Icon),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('the account menu leads to upgrades, even when there are none', (
@@ -613,14 +730,8 @@ void main() {
 
     expect(server.upgrades[nightDriveTrackId]?['state'], 'queued');
     expect(_mark, findsNothing);
-    // The album still says where each of its tracks has got to.
-    expect(
-      find.descendant(
-        of: _row('Night Drive'),
-        matching: find.text('Waiting to search · next'),
-      ),
-      findsOneWidget,
-    );
+    // The album still marks where each of its tracks has got to.
+    expect(_marked('Night Drive', 'Waiting to search · next'), findsOneWidget);
   });
 
   testWidgets('without anywhere to look, asking says who can fix that', (
@@ -662,15 +773,9 @@ void main() {
     await tester.pump();
 
     expect(app.server.upgrades[nightDriveTrackId]?['state'], 'queued');
-    // Each track waiting for better audio says where it is in line, and
-    // the account button counts them: no note is needed to say so.
-    expect(
-      find.descendant(
-        of: _row('Night Drive'),
-        matching: find.text('Waiting to search · next'),
-      ),
-      findsOneWidget,
-    );
+    // Each track waiting for better audio is marked, saying where it is in
+    // line, and the account button counts them: no note is needed.
+    expect(_marked('Night Drive', 'Waiting to search · next'), findsOneWidget);
     expect(_counts(1), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
 
@@ -678,7 +783,7 @@ void main() {
     app.server.upgrades.clear();
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Waiting to search'), findsNothing);
+    expect(find.byType(UpgradeMark), findsNothing);
     expect(_mark, findsNothing);
   });
 }

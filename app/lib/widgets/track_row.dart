@@ -100,6 +100,8 @@ class TrackRow extends StatefulWidget {
     this.format,
     this.duration,
     this.availability,
+    this.mark,
+    this.progress,
     this.favourite,
     this.menu,
     this.contextMenu,
@@ -138,6 +140,14 @@ class TrackRow extends StatefulWidget {
 
   /// Where its audio is: streamed, on the server, or downloaded.
   final Availability? availability;
+
+  /// What stands in place of the [availability] mark while something more
+  /// is under way, such as how looking for better audio is going.
+  final Widget? mark;
+
+  /// How far what is under way has got, in place of the status words
+  /// where there is room for it: not on a phone.
+  final Widget? progress;
 
   /// The heart, for tracks that can be favourites.
   final Widget? favourite;
@@ -259,18 +269,21 @@ class _TrackRowState extends State<TrackRow> {
               final columns =
                   widget.album != null &&
                   constraints.maxWidth >= TrackRow.columnsFrom;
-              final status =
-                  widget.status ?? (isPhone(context) ? null : widget.format);
-              final statusText = status == null || status.isEmpty
-                  ? null
-                  : Text(
-                      status,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: widget.enabled
-                            ? colors.textSecondary
-                            : colors.textMuted,
-                      ),
-                    );
+              final phone = isPhone(context);
+              final status = widget.status ?? (phone ? null : widget.format);
+              final progress = phone ? null : widget.progress;
+              final statusText =
+                  progress ??
+                  (status == null || status.isEmpty
+                      ? null
+                      : Text(
+                          status,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: widget.enabled
+                                ? colors.textSecondary
+                                : colors.textMuted,
+                          ),
+                        ));
               return ListTile(
                 enabled: widget.enabled,
                 selected: widget.current,
@@ -309,7 +322,12 @@ class _TrackRowState extends State<TrackRow> {
                         padding: const EdgeInsets.only(right: 8),
                         child: statusText,
                       ),
-                    if (widget.availability case final availability?)
+                    if (widget.mark case final mark?)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: mark,
+                      )
+                    else if (widget.availability case final availability?)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: AvailabilityMark(

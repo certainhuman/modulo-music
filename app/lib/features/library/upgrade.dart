@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/features/admin/admin_format.dart';
+import 'package:modulo/features/upgrades/upgrade_parts.dart';
 import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -161,7 +162,6 @@ class _UpgradeDetailState extends ConsumerState<UpgradeDetail> {
   Widget _content(BuildContext context, TrackUpgrade upgrade) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
-    final current = upgrade.current;
     final status = upgrade.status;
     final canChoose =
         upgrade.isAvailable && !upgrade.isBusy && upgrade.offers.isNotEmpty;
@@ -170,75 +170,153 @@ class _UpgradeDetailState extends ConsumerState<UpgradeDetail> {
         (upgrade.state == UpgradeState.failed ||
             upgrade.state == UpgradeState.stopped);
     final small = _smallButton(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // Once upgraded, the last step says what from and what to.
-        if (upgrade.state != UpgradeState.done)
-          Text(
-            current == null ? 'No audio yet.' : 'Now: ${current.description}',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.textSecondary,
-            ),
-          ),
-        if (status.state != null) UpgradeTimeline(upgrade: upgrade),
-        if (!upgrade.isAvailable && !upgrade.isBusy)
-          Padding(
-            padding: const EdgeInsets.only(top: Space.xs),
-            child: Text(nowhereToLook, style: theme.textTheme.bodySmall),
-          )
-        else
-          Wrap(
-            spacing: Space.sm,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (upgrade.isBusy && status.canStop)
-                OutlinedButton.icon(
-                  style: small,
-                  icon: const Icon(Icons.stop_circle_outlined),
-                  label: const Text('Stop'),
-                  onPressed: _busy
-                      ? null
-                      : () => _ask((api) => api.stopUpgrade(_trackId)),
-                )
-              else if (!upgrade.isBusy)
-                FilledButton.tonalIcon(
-                  style: small,
-                  icon: const Icon(Icons.refresh),
-                  label: Text(
-                    status.state == null ? 'Find better audio' : 'Look again',
-                  ),
-                  onPressed: _busy
-                      ? null
-                      : () => _ask((api) => api.requestTrackUpgrade(_trackId)),
+    final quiet = theme.textTheme.bodySmall?.copyWith(
+      color: colors.textSecondary,
+    );
+    final now = ref.read(clockProvider)();
+    final facts = upgradeFacts(upgrade, now: now);
+    // Why it ended without better audio: said once, by the copies given
+    // up on where there were any.
+    final tried = upgrade.isBusy ? const <UpgradeTried>[] : status.tried;
+    final why = status.state == UpgradeState.failed && tried.isEmpty
+        ? status.error
+        : null;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Narrow, the row over this has only its mark, so this says where
+        // it has got to in words; wide, the row says it beside the mark.
+        final narrow = constraints.maxWidth < upgradeWordsFrom;
+        final words = narrow
+            ? upgradeWords(status, now: now, quietToo: true)
+            : null;
+        final factsText = facts == null
+            ? null
+            : Text(
+                facts,
+                style: quiet,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (status.state != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Row(
+                  children: [
+                    UpgradeStepStrip(marks: upgradeStepMarks(upgrade)),
+                    const SizedBox(width: Space.md),
+                    Expanded(
+                      child: words != null
+                          ? Text(
+                              // Once upgraded, the facts say to what.
+                              status.state == UpgradeState.done
+                                  ? 'Upgraded'
+                                  : words.text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: upgradeToneColor(context, words.tone),
+                              ),
+                            )
+                          : factsText ?? const SizedBox.shrink(),
+                    ),
+                  ],
                 ),
-              if (upgrade.offers.isNotEmpty)
-                TextButton.icon(
-                  style: small,
-                  icon: Icon(
-                    showOffers ? Icons.expand_less : Icons.expand_more,
-                  ),
-                  label: Text('Copies found (${upgrade.offers.length})'),
-                  onPressed: () => setState(() => _showOffers = !showOffers),
+              ),
+            if (words != null || status.state == null) ?factsText,
+            if (why != null)
+              Text(
+                why,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
                 ),
-            ],
-          ),
-        if (showOffers)
-          for (final offer in upgrade.offers)
-            _OfferTile(
-              offer: offer,
-              onChoose: canChoose && !offer.chosen && !_busy
-                  ? () => _ask(
-                      (api) => api.chooseUpgrade(
-                        _trackId,
-                        source: offer.source,
-                        offerId: offer.id,
-                      ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            for (final copy in tried)
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: [
+                        copy.copy.sourceName,
+                        ?copy.copy.quality,
+                      ].join(' · '),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    TextSpan(text: ': ${copy.reason}'),
+                  ],
+                ),
+                style: quiet,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            if (!upgrade.isAvailable && !upgrade.isBusy)
+              Padding(
+                padding: const EdgeInsets.only(top: Space.xs),
+                child: Text(nowhereToLook, style: theme.textTheme.bodySmall),
+              )
+            else
+              Wrap(
+                spacing: Space.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (upgrade.isBusy && status.canStop)
+                    OutlinedButton.icon(
+                      style: small,
+                      icon: const Icon(Icons.stop_circle_outlined),
+                      label: const Text('Stop'),
+                      onPressed: _busy
+                          ? null
+                          : () => _ask((api) => api.stopUpgrade(_trackId)),
                     )
-                  : null,
-            ),
-      ],
+                  else if (!upgrade.isBusy)
+                    FilledButton.tonalIcon(
+                      style: small,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(
+                        status.state == null
+                            ? 'Find better audio'
+                            : 'Look again',
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () => _ask(
+                              (api) => api.requestTrackUpgrade(_trackId),
+                            ),
+                    ),
+                  if (upgrade.offers.isNotEmpty)
+                    TextButton.icon(
+                      style: small,
+                      icon: Icon(
+                        showOffers ? Icons.expand_less : Icons.expand_more,
+                      ),
+                      label: Text('Copies · ${upgrade.offers.length}'),
+                      onPressed: () =>
+                          setState(() => _showOffers = !showOffers),
+                    ),
+                ],
+              ),
+            if (showOffers)
+              for (final offer in upgrade.offers)
+                _OfferTile(
+                  offer: offer,
+                  onChoose: canChoose && !offer.chosen && !_busy
+                      ? () => _ask(
+                          (api) => api.chooseUpgrade(
+                            _trackId,
+                            source: offer.source,
+                            offerId: offer.id,
+                          ),
+                        )
+                      : null,
+                ),
+          ],
+        );
+      },
     );
   }
 }
@@ -248,252 +326,122 @@ class _UpgradeDetailState extends ConsumerState<UpgradeDetail> {
 String megabytes(int size) =>
     '${(size / 1000000).toStringAsFixed(size < 10000000 ? 1 : 0)} MB';
 
+/// How wide an unfolded upgrade is from which the row over it says in
+/// words where it has got to, beside its mark.
+const upgradeWordsFrom = 420.0;
+
 /// How a step of an upgrade stands.
 enum StepMark { done, current, ahead, failed }
 
-/// One step of an upgrade, as its row on the Upgrades page shows it.
-class UpgradeStepView {
-  const UpgradeStepView({
-    required this.title,
-    required this.mark,
-    this.details = const [],
-    this.progress,
-    this.tone,
-  });
-
-  final String title;
-  final StepMark mark;
-
-  /// Lines under the title.
-  final List<String> details;
-
-  /// How far along, for a bar under it.
-  final double? progress;
-
-  /// How the title is coloured, where not as its mark says.
-  final UpgradeTone? tone;
-}
-
-/// The steps of an upgrade, from searching to putting the new audio in
-/// place, each with how it stands.
-List<UpgradeStepView> upgradeSteps(
-  TrackUpgrade upgrade, {
-  required DateTime now,
-  required String Function(DateTime) timeOfDay,
-}) {
+/// How each of an upgrade's three steps stands: searching, downloading, and
+/// checking and putting the new audio in place.
+List<StepMark> upgradeStepMarks(TrackUpgrade upgrade) {
   final status = upgrade.status;
-  final stage = status.stage;
-  final step = stage?.step;
-  final state = status.state;
-  final found = upgrade.offers.length;
-  final searchedWords = switch (found) {
-    0 => 'Searched · nothing found',
-    1 => 'Searched · 1 copy found',
-    _ => 'Searched · $found copies found',
-  };
-  final ended = !status.isBusy;
-  final failed = state == UpgradeState.failed;
-  final stopped = state == UpgradeState.stopped;
-  // An upgrade that ended before a copy was fetched ended at the search. A
-  // copy being fetched is marked chosen, and one given up on is listed.
+  if (status.isBusy) {
+    return switch (status.stage?.step) {
+      null || UpgradeStep.waiting || UpgradeStep.searching => const [
+        StepMark.current,
+        StepMark.ahead,
+        StepMark.ahead,
+      ],
+      UpgradeStep.found || UpgradeStep.fetching => const [
+        StepMark.done,
+        StepMark.current,
+        StepMark.ahead,
+      ],
+      UpgradeStep.checking => const [
+        StepMark.done,
+        StepMark.done,
+        StepMark.current,
+      ],
+    };
+  }
+  if (status.state == UpgradeState.done) {
+    return const [StepMark.done, StepMark.done, StepMark.done];
+  }
+  // It ended at the search unless a copy was fetched: one being fetched is
+  // marked chosen, and one given up on is listed.
   final fetched =
       upgrade.offers.any((offer) => offer.chosen) || status.tried.isNotEmpty;
-  final endedAtSearch = ended && !fetched && state != UpgradeState.done;
-
-  final search = switch (step) {
-    UpgradeStep.waiting || UpgradeStep.searching => UpgradeStepView(
-      title: stageWords(stage!).text,
-      mark: StepMark.current,
-      details: [
-        if (step == UpgradeStep.waiting && status.requestedAt != null)
-          'Asked ${formatAgo(status.requestedAt!, now)}',
-      ],
-    ),
-    _ when endedAtSearch && (failed || stopped) => UpgradeStepView(
-      title: stopped ? 'Stopped before a copy was fetched' : searchedWords,
-      mark: StepMark.failed,
-      details: [if (failed) ?status.error],
-    ),
-    _ => UpgradeStepView(title: searchedWords, mark: StepMark.done),
-  };
-
-  final UpgradeStepView download;
-  if (step == UpgradeStep.waiting || step == UpgradeStep.searching) {
-    download = const UpgradeStepView(title: 'Download', mark: StepMark.ahead);
-  } else if (step == UpgradeStep.found) {
-    download = UpgradeStepView(
-      title: stageWords(stage!).text,
-      mark: StepMark.current,
-      tone: UpgradeTone.waiting,
-    );
-  } else if (step == UpgradeStep.fetching) {
-    final copy = stage!.copy;
-    final transfer = stage.transfer;
-    final words = stageWords(stage);
-    download = UpgradeStepView(
-      title: words.text,
-      mark: StepMark.current,
-      tone: words.tone,
-      progress: transfer?.fraction,
-      details: [
-        if (copy != null)
-          [
-            ?copy.quality,
-            if (copy.sizeBytes case final size?) megabytes(size),
-          ].join(' · '),
-        if (copy != null) [copy.sourceName, ?copy.detail].join(': '),
-        if (transfer?.peers case final peers? when peers > 0)
-          peers == 1 ? '1 sharing it' : '$peers sharing it',
-        if (stage.attempts case final attempts? when attempts > 1)
-          'Copy ${stage.attempt ?? 1} of up to $attempts',
-        if (stage.since case final since?)
-          'For ${formatSpan(now.difference(since))}',
-        if (stage.givesUpAt case final at?) 'Gives up at ${timeOfDay(at)}',
-      ],
-    );
-  } else if (step == UpgradeStep.checking || state == UpgradeState.done) {
-    download = const UpgradeStepView(title: 'Downloaded', mark: StepMark.done);
-  } else if (endedAtSearch) {
-    download = const UpgradeStepView(title: 'Download', mark: StepMark.ahead);
-  } else {
-    download = UpgradeStepView(
-      title: stopped
-          ? 'Stopped while downloading'
-          : 'No copy turned out better',
-      mark: StepMark.failed,
-      details: [if (failed) ?status.error],
-    );
-  }
-
-  final audioNow = upgrade.current?.description;
-  final replace = switch (state) {
-    _ when step == UpgradeStep.checking => const UpgradeStepView(
-      title: 'Checking and putting it in place…',
-      mark: StepMark.current,
-    ),
-    UpgradeState.done => UpgradeStepView(
-      title: 'Upgraded',
-      mark: StepMark.done,
-      tone: UpgradeTone.done,
-      details: [
-        switch ((status.replaced, audioNow)) {
-          (final before?, final after?) => '$before → $after',
-          (null, final after?) => 'Now $after',
-          _ => 'The track has new audio',
-        },
-        if (status.finishedAt case final at?) formatAgo(at, now),
-      ],
-    ),
-    _ => const UpgradeStepView(
-      title: 'Check and put in place',
-      mark: StepMark.ahead,
-    ),
-  };
-  return [search, download, replace];
+  return fetched
+      ? const [StepMark.done, StepMark.failed, StepMark.ahead]
+      : const [StepMark.failed, StepMark.ahead, StepMark.ahead];
 }
 
-/// An upgrade's steps so far, each in a line: what was done, the copy being
-/// fetched, how it ended, and the copies given up on and why. A step not
-/// reached yet is not listed, and the one under way is not named again
-/// where the row over it already says so: only what there is to add.
-class UpgradeTimeline extends ConsumerWidget {
-  const UpgradeTimeline({super.key, required this.upgrade});
+/// What an unfolded upgrade says of the audio, in a line: the copy on its
+/// way, as "FLAC · 24-bit, 96 kHz · 42 MB · Soulseek", or once done what it
+/// replaced and when. Not the audio the track has otherwise: `null` while
+/// there is nothing more to say.
+String? upgradeFacts(TrackUpgrade upgrade, {required DateTime now}) {
+  final status = upgrade.status;
+  final stage = status.isBusy ? status.stage : null;
+  final copy = stage?.copy;
+  if (status.state == UpgradeState.done) {
+    final facts = [
+      if ((status.replaced, upgrade.current?.description) case (
+        final before?,
+        final after?,
+      ))
+        '$before → $after',
+      if (status.finishedAt case final at?) formatAgo(at, now),
+    ];
+    return facts.isEmpty ? null : facts.join(' · ');
+  }
+  if (copy != null) {
+    final attempt = stage!.attempt ?? 1;
+    return [
+      copy.quality ?? copy.title,
+      if (copy.sizeBytes case final size?) megabytes(size),
+      copy.sourceName,
+      if (attempt > 1)
+        switch (stage.attempts) {
+          final attempts? => 'copy $attempt of $attempts',
+          null => 'copy $attempt',
+        },
+    ].join(' · ');
+  }
+  return null;
+}
 
-  final TrackUpgrade upgrade;
+/// An upgrade's three steps as a row of icons, each coloured by how it
+/// stands: searching, downloading, then checking and putting it in place.
+/// Only for the eye: the words beside it, or the row's mark, say it.
+class UpgradeStepStrip extends StatelessWidget {
+  const UpgradeStepStrip({super.key, required this.marks});
+
+  final List<StepMark> marks;
+
+  static const _icons = [Icons.search, Icons.arrow_downward, Icons.graphic_eq];
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
-    final localizations = MaterialLocalizations.of(context);
-    final steps = upgradeSteps(
-      upgrade,
-      now: ref.read(clockProvider)(),
-      timeOfDay: (at) => localizations.formatTimeOfDay(
-        TimeOfDay.fromDateTime(at),
-        alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-      ),
+    Color colour(StepMark mark) => switch (mark) {
+      StepMark.done => colors.textSecondary,
+      StepMark.current => theme.colorScheme.primary,
+      StepMark.ahead => colors.textMuted.withValues(alpha: 0.5),
+      StepMark.failed => theme.colorScheme.error,
+    };
+    final join = SizedBox(
+      width: 10,
+      height: 1,
+      child: ColoredBox(color: colors.textMuted.withValues(alpha: 0.4)),
     );
-    final small = theme.textTheme.bodySmall;
-    final quiet = small?.copyWith(color: colors.textSecondary);
-
-    Widget line(Widget mark, List<InlineSpan> words) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+    return ExcludeSemantics(
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // Level with the first line of what it marks.
-          SizedBox(width: 16, height: 18, child: Center(child: mark)),
-          const SizedBox(width: Space.sm),
-          Expanded(
-            child: Text.rich(
-              TextSpan(children: words),
-              style: quiet,
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          for (final (index, mark) in marks.indexed) ...[
+            if (index > 0) ...[
+              const SizedBox(width: 3),
+              join,
+              const SizedBox(width: 3),
+            ],
+            Icon(_icons[index], size: 15, color: colour(mark)),
+          ],
         ],
       ),
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final step in steps)
-          if (step.mark != StepMark.ahead)
-            switch (step) {
-              // Under way: the row says what; this, the rest.
-              UpgradeStepView(mark: StepMark.current) =>
-                step.details.isEmpty
-                    ? const SizedBox.shrink()
-                    : line(
-                        step.progress == null
-                            ? WaitingMark(
-                                color: theme.colorScheme.primary,
-                                size: 12,
-                              )
-                            : SmallSpinner(size: 12, value: step.progress),
-                        [TextSpan(text: step.details.join(' · '))],
-                      ),
-              UpgradeStepView(mark: StepMark.failed) => line(
-                Icon(
-                  Icons.error_outline,
-                  size: 14,
-                  color: theme.colorScheme.error,
-                ),
-                [
-                  TextSpan(
-                    text: step.title,
-                    style: small?.copyWith(color: theme.colorScheme.error),
-                  ),
-                  // Why, unless the copies given up on, listed next, say.
-                  if (step.details.isNotEmpty && upgrade.status.tried.isEmpty)
-                    TextSpan(text: ' · ${step.details.join(' · ')}'),
-                ],
-              ),
-              // Better audio arrived: the row says so; this, from what.
-              UpgradeStepView(tone: UpgradeTone.done) => line(
-                Icon(Icons.check, size: 14, color: theme.colorScheme.primary),
-                [TextSpan(text: step.details.join(' · '))],
-              ),
-              _ => line(
-                Icon(Icons.check, size: 14, color: colors.textSecondary),
-                [
-                  TextSpan(text: [step.title, ...step.details].join(' · ')),
-                ],
-              ),
-            },
-        for (final copy in upgrade.status.tried)
-          line(Icon(Icons.close, size: 14, color: colors.textMuted), [
-            TextSpan(
-              text: [copy.copy.sourceName, ?copy.copy.quality].join(' · '),
-              style: small,
-            ),
-            TextSpan(text: ': ${copy.reason}'),
-          ]),
-      ],
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/sign_out.dart';
 import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/features/upgrades/upgrades_status.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -51,18 +52,23 @@ class AccountButton extends ConsumerWidget {
           value: () => showDevices(shell),
           child: const Text('Devices'),
         ),
-        // With, while any waits or is under way, how they are going.
+        // With, while any waits or is under way, how they are going, and
+        // once they ended, how, until they are looked at.
         PopupMenuItem(
           value: () => openUpgrades(ref),
-          child: switch (ref.read(upgradesSummaryProvider)) {
+          child: switch (ref.read(upgradesSummaryProvider)?.brief ??
+              switch (ref.read(endedUnseenProvider)) {
+                final ended when ended.isNotEmpty => endedBrief(ended),
+                _ => null,
+              }) {
             null => const Text('Upgrades'),
-            final summary => Row(
+            final brief => Row(
               children: [
                 const Text('Upgrades'),
                 const SizedBox(width: Space.lg),
                 Flexible(
                   child: Text(
-                    summary.brief,
+                    brief,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelMedium?.copyWith(

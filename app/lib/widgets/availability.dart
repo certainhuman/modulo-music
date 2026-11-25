@@ -33,13 +33,6 @@ enum Availability {
     explanation: 'Your server is getting its audio',
   ),
 
-  /// The server has its audio, and is looking for better.
-  upgrading(
-    icon: Icons.cloud_sync_outlined,
-    label: 'Upgrading',
-    explanation: 'On your server, which is looking for better audio',
-  ),
-
   /// The server has its audio.
   onServer(
     icon: Icons.cloud_done_outlined,

@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
-import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 
@@ -48,8 +48,10 @@ extension UpgradesSummaryWords on UpgradesSummary {
 
 /// Marks what leads to the upgrades, the account button, while any the
 /// signed-in person asked for waits or is under way: a ring round it that
-/// fills as the one furthest along downloads, and how many there are. It
-/// takes no room of its own, and is not there with nothing under way.
+/// fills as the one furthest along downloads, and how many there are. Once
+/// they have all ended, a whole ring and a tick, or a cross where none got
+/// better audio, until the person looks at them. It takes no room of its
+/// own, and is not there with nothing to say.
 class UpgradesMark extends ConsumerWidget {
   const UpgradesMark({super.key, required this.child});
 
@@ -59,11 +61,25 @@ class UpgradesMark extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final summary = ref.watch(upgradesSummaryProvider);
-    if (summary == null) return child;
+    final ended = ref.watch(endedUnseenProvider);
+    if (summary == null && ended.isEmpty) return child;
     final theme = Theme.of(context);
-    final color = theme.colorScheme.onSurface;
+    final colors = ModuloColors.of(context);
+    final upgraded = ended.any(
+      (item) => item.status.state == UpgradeState.done,
+    );
+    // While some are under way, as the rest of the screen is; once they
+    // ended, in colour where better audio arrived.
+    final color = summary != null
+        ? theme.colorScheme.onSurface
+        : upgraded
+        ? colors.accent
+        : colors.textMuted;
+    final onColor = summary != null || upgraded
+        ? colors.canvas
+        : theme.colorScheme.surface;
     return Semantics(
-      label: summary.said,
+      label: summary?.said ?? endedNote(ended),
       child: Stack(
         clipBehavior: Clip.none,
         alignment: Alignment.center,
@@ -75,14 +91,22 @@ class UpgradesMark extends ConsumerWidget {
               child: ExcludeSemantics(
                 child: Padding(
                   padding: const EdgeInsets.all(1),
-                  // Still, until how far along is known: it marks that
-                  // something is under way, and need not turn to say so.
-                  child: CircularProgressIndicator(
-                    value: summary.fraction ?? 0,
-                    strokeWidth: 2,
-                    color: color,
-                    backgroundColor: color.withValues(alpha: 0.25),
-                  ),
+                  child: summary != null
+                      // Still, until how far along is known: it marks that
+                      // something is under way, and need not turn to say
+                      // so.
+                      ? CircularProgressIndicator(
+                          value: summary.fraction ?? 0,
+                          strokeWidth: 2,
+                          color: color,
+                          backgroundColor: color.withValues(alpha: 0.25),
+                        )
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: color, width: 2),
+                          ),
+                        ),
                 ),
               ),
             ),
@@ -103,17 +127,25 @@ class UpgradesMark extends ConsumerWidget {
                       minHeight: 16,
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: summary != null ? 4 : 0,
+                      ),
                       child: Center(
                         widthFactor: 1,
                         heightFactor: 1,
-                        child: Text(
-                          '${summary.count}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: ModuloColors.of(context).canvas,
-                            height: 1,
-                          ),
-                        ),
+                        child: summary != null
+                            ? Text(
+                                '${summary.count}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: onColor,
+                                  height: 1,
+                                ),
+                              )
+                            : Icon(
+                                upgraded ? Icons.check : Icons.close,
+                                size: 12,
+                                color: onColor,
+                              ),
                       ),
                     ),
                   ),
@@ -127,10 +159,35 @@ class UpgradesMark extends ConsumerWidget {
   }
 }
 
-/// Says, in a note at the bottom, when the upgrades the signed-in person
-/// asked for have all ended: one by name, several counted, and never one
-/// the person stopped themselves. It shows nothing itself, and is kept in
-/// the shell so that it hears of them on whatever page.
+/// The upgrades the signed-in person asked for that ended since they last
+/// looked at the Upgrades page, newest last: never one they stopped
+/// themselves. Whoever signs in next starts with none.
+class EndedUnseen extends Notifier<List<UpgradeItem>> {
+  @override
+  List<UpgradeItem> build() {
+    ref.watch(sessionProvider.select((session) => session.value?.identity));
+    return const [];
+  }
+
+  void heard(UpgradeItem item) => state = [
+    for (final seen in state)
+      if (seen.listed.track.id != item.listed.track.id) seen,
+    item,
+  ];
+
+  /// The Upgrades page showed them.
+  void seen() {
+    if (state.isNotEmpty) state = const [];
+  }
+}
+
+final endedUnseenProvider = NotifierProvider<EndedUnseen, List<UpgradeItem>>(
+  EndedUnseen.new,
+);
+
+/// Hears of the upgrades the signed-in person asked for ending, on whatever
+/// page, for the account button to mark: kept in the shell, and showing
+/// nothing itself. Nothing is laid over the page to say so.
 class UpgradesNotes extends ConsumerStatefulWidget {
   const UpgradesNotes({super.key});
 
@@ -139,10 +196,8 @@ class UpgradesNotes extends ConsumerStatefulWidget {
 }
 
 class _UpgradesNotesState extends ConsumerState<UpgradesNotes> {
-  /// Tracks seen waiting or under way, and how each ended since the last
-  /// note, by track.
+  /// Tracks seen waiting or under way.
   final _watched = <String>{};
-  final _ended = <String, UpgradeItem>{};
 
   void _heard(Upgrades upgrades) {
     for (final item in upgrades.items) {
@@ -151,24 +206,9 @@ class _UpgradesNotesState extends ConsumerState<UpgradesNotes> {
         _watched.add(id);
       } else if (_watched.remove(id) &&
           item.status.state != UpgradeState.stopped) {
-        _ended[id] = item;
+        ref.read(endedUnseenProvider.notifier).heard(item);
       }
     }
-    if (upgrades.busy.isNotEmpty || _ended.isEmpty) return;
-    final ended = _ended.values.toList();
-    _ended.clear();
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(endedNote(ended)),
-        action: SnackBarAction(
-          label: 'Show',
-          onPressed: () {
-            if (mounted) openUpgrades(ref);
-          },
-        ),
-      ),
-    );
   }
 
   @override

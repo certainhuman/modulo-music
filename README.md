@@ -1579,44 +1579,53 @@ said, so Home shows offline too. Pull down to refresh it.
 ### Better audio
 
 The menu at the end of a track's row (held, on a phone) has **Find better
-audio**, which asks the server to look there and then: the row says how it
+audio**, which asks the server to look there and then: the row marks how it
 is going from then on. An album's own menu asks for better audio for all of
 its tracks.
 
-**Upgrades**, a page like Settings, lists the upgrades you asked for: under
-way, waiting, and ended this week. The account menu leads to it, and so
-does the menu of a track you asked about lately, which has **See how the
-upgrade is going**, or **went**, in place of Find better audio, and opens
-the page with that track's row unfolded. A row says in a line where its
-upgrade has got to: waiting its turn to search and its place in line;
-searching; downloading, how far along and how fast, or where it waits
-instead (in the sharer's queue and its place there, for a free slot, for a
-torrent's metadata, or stalled with nobody sharing it); checking it and
-putting it in place; and how it ended. Pressed, it unfolds where it is, one
-at a time, into what there is to add, a line each and only for what has
-happened: the audio the track has now (such as "Opus · 130 kbps"); how many
-copies the search found; the copy being downloaded, with its quality, size,
-source and sharer, which try it is, and when the source gives up on it; the
-copies given up on, each with why; and at the end "MP3 · 320 kbps → FLAC ·
-16-bit, 44.1 kHz". **Stop** stops it, for whoever asked or an
-administrator, and **Look again** asks once more. **Copies found** lists
-what the sources offered; once the server is done, any other can be chosen
-with **Use**.
+While an upgrade waits or is under way, the track's row shows it in place
+of the mark for where its audio is, as an icon for each step: an hourglass
+waiting its turn to search, a magnifier searching, an arrow in a dotted
+ring once a copy is chosen and waits (in the sharer's queue, for a free
+slot, for a torrent's metadata), an arrow in a ring that fills as it
+downloads, a pause where it stalled, and a waveform while it is checked and
+put in place. The rings turn while it is at it, unless the device asks for
+less motion. Pointed at, or to a screen reader, the mark says it in words:
+"Waiting to search · 3rd in line", "In the sharer's queue · #12",
+"Downloading · 42% · 1.2 MB/s". Where there is room (not on a phone), a
+download also says how fast it comes in place of the audio's format. For an hour after better audio arrives, the mark is a sparkle; an
+upgrade that found nothing better leaves the row as it was, as the track
+plays as before. On an album's page that is anyone's upgrade; elsewhere
+(favourites, playlists), the ones you asked for.
 
-While an upgrade waits or is under way, the track's row says where it is in
-place of its artist, as "Waiting to search · 3rd in line", "In the sharer's
-queue · #12" or "Downloading · 42% · 1.2 MB/s", and for an hour after it
-ends, "Upgraded to FLAC · 16-bit, 44.1 kHz" or "Not upgraded" and why. On
-an album's page that is anyone's upgrade; elsewhere (favourites,
-playlists), the ones you asked for.
+**Upgrades**, a page like Settings, lists the upgrades you asked for: those
+under way and waiting, in the order they will be dealt with, then those that
+ended today, with the rest of the week folded under **Earlier this week**.
+The account menu leads to it, and so does the menu of a track you asked
+about lately, which has **See how the upgrade is going**, or **went**, in
+place of Find better audio, and opens the page with that track's row
+unfolded. A row is the track, its artist and the same mark; where there is
+room, a word or two beside it ("Searching", "3rd in line", "MP3 → FLAC",
+"Not upgraded"), or how far along a download is and how fast ("42% · 1.2 MB/s").
+Pressed, it unfolds where it is, one at a time: its three steps as icons
+(search, download, check), coloured by how each stands, then in a line the
+copy on its way, as "FLAC · 24-bit, 96 kHz · 42 MB · Soulseek", or once
+done what it replaced and when.
+On a phone it also says where it has got to in words. An upgrade that found
+nothing better says why, or lists the copies given up on with why. **Stop**
+stops it, for whoever asked or an administrator, and **Look again** asks
+once more. **Copies** lists what the sources offered; once the server is
+done, any other can be chosen with **Use**.
 
 While any upgrade you asked for waits or is under way, the account button
 is marked with how many there are, in a ring that fills as the one furthest
 along downloads; nothing is laid over the page. Its menu's **Upgrades**
 says the same in a word or two ("4 · 42%"), and to a screen reader the
 button says it in full: "Upgrading 4 · Airbag 42%". When they have all
-ended, a note says so, once: one by name, several counted, never one you
-stopped.
+ended, the ring is whole, with a tick where any got better audio and a
+cross where none did, until you open Upgrades; the menu says "2 upgraded,
+1 not", and a screen reader hears one by name or several counted. One you
+stopped yourself is not marked.
 The app asks the server every three seconds while any is under way, and
 every minute otherwise. A copy saved on the device is replaced too, the
 next time the album is opened.

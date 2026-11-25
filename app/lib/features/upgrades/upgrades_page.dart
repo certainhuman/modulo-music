@@ -3,9 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/upgrade.dart';
-import 'package:modulo/features/upgrades/upgrade_parts.dart';
+import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
+import 'package:modulo/features/upgrades/upgrades_status.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
@@ -42,12 +43,21 @@ void openUpgrades(WidgetRef ref, {String? trackId}) {
   openPlace(ref, const UpgradesPlace());
 }
 
-/// The upgrades the signed-in person asked for: those under way, those
-/// waiting, and those that ended in the last week. Each unfolds, where it
-/// is, into its steps, the copies found for it, and what can be done about
-/// it.
-class UpgradesPage extends ConsumerWidget {
+/// The upgrades the signed-in person asked for: those under way and those
+/// waiting, in the order they will be dealt with, then those that ended
+/// today. Those that ended earlier in the week are folded away. Each row
+/// unfolds, where it is, into its steps, the copies found for it, and what
+/// can be done about it.
+class UpgradesPage extends ConsumerStatefulWidget {
   const UpgradesPage({super.key});
+
+  @override
+  ConsumerState<UpgradesPage> createState() => _UpgradesPageState();
+}
+
+class _UpgradesPageState extends ConsumerState<UpgradesPage> {
+  /// Whether those that ended before today are shown.
+  bool _earlier = false;
 
   static bool _underWay(UpgradeItem item) =>
       item.status.isBusy &&
@@ -58,23 +68,51 @@ class UpgradesPage extends ConsumerWidget {
         _ => false,
       };
 
+  /// What ended is seen once this page shows it.
+  void _seen() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) ref.read(endedUnseenProvider.notifier).seen();
+  });
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void initState() {
+    super.initState();
+    _seen();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
+    ref.listen(endedUnseenProvider, (_, ended) {
+      if (ended.isNotEmpty) _seen();
+    });
     final online = ref.watch(onlineProvider);
     final upgrades = ref.watch(upgradesProvider);
     final items = upgrades.value?.items;
+    final unfolded = ref.watch(unfoldedUpgradeProvider);
+    final now = ref.read(clockProvider)();
+    // Today, or later still by a server's clock ahead of this device's.
+    final startOfToday = DateUtils.dateOnly(now.toLocal());
+    bool today(UpgradeItem item) => switch (item.status.finishedAt) {
+      final at? => !at.toLocal().isBefore(startOfToday),
+      null => true,
+    };
     final underWay = [...?items?.where(_underWay)];
     final waiting = [
       ...?items?.where((item) => item.status.isBusy && !_underWay(item)),
     ];
-    final ended = [...?items?.where((item) => !item.status.isBusy)];
     // Waiting ones in the order they will be dealt with.
     waiting.sort(
       (a, b) =>
           (a.status.stage?.ahead ?? 0).compareTo(b.status.stage?.ahead ?? 0),
     );
+    final ended = [...?items?.where((item) => !item.status.isBusy)];
+    final endedToday = ended.where(today).toList();
+    final endedEarlier = ended.where((item) => !today(item)).toList();
+    // Opened for one of them, as from its track's menu, they show.
+    final earlierShown =
+        _earlier ||
+        endedEarlier.any((item) => item.listed.track.id == unfolded);
 
     Widget note(String text) => Padding(
       padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, 0),
@@ -86,21 +124,20 @@ class UpgradesPage extends ConsumerWidget {
       ),
     );
 
-    // A few words over the rows they are about, and the rows as they are:
-    // a list, not cards.
-    List<Widget> group(String title, List<UpgradeItem> items) => [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, 2),
-        child: Semantics(
-          header: true,
-          child: Text(
-            title,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: colors.textSecondary,
-            ),
+    Widget heading(String title) => Padding(
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, 2),
+      child: Semantics(
+        header: true,
+        child: Text(
+          title,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: colors.textSecondary,
           ),
         ),
       ),
+    );
+
+    List<Widget> rows(List<UpgradeItem> items) => [
       for (final item in items)
         _UpgradeRow(key: ValueKey(item.listed.track.id), item: item),
     ];
@@ -120,8 +157,11 @@ class UpgradesPage extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Space.lg,
+                        padding: const EdgeInsets.fromLTRB(
+                          Space.lg,
+                          0,
+                          Space.lg,
+                          Space.xs,
                         ),
                         child: Semantics(
                           header: true,
@@ -153,11 +193,21 @@ class UpgradesPage extends ConsumerWidget {
                             "song from its menu, or for an album from its "
                             "page's menu.",
                           ),
-                        if (underWay.isNotEmpty)
-                          ...group('Under way', underWay),
-                        if (waiting.isNotEmpty) ...group('Waiting', waiting),
-                        if (ended.isNotEmpty)
-                          ...group('Ended this week', ended),
+                        ...rows(underWay),
+                        ...rows(waiting),
+                        if (endedToday.isNotEmpty) ...[
+                          heading('Today'),
+                          ...rows(endedToday),
+                        ],
+                        if (endedEarlier.isNotEmpty) ...[
+                          _FoldHeading(
+                            title: 'Earlier this week · ${endedEarlier.length}',
+                            unfolded: earlierShown,
+                            onPressed: () =>
+                                setState(() => _earlier = !earlierShown),
+                          ),
+                          if (earlierShown) ...rows(endedEarlier),
+                        ],
                       ],
                     ],
                   ),
@@ -171,8 +221,68 @@ class UpgradesPage extends ConsumerWidget {
   }
 }
 
-/// An upgrade in the list: the track, and in a line how its upgrade
-/// stands. Pressed, it unfolds into the rest, and folds again.
+/// Over rows that are folded away: what they are and how many, and pressed,
+/// them.
+class _FoldHeading extends StatelessWidget {
+  const _FoldHeading({
+    required this.title,
+    required this.unfolded,
+    required this.onPressed,
+  });
+
+  final String title;
+  final bool unfolded;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final still = Motion.reduced(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Space.sm, Space.xs, Space.sm, 0),
+      child: Semantics(
+        button: true,
+        expanded: unfolded,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(Radii.card),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+              child: Row(
+                children: [
+                  AnimatedRotation(
+                    turns: unfolded ? 0.5 : 0,
+                    duration: still ? Duration.zero : Motion.page,
+                    curve: Motion.enter,
+                    child: Icon(
+                      Icons.expand_more,
+                      size: 18,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: Space.xs),
+                  Text(
+                    title,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An upgrade in the list: the track, and the mark for how its upgrade
+/// stands, with a word or two beside it where there is room. Pressed, it
+/// unfolds into the rest, and folds again.
 class _UpgradeRow extends ConsumerStatefulWidget {
   const _UpgradeRow({super.key, required this.item});
 
@@ -218,6 +328,7 @@ class _UpgradeRowState extends ConsumerState<_UpgradeRow> {
     final colors = ModuloColors.of(context);
     final item = widget.item;
     final listed = item.listed;
+    final status = item.status;
     final unfolded = ref.watch(
       unfoldedUpgradeProvider.select((id) => id == _trackId),
     );
@@ -226,77 +337,101 @@ class _UpgradeRowState extends ConsumerState<_UpgradeRow> {
       if (now == _trackId && before != _trackId) _reveal();
     });
     final words = upgradeWords(
-      item.status,
+      status,
       now: ref.read(clockProvider)(),
       audio: item.audio,
       quietToo: true,
     );
-    final fraction = item.status.isBusy
-        ? item.status.stage?.transfer?.fraction
-        : null;
     final still = Motion.reduced(context);
 
-    final header = InkWell(
-      onTap: () => ref.read(unfoldedUpgradeProvider.notifier).toggle(_trackId),
-      borderRadius: BorderRadius.circular(Radii.card),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: Space.sm,
-          vertical: Space.xs,
+    // Beside the mark, where there is room: how far along a download is and
+    // how fast, or else a word or two. The mark says it all to a screen reader.
+    Widget? brief() {
+      final transfer = status.isBusy ? status.stage?.transfer : null;
+      if (transfer != null &&
+          transfer.state == TransferState.downloading &&
+          transfer.fraction != null) {
+        return UpgradeProgress(transfer: transfer, wide: true);
+      }
+      final text = upgradeBrief(status, audio: item.audio);
+      if (text == null) return null;
+      final waiting =
+          words?.tone == UpgradeTone.waiting ||
+          words?.tone == UpgradeTone.quiet ||
+          words?.tone == UpgradeTone.failed;
+      return ExcludeSemantics(
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: waiting ? colors.textMuted : colors.textSecondary,
+          ),
         ),
-        child: Row(
-          children: [
-            ArtImage(source: listed.art, size: _cover, icon: Icons.music_note),
-            const SizedBox(width: Space.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text.rich(
-                    TextSpan(
-                      text: listed.track.title,
-                      children: [
-                        if (listed.track.artist.isNotEmpty)
-                          TextSpan(
-                            text: '  ${listed.track.artist}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                      ],
-                    ),
-                    style: theme.textTheme.titleSmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (words != null) UpgradeWordsText(words),
-                  if (fraction != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: LinearProgressIndicator(
-                        value: fraction,
-                        minHeight: 3,
-                        borderRadius: BorderRadius.circular(Radii.pill),
+      );
+    }
+
+    final header = LayoutBuilder(
+      builder: (context, constraints) {
+        final aside = constraints.maxWidth >= _indentFrom ? brief() : null;
+        return InkWell(
+          onTap: () =>
+              ref.read(unfoldedUpgradeProvider.notifier).toggle(_trackId),
+          borderRadius: BorderRadius.circular(Radii.card),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Space.sm,
+              vertical: Space.xs,
+            ),
+            child: Row(
+              children: [
+                ArtImage(
+                  source: listed.art,
+                  size: _cover,
+                  icon: Icons.music_note,
+                ),
+                const SizedBox(width: Space.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        listed.track.title,
+                        style: theme.textTheme.titleSmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    ),
+                      if (listed.track.artist.isNotEmpty)
+                        Text(
+                          listed.track.artist,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.textSecondary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                    ],
+                  ),
+                ),
+                // Beside the mark, at the row's end, as long as it needs
+                // to be and no longer.
+                if (aside != null) ...[
+                  const SizedBox(width: Space.md),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 220),
+                    child: aside,
+                  ),
                 ],
-              ),
+                const SizedBox(width: Space.md),
+                if (words != null)
+                  UpgradeMark(status: status, message: words.text),
+                const SizedBox(width: Space.xs),
+              ],
             ),
-            const SizedBox(width: Space.sm),
-            AnimatedRotation(
-              turns: unfolded ? 0.5 : 0,
-              duration: still ? Duration.zero : Motion.page,
-              curve: Motion.enter,
-              child: Icon(
-                Icons.expand_more,
-                size: 20,
-                color: colors.textSecondary,
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
 
     final rest = !unfolded

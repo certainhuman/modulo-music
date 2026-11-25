@@ -1,4 +1,4 @@
-// What the app says of an upgrade: on a track's row, in the account menu
+// What the app says of an upgrade: by a track's mark, in the account menu
 // and on the Upgrades page. Kept in one place so that each stage is called
 // the same everywhere.
 
@@ -26,8 +26,8 @@ enum UpgradeTone {
 /// What a row or the list says of an upgrade, and how it is coloured.
 typedef UpgradeWords = ({String text, UpgradeTone tone});
 
-/// How long a row goes on saying that an upgrade ended. After that the row
-/// is as any other, its audio's format saying what it got.
+/// How long a row goes on marking that an upgrade got better audio. After
+/// that the row is as any other, its audio's format saying what it got.
 const endedShownOnRows = Duration(hours: 1);
 
 /// "1st", "2nd", "3rd", "4th", "11th", "12th", "21st".
@@ -198,6 +198,64 @@ String briefly(UpgradeStage? stage) {
   };
 }
 
+/// What a row on the Upgrades page says of an upgrade beside its mark,
+/// where there is room: "Searching", "3rd in line", "MP3 → FLAC". `null`
+/// while its download arrives, said instead by how far along and how fast
+/// ([UpgradeProgress]). [audio] is the
+/// track's best audio now.
+String? upgradeBrief(UpgradeStatus status, {String? audio}) {
+  if (status.isBusy) {
+    final stage = status.stage;
+    if (stage == null) return 'Upgrading';
+    final transfer = stage.transfer;
+    return switch (stage.step) {
+      UpgradeStep.waiting => _capitalised(placeInLine(stage.ahead ?? 0)),
+      UpgradeStep.searching => 'Searching',
+      UpgradeStep.found => switch (stage.ahead ?? 0) {
+        0 => 'Downloads next',
+        final ahead => '${ordinal(ahead + 1)} to download',
+      },
+      UpgradeStep.checking => 'Checking',
+      UpgradeStep.fetching => switch (transfer?.state) {
+        null || TransferState.starting => 'Starting',
+        TransferState.queued when transfer!.remote => switch (transfer.place) {
+          final place? => 'In a queue · #$place',
+          null => 'In a queue',
+        },
+        TransferState.queued => 'Waiting for a slot',
+        TransferState.metadata => 'Reading the torrent',
+        TransferState.stalled => switch (transfer!.fraction) {
+          final fraction? when fraction > 0 =>
+            'Stalled at ${percent(fraction)}',
+          _ => 'Stalled',
+        },
+        TransferState.downloading =>
+          transfer!.fraction == null ? 'Downloading' : null,
+      },
+    };
+  }
+  return switch (status.state) {
+    UpgradeState.done => audioChange(status.replaced, audio) ?? 'Upgraded',
+    UpgradeState.failed => 'Not upgraded',
+    UpgradeState.stopped => 'Stopped',
+    _ => null,
+  };
+}
+
+/// What an upgrade changed, in brief: "MP3 → FLAC", or `null` where the
+/// format did not change or either is not known. [before] and [after] are
+/// as [describeQuality] puts them.
+String? audioChange(String? before, String? after) {
+  String format(String quality) => quality.split(' · ').first;
+  if (before != null && after != null && format(before) != format(after)) {
+    return '${format(before)} → ${format(after)}';
+  }
+  return null;
+}
+
+String _capitalised(String words) =>
+    words.isEmpty ? words : words[0].toUpperCase() + words.substring(1);
+
 /// How far along an upgrade is, for ordering what to show first: further
 /// along comes first.
 int howFarAlong(UpgradeStatus status) => switch (status.stage?.step) {
@@ -209,8 +267,8 @@ int howFarAlong(UpgradeStatus status) => switch (status.stage?.step) {
   _ => 0,
 };
 
-/// What the note at the bottom says when upgrades someone asked for have
-/// ended: one by name, several counted.
+/// What the account button says, read aloud, of upgrades that ended
+/// since the person last looked: one by name, several counted.
 String endedNote(List<UpgradeItem> ended) {
   if (ended.length == 1) {
     final item = ended.single;
@@ -229,6 +287,20 @@ String endedNote(List<UpgradeItem> ended) {
   return switch ((done, not)) {
     (_, 0) => '$done songs upgraded',
     (0, _) => '$not songs not upgraded',
+    _ => '$done upgraded, $not not',
+  };
+}
+
+/// The same, in a word or two beside "Upgrades" in the account menu:
+/// "2 upgraded", "1 not upgraded", "2 upgraded, 1 not".
+String endedBrief(List<UpgradeItem> ended) {
+  final done = ended
+      .where((item) => item.status.state == UpgradeState.done)
+      .length;
+  final not = ended.length - done;
+  return switch ((done, not)) {
+    (_, 0) => '$done upgraded',
+    (0, _) => '$not not upgraded',
     _ => '$done upgraded, $not not',
   };
 }

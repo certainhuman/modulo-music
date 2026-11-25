@@ -2,6 +2,7 @@
 // server says of them.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/server/models.dart';
 
@@ -264,5 +265,114 @@ void main() {
       endedNote([item('Airbag', 'done'), item('Lucky', 'failed')]),
       '1 upgraded, 1 not',
     );
+    // Beside "Upgrades" in the account menu, in a word or two.
+    expect(endedBrief([item('Airbag', 'done')]), '1 upgraded');
+    expect(endedBrief([item('Airbag', 'failed')]), '1 not upgraded');
+    expect(
+      endedBrief([item('Airbag', 'done'), item('Lucky', 'failed')]),
+      '1 upgraded, 1 not',
+    );
+  });
+
+  test('a row with room says how an upgrade stands in a word or two', () {
+    UpgradeStatus status(String state, [Map<String, dynamic>? stage]) =>
+        UpgradeStatus.fromJson({'state': state, 'stage': stage});
+    Map<String, dynamic> fetching(Map<String, dynamic> transfer) => {
+      'step': 'fetching',
+      'transfer': transfer,
+    };
+
+    expect(
+      upgradeBrief(status('queued', {'step': 'waiting', 'ahead': 0})),
+      'Next',
+    );
+    expect(
+      upgradeBrief(status('queued', {'step': 'waiting', 'ahead': 2})),
+      '3rd in line',
+    );
+    expect(upgradeBrief(status('running', {'step': 'searching'})), 'Searching');
+    expect(
+      upgradeBrief(
+        status(
+          'running',
+          fetching({'state': 'queued', 'remote': true, 'place': 12}),
+        ),
+      ),
+      'In a queue · #12',
+    );
+    expect(
+      upgradeBrief(
+        status(
+          'running',
+          fetching({'state': 'stalled', 'done_bytes': 32, 'total_bytes': 100}),
+        ),
+      ),
+      'Stalled at 32%',
+    );
+    // How far along and how fast say how a download is going instead.
+    expect(
+      upgradeBrief(
+        status(
+          'running',
+          fetching({
+            'state': 'downloading',
+            'done_bytes': 42,
+            'total_bytes': 100,
+          }),
+        ),
+      ),
+      isNull,
+    );
+    expect(upgradeBrief(status('running', {'step': 'checking'})), 'Checking');
+    expect(upgradeBrief(status('failed')), 'Not upgraded');
+    expect(upgradeBrief(status('stopped')), 'Stopped');
+  });
+
+  test('what an upgrade changed is said by format where it changed', () {
+    expect(
+      audioChange('MP3 · 320 kbps', 'FLAC · 24-bit, 96 kHz'),
+      'MP3 → FLAC',
+    );
+    // Otherwise the row says it was upgraded, and not the audio it has.
+    expect(
+      audioChange('FLAC · 16-bit, 44.1 kHz', 'FLAC · 24-bit, 96 kHz'),
+      isNull,
+    );
+    expect(audioChange(null, 'FLAC · 24-bit, 96 kHz'), isNull);
+    expect(audioChange('MP3 · 320 kbps', null), isNull);
+    expect(
+      upgradeBrief(
+        UpgradeStatus.fromJson({'state': 'done', 'replaced': null}),
+        audio: 'FLAC · 24-bit, 96 kHz',
+      ),
+      'Upgraded',
+    );
+  });
+
+  test('each step of an upgrade has a look of its own', () {
+    UpgradeLook? look(String state, [Map<String, dynamic>? stage]) =>
+        upgradeLook(UpgradeStatus.fromJson({'state': state, 'stage': stage}));
+    Map<String, dynamic> fetching(String transfer) => {
+      'step': 'fetching',
+      'transfer': {'state': transfer},
+    };
+
+    expect(look('queued', {'step': 'waiting'}), UpgradeLook.inLine);
+    expect(look('running', {'step': 'searching'}), UpgradeLook.searching);
+    expect(look('running', {'step': 'found'}), UpgradeLook.queued);
+    expect(look('running', fetching('starting')), UpgradeLook.queued);
+    expect(look('running', fetching('queued')), UpgradeLook.queued);
+    expect(look('running', fetching('metadata')), UpgradeLook.queued);
+    expect(look('running', fetching('downloading')), UpgradeLook.downloading);
+    expect(look('running', fetching('stalled')), UpgradeLook.stalled);
+    expect(look('running', {'step': 'checking'}), UpgradeLook.checking);
+    expect(look('done'), UpgradeLook.upgraded);
+    expect(look('failed'), UpgradeLook.failed);
+    expect(look('stopped'), UpgradeLook.stopped);
+    // An older server says no more than that it is waiting or at it.
+    expect(look('queued'), UpgradeLook.inLine);
+    expect(look('running'), UpgradeLook.searching);
+    expect(UpgradeLook.stalled.moves, isFalse);
+    expect(UpgradeLook.downloading.moves, isTrue);
   });
 }

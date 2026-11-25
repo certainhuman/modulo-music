@@ -11,6 +11,7 @@ import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/widgets/collection_page.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -132,6 +133,26 @@ void main() {
       await tester.pumpAndSettle();
       expect(_inSidebar(find.text('Your library')), findsOneWidget);
       expect(app.preferences.getBool('sidebar_collapsed'), isFalse);
+    });
+
+    testWidgets('folded, lines its icons up over the covers', (tester) async {
+      await pumpApp(tester, desktop, start: Destination.home);
+      final middle = tester.getCenter(find.byType(Sidebar)).dx;
+      double centre(Finder finder) => tester.getCenter(_inSidebar(finder)).dx;
+
+      expect(
+        centre(find.byIcon(Icons.library_music_outlined)),
+        moreOrLessEquals(middle),
+      );
+      expect(centre(find.byIcon(Icons.home)), moreOrLessEquals(middle));
+      expect(
+        centre(find.byIcon(Icons.chevron_right)),
+        moreOrLessEquals(middle),
+      );
+      expect(
+        centre(find.byType(CollectionArtView).first),
+        moreOrLessEquals(middle),
+      );
     });
 
     testWidgets('its edge stays under the pointer as it is dragged', (

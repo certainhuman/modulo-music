@@ -561,6 +561,8 @@ class _Library extends ConsumerWidget {
     // The icon leads to the library's page, folded or not, as Home's and
     // Search's do to theirs; the chevron beside it folds and unfolds.
     final heading = Row(
+      // Folded, the icon alone, over the covers.
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
         if (collapsed)
           IconButton(

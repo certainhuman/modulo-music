@@ -505,9 +505,6 @@ class _NavItem extends StatelessWidget {
   }
 }
 
-/// How big a cover is in the folded sidebar.
-const _foldedCover = 48.0;
-
 /// The library, in the sidebar: what to show of it, and the list.
 class _Library extends ConsumerWidget {
   const _Library({
@@ -648,37 +645,31 @@ class _Library extends ConsumerWidget {
               onPressed: unfold,
               icon: const Icon(Icons.chevron_right),
             ),
-          // As many covers as fit whole, without scrolling; the rest are
-          // in the library unfolded, or on its page.
+          // Every cover, scrolled by the wheel or a finger, with no scroll
+          // bar: there is no room for one beside them.
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                const row = _foldedCover + 2 * Space.sm;
-                final fit = constraints.maxHeight.isFinite
-                    ? ((constraints.maxHeight - Space.sm) / row).floor()
-                    : items.length;
-                return Column(
-                  children: [
-                    for (final item in items.take(fit))
-                      SizedBox(
-                        height: row,
-                        child: Tooltip(
-                          message: item.title,
-                          child: InkWell(
-                            onTap: () => openInLibrary(ref, item.place),
-                            borderRadius: BorderRadius.circular(Radii.cover),
-                            child: Center(
-                              child: CollectionArtView(
-                                art: item.art,
-                                size: _foldedCover,
-                              ),
-                            ),
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context)
+                  .copyWith(scrollbars: false),
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: Space.sm),
+                children: [
+                  for (final item in items)
+                    Tooltip(
+                      message: item.title,
+                      child: InkWell(
+                        onTap: () => openInLibrary(ref, item.place),
+                        borderRadius: BorderRadius.circular(Radii.cover),
+                        child: Padding(
+                          padding: const EdgeInsets.all(Space.sm),
+                          child: Center(
+                            child: CollectionArtView(art: item.art, size: 48),
                           ),
                         ),
                       ),
-                  ],
-                );
-              },
+                    ),
+                ],
+              ),
             ),
           ),
         ],

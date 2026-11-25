@@ -11,7 +11,6 @@ import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
-import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/collection_page.dart';
 
 import 'support/app_harness.dart';
@@ -154,34 +153,6 @@ void main() {
         centre(find.byType(CollectionArtView).first),
         moreOrLessEquals(middle),
       );
-    });
-
-    testWidgets('folded, shows the covers that fit whole, and no more', (
-      tester,
-    ) async {
-      final server = FakeServer();
-      for (var count = 0; count < 20; count++) {
-        server.addPlaylist('Mix $count');
-      }
-      await pumpApp(tester, const Size(1280, 700), server: server);
-      final sidebar = find.byType(Sidebar);
-      final covers = _inSidebar(find.byType(CollectionArtView));
-
-      // Nothing to scroll, so no scroll bar.
-      expect(_inSidebar(find.byType(Scrollable)), findsNothing);
-      final shown = covers.evaluate().length;
-      expect(shown, inInclusiveRange(1, 20));
-      final last = tester.getRect(covers.last);
-      final bottom = tester.getBottomLeft(sidebar).dy;
-      expect(last.bottom, lessThanOrEqualTo(bottom));
-      // Another, with the room around it, would not.
-      expect(last.bottom + Space.sm + 48 + 2 * Space.sm, greaterThan(bottom));
-
-      // A taller window shows more.
-      resize(tester, const Size(1280, 900));
-      await tester.pumpAndSettle();
-      expect(covers.evaluate().length, greaterThan(shown));
-      expect(tester.takeException(), isNull);
     });
 
     for (final folded in [true, false]) {

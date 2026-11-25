@@ -1059,8 +1059,8 @@ artists you follow, with chips to show one kind, a filter and an order,
 and what is playing marked. The library icon opens the Library's page,
 folded or not. Dragging the sidebar's edge makes it 240 to 440 wide, the
 edge staying under the pointer; dragged in past halfway to covers, it
-folds down to covers alone, as many as fit whole, and back out it
-unfolds, as the chevron beside Your library does. It folds itself below
+folds down to covers alone, which scroll with no scroll bar, and back out
+it unfolds, as the chevron beside Your library does. It folds itself below
 1000; the app remembers its width and whether it is folded. The page is
 beside it, and the player bar along the foot. Narrower, on a phone, there
 are three tabs at the foot (Home, Search, Library) with the mini player

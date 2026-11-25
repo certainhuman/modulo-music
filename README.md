@@ -447,7 +447,10 @@ Matching is deliberately cautious: when unsure it creates a separate entry
 rather than merging two tracks that might differ. Scanning does not contact
 MusicBrainz. Unchanged files are skipped on later scans, and when a file
 disappears, so do its rendition and any entries that only its tags vouched for.
-Hidden files and folders are ignored.
+A song stays, without audio, if it is someone's favourite, in a playlist or
+played; a scan never touches songs that stream from a link or YouTube Music.
+Hidden files and folders are ignored. What is kept, and for how long, is set
+out in docs/persistence.md.
 
 ### Sources of audio
 

@@ -832,3 +832,115 @@ async fn refreshing_an_album_reads_its_files_again() {
     assert_eq!(refreshed["album"]["tracks"][0]["title"], "A Newer Name");
     assert_eq!(h.only_album().await["tracks"].as_array().unwrap().len(), 1);
 }
+
+/// A song on an album MusicBrainz lacks, with no audio of its own and no
+/// file in the music folder, as an album from YouTube Music or a link has.
+async fn add_song_without_audio(
+    db: &sqlx::SqlitePool,
+    album: uuid::Uuid,
+    position: i64,
+    title: &str,
+) -> uuid::Uuid {
+    let id = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO track (id, title) VALUES (?, ?)")
+        .bind(id)
+        .bind(title)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO album_track (album_id, disc, position, track_id) VALUES (?, 1, ?, ?)")
+        .bind(album)
+        .bind(position)
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_scan_keeps_songs_that_stream_or_that_someone_kept() {
+    let h = Harness::new().await;
+    let db = &h.state.db;
+    let admin: uuid::Uuid = sqlx::query_scalar("SELECT id FROM account")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let album = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO album (id, title) VALUES (?, 'Street Eclipse')")
+        .bind(album)
+        .execute(db)
+        .await
+        .unwrap();
+    let streams = add_song_without_audio(db, album, 1, "Streams from YouTube Music").await;
+    let favourite = add_song_without_audio(db, album, 2, "A favourite").await;
+    let listed = add_song_without_audio(db, album, 3, "In a playlist").await;
+    let played = add_song_without_audio(db, album, 4, "Played").await;
+    let nothing = add_song_without_audio(db, album, 5, "Nothing at all").await;
+    sqlx::query("INSERT INTO track_source (track_id, source) VALUES (?, '3zwknuj8erw')")
+        .bind(streams)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO favourite_track (account_id, track_id, created_at) VALUES (?, ?, 1)")
+        .bind(admin)
+        .bind(favourite)
+        .execute(db)
+        .await
+        .unwrap();
+    let playlist = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO playlist (id, account_id, name, created_at) VALUES (?, ?, 'Mix', 1)")
+        .bind(playlist)
+        .bind(admin)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO playlist_entry (id, playlist_id, track_id, position, added_at)
+         VALUES (?, ?, ?, 1, 1)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(playlist)
+    .bind(listed)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO play (id, account_id, track_id, played_at, listened_ms)
+         VALUES (?, ?, ?, 1, 60000)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(admin)
+    .bind(played)
+    .execute(db)
+    .await
+    .unwrap();
+
+    // As at every start, with no file to say anything of them.
+    h.scan().await;
+
+    let left: Vec<String> = sqlx::query_scalar(
+        "SELECT t.title FROM album_track at JOIN track t ON t.id = at.track_id
+         WHERE at.album_id = ? ORDER BY at.position",
+    )
+    .bind(album)
+    .fetch_all(db)
+    .await
+    .unwrap();
+    // Only the song nothing anchors goes; the album keeps the rest.
+    assert_eq!(
+        left,
+        [
+            "Streams from YouTube Music",
+            "A favourite",
+            "In a playlist",
+            "Played"
+        ]
+    );
+    let gone: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM track WHERE id = ?")
+        .bind(nothing)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(gone, 0);
+}

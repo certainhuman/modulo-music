@@ -745,25 +745,39 @@ pub async fn delete_rendition(
     .await
 }
 
-/// Removes one track, and its places on albums, if it has neither a
-/// rendition nor a MusicBrainz ID left. See [`prune_unanchored`].
+/// What makes a track worth keeping without audio of its own, as a
+/// condition on `track` that holds when nothing does: a MusicBrainz ID, a
+/// source it streams from (a link, YouTube Music), or someone's favourite,
+/// playlist entry or play. Such a track stays whatever a scan finds; see
+/// docs/persistence.md. A macro, so that the statements using it are still
+/// fixed text.
+macro_rules! unanchored {
+    () => {
+        "track.mb_recording_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = track.id)
+         AND NOT EXISTS (SELECT 1 FROM track_source s WHERE s.track_id = track.id)
+         AND NOT EXISTS (SELECT 1 FROM favourite_track f WHERE f.track_id = track.id)
+         AND NOT EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = track.id)
+         AND NOT EXISTS (SELECT 1 FROM play p WHERE p.track_id = track.id)"
+    };
+}
+
+/// Removes one track, and its places on albums, if nothing anchors it any
+/// more. See [`prune_unanchored`].
 pub async fn prune_track(conn: &mut SqliteConnection, track_id: Uuid) -> sqlx::Result<()> {
-    sqlx::query(
-        "DELETE FROM album_track
-         WHERE track_id = ?1 AND EXISTS (
-             SELECT 1 FROM track
-             WHERE id = ?1 AND mb_recording_id IS NULL
-               AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = ?1)
-         )",
-    )
+    sqlx::query(concat!(
+        "DELETE FROM album_track WHERE track_id = ?1 AND EXISTS (
+             SELECT 1 FROM track WHERE track.id = ?1 AND ",
+        unanchored!(),
+        ")"
+    ))
     .bind(track_id)
     .execute(&mut *conn)
     .await?;
-    sqlx::query(
-        "DELETE FROM track
-         WHERE id = ?1 AND mb_recording_id IS NULL
-           AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = ?1)",
-    )
+    sqlx::query(concat!(
+        "DELETE FROM track WHERE track.id = ?1 AND ",
+        unanchored!()
+    ))
     .bind(track_id)
     .execute(&mut *conn)
     .await?;
@@ -1424,30 +1438,26 @@ pub struct Pruned {
     pub artists: u64,
 }
 
-/// Removes catalog entries that existed only because of audio that is now
-/// gone: tracks with neither a rendition nor a MusicBrainz ID, then albums
-/// and artists left empty the same way.
+/// Removes catalog entries that existed only because of a music-folder file
+/// that is now gone: tracks nothing anchors any more (see `unanchored!`),
+/// then albums and artists left empty the same way.
 ///
-/// Entries with a MusicBrainz ID are kept. They are real catalog items for
-/// which audio can be found again.
+/// Entries with a MusicBrainz ID are kept: they are real catalog items for
+/// which audio can be found again. So are songs that stream from a link or
+/// YouTube Music, whose audio is fetched when they play, and songs someone
+/// made a favourite, put in a playlist or played.
 pub async fn prune_unanchored(conn: &mut SqliteConnection) -> sqlx::Result<Pruned> {
-    sqlx::query(
-        "DELETE FROM album_track WHERE track_id IN (
-             SELECT id FROM track
-             WHERE mb_recording_id IS NULL
-               AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = track.id)
-         )",
-    )
+    sqlx::query(concat!(
+        "DELETE FROM album_track WHERE track_id IN (SELECT id FROM track WHERE ",
+        unanchored!(),
+        ")"
+    ))
     .execute(&mut *conn)
     .await?;
-    let tracks = sqlx::query(
-        "DELETE FROM track
-         WHERE mb_recording_id IS NULL
-           AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = track.id)",
-    )
-    .execute(&mut *conn)
-    .await?
-    .rows_affected();
+    let tracks = sqlx::query(concat!("DELETE FROM track WHERE ", unanchored!()))
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
 
     let albums = sqlx::query(
         "DELETE FROM album

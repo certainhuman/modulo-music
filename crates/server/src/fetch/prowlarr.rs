@@ -34,6 +34,9 @@ const AUDIO: &str = "3000";
 /// Results looked at for one search.
 const MOST_RESULTS: &str = "100";
 pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(3 * 60 * 60);
+/// How many times qBittorrent is asked for a torrent it was just given
+/// before it counts as refused: a minute at the usual 5 s apart.
+const LOOKS_FOR_A_NEW_TORRENT: u32 = 12;
 /// How long what a search found is used again for the same search. The
 /// tracks of an album upgraded together all search for the album.
 const SEARCH_KEPT: Duration = Duration::from_secs(10 * 60);
@@ -230,13 +233,26 @@ impl Prowlarr {
                 qbittorrent.add(&torrent).await?;
             }
 
-            // A magnet link has no file list until qBittorrent has fetched it.
+            // A magnet link has no file list until qBittorrent has fetched it,
+            // and a torrent just added may not be there for a moment.
+            let mut looks = 0;
             let files = loop {
-                let files = qbittorrent.files(&hash).await?;
-                if !files.is_empty() {
-                    break files;
+                looks += 1;
+                match qbittorrent.files(&hash).await? {
+                    Some(files) if !files.is_empty() => break files,
+                    Some(_) => report.say(Transfer::Metadata),
+                    None if new && looks < LOOKS_FOR_A_NEW_TORRENT => {}
+                    None if new => {
+                        return Err(SourceError(
+                            "qBittorrent said it would add the torrent, but has not.".into(),
+                        ));
+                    }
+                    None => {
+                        return Err(SourceError(
+                            "The torrent was removed from qBittorrent.".into(),
+                        ));
+                    }
                 }
-                report.say(Transfer::Metadata);
                 if Instant::now() >= deadline {
                     return Err(SourceError(
                         "qBittorrent could not find out what the torrent holds in time.".into(),
@@ -268,7 +284,10 @@ impl Prowlarr {
         };
 
         loop {
-            let files = qbittorrent.files(&hash).await?;
+            let files = qbittorrent
+                .files(&hash)
+                .await?
+                .ok_or_else(|| SourceError("The torrent was removed from qBittorrent.".into()))?;
             let file = files
                 .iter()
                 .find(|file| file.index == Some(index))
@@ -365,6 +384,7 @@ impl Source for Prowlarr {
                 .into_iter()
                 .filter(|release| release.protocol.eq_ignore_ascii_case("torrent"))
                 .filter(|release| release.seeders.is_none_or(|seeders| seeders > 0))
+                .filter(|release| !album_image(&release.title))
                 .filter_map(|release| candidate(release, &wanted.title))
                 .collect();
             candidates.sort_by(|(a, _), (b, _)| b.cmp(a));
@@ -421,7 +441,7 @@ impl Source for Prowlarr {
                     Err(_) => return,
                 },
             };
-            let Ok(files) = self.qbittorrent.files(&hash).await else {
+            let Ok(Some(files)) = self.qbittorrent.files(&hash).await else {
                 return;
             };
             if let Some(file) = pick_file(&files, &release.track)
@@ -465,6 +485,14 @@ fn say_where(report: &Report, torrent: Option<&TorrentInfo>, file: &TorrentFile)
 }
 
 type Rank = (bool, u32, u32, u32, u32);
+
+/// Whether a release's title says it is the album as one image with a cue
+/// sheet, "FLAC (image+.cue)": one file for the whole album, with no track's
+/// file to take from it.
+fn album_image(title: &str) -> bool {
+    let title = title.to_lowercase();
+    (title.contains("image") || title.contains("img")) && title.contains("cue")
+}
 
 fn candidate(found: Found, track: &str) -> Option<(Rank, Candidate)> {
     let quality = guess_quality(&found.title)?;
@@ -661,6 +689,23 @@ mod tests {
             guess_quality("Radiohead - OK Computer (1997) [Blu-ray]"),
             None
         );
+    }
+
+    #[test]
+    fn an_album_as_one_image_with_a_cue_sheet_is_told_by_its_title() {
+        for title in [
+            "Child of Light (by Coeur de Pirate) [DTC053] - 2014, FLAC (image+.cue), lossless",
+            "Radiohead - OK Computer [FLAC Image + Cue]",
+            "Radiohead - OK Computer (img+cue)",
+        ] {
+            assert!(album_image(title), "{title}");
+        }
+        for title in [
+            "Radiohead - OK Computer (1997) [FLAC 24-96]",
+            "Radiohead - OK Computer (tracks+.cue) FLAC",
+        ] {
+            assert!(!album_image(title), "{title}");
+        }
     }
 
     fn file(index: usize, name: &str) -> TorrentFile {

@@ -178,13 +178,22 @@ impl QBittorrent {
             .find(|torrent| torrent.hash.eq_ignore_ascii_case(hash)))
     }
 
+    /// Adds a torrent so that none of it downloads until its files are
+    /// chosen and it is started: a torrent file stopped ("stopped" to
+    /// qBittorrent 5, "paused" before), a magnet link to stop once it has
+    /// fetched what the torrent holds (qBittorrent 4.5 on; before, it starts
+    /// downloading all of it until its files are chosen). qBittorrent takes
+    /// it a moment after saying it will.
     pub async fn add(&self, torrent: &Torrent) -> Result<(), SourceError> {
         let url = self.url("api/v2/torrents/add");
         let response = match torrent {
             Torrent::Magnet(magnet) => {
                 self.send(|http| {
-                    http.post(url.clone())
-                        .form(&[("urls", magnet.as_str()), ("category", CATEGORY)])
+                    http.post(url.clone()).form(&[
+                        ("urls", magnet.as_str()),
+                        ("category", CATEGORY),
+                        ("stopCondition", "MetadataReceived"),
+                    ])
                 })
                 .await?
             }
@@ -196,7 +205,9 @@ impl QBittorrent {
                         .expect("a fixed media type is valid");
                     let form = reqwest::multipart::Form::new()
                         .part("torrents", file)
-                        .text("category", CATEGORY);
+                        .text("category", CATEGORY)
+                        .text("stopped", "true")
+                        .text("paused", "true");
                     http.post(url.clone()).multipart(form)
                 })
                 .await?
@@ -212,17 +223,22 @@ impl QBittorrent {
         }
     }
 
-    /// The torrent's files. Empty until qBittorrent has its metadata.
-    pub async fn files(&self, hash: &str) -> Result<Vec<TorrentFile>, SourceError> {
+    /// The torrent's files: empty until qBittorrent has its metadata, and
+    /// `None` if it has no torrent of that hash, as for a moment after it
+    /// was added.
+    pub async fn files(&self, hash: &str) -> Result<Option<Vec<TorrentFile>>, SourceError> {
         let url = self.url("api/v2/torrents/files");
         let response = self
             .send(|http| http.get(url.clone()).query(&[("hash", hash)]))
             .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
         let mut files: Vec<TorrentFile> = Self::json(response).await?;
         for (position, file) in files.iter_mut().enumerate() {
             file.index.get_or_insert(position);
         }
-        Ok(files)
+        Ok(Some(files))
     }
 
     /// Sets which of a torrent's files are downloaded: priority 0 is none.

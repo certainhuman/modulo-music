@@ -764,3 +764,113 @@ async fn stopping_a_torrent_download_turns_its_file_off_and_keeps_the_torrent() 
 
     programs.source.cancel(&candidate).await;
 }
+
+/// qBittorrent as it was given a new torrent: not there for `missing` looks
+/// after it said "Ok.", then there with the track's file done.
+async fn mount_new_torrent(qb: &MockServer, missing: u64) {
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(qb)
+        .await;
+    // Fetching what the torrent holds first, and none of it after.
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/add"))
+        .and(body_string_contains("urls=magnet"))
+        .and(body_string_contains("stopCondition=MetadataReceived"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("Ok."))
+        .expect(1)
+        .mount(qb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/files"))
+        .respond_with(ResponseTemplate::new(404).set_body_string("Not Found"))
+        .up_to_n_times(missing)
+        .with_priority(1)
+        .mount(qb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/files"))
+        .respond_with(files(1.0, 1))
+        .with_priority(2)
+        .mount(qb)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/filePrio"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(qb)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/torrents/start"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(qb)
+        .await;
+}
+
+#[tokio::test]
+async fn a_new_torrent_qbittorrent_takes_a_moment_to_show_is_waited_for() {
+    let downloads = tempfile::tempdir().unwrap();
+    saved(downloads.path());
+    let programs = programs(downloads.path()).await;
+    let candidate = found_flac(&programs).await;
+    mount_new_torrent(&programs.qbittorrent, 2).await;
+
+    let work = tempfile::tempdir().unwrap();
+    let file = programs
+        .source
+        .fetch(&candidate, work.path())
+        .await
+        .unwrap();
+
+    assert_eq!(file, work.path().join("02 Paranoid Android.flac"));
+}
+
+#[tokio::test]
+async fn a_new_torrent_qbittorrent_never_shows_is_said_so() {
+    let downloads = tempfile::tempdir().unwrap();
+    let programs = programs(downloads.path()).await;
+    let candidate = found_flac(&programs).await;
+    mount_new_torrent(&programs.qbittorrent, 1_000).await;
+
+    let work = tempfile::tempdir().unwrap();
+    let error = programs
+        .source
+        .fetch(&candidate, work.path())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.0,
+        "qBittorrent said it would add the torrent, but has not."
+    );
+}
+
+#[tokio::test]
+async fn an_album_as_one_image_with_a_cue_sheet_is_not_offered() {
+    let downloads = tempfile::tempdir().unwrap();
+    let programs = programs(downloads.path()).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {
+                "guid": "1", "title": "Radiohead - OK Computer (1997) FLAC (image+.cue), lossless",
+                "size": 300_000_000, "indexer": "Indexer A", "seeders": 9,
+                "protocol": "torrent", "magnetUrl": MAGNET
+            },
+            {
+                "guid": "2", "title": "Radiohead - OK Computer (1997) FLAC (tracks+.cue), lossless",
+                "size": 300_000_000, "indexer": "Indexer A", "seeders": 2,
+                "protocol": "torrent", "magnetUrl": MAGNET.replace("C12F", "D12F")
+            }
+        ])))
+        .mount(&programs.prowlarr)
+        .await;
+
+    let candidates = programs.source.find(&wanted()).await.unwrap();
+
+    let titles: Vec<&str> = candidates.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["Radiohead - OK Computer (1997) FLAC (tracks+.cue), lossless"]
+    );
+}

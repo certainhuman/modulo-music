@@ -34,6 +34,8 @@ fn quick(slskd: Slskd) -> Slskd {
         search: Duration::from_millis(1),
         download: Duration::from_millis(1),
         busy: Duration::from_millis(1),
+        stop_after: Duration::from_millis(200),
+        stopping: Duration::from_millis(200),
     })
 }
 
@@ -56,7 +58,8 @@ async fn mount_search(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/api/v0/searches/search-1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": "search-1", "state": "Completed, TimedOut", "isComplete": true
+            "id": "search-1", "state": "Completed, TimedOut", "isComplete": true,
+            "endedAt": "2026-11-24T19:32:50Z"
         })))
         .mount(server)
         .await;
@@ -211,6 +214,8 @@ async fn a_file_slskd_is_still_moving_is_waited_for() {
             search: Duration::from_millis(1),
             download: Duration::from_millis(10),
             busy: Duration::from_millis(1),
+            stop_after: Duration::from_millis(200),
+            stopping: Duration::from_millis(200),
         });
     let candidate = found_flac(&source, &server).await;
     Mock::given(method("GET"))
@@ -710,7 +715,7 @@ async fn busy_slskd(busy: Arc<Busy>) -> String {
             "/api/v0/searches",
             post(|State(busy): State<Arc<Busy>>| async move {
                 busy.searching.through().await;
-                Json(json!({ "id": "search", "isComplete": true }))
+                Json(json!({ "id": "search", "isComplete": true, "endedAt": "2026-11-24T19:32:50Z" }))
             }),
         )
         .route(
@@ -816,4 +821,86 @@ async fn two_downloads_queue_at_once_when_the_administrator_says_so() {
     assert_eq!(all_at_once(Some(2)).await, (1, 2));
     // Never more than slskd takes.
     assert_eq!(all_at_once(Some(5)).await, (1, 2));
+}
+
+/// slskd's answer about search-1: under way until it was asked to stop, if
+/// it ends then at all, and ended after.
+struct UntilStopped {
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    ends: bool,
+}
+
+impl wiremock::Respond for UntilStopped {
+    fn respond(&self, _request: &wiremock::Request) -> ResponseTemplate {
+        let ended = self.ends && self.stopped.load(Ordering::SeqCst);
+        ResponseTemplate::new(200).set_body_json(if ended {
+            json!({
+                "id": "search-1", "state": "Completed, Cancelled", "isComplete": true,
+                "endedAt": "2026-11-24T19:32:50Z"
+            })
+        } else {
+            // Complete a moment before its answers are saved.
+            json!({ "id": "search-1", "state": "InProgress", "isComplete": false })
+        })
+    }
+}
+
+struct Stop(Arc<std::sync::atomic::AtomicBool>);
+
+impl wiremock::Respond for Stop {
+    fn respond(&self, _request: &wiremock::Request) -> ResponseTemplate {
+        self.0.store(true, Ordering::SeqCst);
+        ResponseTemplate::new(204)
+    }
+}
+
+/// A search that peers keep answering, so that slskd does not end it.
+async fn mount_long_search(server: &MockServer, ends: bool) {
+    mount_search(server).await;
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    Mock::given(method("GET"))
+        .and(path("/api/v0/searches/search-1"))
+        .respond_with(UntilStopped {
+            stopped: Arc::clone(&stopped),
+            ends,
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v0/searches/search-1"))
+        .respond_with(Stop(stopped))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_search_peers_keep_answering_is_stopped_and_read_once_saved() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    mount_long_search(&server, true).await;
+
+    let candidates = source.find(&wanted()).await.unwrap();
+
+    assert_eq!(candidates.len(), 2);
+}
+
+#[tokio::test]
+async fn a_search_slskd_does_not_end_when_asked_is_said_so_and_left() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    mount_long_search(&server, false).await;
+    // Deleting it then would keep slskd from saving it.
+    Mock::given(method("DELETE"))
+        .and(path("/api/v0/searches/search-1"))
+        .respond_with(ResponseTemplate::new(204))
+        .with_priority(1)
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let error = source.find(&wanted()).await.unwrap_err();
+
+    assert_eq!(error.0, "slskd did not end the search when asked.");
 }

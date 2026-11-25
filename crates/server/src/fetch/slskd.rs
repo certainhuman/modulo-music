@@ -26,8 +26,10 @@ use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted};
 pub const PROVIDER: &str = "soulseek";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long Soulseek is searched. Peers answer over this time.
+/// How long Soulseek is searched: slskd ends a search once peers have
+/// been quiet this long.
 const SEARCH_TIME: Duration = Duration::from_secs(15);
+
 /// Responses kept from one search, and files looked at.
 const MOST_RESPONSES: u32 = 100;
 const MOST_FILES: u32 = 1000;
@@ -47,6 +49,11 @@ pub struct Polling {
     pub download: Duration,
     /// How long to wait before asking again when slskd was busy.
     pub busy: Duration,
+    /// How long a search may go on before it is stopped: a little longer
+    /// than peers are waited for.
+    pub stop_after: Duration,
+    /// How long a search asked to stop has to end and save what it found.
+    pub stopping: Duration,
 }
 
 impl Default for Polling {
@@ -55,6 +62,8 @@ impl Default for Polling {
             search: Duration::from_secs(1),
             download: Duration::from_secs(3),
             busy: Duration::from_secs(3),
+            stop_after: SEARCH_TIME + Duration::from_secs(10),
+            stopping: Duration::from_secs(10),
         }
     }
 }
@@ -191,17 +200,33 @@ impl Slskd {
             .await?;
         let search: Search = read(response).await?;
 
-        // Peers answer for as long as the search runs; give it a little
-        // longer than that to say it is done.
-        let deadline = Instant::now() + SEARCH_TIME + Duration::from_secs(10);
+        // slskd ends a search once peers have been quiet for SEARCH_TIME, or
+        // it has answers enough; while answers keep coming, it goes on. Past
+        // a little longer than that it is stopped, which ends it too. Its
+        // answers are saved only once it has ended: read before, there are
+        // none, and a search deleted before fails to save them.
+        let path = format!("api/v0/searches/{}", search.id);
+        let stop_at = Instant::now() + self.polling.stop_after;
+        let give_up_at = stop_at + self.polling.stopping;
+        let mut stopped = false;
         let mut state = search.clone();
-        while !state.is_complete && Instant::now() < deadline {
+        while state.ended_at.is_none() {
+            let now = Instant::now();
+            if now >= give_up_at {
+                return Err(SourceError(
+                    "slskd did not end the search when asked.".into(),
+                ));
+            }
+            if now >= stop_at && !stopped {
+                // Whether this works, the search is waited for a little more.
+                if let Ok(request) = self.request(reqwest::Method::PUT, &path) {
+                    let _ = request.send().await;
+                }
+                stopped = true;
+            }
             tokio::time::sleep(self.polling.search).await;
             state = self
-                .call(self.request(
-                    reqwest::Method::GET,
-                    &format!("api/v0/searches/{}", search.id),
-                )?)
+                .call(self.request(reqwest::Method::GET, &path)?)
                 .await?;
         }
         let responses: Vec<Response> = self
@@ -579,8 +604,10 @@ fn check_status(response: reqwest::Response) -> Result<reqwest::Response, Source
 #[serde(rename_all = "camelCase")]
 struct Search {
     id: String,
+    /// Set once the search has ended and its answers are saved: only then
+    /// can they be read. (`isComplete` comes a moment before.)
     #[serde(default)]
-    is_complete: bool,
+    ended_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

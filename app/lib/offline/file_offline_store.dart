@@ -50,6 +50,10 @@ class FileOfflineStore implements OfflineStore {
   Future<Map<String, Set<String>>> _audioIndex() =>
       _audioFiles ??= _listAudio();
 
+  /// How big each file of saved audio is, by name, once asked. Saved audio
+  /// does not change but by being replaced, unlike a part, which grows.
+  final _sizes = <String, int>{};
+
   Future<Map<String, Set<String>>> _listAudio() async {
     final files = <String, Set<String>>{};
     try {
@@ -90,7 +94,10 @@ class FileOfflineStore implements OfflineStore {
 
   /// Deletes a file in the audio folder, and forgets it once it is gone.
   Future<void> _deleteAudio(Map<String, Set<String>> files, String name) async {
-    if (await _delete(_audioFile(name))) _unnote(files, name);
+    if (await _delete(_audioFile(name))) {
+      _unnote(files, name);
+      _sizes.remove(name);
+    }
   }
 
   /// Deletes the files of [trackId] whose names [test] accepts.
@@ -171,6 +178,31 @@ class FileOfflineStore implements OfflineStore {
     }
   }
 
+  /// When each was last written is when its file last changed: a document
+  /// is written whole, to a file beside it renamed over it.
+  @override
+  Future<Map<String, DateTime>> documentDates() async {
+    final dates = <String, DateTime>{};
+    try {
+      if (!await _documents.exists()) return dates;
+      await for (final entry in _documents.list()) {
+        if (entry is! File) continue;
+        final file = entry.uri.pathSegments.last;
+        // Leftovers of writes cut short are not documents.
+        if (!file.endsWith('.json')) continue;
+        try {
+          dates[Uri.decodeComponent(file.substring(0, file.length - 5))] =
+              await entry.lastModified();
+        } on FileSystemException {
+          // Removed meanwhile.
+        }
+      }
+    } on FileSystemException {
+      // The folder went meanwhile, as when everything is removed.
+    }
+    return dates;
+  }
+
   @override
   Future<Uri> saveAudio(
     String trackId,
@@ -233,6 +265,7 @@ class FileOfflineStore implements OfflineStore {
     final saved = await _audioFile(part).rename(_audioFile(name).path);
     _unnote(files, part);
     _note(files, name);
+    _sizes.remove(name);
     return saved.uri;
   }
 
@@ -257,6 +290,7 @@ class FileOfflineStore implements OfflineStore {
       await _delete(source);
     }
     _note(files, name);
+    _sizes.remove(name);
     return adopted.uri;
   }
 
@@ -274,6 +308,27 @@ class FileOfflineStore implements OfflineStore {
       _deleteOf(await _audioIndex(), trackId, (_) => true);
 
   @override
+  Future<int> audioSize() async {
+    final files = await _audioIndex();
+    var total = 0;
+    for (final name in [for (final names in files.values) ...names]) {
+      final part = name.endsWith('.part');
+      var size = part ? null : _sizes[name];
+      if (size == null) {
+        try {
+          size = await _audioFile(name).length();
+        } on FileSystemException {
+          // Removed meanwhile.
+          continue;
+        }
+        if (!part) _sizes[name] = size;
+      }
+      total += size;
+    }
+    return total;
+  }
+
+  @override
   Future<void> clear() async {
     try {
       if (await root.exists()) await root.delete(recursive: true);
@@ -283,6 +338,7 @@ class FileOfflineStore implements OfflineStore {
     } finally {
       // Listed afresh, to see what could not be deleted.
       _audioFiles = null;
+      _sizes.clear();
     }
   }
 
@@ -359,6 +415,13 @@ class FileOfflineStore implements OfflineStore {
       if (await file.exists()) return file.absolute.uri;
     }
     return null;
+  }
+
+  @override
+  Future<void> removeArt(String key) async {
+    for (final folder in [_keptArt, _art]) {
+      await _delete(File('${folder.path}/${_fileName(key)}'));
+    }
   }
 
   @override

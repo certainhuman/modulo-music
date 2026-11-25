@@ -34,6 +34,12 @@ class BrowserOfflineStore extends MemoryOfflineStore {
   }
 
   @override
+  Future<void> removeArt(String key) async {
+    _forget(key);
+    await super.removeArt(key);
+  }
+
+  @override
   Future<void> trimArt(int maxBytes) async {
     await super.trimArt(maxBytes);
     for (final key in [..._addresses.keys]) {

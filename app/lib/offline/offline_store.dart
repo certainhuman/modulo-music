@@ -20,6 +20,9 @@ abstract interface class OfflineStore {
   /// Forgets a saved document. Nothing happens if there is none.
   Future<void> removeDocument(String name);
 
+  /// Every saved document's name, and when it was last written.
+  Future<Map<String, DateTime>> documentDates();
+
   /// Saves a track's audio in one go and returns where it can be played
   /// from. [extension] says what kind of file it is, e.g. `flac`. If
   /// [bytes] ends in an error nothing is kept, and the error is passed on.
@@ -67,6 +70,9 @@ abstract interface class OfflineStore {
   /// Removes a track's saved audio and any parts of it.
   Future<void> removeTrack(String trackId);
 
+  /// How many bytes the saved audio and its parts take up.
+  Future<int> audioSize();
+
   /// Removes everything: documents, audio and pictures alike.
   Future<void> clear();
 
@@ -85,6 +91,9 @@ abstract interface class OfflineStore {
   /// show it, or `null` if there is none.
   Future<Uri?> artFile(String key);
 
+  /// Removes the picture under [key], kept for good or not.
+  Future<void> removeArt(String key);
+
   /// Removes the pictures read least lately, other than kept ones, until
   /// the rest take up no more than [maxBytes].
   Future<void> trimArt(int maxBytes);
@@ -94,7 +103,14 @@ abstract interface class OfflineStore {
 /// that must not touch the disk, and in a web browser, which has no folder
 /// to keep files in.
 class MemoryOfflineStore implements OfflineStore {
+  MemoryOfflineStore({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
+
   final documents = <String, Json>{};
+
+  /// When each document was last written.
+  final written = <String, DateTime>{};
 
   /// Saved audio by track ID.
   final audio = <String, List<int>>{};
@@ -115,13 +131,22 @@ class MemoryOfflineStore implements OfflineStore {
   Future<void> writeDocument(String name, Json document) async {
     // Through JSON and back, as a file would be, so nothing is shared.
     documents[name] = jsonDecode(jsonEncode(document)) as Json;
+    written[name] = _now();
   }
 
   @override
   Future<Json?> readDocument(String name) async => documents[name];
 
   @override
-  Future<void> removeDocument(String name) async => documents.remove(name);
+  Future<void> removeDocument(String name) async {
+    documents.remove(name);
+    written.remove(name);
+  }
+
+  @override
+  Future<Map<String, DateTime>> documentDates() async => {
+    for (final name in documents.keys) name: written[name] ?? _now(),
+  };
 
   @override
   Future<Uri> saveAudio(
@@ -193,8 +218,16 @@ class MemoryOfflineStore implements OfflineStore {
   }
 
   @override
+  Future<int> audioSize() async =>
+      audio.values.fold<int>(0, (sum, bytes) => sum + bytes.length) +
+      parts.values
+          .expand((byRendition) => byRendition.values)
+          .fold<int>(0, (sum, bytes) => sum + bytes.length);
+
+  @override
   Future<void> clear() async {
     documents.clear();
+    written.clear();
     audio.clear();
     parts.clear();
     _locations.clear();
@@ -205,6 +238,7 @@ class MemoryOfflineStore implements OfflineStore {
   @override
   Future<void> removeAllBut(bool Function(String name) keepDocument) async {
     documents.removeWhere((name, _) => !keepDocument(name));
+    written.removeWhere((name, _) => !documents.containsKey(name));
     art.removeWhere((key, _) => !keptArt.contains(key));
   }
 
@@ -230,6 +264,12 @@ class MemoryOfflineStore implements OfflineStore {
   @override
   Future<Uri?> artFile(String key) async =>
       art.containsKey(key) ? Uri.parse('memory:art/$key') : null;
+
+  @override
+  Future<void> removeArt(String key) async {
+    art.remove(key);
+    keptArt.remove(key);
+  }
 
   @override
   Future<void> trimArt(int maxBytes) async {

@@ -10,6 +10,7 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_owner.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -241,5 +242,88 @@ void main() {
 
     expect(downloads().isSaved(_nightDrive), isTrue);
     expect(OfflineOwner.read(preferences)?.username, 'admin');
+  });
+
+  group('plays not yet sent', () {
+    final played = PlayReport(
+      trackId: _nightDrive,
+      playedAt: DateTime.utc(2026, 11, 23, 11),
+      listened: const Duration(minutes: 3),
+    );
+
+    /// Plays a song while the server cannot be told, as on a train.
+    Future<void> playUnheard({bool downloads = true}) async {
+      container.listen(outboxProvider, (_, _) {});
+      server.unreachable = true;
+      await container.read(outboxProvider.notifier).add(played);
+      await settle();
+      server.unreachable = false;
+      expect(server.plays, isEmpty);
+      expect(container.read(outboxProvider).value, hasLength(1));
+    }
+
+    test('stay through signing out, and go when the account is back', () async {
+      await playUnheard();
+
+      await session().signOut();
+      await settle();
+      expect(store.documents, contains(Outbox.document));
+      expect(server.plays, isEmpty);
+
+      await signIn('admin', FakeServer.adminPassword);
+
+      expect(server.plays, [containsPair('track_id', _nightDrive)]);
+      expect(store.documents[Outbox.document]?['items'], isEmpty);
+    });
+
+    test('stay through removing the downloads', () async {
+      await useTheApp();
+      await playUnheard();
+
+      await session().signOut(removeDownloads: true);
+      await settle();
+
+      expect(store.audio, isEmpty);
+      expect(store.documents.keys, [Outbox.document]);
+    });
+
+    test('stay through the downloads running out of time', () async {
+      await useTheApp();
+      await playUnheard();
+      await session().signOut();
+      now = now.add(keptAfterSigningOut);
+      container = await startApp();
+      await settle();
+
+      expect(store.audio, isEmpty);
+      expect(store.documents.keys, [Outbox.document]);
+    });
+
+    test('are dropped, unsent, when another account signs in', () async {
+      server.addAccount('guest', 'guest-password');
+      await playUnheard();
+      await session().signOut();
+
+      await signIn('guest', 'guest-password');
+
+      expect(server.plays, isEmpty);
+      expect(store.documents, isNot(contains(Outbox.document)));
+    });
+
+    test('in a web browser too, which keeps nothing else', () async {
+      container = await startApp(downloads: false);
+      await settle();
+      server.addAccount('guest', 'guest-password');
+      await playUnheard();
+      await session().signOut();
+      expect(store.documents.keys, [Outbox.document]);
+
+      await signIn('guest', 'guest-password');
+      container.listen(outboxProvider, (_, _) {});
+      await settle();
+
+      expect(server.plays, isEmpty);
+      expect(store.documents, isNot(contains(Outbox.document)));
+    });
   });
 }

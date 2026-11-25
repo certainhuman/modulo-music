@@ -5,6 +5,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/download_limit.dart';
 import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/favourite_downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -29,6 +30,7 @@ class AlbumDownload {
     required this.failed,
     this.paused = false,
     this.waitingForWiFi = false,
+    this.waitingForRoom = false,
   });
 
   /// How many of the album's tracks the person asked to keep.
@@ -46,6 +48,10 @@ class AlbumDownload {
 
   /// Whether downloading waits for the device to be on Wi-Fi.
   final bool waitingForWiFi;
+
+  /// Whether downloading waits because downloads take up as much as their
+  /// limit allows.
+  final bool waitingForRoom;
 
   bool get isWanted => wanted > 0;
 
@@ -104,6 +110,9 @@ class DownloadsState {
     this.failed = const {},
     this.paused = false,
     this.waitingForWiFi = false,
+    this.covers = const {},
+    this.size,
+    this.full = false,
   });
 
   /// Where the audio of each saved track can be played from.
@@ -144,6 +153,19 @@ class DownloadsState {
   /// whether or not anything is left to download.
   final bool waitingForWiFi;
 
+  /// The cover kept on the device for each track in [favourites] or
+  /// [leaving], by the key it is kept under, where it has one: see
+  /// [ArtSource.key]. A downloaded album's is known by the album.
+  final Map<String, String> covers;
+
+  /// How many bytes the downloaded audio takes up on the device, once
+  /// measured.
+  final int? size;
+
+  /// Whether the downloads take up as much as [downloadLimitProvider]
+  /// allows, or more: those waiting then wait for room.
+  final bool full;
+
   bool isSaved(String trackId) => saved.containsKey(trackId);
 
   SavedAudio get savedAudio => SavedAudio(wanted, saved);
@@ -176,6 +198,7 @@ class DownloadsState {
       failed: tracks.any(failed.containsKey),
       paused: inProgress && paused,
       waitingForWiFi: inProgress && waitingForWiFi,
+      waitingForRoom: inProgress && full,
     );
   }
 
@@ -189,6 +212,9 @@ class DownloadsState {
     Map<String, String>? failed,
     bool? paused,
     bool? waitingForWiFi,
+    Map<String, String>? covers,
+    int? size,
+    bool? full,
   }) => DownloadsState(
     saved: saved ?? this.saved,
     renditions: renditions ?? this.renditions,
@@ -201,6 +227,9 @@ class DownloadsState {
     failed: failed ?? this.failed,
     paused: paused ?? this.paused,
     waitingForWiFi: waitingForWiFi ?? this.waitingForWiFi,
+    covers: covers ?? this.covers,
+    size: size ?? this.size,
+    full: full ?? this.full,
   );
 
   DownloadsState withActive(DownloadJob? active, [double? progress]) =>
@@ -216,6 +245,9 @@ class DownloadsState {
         failed: failed,
         paused: paused,
         waitingForWiFi: waitingForWiFi,
+        covers: covers,
+        size: size,
+        full: full,
       );
 }
 
@@ -249,9 +281,21 @@ class Downloads extends Notifier<DownloadsState> {
   /// For signing out, which leaves the downloads for the same account to
   /// find again.
   static Future<void> keepOnlyDownloads(OfflineStore store) async {
+    final kept = await keptDocuments(store);
+    // Levels are only ever kept for downloaded audio.
+    final levels = LevelsLibrary.documentFor('');
+    await store.removeAllBut(
+      (name) => kept.contains(name) || name.startsWith(levels),
+    );
+  }
+
+  /// The documents the downloads need, as the list of them saved in
+  /// [store] says: that list, and the pages of their albums and their
+  /// tracks' lyrics. Levels are apart, see [LevelsLibrary].
+  static Future<Set<String>> keptDocuments(OfflineStore store) async {
     final document = await store.readDocument(_document);
     final albums = document?['albums'];
-    final kept = {
+    return {
       _document,
       if (albums is Json)
         for (final MapEntry(key: albumId, value: tracks) in albums.entries) ...[
@@ -266,11 +310,6 @@ class Downloads extends Notifier<DownloadsState> {
         for (final track in leaving.keys)
           LibraryRepository.lyricsDocument(track),
     };
-    // Levels are only ever kept for downloaded audio.
-    final levels = LevelsLibrary.documentFor('');
-    await store.removeAllBut(
-      (name) => kept.contains(name) || name.startsWith(levels),
-    );
   }
 
   late OfflineStore _store;
@@ -287,6 +326,10 @@ class Downloads extends Notifier<DownloadsState> {
   /// Completes once what is already on the device has been read. Anything
   /// that changes the state waits for it, so it builds on the real picture.
   Future<void> _ready = Future.value();
+
+  /// Completes once what is already on the device has been read, so that
+  /// which tracks are saved here is known.
+  Future<void> get ready => _ready;
 
   /// Tracks whose download should be abandoned.
   final _cancelled = <String>{};
@@ -338,6 +381,9 @@ class Downloads extends Notifier<DownloadsState> {
       state = state.copyWith(waitingForWiFi: waiting);
       if (!waiting) unawaited(_work());
     });
+    // A limit raised or lifted may make room for those waiting, and one
+    // lowered says they wait.
+    ref.listen(downloadLimitBytesProvider, (_, _) => unawaited(_work()));
     _ready = _load(era);
     ref.listen(
       favouritesToKeepProvider,
@@ -406,6 +452,11 @@ class Downloads extends Notifier<DownloadsState> {
           for (final MapEntry(:key, :value) in failed.entries)
             key: value as String,
       },
+      covers: {
+        if (document?['covers'] case final Json covers)
+          for (final MapEntry(:key, :value) in covers.entries)
+            key: value as String,
+      },
     );
     if (finished.isNotEmpty) await _save();
     _watchLeaving();
@@ -425,6 +476,7 @@ class Downloads extends Notifier<DownloadsState> {
       for (final job in state.waiting) job.toJson(),
     ],
     'failed': state.failed,
+    'covers': state.covers,
   });
 
   /// Keeps an album on this device: every track of it that the server has
@@ -436,7 +488,9 @@ class Downloads extends Notifier<DownloadsState> {
     if (jobs.isEmpty) return;
     // Its cover too, so the album looks the same offline, and its lyrics.
     unawaited(
-      ref.read(artCacheProvider).keep(ArtSource.album(album.album.id), 500),
+      ref
+          .read(artCacheProvider)
+          .keep(ArtSource.album(album.album.id), _coverSize),
     );
     unawaited(_keepLyrics([for (final entry in album.tracks) entry.track.id]));
     await _ready;
@@ -526,17 +580,59 @@ class Downloads extends Notifier<DownloadsState> {
     if (_signIn == null) return;
     final tracks = state.wanted[albumId] ?? const <String>[];
     state = state.copyWith(wanted: {...state.wanted}..remove(albumId));
-    await _forget(tracks.toSet());
+    await _forget(tracks.toSet(), covers: {_albumCover(albumId)});
   }
 
+  /// The key a downloaded album's cover is kept under.
+  static String _albumCover(String albumId) =>
+      ArtSource.album(albumId).key(_coverSize);
+
+  /// How wide the covers kept with downloads are.
+  static const _coverSize = 500;
+
+  /// The cover to keep with [listed], kept for being a favourite: its
+  /// album's.
+  static ArtSource? _coverOf(ListedTrack listed) => switch (listed) {
+    ListedTrack(:final album?) => ArtSource.album(album.id),
+    ListedTrack(:final releaseGroup?) => ArtSource.releaseGroup(
+      releaseGroup.musicbrainzId,
+    ),
+    _ => null,
+  };
+
   /// Removes those of [tracks] that nothing keeps any longer: their audio,
-  /// or their download if it has not finished, and their levels.
-  Future<void> _forget(Set<String> tracks) async {
+  /// or their download if it has not finished, their levels and their
+  /// lyrics. Their covers go as well, and those of [covers], unless kept for
+  /// something else.
+  Future<void> _forget(
+    Set<String> tracks, {
+    Set<String> covers = const {},
+  }) async {
     final levels = ref.read(levelsLibraryProvider);
     final stillWanted = state.kept;
     final unwanted = tracks.where((id) => !stillWanted.contains(id)).toSet();
+    final unneededCovers = {
+      ...covers,
+      for (final id in tracks) ?state.covers[id],
+    };
+    // Covers are noted for what is kept for being a favourite, now or
+    // lately, and for nothing else.
+    final favourite = {...state.favourites, ...state.leaving.keys};
+    if (state.covers.keys.any((id) => !favourite.contains(id))) {
+      state = state.copyWith(
+        covers: {
+          for (final MapEntry(:key, :value) in state.covers.entries)
+            if (favourite.contains(key)) key: value,
+        },
+      );
+    }
+    unneededCovers.removeAll({
+      for (final albumId in state.wanted.keys) _albumCover(albumId),
+      ...state.covers.values,
+    });
     if (unwanted.isEmpty) {
       await _save();
+      await _removeCovers(unneededCovers);
       return;
     }
 
@@ -568,9 +664,19 @@ class Downloads extends Notifier<DownloadsState> {
     for (final id in unwanted) {
       await _transport.cancel(id);
       await _store.removeTrack(id);
+      await _store.removeDocument(LibraryRepository.lyricsDocument(id));
     }
     for (final rendition in unwantedLevels) {
       await levels.forget(rendition);
+    }
+    await _removeCovers(unneededCovers);
+    // There may be room for those waiting now.
+    unawaited(_work());
+  }
+
+  Future<void> _removeCovers(Set<String> keys) async {
+    for (final key in keys) {
+      await _store.removeArt(key);
     }
   }
 
@@ -623,11 +729,25 @@ class Downloads extends Notifier<DownloadsState> {
         queue.add(job);
       }
     }
+    // Those of tracks that are no longer favourites stay noted while they
+    // are leaving; the rest are let go by [_forget].
+    final covers = {
+      for (final MapEntry(:key, :value) in state.covers.entries)
+        if (state.leaving.containsKey(key) || gone.contains(key)) key: value,
+      for (final listed in tracks)
+        if (_coverOf(listed) case final cover?)
+          listed.track.id: cover.key(_coverSize),
+    };
     if (added.isEmpty && gone.isEmpty && queue.isEmpty) {
+      if (!_sameCovers(covers)) {
+        state = state.copyWith(covers: covers);
+        await _save();
+      }
       return _removeLeaving();
     }
     _cancelled.removeAll(added);
     state = state.copyWith(
+      covers: covers,
       favourites: now,
       leaving: {
         for (final MapEntry(:key, :value) in state.leaving.entries)
@@ -654,20 +774,19 @@ class Downloads extends Notifier<DownloadsState> {
     await _removeLeaving();
   }
 
+  /// Whether [covers] are those noted already.
+  bool _sameCovers(Map<String, String> covers) =>
+      covers.length == state.covers.length &&
+      covers.entries.every((entry) => state.covers[entry.key] == entry.value);
+
   /// Keeps the cover of each track's album on the device, as for a
   /// downloaded album, so the track looks the same offline.
   Future<void> _keepCovers(List<ListedTrack> tracks) async {
     final art = ref.read(artCacheProvider);
-    final covers = {
-      for (final listed in tracks)
-        if (listed.album case final album?)
-          ArtSource.album(album.id)
-        else if (listed.releaseGroup case final group?)
-          ArtSource.releaseGroup(group.musicbrainzId),
-    };
+    final covers = {for (final listed in tracks) ?_coverOf(listed)};
     for (final cover in covers) {
       if (!ref.mounted) return;
-      await art.keep(cover, 500);
+      await art.keep(cover, _coverSize);
     }
   }
 
@@ -710,15 +829,34 @@ class Downloads extends Notifier<DownloadsState> {
     });
   }
 
+  /// The most the downloads may take up, in bytes, if there is a limit.
+  int? get _limit => ref.read(downloadLimitBytesProvider);
+
+  /// Notes how much the downloads take up, and whether that is as much as
+  /// the limit allows. Says whether it is, or whether work begun in [era]
+  /// is to stop for another reason.
+  Future<bool> _measure(int era) async {
+    final size = await _store.audioSize();
+    if (!_current(era)) return true;
+    final limit = _limit;
+    final full = limit != null && size >= limit;
+    if (size != state.size || full != state.full) {
+      state = state.copyWith(size: size, full: full);
+    }
+    return full;
+  }
+
   /// Downloads whatever is waiting, one track after another, until the
-  /// queue is empty, the server cannot be reached, or downloads are to wait
-  /// for Wi-Fi.
+  /// queue is empty, the server cannot be reached, downloads are to wait
+  /// for Wi-Fi, or they take up as much as the limit allows. What they take
+  /// up is measured before each.
   Future<void> _work() async {
     if (_working) return;
     _working = true;
     final era = _era;
     try {
-      while (_current(era) &&
+      while (!await _measure(era) &&
+          _current(era) &&
           !state.paused &&
           !_heldForWiFi &&
           state.waiting.isNotEmpty) {
@@ -726,7 +864,10 @@ class Downloads extends Notifier<DownloadsState> {
         state = state
             .copyWith(waiting: state.waiting.sublist(1))
             .withActive(job);
-        await _transport.prepare(state.waiting);
+        // With a limit, those after it are not handed on ahead: a transport
+        // that works in the background would fetch them whatever room is
+        // left.
+        await _transport.prepare(_limit == null ? state.waiting : const []);
 
         Uri? location;
         String? problem;

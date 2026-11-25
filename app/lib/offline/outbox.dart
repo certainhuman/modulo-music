@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
@@ -86,10 +87,30 @@ final class PlayReport extends Pending {
 /// way that may pass, as it does while it restarts behind a proxy, what is
 /// waiting is sent again a while later, after longer each time.
 ///
-/// It is kept with the rest of what is saved for the account, so signing
-/// out drops it.
+/// It belongs to the account on the server it was made for, and outlasts
+/// signing out (see [keptThrough]): the same account signing in again
+/// sends it then, while another account signing in drops it. Signed out,
+/// nothing waits and nothing is sent.
 class Outbox extends AsyncNotifier<List<Pending>> {
-  static const _document = 'outbox';
+  /// The document what waits is kept in, with whose it is.
+  static const document = 'outbox';
+
+  /// How long signing out waits for a last try at sending what waits.
+  static const lastSend = Duration(seconds: 3);
+
+  /// Does [removal], which removes what is saved in [store], keeping what
+  /// waits to be sent, as when signing out.
+  static Future<void> keptThrough(
+    OfflineStore store,
+    Future<void> Function() removal,
+  ) async {
+    final waiting = await store.readDocument(document);
+    await removal();
+    if (waiting != null) await store.writeDocument(document, waiting);
+  }
+
+  /// The account what waits is for: `null` while signed out.
+  _Account? _account;
 
   /// Plays the server takes in one request.
   static const _playsPerRequest = 500;
@@ -107,7 +128,8 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   /// starts from what the last left.
   Future<void> _changes = Future.value();
 
-  bool _sending = false;
+  /// The send under way, if one is.
+  Future<void>? _sending;
 
   /// Whether more was asked to be sent while sending.
   bool _sendAgain = false;
@@ -117,14 +139,46 @@ class Outbox extends AsyncNotifier<List<Pending>> {
 
   @override
   Future<List<Pending>> build() async {
-    // A different account has its own outbox.
+    // Signing in again, as the same account or another, starts afresh.
     ref.watch(serverApiProvider);
+    final user = ref.watch(
+      sessionProvider.select((session) => session.value?.user.id),
+    );
+    final server = '${ref.watch(serverUrlProvider)}';
     ref.onDispose(() => _retry?.cancel());
-    final saved = await ref.watch(offlineStoreProvider).readDocument(_document);
+    _retry?.cancel();
+    final account = _account = user == null
+        ? null
+        : (server: server, user: user);
+    if (account == null) return const [];
+    final store = ref.watch(offlineStoreProvider);
+    final saved = await store.readDocument(document);
+    if (saved != null && !_isFor(saved, account)) {
+      // Left by an account that signed out, for it alone to send.
+      await store.removeDocument(document);
+      return const [];
+    }
     final items = saved?['items'] as List<dynamic>? ?? const [];
     // Kinds this version does not know, from a newer one, are dropped.
-    return [for (final item in items) ?Pending.fromJson(item as Json)];
+    final waiting = [for (final item in items) ?Pending.fromJson(item as Json)];
+    if (waiting.isNotEmpty) {
+      // Left from before signing out, or from when the app last ran: sent
+      // once built, if the server is there.
+      Timer.run(() {
+        if (ref.mounted && _account == account && ref.read(onlineProvider)) {
+          unawaited(send());
+        }
+      });
+    }
+    return waiting;
   }
+
+  /// Whether [saved] waits for [account]. What was saved before it said
+  /// whose it is was saved while that account was signed in, and was
+  /// dropped on signing out.
+  static bool _isFor(Json saved, _Account account) =>
+      !saved.containsKey('server') ||
+      (saved['server'] == account.server && saved['user_id'] == account.user);
 
   /// The favourite changes waiting, by track.
   Map<String, FavouriteChange> get favouriteChanges => {
@@ -167,13 +221,29 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   /// the first sign that the server cannot be reached or has failed,
   /// keeping the rest. Something the server refuses for good, such as a
   /// favourite of a track it no longer has, is dropped.
-  Future<void> send() async {
-    if (_sending) {
-      // The send under way goes on to it.
+  ///
+  /// Called while sending, it has the send under way go on to what was
+  /// added, and completes with it.
+  Future<void> send() {
+    if (_sending case final sending?) {
       _sendAgain = true;
-      return;
+      return sending;
     }
-    _sending = true;
+    return _sending = _sendAll().whenComplete(() => _sending = null);
+  }
+
+  /// Sends what waits, as [send] does, giving up on waiting for it after
+  /// [lastSend]: before signing out. What has not been sent by then waits
+  /// for the account to sign in here again.
+  Future<void> sendBeforeLeaving() async {
+    try {
+      await send().timeout(lastSend);
+    } on TimeoutException {
+      log('Signed out with things still to send', name: 'modulo.outbox');
+    }
+  }
+
+  Future<void> _sendAll() async {
     _retry?.cancel();
     var favouritesChanged = false;
     try {
@@ -184,7 +254,6 @@ class Outbox extends AsyncNotifier<List<Pending>> {
         if (!sentAll) break;
       } while (_sendAgain && ref.mounted);
     } finally {
-      _sending = false;
       if (favouritesChanged && ref.mounted) {
         ref.invalidate(favouritesProvider);
       }
@@ -196,7 +265,12 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   Future<({bool sentAll, bool favourites})> _sendWaiting() async {
     if (!ref.mounted) return (sentAll: false, favourites: false);
     final api = ref.read(serverApiProvider);
+    final account = _account;
     await future;
+    // Signed out or in as someone else meanwhile.
+    if (account == null || _account != account) {
+      return (sentAll: false, favourites: false);
+    }
     final waiting = state.value ?? const <Pending>[];
     final done = <Pending>{};
     var favourites = false;
@@ -276,22 +350,27 @@ class Outbox extends AsyncNotifier<List<Pending>> {
 
   /// Changes what is waiting to what [change] makes of it, once the
   /// changes before have been made. A `null` from [change] changes nothing.
+  /// Nothing changes once the account it was asked for has signed out, and
+  /// nothing while signed out.
   Future<void> _change(List<Pending>? Function(List<Pending> now) change) {
+    final account = _account;
     final changed = _changes.then((_) async {
-      if (!ref.mounted) return;
+      if (!ref.mounted || account == null || _account != account) return;
       await future;
-      if (!ref.mounted) return;
+      if (!ref.mounted || _account != account) return;
       final next = change(state.value ?? const <Pending>[]);
-      if (next != null) await _save(next);
+      if (next != null) await _save(next, account);
     });
     _changes = changed.then<void>((_) {}, onError: (Object _) {});
     return changed;
   }
 
-  Future<void> _save(List<Pending> items) async {
+  Future<void> _save(List<Pending> items, _Account account) async {
     if (!ref.mounted) return;
     state = AsyncData(items);
-    await ref.read(offlineStoreProvider).writeDocument(_document, {
+    await ref.read(offlineStoreProvider).writeDocument(document, {
+      'server': account.server,
+      'user_id': account.user,
       'items': [for (final item in items) item.toJson()],
     });
   }
@@ -299,6 +378,9 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   static void _log(String message, Object error) =>
       log(message, name: 'modulo.outbox', error: error);
 }
+
+/// An account on a server, by the server's address and the account's ID.
+typedef _Account = ({String server, String user});
 
 /// What became of a request to the server.
 enum _Delivery {

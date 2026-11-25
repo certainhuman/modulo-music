@@ -409,7 +409,10 @@ class _DownloadControl extends ConsumerWidget {
           // Wraps rather than runs off a phone's screen.
           Flexible(
             child: Text(
-              status.waitingForWiFi
+              status.waitingForRoom
+                  ? 'Saved ${status.saved} of ${status.wanted}, '
+                        'the download limit is reached'
+                  : status.waitingForWiFi
                   ? 'Saved ${status.saved} of ${status.wanted}, '
                         'the rest on Wi-Fi'
                   : status.paused
@@ -420,7 +423,9 @@ class _DownloadControl extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 12),
-          if (status.waitingForWiFi)
+          if (status.waitingForRoom)
+            const Icon(Icons.sd_storage_outlined, size: 20)
+          else if (status.waitingForWiFi)
             const Icon(Icons.wifi_off, size: 20)
           else if (status.paused)
             const Icon(Icons.cloud_off, size: 20)

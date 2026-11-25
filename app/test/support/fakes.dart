@@ -603,6 +603,9 @@ class FakeServer {
   /// When set, asking for a track's audio fails with this HTTP status.
   int? audioFailure;
 
+  /// When set, recording plays fails with this HTTP status.
+  int? playsFailure;
+
   /// The tracks whose audio was asked for, in order.
   final audioRequests = <String>[];
 
@@ -1887,6 +1890,9 @@ class FakeServer {
         devices.thisName = name;
         return _json({'id': FakeDeviceHub.thisDevice, 'name': name});
       case ('POST', ['api', 'v1', 'plays']):
+        if (playsFailure case final status?) {
+          return _error(status, 'unavailable', 'restarting');
+        }
         final sent = (body['plays'] as List<dynamic>)
             .cast<Map<String, dynamic>>();
         plays.addAll(sent);

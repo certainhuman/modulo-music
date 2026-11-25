@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/offline_store.dart';
 
@@ -52,10 +53,28 @@ class ArtColors {
 
 /// Works out covers' colours once and remembers them, in memory and on the
 /// device, so a header is tinted at once the next time, and offline.
+///
+/// Like [ArtCache], it lets go of what it holds whenever the sign-in
+/// changes, so that what signing out removed is not written back.
 class ArtColorCache {
-  ArtColorCache(this._ref);
+  ArtColorCache(this._ref) {
+    _ref.listen(
+      sessionProvider.select((session) => session.value?.identity),
+      (_, _) => _reset(),
+    );
+  }
 
   final Ref _ref;
+
+  /// Bumped when the sign-in changes: colours worked out before then are
+  /// not remembered after.
+  int _era = 0;
+
+  void _reset() {
+    _era++;
+    _memory.clear();
+    _stored = null;
+  }
 
   final _memory = <String, ArtColors>{};
   final _working = <String, Future<ArtColors?>>{};
@@ -84,9 +103,10 @@ class ArtColorCache {
   }
 
   Future<ArtColors?> _work(ArtSource source, String key) async {
+    final era = _era;
     final stored = await _readStored();
     if (stored[key] case final known?) {
-      _remember(key, known);
+      if (era == _era) _remember(key, known);
       return known;
     }
     // Any size already in memory will do: a colour does not need many
@@ -110,6 +130,7 @@ class ArtColorCache {
       );
       return null;
     }
+    if (era != _era) return colors;
     _remember(key, colors);
     stored[key] = colors;
     _queueSave();
@@ -118,13 +139,17 @@ class ArtColorCache {
 
   Future<Map<String, ArtColors>> _readStored() async {
     if (_stored case final stored?) return stored;
+    final era = _era;
     final document = await _ref
         .read(offlineStoreProvider)
         .readDocument(_document);
-    return _stored ??= {
+    final read = {
       for (final MapEntry(:key, :value) in (document ?? const {}).entries)
         key: ?ArtColors.fromJson(value),
     };
+    // Read before the sign-in changed: of no use after.
+    if (era != _era) return read;
+    return _stored ??= read;
   }
 
   /// Saves what is known, once for everything worked out together, as when

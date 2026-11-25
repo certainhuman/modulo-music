@@ -10,6 +10,9 @@ import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/old_pages.dart';
+import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/playback/kept_queue.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/desktop_shell.dart';
@@ -65,12 +68,19 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     // Looks for the server while it is lost, for as long as the app is
     // signed in and showing the library.
     ref.watch(connectionMonitorProvider);
+    // Brings back the queue from when the app last ran, paused, and keeps
+    // it as it changes.
+    ref.watch(keptQueueProvider);
     // Tells the account's other devices what this one plays, and hears
     // what they play.
     ref.watch(playbackSyncProvider);
     // Downloads go on whatever page is open: those waiting carry on once
     // the server is back, and favourites are kept as they change.
     ref.listen(downloadsProvider, (_, _) {});
+    // Copies of pages looked at a while ago are let go.
+    ref.watch(oldPagesProvider);
+    // What waits to be sent goes once signed in, as after signing in again.
+    ref.listen(outboxProvider, (_, _) {});
     ref.listen(deviceNoticeProvider, (_, notice) {
       if (notice == null) return;
       ScaffoldMessenger.of(context)

@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/server/models.dart';
@@ -40,7 +41,8 @@ List<LinkPart> joinParts(
 
 /// One run of text, such as a track's artists and album, in which names
 /// that have a page open it when tapped, in the section on screen. Tapping
-/// elsewhere on the text does whatever tapping its row does.
+/// elsewhere on the text does whatever tapping its row does. Pointed at, a
+/// name is underlined and brightened, as a link is.
 class LinkedText extends ConsumerStatefulWidget {
   const LinkedText(
     this.parts, {
@@ -65,6 +67,48 @@ class LinkedText extends ConsumerStatefulWidget {
 
 class _LinkedTextState extends ConsumerState<LinkedText> {
   final _recognizers = <TapGestureRecognizer>[];
+
+  /// Which of the parts the pointer is over, if a link.
+  int? _hovered;
+
+  final _text = GlobalKey();
+
+  /// Notes which link is at [local], in the text, if any. Worked out from
+  /// where each link is laid out rather than told by the links themselves:
+  /// each redraw makes them anew, and a pointer over one would seem to
+  /// leave the old and enter the new, over and over.
+  void _pointAt(Offset? local) {
+    final over = local == null ? null : _linkAt(local);
+    if (over != _hovered) setState(() => _hovered = over);
+  }
+
+  int? _linkAt(Offset local) {
+    final paragraph = _text.currentContext?.findRenderObject();
+    if (paragraph is! RenderParagraph) return null;
+    var start = 0;
+    for (final (index, part) in widget.parts.indexed) {
+      final end = start + part.text.length;
+      if (part.place != null &&
+          paragraph
+              .getBoxesForSelection(
+                TextSelection(baseOffset: start, extentOffset: end),
+              )
+              .any((box) => box.toRect().contains(local))) {
+        return index;
+      }
+      start = end;
+    }
+    return null;
+  }
+
+  @override
+  void didUpdateWidget(LinkedText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Other words, other places: the pointer has to move again.
+    if (_hovered != null && widget.parts.length != oldWidget.parts.length) {
+      _hovered = null;
+    }
+  }
 
   @override
   void dispose() {
@@ -92,15 +136,21 @@ class _LinkedTextState extends ConsumerState<LinkedText> {
   @override
   Widget build(BuildContext context) {
     _disposeRecognizers();
-    return Text.rich(
+    final hovered = TextStyle(
+      color: Theme.of(context).colorScheme.onSurface,
+      decoration: TextDecoration.underline,
+    );
+    final text = Text.rich(
+      key: _text,
       TextSpan(
         children: [
-          for (final part in widget.parts)
+          for (final (index, part) in widget.parts.indexed)
             switch (part.place) {
               final place? => TextSpan(
                 text: part.text,
                 recognizer: _recognizer(place),
                 mouseCursor: SystemMouseCursors.click,
+                style: _hovered == index ? hovered : null,
               ),
               null => TextSpan(text: part.text),
             },
@@ -110,6 +160,15 @@ class _LinkedTextState extends ConsumerState<LinkedText> {
       textAlign: widget.textAlign,
       maxLines: widget.maxLines,
       overflow: TextOverflow.ellipsis,
+    );
+    // Only where something links: plain words have nothing to point at.
+    if (!widget.parts.any((part) => part.place != null)) return text;
+    return MouseRegion(
+      opaque: false,
+      hitTestBehavior: HitTestBehavior.deferToChild,
+      onHover: (event) => _pointAt(event.localPosition),
+      onExit: (_) => _pointAt(null),
+      child: text,
     );
   }
 }

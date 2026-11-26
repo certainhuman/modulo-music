@@ -91,17 +91,6 @@ WhereLine? whereLine(
   );
 }
 
-/// Where the music is, as said beside the player's own track: on the mini
-/// player, in place of who made it.
-final whereInPlayerProvider = Provider<WhereLine?>(
-  (ref) => whereLine(
-    ref.watch(playbackProvider),
-    ref.watch(devicesProvider),
-    inPlayer: true,
-    onPhone: false,
-  ),
-);
-
 /// The colour for what is said of where the music is: the accent, or that
 /// of something wrong once a device cannot be reached.
 Color whereColor(BuildContext context, WhereLine line) {

@@ -4,6 +4,7 @@ import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/device_parts.dart';
 import 'package:modulo/devices/playback_sync.dart';
+import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -47,6 +48,13 @@ String whereItPlays(RemoteDevice remote) => switch (remote) {
 
 /// Shows the devices, and hides them again where they show beside it:
 /// highlighted while they show, and while the app controls another device.
+///
+/// It is where the player says where its music is, when that is not here:
+/// lit while another device plays it, and marked at its corner, so that it
+/// is plain what the mark is about, with waiting while the music moves or
+/// the device is reconnecting or slow to answer, and with a broken link, in
+/// the colour of something wrong, once it can't be reached. In words, it
+/// says so when pointed at, and to assistive technology.
 class DevicesButton extends ConsumerWidget {
   const DevicesButton({super.key, this.size = 20, this.forThumb = false});
 
@@ -57,7 +65,13 @@ class DevicesButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final remote = ref.watch(playbackProvider.select((state) => state.remote));
+    final playback = ref.watch(playbackProvider);
+    final devices = ref.watch(devicesProvider);
+    final remote = playback.remote;
+    // Where the music is, while that is not simply here.
+    final where = remote != null || devices.moving != null
+        ? whereLine(playback, devices, inPlayer: true, onPhone: false)
+        : null;
     final scheme = Theme.of(context).colorScheme;
     final colors = ModuloColors.of(context);
     // Where pressing it shows the devices beside it, it says whether they
@@ -73,8 +87,31 @@ class DevicesButton extends ConsumerWidget {
     // At the foot of a phone's player it is one of the pills there, and
     // filled as they are while what it shows is shown.
     final filled = open && inPlayer && forThumb;
+    final color = filled
+        ? colors.panel
+        : where != null || open
+        ? scheme.primary
+        : forThumb
+        ? scheme.onSurface
+        : colors.textSecondary;
+    final device = Icon(where == null ? Icons.devices_other : Icons.devices);
+    // What is out of the ordinary, over the corner of the devices it is
+    // about, in a colour of its own: never the devices icon's.
+    final mark = switch (where) {
+      null => null,
+      _ when where.waits => WaitingMark(
+        color: filled ? scheme.primary : scheme.onSurface,
+        size: size * 0.6,
+      ),
+      _ when where.outOfTouch => Icon(
+        Icons.link_off,
+        size: size * 0.7,
+        color: whereColor(context, where),
+      ),
+      _ => null,
+    };
     return IconButton(
-      tooltip: remote == null ? 'Devices' : whereItPlays(remote),
+      tooltip: where?.text ?? 'Devices',
       isSelected: beside ? open : null,
       iconSize: size,
       visualDensity: forThumb ? VisualDensity.standard : VisualDensity.compact,
@@ -87,14 +124,26 @@ class DevicesButton extends ConsumerWidget {
               foregroundColor: colors.panel,
             )
           : null,
-      color: filled
-          ? colors.panel
-          : remote != null || open
-          ? scheme.primary
-          : forThumb
-          ? scheme.onSurface
-          : colors.textSecondary,
-      icon: Icon(remote == null ? Icons.devices_other : Icons.devices),
+      color: color,
+      // Where the platform does not speak announcements, a change of where
+      // the music is, which the shell announces elsewhere, is spoken here
+      // as it happens: the button's own node, which this is part of, says
+      // it.
+      icon: Semantics(
+        liveRegion: where != null && !MediaQuery.supportsAnnounceOf(context),
+        child: mark == null
+            ? device
+            : Badge(
+                label: mark,
+                // Nothing behind it: its colour sets it apart.
+                backgroundColor: Colors.transparent,
+                padding: EdgeInsets.zero,
+                largeSize: size * 0.7,
+                alignment: AlignmentDirectional.bottomEnd,
+                offset: Offset(size * 0.1, -size * 0.55),
+                child: device,
+              ),
+      ),
       onPressed: () => showDevices(context, toggle: true),
     );
   }

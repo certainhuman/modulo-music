@@ -14,6 +14,7 @@ import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/shell/window_frame.dart';
+import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -33,7 +34,10 @@ enum RightPanel {
   lyrics('Lyrics'),
 
   /// The account's devices, to move the music between and to control.
-  devices('Devices');
+  devices('Devices'),
+
+  /// Who listens along with this device, or whose music it listens to.
+  party('Listen party');
 
   const RightPanel(this.title);
 
@@ -72,7 +76,8 @@ final rightPanelProvider = NotifierProvider<RightPanelNotifier, RightPanel?>(
 
 /// The panel at the desktop's right: what is playing, large, with its
 /// artist, a look at the lyrics and what is next; or the whole queue, the
-/// lyrics, or the devices, from the buttons in the player bar.
+/// lyrics, the devices or the listen party, from the buttons in the player
+/// bar.
 class NowPlayingPanel extends ConsumerWidget {
   const NowPlayingPanel({
     super.key,
@@ -155,6 +160,7 @@ class NowPlayingPanel extends ConsumerWidget {
             // device has can be brought here. The volume of the one
             // controlled is in the player bar under it.
             RightPanel.devices => const DevicesList(volume: false),
+            RightPanel.party => const PartyList(),
             _ when current == null => Center(
               child: Text('Nothing playing', style: theme.textTheme.bodySmall),
             ),
@@ -433,6 +439,7 @@ class PanelButton extends ConsumerWidget {
         RightPanel.queue => 'Up next',
         RightPanel.lyrics => 'Lyrics',
         RightPanel.devices => 'Devices',
+        RightPanel.party => 'Listen party',
       },
       isSelected: open,
       iconSize: 20,

@@ -14,6 +14,7 @@ import 'package:modulo/offline/old_pages.dart';
 import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/kept_queue.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/social/party.dart';
 import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/desktop_shell.dart';
 import 'package:modulo/shell/destination.dart';
@@ -108,6 +109,11 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
         _announce(
           to.to == null ? 'Moving to this device' : 'Moving to ${to.name}',
         );
+      })
+      // What a listen party has to say in passing, which its button lights
+      // up for.
+      ..listen(partyHintProvider, (_, hint) {
+        if (hint != null) _announce(hint);
       });
     final selected = ref.watch(selectedDestinationProvider);
     void select(Destination destination) {

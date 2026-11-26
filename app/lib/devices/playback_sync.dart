@@ -20,6 +20,8 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/social/party.dart';
+import 'package:modulo/social/party_follow.dart';
 
 /// Music on its way from one device to another: it plays on where it was
 /// until the other is heard from.
@@ -206,10 +208,16 @@ class PlaybackSync {
         _,
         _,
       ) {
-        // The devices of whoever was signed in are not theirs to control.
+        // The devices of whoever was signed in are not theirs to control,
+        // nor their parties to be in.
         _endMove();
         _controller.controlThisDevice();
+        _party = const PartyState();
         _restart();
+      })
+      ..listen(partyProvider, (_, party) {
+        _link.toParty = party.following ? _toParty : null;
+        _follower.check();
       })
       ..listen(serverUrlProvider, (_, _) => _restart())
       ..listen(playbackProvider, (_, _) => _playbackChanged())
@@ -250,6 +258,14 @@ class PlaybackSync {
 
   /// How often a device that is playing says how far in it is.
   static const heartbeat = Duration(seconds: 30);
+
+  /// The same for a device hosting a listen party, whose members keep in
+  /// step by it.
+  static const hostBeat = Duration(seconds: 5);
+
+  /// How many times the clocks are compared on connecting: the quickest
+  /// round trip is the one trusted.
+  static const clockSamples = 3;
 
   /// Changes coming together are told together, after this long.
   static const settle = Duration(milliseconds: 250);
@@ -383,6 +399,17 @@ class PlaybackSync {
 
   /// How far the server's clock is ahead of this device's, where it says.
   Duration? _serverAhead;
+
+  /// The quickest round trip of the clock frames since connecting, by which
+  /// [_serverAhead] was last worked out, and how many have come back.
+  Duration? _quickestTrip;
+  int _clocked = 0;
+
+  late final PartyFollower _follower = PartyFollower(_ref);
+
+  PartyState get _partyState => _ref.read(partyProvider);
+
+  set _party(PartyState state) => _ref.read(partyProvider.notifier).set(state);
 
   Timer? _steady;
   Timer? _outOfTouch;
@@ -628,6 +655,10 @@ class PlaybackSync {
             _devices.devices[remote.id] ?? remote.copyWith(online: false),
           );
         }
+        _quickestTrip = null;
+        _clocked = 0;
+        _sendClock();
+        _heardParty(frame['party'], now: now);
         _queueToSend = true;
         // Whatever it was told before may not have reached it.
         _told = null;
@@ -668,7 +699,23 @@ class PlaybackSync {
           _commanded(frame, onTheWay(utf8.encode(text).length));
         }
       case 'command_failed':
-        _undelivered('${frame['id']}');
+        _undelivered('${frame['id']}', reason: frame['reason'] as String?);
+      case 'clock':
+        _heardClock(frame, now);
+      case 'party':
+        _heardParty(frame['party'], now: now);
+      case 'party_state':
+        _heardHost(frame, now);
+      case 'party_ended':
+        _partyEnded('${frame['party']}', frame['reason']);
+      case 'party_refused':
+        _say(switch (frame['reason']) {
+          'ended' => 'That listen party has ended.',
+          'no_party' => 'No listen party has that code.',
+          'hosting' => 'End your own listen party first.',
+          'full' => 'As many as can be listen to that party already.',
+          _ => "That can't be done in the listen party.",
+        });
       case 'replaced':
         _replaced = true;
       case 'error':
@@ -677,6 +724,188 @@ class PlaybackSync {
           name: 'modulo.devices',
         );
     }
+  }
+
+  // --- The clocks -------------------------------------------------------------
+
+  void _sendClock() {
+    final now = _ref.read(clockProvider)();
+    _channel?.send(
+      jsonEncode({'type': 'clock', 't': now.millisecondsSinceEpoch}),
+    );
+  }
+
+  /// Works out how far the server's clock is ahead from a clock frame come
+  /// back: halfway through the round trip, the server's time was what it
+  /// says.
+  void _heardClock(Json frame, DateTime now) {
+    final sent = frame['t'];
+    final server = frame['now'];
+    if (sent is! num || server is! num) return;
+    final trip = now.difference(
+      DateTime.fromMillisecondsSinceEpoch(sent.round()),
+    );
+    if (trip.isNegative) return;
+    final quickest = _quickestTrip;
+    if (quickest == null || trip < quickest) {
+      _quickestTrip = trip;
+      _serverAhead = DateTime.fromMillisecondsSinceEpoch(server.round())
+          .difference(now.subtract(trip ~/ 2));
+    }
+    if (++_clocked < clockSamples) _sendClock();
+  }
+
+  // --- Listen parties -----------------------------------------------------------
+
+  /// Takes in what the server says of the party this device is in.
+  void _heardParty(Object? json, {required DateTime now}) {
+    final before = _partyState;
+    final party = Party.fromJson(
+      json,
+      previous: before.party,
+      now: now,
+      serverAhead: _serverAhead,
+    );
+    final hosting = party != null && party.host.id == _devices.thisDevice;
+    _party = PartyState(
+      party: party,
+      hosting: hosting,
+      sittingOut: party != null && party.id == before.party?.id
+          ? before.sittingOut
+          : false,
+    );
+    // The host hears who has come, by the party's button, which counts them.
+    final was = before.party;
+    if (was != null && hosting && was.id == party.id) {
+      for (final person in party.people) {
+        if (!was.people.any((old) => old.accountId == person.accountId)) {
+          _ref
+              .read(partyHintProvider.notifier)
+              .say('${person.username} is listening along');
+        }
+      }
+    }
+  }
+
+  /// Takes in what a party's host now plays.
+  void _heardHost(Json frame, DateTime now) {
+    final state = _partyState;
+    final party = state.party;
+    final json = frame['state'];
+    if (party == null || party.id != frame['party'] || json is! Json) return;
+    final ago = frame['updated_ms_ago'];
+    final host = Party.withHostsWord(
+      party.host.withState(
+        PlayerSnapshot.fromJson(json, queue: party.host.state?.queue),
+        heardAt: now.subtract(
+          Duration(milliseconds: ago is num ? ago.round() : 0),
+        ),
+      ),
+      json,
+      _serverAhead,
+    );
+    _party = state.copyWith(party: () => party.copyWith(host: host));
+  }
+
+  void _partyEnded(String id, Object? reason) {
+    final state = _partyState;
+    final party = state.party?.id == id ? state.party : null;
+    final hosting = state.hosting;
+    _party = PartyState(
+      party: party == null ? state.party : null,
+      hosting: party == null && hosting,
+      sittingOut: party == null && state.sittingOut,
+    );
+    // Another party's, or the host's own doing.
+    if (party == null || hosting) return;
+    final host = party.hostName;
+    final said = switch (reason) {
+      'ended' => '$host ended the listen party.',
+      'host_gone' => "$host's listen party ended: their device went away.",
+      'moved' => 'You listen along on another device now.',
+      _ => null,
+    };
+    if (said != null) _say(said);
+  }
+
+  /// Sends [frame], or says why it can't be.
+  bool _sendFrame(Json frame) {
+    final channel = _channel;
+    if (channel == null || !_devices.connected) {
+      _say("The server can't be reached just now.");
+      return false;
+    }
+    channel.send(jsonEncode(frame));
+    return true;
+  }
+
+  /// Starts a listen party, hosted by this device, in which [mode] says
+  /// what those listening may do.
+  void startParty([PartyMode mode = PartyMode.host]) =>
+      _sendFrame({'type': 'party_start', 'mode': mode.name});
+
+  /// Changes what those listening to this device's party may do.
+  void setPartyMode(PartyMode mode) =>
+      _sendFrame({'type': 'party_mode', 'mode': mode.name});
+
+  /// Ends this device's party.
+  void endParty() => _sendFrame({'type': 'party_end'});
+
+  /// Listens on this device to the party whose code is [code], as typed.
+  void joinParty(String code) =>
+      _sendFrame({'type': 'party_join', 'code': code});
+
+  /// Stops listening to the party. What plays here plays on.
+  void leaveParty() => _sendFrame({'type': 'party_leave'});
+
+  /// What is done to the player while this device listens to a party: see
+  /// [RemoteLink.toParty].
+  bool? _toParty(String action, Json arguments) {
+    final state = _partyState;
+    final party = state.party;
+    if (party == null || state.hosting) return null;
+    final host = party.host;
+    bool ask() {
+      final version = host.state?.queueVersion;
+      final sent = _link.command(host, action, {
+        ...arguments,
+        if (arguments.containsKey('queue_version') && version != null)
+          'queue_version': version,
+      });
+      // A change to the queue is made here as well, at once: the host's
+      // queue as it was is not to undo it while the change is on its way.
+      if (sent && const {'move', 'remove', 'clear_up_next'}.contains(action)) {
+        _follower.asked();
+      }
+      return sent;
+    }
+
+    if (party.mode == PartyMode.everyone) {
+      // Its volume is this device's own.
+      return action == 'volume' ? null : ask();
+    }
+    switch (action) {
+      case 'pause':
+        // Only here: it sits out until played again.
+        _party = state.copyWith(sittingOut: true);
+        return null;
+      case 'resume':
+        _party = state.copyWith(sittingOut: false);
+        return true;
+      case 'volume':
+        return null;
+    }
+    if (party.mode.allows(action)) return ask();
+    // Said where the player says whose music it is, by what was pressed,
+    // rather than over the controls.
+    _ref
+        .read(partyHintProvider.notifier)
+        .say(
+          party.mode == PartyMode.add
+              ? '${party.hostName} controls the music · you can add songs'
+              : '${party.hostName} controls the music',
+        );
+    return false;
   }
 
   // --- Doing what other devices ask -----------------------------------------
@@ -758,8 +987,15 @@ class PlaybackSync {
     const changed = 'Its queue has changed. Try again.';
     int number(String key) => (command[key] as num?)?.toInt() ?? -1;
     final wasControlling = _ref.read(playbackProvider).remote != null;
+    // Someone listening to this device's party: what they do is for all to
+    // hear, and not said each time.
+    final fromParty = command['party'] != null;
+    void whoControls() {
+      if (!fromParty) _sayWhoControls(from, by);
+    }
 
     void started() {
+      if (fromParty) return;
       _saidWho[from] = _ref.read(clockProvider)();
       final back = wasControlling ? ' Back to this device.' : '';
       _say(
@@ -786,11 +1022,11 @@ class PlaybackSync {
         }
         if (snapshot.playing) {
           started();
-        } else if (wasControlling) {
+        } else if (wasControlling && !fromParty) {
           _saidWho[from] = _ref.read(clockProvider)();
           _say('$by moved music here, paused. Back to this device.');
         } else {
-          _sayWhoControls(from, by);
+          whoControls();
         }
       case 'resume':
         if (controller.localState.current == null) {
@@ -827,21 +1063,21 @@ class PlaybackSync {
         started();
         return _heldBack;
       case 'pause':
-        if (controller.localState.playing) {
+        if (controller.localState.playing && !fromParty) {
           _saidWho[from] = _ref.read(clockProvider)();
           _say('$by paused playback here.');
         }
         await controller.pause(here: true);
       case 'next':
-        _sayWhoControls(from, by);
+        whoControls();
         await controller.next(here: true);
         return _heldBack;
       case 'previous':
-        _sayWhoControls(from, by);
+        whoControls();
         await controller.previous(here: true);
         return _heldBack;
       case 'seek':
-        _sayWhoControls(from, by);
+        whoControls();
         await controller.seek(
           Duration(milliseconds: number('position_ms').clamp(0, _furthestMs)),
           here: true,
@@ -855,19 +1091,19 @@ class PlaybackSync {
           await controller.jumpTo(at, here: true);
           started();
         } else {
-          _sayWhoControls(from, by);
+          whoControls();
           await controller.jumpTo(at, here: true);
         }
         return _heldBack;
       case 'volume':
         if (command['level'] case final num level) {
-          _sayWhoControls(from, by);
+          whoControls();
           _ref.read(volumeProvider.notifier).setHere(level.toDouble());
           // The player may be showing another device's: only this says so.
           _playbackChanged();
         }
       case 'shuffle':
-        _sayWhoControls(from, by);
+        whoControls();
         if ((command['on'] == true) != controller.localState.shuffled) {
           await controller.toggleShuffle(here: true);
         }
@@ -876,7 +1112,7 @@ class PlaybackSync {
             .where((repeat) => repeat.name == command['mode'])
             .firstOrNull;
         if (mode == null) return null;
-        _sayWhoControls(from, by);
+        whoControls();
         await controller.setRepeat(mode, here: true);
       case 'enqueue':
         final items = queueFromJson(command['items']);
@@ -892,27 +1128,27 @@ class PlaybackSync {
           controller.controlThisDevice();
           started();
         } else {
-          _sayWhoControls(from, by);
+          whoControls();
         }
       case 'move':
-        final at = _placeOf(command, number('from'));
+        final at = _placeOf(command, number('from_index'));
         if (at == null) return changed;
-        _sayWhoControls(from, by);
+        whoControls();
         await controller.moveInQueue(
           at,
-          _window.start + number('to'),
+          _window.start + number('to_index'),
           here: true,
         );
       case 'remove':
         final at = _placeOf(command, number('index'));
         if (at == null) return changed;
-        _sayWhoControls(from, by);
+        whoControls();
         await controller.removeFromQueue(at, here: true);
       case 'clear_up_next':
-        _sayWhoControls(from, by);
+        whoControls();
         await controller.clearUpNext(here: true);
       case 'stop_radio':
-        _sayWhoControls(from, by);
+        whoControls();
         controller.stopRadio(here: true);
     }
     return null;
@@ -1072,9 +1308,22 @@ class PlaybackSync {
     _playbackChanged();
     _settling?.cancel();
     final snapshot = _snapshot();
-    final told = jsonEncode(snapshot.toJson(withQueue: _queueToSend));
+    final json = snapshot.toJson(withQueue: _queueToSend);
+    // A party's host says when it was where it was, by the server's clock:
+    // those listening keep in step by it.
+    final hosting = _partyState.hosting;
+    final ahead = _serverAhead;
+    if (hosting && snapshot.playing && ahead != null) {
+      json['position_at'] = _ref
+          .read(clockProvider)()
+          .add(ahead)
+          .millisecondsSinceEpoch;
+    }
+    final told = jsonEncode(json);
     _beat?.cancel();
-    if (snapshot.playing) _beat = Timer(heartbeat, _report);
+    if (snapshot.playing) {
+      _beat = Timer(hosting ? hostBeat : heartbeat, _report);
+    }
     // Nothing new, and not playing on.
     if (told == _told && !snapshot.playing) return;
     _told = told;
@@ -1238,7 +1487,7 @@ class PlaybackSync {
     _say("$name couldn't do that. $problem");
   }
 
-  void _undelivered(String id) {
+  void _undelivered(String id, {String? reason}) {
     if (_move case final move? when move.command == id) {
       _failed(move, "It isn't reachable just now.");
       return;
@@ -1248,7 +1497,11 @@ class PlaybackSync {
     // An answer, which nobody is waiting to hear failed.
     if (name == null) return;
     _controller.undoGuess();
-    _say("$name isn't reachable just now.");
+    _say(
+      reason == 'not_allowed'
+          ? "$name doesn't let those listening do that."
+          : "$name isn't reachable just now.",
+    );
   }
 
   // --- Moving music between devices -------------------------------------------
@@ -1592,10 +1845,12 @@ class PlaybackSync {
 
   void dispose() {
     _disposed = true;
+    _follower.stop();
     if (_link.send == command) {
       _link
         ..send = null
-        ..outOfTouch = null;
+        ..outOfTouch = null
+        ..toParty = null;
     }
     for (final timer in [
       _retry,

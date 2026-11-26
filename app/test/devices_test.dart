@@ -202,7 +202,7 @@ void main() {
     await tester.pumpAndSettle();
     // It plays on there until this device has it open.
     expect(server.devices.commands, isEmpty);
-    expect(find.text('Moving to this device…'), findsOneWidget);
+    expect(devicesSaying('Moving to this device…'), findsWidgets);
     app.engine.reportDuration(const Duration(minutes: 4));
     await tester.pumpAndSettle();
 
@@ -218,8 +218,8 @@ void main() {
     final pause = server.devices.commands.last;
     expect(pause['to'], 'phone');
     expect(pause['action'], 'pause');
-    expect(find.byType(PlayingElsewhere), findsOneWidget);
     expect(find.text('Playing on Galaxy S24'), findsNothing);
+    expect(devicesSaying('Devices'), findsWidgets);
   });
 
   testWidgets('controlling another device: the player shows what it plays, '
@@ -236,7 +236,8 @@ void main() {
     await tester.tap(find.text('studio-pc'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Playing on studio-pc'), findsOneWidget);
+    expect(devicesSaying('Playing on studio-pc'), findsWidgets);
+    expect(find.text('Playing on studio-pc'), findsNothing);
     expect(_inBar('Lucky'), findsOneWidget);
     expect(find.byTooltip('Playing on studio-pc'), findsOneWidget);
 
@@ -318,7 +319,7 @@ void main() {
     expect(play['queue'][0]['track']['title'], 'Paranoid Android');
     // It plays on here until it plays there.
     expect(app.engine.calls, isNot(contains('pause')));
-    expect(find.text('Moving to studio-pc…'), findsOneWidget);
+    expect(devicesSaying('Moving to studio-pc…'), findsWidgets);
 
     hub.setDevice(
       'pc',
@@ -332,7 +333,7 @@ void main() {
     await tester.pump(PlaybackSync.holdsFor);
     await tester.pumpAndSettle();
     expect(app.engine.calls, contains('pause'));
-    expect(find.text('Playing on studio-pc'), findsOneWidget);
+    expect(devicesSaying('Playing on studio-pc'), findsWidgets);
     expect(_inBar('Paranoid Android'), findsOneWidget);
   });
 
@@ -392,7 +393,7 @@ void main() {
 
     hub.channel!.drop();
     await tester.pumpAndSettle();
-    expect(find.text('Reconnecting to studio-pc…'), findsOneWidget);
+    expect(devicesSaying('Reconnecting to studio-pc…'), findsWidgets);
     expect(_playback(tester).remote, isNotNull);
     expect(_playback(tester).playing, isFalse);
 
@@ -400,7 +401,8 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     expect(hub.connects, 2);
     await tester.pumpAndSettle();
-    expect(find.text('Playing on studio-pc'), findsOneWidget);
+    expect(devicesSaying('Playing on studio-pc'), findsWidgets);
+    expect(find.text('Playing on studio-pc'), findsNothing);
     expect(_inBar('Lucky'), findsOneWidget);
   });
 
@@ -422,7 +424,7 @@ void main() {
 
     hub.setDevice('pc', name: 'studio-pc', online: false);
     await tester.pumpAndSettle();
-    expect(find.text('Reconnecting to studio-pc…'), findsOneWidget);
+    expect(devicesSaying('Reconnecting to studio-pc…'), findsWidgets);
     expect(_playback(tester).remote, isNotNull);
 
     await tester.tap(find.text('Use this device'));
@@ -566,7 +568,7 @@ void main() {
     // to say so.
     await tester.tap(inPlayer(find.text('studio-pc')));
     await tester.pumpAndSettle();
-    expect(inPlayer(find.text('Playing on studio-pc')), findsOneWidget);
+    expect(inPlayer(devicesSaying('Playing on studio-pc')), findsOneWidget);
     expect(inPlayer(find.byType(DevicesList)), findsOneWidget);
     expect(inPlayer(find.byIcon(Icons.check)), findsOneWidget);
     // The player's own controls are the device's, under the list: its

@@ -523,7 +523,7 @@ void main() {
       await _playFavourites(tester);
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Up next').last);
+      await tester.tap(orPlayerIcon('Up next', find.text('Up next').last));
       await tester.pumpAndSettle();
 
       await tester.drag(find.byType(QueueView), const Offset(0, 300));

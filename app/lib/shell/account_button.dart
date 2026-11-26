@@ -7,6 +7,8 @@ import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/features/upgrades/upgrades_status.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/social/party.dart';
+import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 
@@ -49,6 +51,26 @@ class AccountButton extends ConsumerWidget {
     final user = ref.watch(sessionProvider).value?.user;
     final name = user?.username ?? '';
     final shell = context;
+    // A way somewhere, and how things are going there, in a few words.
+    Widget withBrief(String label, String? brief) => switch (brief) {
+      null => Text(label),
+      final brief => Row(
+        children: [
+          Text(label),
+          const SizedBox(width: Space.lg),
+          Flexible(
+            child: Text(
+              brief,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    };
     return PopupMenuButton<VoidCallback>(
       tooltip: 'Account',
       position: PopupMenuPosition.under,
@@ -57,9 +79,12 @@ class AccountButton extends ConsumerWidget {
       // offered what they now may do.
       onOpened: () => ref.read(sessionProvider.notifier).refreshUser(),
       itemBuilder: (context) => [
+        // Only a name, so no taller than its words: room for the rest on a
+        // phone on its side.
         if (user != null)
           PopupMenuItem(
             enabled: false,
+            height: 32,
             child: Text(
               user.isAdmin ? '$name, administrator' : name,
               style: theme.textTheme.bodySmall,
@@ -71,33 +96,26 @@ class AccountButton extends ConsumerWidget {
           value: () => showDevices(shell),
           child: const Text('Devices'),
         ),
+        // With whose it is, or how many listen.
+        PopupMenuItem(
+          value: () => showParty(shell),
+          child: withBrief(
+            'Listen party',
+            partyInWords(ref.read(partyProvider)),
+          ),
+        ),
         // With, while any waits or is under way, how they are going, and
         // once they ended, how, until they are looked at.
         PopupMenuItem(
           value: () => openUpgrades(ref),
-          child: switch (ref.read(upgradesSummaryProvider)?.brief ??
-              switch (ref.read(endedUnseenProvider)) {
-                final ended when ended.isNotEmpty => endedBrief(ended),
-                _ => null,
-              }) {
-            null => const Text('Upgrades'),
-            final brief => Row(
-              children: [
-                const Text('Upgrades'),
-                const SizedBox(width: Space.lg),
-                Flexible(
-                  child: Text(
-                    brief,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          },
+          child: withBrief(
+            'Upgrades',
+            ref.read(upgradesSummaryProvider)?.brief ??
+                switch (ref.read(endedUnseenProvider)) {
+                  final ended when ended.isNotEmpty => endedBrief(ended),
+                  _ => null,
+                },
+          ),
         ),
         if (user?.isAdmin ?? false)
           PopupMenuItem(

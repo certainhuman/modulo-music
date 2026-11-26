@@ -1,12 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/social/party.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/widgets/format.dart';
 
 /// A slider over the current track with the elapsed and total time.
 ///
 /// While it is being dragged it shows the dragged position, and only seeks
 /// when released, so the audio does not stutter through every step.
+/// Listening to a party whose host holds the music, it looks it and stays
+/// where the music is, and letting go says so.
 class SeekBar extends ConsumerStatefulWidget {
   const SeekBar({super.key, this.forThumb = false});
 
@@ -38,6 +42,8 @@ class _SeekBarState extends ConsumerState<SeekBar> {
       max,
     );
     final enabled = playback.current != null && max > 0;
+    final held = ref.watch(heldByHostProvider);
+    final muted = held ? ModuloColors.of(context).textMuted : null;
     final timeStyle = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -58,10 +64,14 @@ class _SeekBarState extends ConsumerState<SeekBar> {
               child: Slider(
                 value: value,
                 max: max > 0 ? max : 1,
+                activeColor: muted,
+                thumbColor: muted,
                 semanticFormatterCallback: (value) =>
                     formatDuration(Duration(milliseconds: value.round())),
                 onChanged: enabled
-                    ? (value) => setState(() => _dragged = value)
+                    ? (value) {
+                        if (!held) setState(() => _dragged = value);
+                      }
                     : null,
                 onChangeEnd: (value) {
                   setState(() => _dragged = null);

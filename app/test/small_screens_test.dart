@@ -317,7 +317,7 @@ void main() {
           }
           await tester.pumpAndSettle();
           for (final showing in ['Lyrics', 'Up next']) {
-            await tester.tap(find.text(showing).last);
+            await tester.tap(orPlayerIcon(showing, find.text(showing).last));
             await tester.pumpAndSettle();
           }
         });
@@ -376,7 +376,12 @@ void main() {
           resize(tester, size);
           _keepClearOf(tester, _sideInsets);
           await tester.pumpAndSettle();
-          expect(_inPlayer(find.byType(PlayingElsewhere)), findsOneWidget);
+          expect(
+            _inPlayer(
+              devicesSaying("Playing on Somebody's Samsung Galaxy S24 Ultra"),
+            ),
+            findsOneWidget,
+          );
           await _showEach(tester);
         });
       }
@@ -392,15 +397,9 @@ void main() {
         await _control(tester);
         await _openPlayer(tester);
 
-        final line = _inPlayer(
-          find.descendant(
-            of: find.byType(PlayingElsewhere),
-            matching: find.byType(InkWell),
-          ),
-        );
+        final devices = _inPlayer(find.byType(DevicesButton));
         for (final (what, target) in [
-          ('the line about devices', line),
-          ('Devices', _inPlayer(find.byType(DevicesButton))),
+          ('Devices', devices),
           ('previous', _inPlayer(find.byTooltip('Previous'))),
           ('play', _inPlayer(find.byTooltip('Pause'))),
           ('next', _inPlayer(find.byTooltip('Next'))),
@@ -420,23 +419,17 @@ void main() {
           expect(box.height, greaterThanOrEqualTo(48), reason: what);
           expect(box.width, greaterThanOrEqualTo(48), reason: what);
         }
-        // The line is at the top, beside the menu, and takes no height
-        // from what is under it.
-        expect(tester.getBottomLeft(line).dy, lessThanOrEqualTo(48));
-
-        // Pressed, it shows the devices, as assistive technology is told.
+        // Pressed, it shows the devices, as assistive technology is told,
+        // and says where the music is.
         expect(
-          tester.getSemantics(
-            find.bySemanticsLabel(
-              "Playing on Somebody's Samsung Galaxy S24 Ultra. Choose a "
-              'device',
-            ),
+          _inPlayer(
+            devicesSaying("Playing on Somebody's Samsung Galaxy S24 Ultra"),
           ),
-          isSemantics(isButton: true, hasTapAction: true),
+          findsOneWidget,
         );
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-        await tester.tap(line);
+        await tester.tap(devices);
         await tester.pumpAndSettle();
         expect(_inPlayer(find.byType(DevicesList)), findsOneWidget);
         semantics.dispose();
@@ -907,7 +900,9 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(NowPlayingBar),
-        matching: find.text("Playing on Somebody's Samsung Galaxy S24 Ultra"),
+        matching: devicesSaying(
+          "Playing on Somebody's Samsung Galaxy S24 Ultra",
+        ),
       ),
       findsOneWidget,
     );

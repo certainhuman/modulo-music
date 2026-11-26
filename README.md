@@ -234,7 +234,8 @@ under `/api/v1`:
 | `POST /auth/password` | Change your own password. Body: `{"current_password", "new_password"}`. |
 | `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing`, `error` while it could not play, and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
 | `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
-| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. |
+| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. It also carries listen parties (see Listen parties). |
+| Listen party frames | On the same WebSocket. `clock {t}` is answered `clock {t, now}`, to compare clocks. A device starts a party with `party_start {mode}` (`host`, `add` or `everyone`: who besides the host may change the music), and as its host sends `party_mode {mode}` and `party_end`; any device on the server joins one with `party_join {code}` (its six letters and digits, in either case, spaces and dashes left out) and leaves with `party_leave`. The server sends `party` (the party: its `code`, host, mode, those listening as `people`, and what the host plays) to the host and those listening whenever it changes, `party_state` to those listening whenever the host says what it plays (its `position_at` is when, by the server's clock), `party_ended {reason}` and `party_refused {reason}` (`no_party` for a code no party has). A listener's commands reach the host's device as far as the mode allows (`command_failed` `not_allowed` otherwise); the host's answers reach them back. The welcome carries the device's `party`. Parties are kept in memory only. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Each listed is `{"id", "username", "is_admin", "disabled", "created_at", "last_seen_at", "devices"}`: when a signed-in device of it was last heard from, to within five minutes, and how many there are. Your own cannot be deleted (409 `cannot_delete_self`). Administrators only. |
 | `PATCH /users/{id}` | Make an account an administrator or no longer one, and disable or enable it. Body: `{"is_admin", "disabled"}`, either or both; what is left out stays. Disabling signs it out everywhere. Answers the account as `GET /users` lists it. Not your own (409 `cannot_change_self`). Administrators only. |
 | `POST /users/{id}/password` | Reset someone else's password and sign them out everywhere. Body: `{"new_password"}`. Not your own (409 `cannot_reset_self`): that is `POST /auth/password`. Administrators only. |
@@ -324,7 +325,7 @@ from the music folder has no `musicbrainz_id`.
 | `PATCH /playlists/{id}`, `DELETE /playlists/{id}` | Rename a playlist (`{"name"}`); delete it. |
 | `POST /playlists/{id}/tracks` | Add a track at the end. Body: `{"track_id"}`. A track can be in a playlist more than once. |
 | `DELETE /playlists/{id}/tracks/{entry_id}` | Take one place out of a playlist. |
-| `GET /accounts` | Everyone else on the server, as `{"id", "username"}`, to share playlists with. |
+| `GET /accounts` | Everyone else on the server who can sign in, as `{"id", "username"}`, to share playlists with. |
 | `GET /playlists/{id}/shares` | Whom your playlist is shared with. Owner only. |
 | `PUT /playlists/{id}/shares/{account_id}`, `DELETE /playlists/{id}/shares/{account_id}` | Share your playlist with someone (`{"can_edit"}`), or stop. Someone it is shared with can delete their own share, to stop seeing it. Refusals answer 403 with the code `not_allowed`. |
 | `POST /playlists/{id}/copy` | Make your own copy of a playlist you can see. Body: `{"name"}`, optional. |
@@ -1244,9 +1245,10 @@ lit up if it is a row or a cover.
 
 The bar at the foot of the window has what is playing at its left, with
 its heart; shuffle, previous, play, next and repeat, over the seek bar, in
-the middle; and at its right, buttons for four panels beside the page
+the middle; and at its right, buttons for the panels beside the page
 (**Now playing**, with the cover large and an artist card; **Lyrics**;
-**Up next**; and **Devices**), the volume, and the full-screen player. On a
+**Up next**; the **Listen party**, where there is room; and **Devices**),
+the volume, and the full-screen player. On a
 phone, the mini
 player has the cover, the title, the heart and play, with how far along it
 is along its foot, and with other devices to play on, **Devices** (which on
@@ -1275,13 +1277,16 @@ player** in Settings turns them off.
 The full player says what it is playing from. In a window, it shows over
 the cover blurred: the cover large at the left with the title, the
 artist and album (each opening its page, the player making way), the heart
-and "Add to playlist"; Up next, Lyrics and Devices as tabs at the right;
+and "Add to playlist"; Up next, Lyrics, Devices and Party as tabs at the
+right;
 and the seek bar and controls along the foot. Esc closes it. On a phone, it
 takes the cover's colour; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek
-bar and controls are under it; and the **Devices**, **Lyrics** and **Up
-next** buttons at the foot, by the thumb, each show theirs in the cover's
-place, leaving the controls where they are. Dragged down, anywhere that does not scroll, it goes back into the
+bar and controls are under it; and the **Listen party**, **Devices**,
+**Lyrics** and **Up next** buttons at the foot, by the thumb, each show
+theirs in the cover's place, the rest of the player folding under it to
+make the room: the track's names on a line, play and next, and a line
+for how far along it is, with the buttons still at the foot. Dragged down, anywhere that does not scroll, it goes back into the
 mini player the way it came, with the finger, as the button at its top
 left and the system's back do; Android's back gesture shows it on its way
 before it is let go. A finger can catch it while it is still on its way up
@@ -1362,9 +1367,9 @@ when pointed at.
   got to; **Switch back** leaves the music where it is.
 - **Play here**, on another device, plays on here with what that one has,
   also one that is off. Listening on your phone, open Modulo on the
-  computer and carry on: unless something plays on it, the computer's
-  player bar says what the phone is playing, under the track's name, and
-  that shows the devices. A phone with nothing in its player has no mini
+  computer and carry on: while nothing plays on it, the computer's player
+  bar says what the phone is playing, under "Nothing playing", and that
+  shows the devices. A phone with nothing in its player has no mini
   player; a card in its place shows what another device plays, or has
   paused, and where, and leads to the devices, which its player, with
   nothing in it, lists.
@@ -1374,25 +1379,25 @@ plays, and everything in it acts there: play and pause, next and previous,
 seeking, the volume, the queue, shuffle and repeat. So does playing an
 album, a playlist, a song or radio, or putting something next. Each shows
 at once, and is put back, saying why, if the device cannot do it. Where
-the music is ("Playing on studio-pc", "Moving to studio-pc…", "Waiting for
-studio-pc…") is said by the track's name, as part of the player and not
-over the page: under it in the player bar and the full player, where
-pressing it shows the devices, and in place of the artist on a phone's mini
-player. The volume
+the music is, the player says only with its **Devices** button, never in
+words of its own: lit while another device plays it, waiting while the
+music moves or the device is reconnecting or slow to answer, and broken
+off, in red, once it can't be reached. Pointed at, the button says it
+("Playing on studio-pc", "Moving to studio-pc…", "Waiting for
+studio-pc…"), and so it is told to assistive technology. The volume
 is the device's too, since a phone's volume buttons are for the phone: on
 a phone it is on the device's row in the list, as is the phone's own
 whenever that is not full, so that a phone turned down from another device
 can be turned back up.
 
 If either device drops out, the app waits for it: "Reconnecting to
-studio-pc…", and after half a minute "Can't reach studio-pc". Until you
-choose **Use this device**, beside those words (on a phone's mini player,
-**Switch back** on this device in the list), or the app is started again,
-nothing meant for that device plays on this one instead.
+studio-pc…", and after half a minute "Can't reach studio-pc", on the
+**Devices** button. Until you choose **Switch back** on this device in the
+list, or the app is started again, nothing meant for that device plays on
+this one instead.
 
-A device being controlled says who by: "Galaxy S24 started playing here",
-and "Started from Galaxy S24" by the track's name for as long as that
-plays.
+A device being controlled says who by, in passing: "Galaxy S24 started
+playing here".
 What another device asks of it is done there without changing which
 device its own player controls, except that music starting on it brings
 its player back, saying so.
@@ -1425,6 +1430,50 @@ This needs the server. Offline, the list shows only this device and
 whichever it was controlling, and nothing is tried until the server is
 back. The server keeps what each device last played, even through a
 restart, until the device signs out.
+
+### Listen parties
+
+A **listen party** is devices of others on the server listening to what
+one device plays, in step. It has its own button, by **Devices** in the
+full player (on a phone, at its foot), and in the player bar where there
+is room for it beside the volume or while this device is in a party; the
+account menu leads to it too. It shows as the devices do, in the panel
+beside the page or in the player (in a window, as its **Party** tab), and
+nothing opens over it. The button and the tab are the one place the
+player shows the party: lit while this device keeps up with one, and
+marked with how many listen to the one it hosts; pointed at, the button
+says whose party it is.
+
+**Start** makes this device the host of a party with a code of six
+letters and digits, shown in two threes ("K7Q 4MD") with a button that
+copies it. Whoever is given the code types it in under **Listen
+together**, in either case, and joins. In place, the host chooses who
+besides them may change the music (**Only me**, **Add songs** or
+**Everyone**), and sees who listens, and whose device is away. **End**
+ends it for everyone, and while anyone listens it asks to be pressed
+again ("End for 2?").
+
+Joined, this device plays what the host plays: the same queue and track,
+as far in, playing or paused as the host is, and it seeks back into step
+when it drifts more than a second from the host. Songs the host adds
+come in without stopping what plays. Someone coming lights up the host's
+button for a moment, and is counted on it.
+
+What a listener does to the player goes to the host's device as far as
+the host allows. With **Only me**, nothing does: previous, next, shuffle,
+repeat and the seek bar look it, and pressing one lights up the party's
+button for a moment, which says "sam controls the music". Pausing pauses
+only this device, which sits the party out until played again, when it
+catches up; meanwhile the button is not lit, and the party's panel says
+so. With **Add songs**, Play next and Add to queue go to the host too.
+With **Everyone**, everything does but the volume, which is always each
+device's own. **Leave** stops following; what plays plays on. Joining on
+another of your devices moves you there.
+
+A party lasts until its host ends it, signs out, or has been away for a
+minute, and its code with it; the server does not keep parties through a
+restart. It needs the server, and those listening need audio the server
+can stream.
 
 ### Getting around
 

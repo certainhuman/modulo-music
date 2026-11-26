@@ -56,7 +56,13 @@ Future<TestApp> _showLyrics(
   }
   await tester.pumpAndSettle();
   await tester.tap(
-    find.descendant(of: find.byType(FullPlayer), matching: find.text('Lyrics')),
+    orPlayerIcon(
+      'Lyrics',
+      find.descendant(
+        of: find.byType(FullPlayer),
+        matching: find.text('Lyrics'),
+      ),
+    ),
   );
   await tester.pumpAndSettle();
   return app;

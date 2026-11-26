@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart'
+    show OverflowBoxFit, PipelineOwner, RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -144,6 +148,90 @@ final sidebarLayoutProvider =
       SidebarLayoutNotifier.new,
     );
 
+/// While the sidebar folds or unfolds, how much wider it is than folded;
+/// at rest, nothing. The page beside it is laid out that much wider than
+/// its panel meanwhile: see [BesideSidebar].
+final sidebarFoldingProvider = Provider<ValueNotifier<double>>((ref) {
+  final folding = ValueNotifier(0.0);
+  ref.onDispose(folding.dispose);
+  return folding;
+});
+
+/// The page beside the sidebar. While the sidebar folds or unfolds, the
+/// page is laid out as wide as it is beside the folded sidebar, from its
+/// left, so that it slides with the sidebar's edge rather than being laid
+/// out again at each step on the way; what is past its right edge
+/// meanwhile is for its panel to cut off. It is laid out at its own width
+/// as the sidebar sets off to fold, and as it ends unfolding.
+class BesideSidebar extends ConsumerWidget {
+  const BesideSidebar({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) =>
+      _BesideSidebar(folding: ref.watch(sidebarFoldingProvider), child: child);
+}
+
+class _BesideSidebar extends SingleChildRenderObjectWidget {
+  const _BesideSidebar({required this.folding, required super.child});
+
+  final ValueListenable<double> folding;
+
+  @override
+  _RenderBesideSidebar createRenderObject(BuildContext context) =>
+      _RenderBesideSidebar(folding);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBesideSidebar renderObject,
+  ) => renderObject.folding = folding;
+}
+
+class _RenderBesideSidebar extends RenderProxyBox {
+  _RenderBesideSidebar(this._folding);
+
+  ValueListenable<double> _folding;
+  set folding(ValueListenable<double> value) {
+    if (identical(value, _folding)) return;
+    if (attached) {
+      _folding.removeListener(markNeedsLayout);
+      value.addListener(markNeedsLayout);
+    }
+    _folding = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _folding.addListener(markNeedsLayout);
+  }
+
+  @override
+  void detach() {
+    _folding.removeListener(markNeedsLayout);
+    super.detach();
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    final extra = _folding.value;
+    if (child == null || extra <= 0 || !constraints.hasBoundedWidth) {
+      super.performLayout();
+      return;
+    }
+    final width = constraints.maxWidth + extra;
+    child.layout(
+      constraints.copyWith(minWidth: width, maxWidth: width),
+      parentUsesSize: true,
+    );
+    size = constraints.constrain(Size(constraints.maxWidth, child.size.height));
+  }
+}
+
 /// One thing in the library, as the sidebar lists it.
 class _Item {
   const _Item({
@@ -202,6 +290,9 @@ class _SidebarState extends ConsumerState<Sidebar> {
   /// lose what falls between frames or past the narrowest and widest.
   double? _dragOrigin;
   double _widthBefore = SidebarLayout.defaultWidth;
+
+  /// How wide it is unfolded: what it folds from, and unfolds to.
+  late double _unfolded = ref.read(sidebarLayoutProvider).width;
 
   void _startDrag(DragStartDetails details) {
     final shown = (context.findRenderObject()! as RenderBox).size.width;
@@ -341,120 +432,303 @@ class _SidebarState extends ConsumerState<Sidebar> {
     // page room.
     final narrow = MediaQuery.sizeOf(context).width < Sidebar.foldBelow;
     final collapsed = layout.collapsed || narrow;
-    final width = collapsed ? SidebarLayout.collapsedWidth : layout.width;
-    return SizedBox(
-      width: width,
-      child: Stack(
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    // Kept while it is folded, so that the width a drag that folded it
+    // saves as it ends does not move it on its way.
+    if (!collapsed) _unfolded = layout.width;
+    final unfolded = _unfolded;
+    final items = _items();
+    final folding = ref.read(sidebarFoldingProvider);
+    return _Folding(
+      folded: collapsed,
+      builder: (context, fold) {
+        final width = fold.lerp(unfolded, SidebarLayout.collapsedWidth);
+        folding.value = fold.atRest ? 0 : width - SidebarLayout.collapsedWidth;
+        // As wide as it is unfolded until it is folded, and cut off at its
+        // edge on the way: nothing in it is laid out again as it narrows
+        // or widens.
+        final laidOut = fold.restsFolded
+            ? SidebarLayout.collapsedWidth
+            : unfolded;
+        // The account rides the sidebar's edge, from the end of the app's
+        // name to the top of the folded column.
+        final account = Transform.translate(
+          offset: Offset(width - laidOut, 0),
+          child: Padding(
+            padding: EdgeInsets.only(
+              top: fold.lerp(Space.xs, Space.sm),
+              right: fold.lerp(Space.md, Space.lg),
+            ),
+            child: AccountButton(size: fold.lerp(28, _accountFolded)),
+          ),
+        );
+        return SizedBox(
+          width: width,
+          child: Stack(
             children: [
-              _Panel(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // At the top of the window, where nothing is pressed,
-                    // it moves the window.
-                    if (widget.account && collapsed)
-                      const WindowDragArea(
-                        child: Padding(
-                          padding: EdgeInsets.only(top: Space.sm),
-                          child: Center(child: AccountButton()),
-                        ),
-                      )
-                    else if (widget.account)
-                      const WindowDragArea(
-                        child: Row(
-                          children: [
-                            Expanded(child: _Wordmark()),
-                            Padding(
-                              padding: EdgeInsets.only(
-                                top: Space.xs,
-                                right: Space.md,
-                              ),
-                              child: AccountButton(size: 28),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _Panel(
+                    laidOut: laidOut,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // At the top of the window, where nothing is
+                        // pressed, it moves the window. Folded, the account
+                        // is all there is there; its name gives way to it.
+                        if (widget.account)
+                          WindowDragArea(
+                            child: Stack(
+                              alignment: Alignment.centerRight,
+                              children: [
+                                Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    fold.unfoldedOnly(
+                                      const _Wordmark(),
+                                      collapses: true,
+                                    ),
+                                    SizedBox(
+                                      height:
+                                          fold.moved *
+                                          (Space.sm +
+                                              _accountFolded +
+                                              2 * Space.xs),
+                                    ),
+                                  ],
+                                ),
+                                account,
+                              ],
                             ),
-                          ],
+                          )
+                        else
+                          fold.unfoldedOnly(const _Wordmark(), collapses: true),
+                        // Each answers to the panel's edges, with no gap.
+                        _NavItem(
+                          destination: Destination.home,
+                          selected: widget.selected == Destination.home,
+                          fold: fold,
+                          above: fold.lerp(0, Space.sm),
+                          onTap: () => widget.onSelected(Destination.home),
                         ),
-                      )
-                    else if (!collapsed)
-                      const _Wordmark(),
-                    // Each answers to the panel's edges, with no gap.
-                    _NavItem(
-                      destination: Destination.home,
-                      selected: widget.selected == Destination.home,
-                      collapsed: collapsed,
-                      above: collapsed ? Space.sm : 0,
-                      onTap: () => widget.onSelected(Destination.home),
+                        _NavItem(
+                          destination: Destination.search,
+                          selected: widget.selected == Destination.search,
+                          fold: fold,
+                          below: Space.sm,
+                          onTap: () => widget.onSelected(Destination.search),
+                        ),
+                      ],
                     ),
-                    _NavItem(
-                      destination: Destination.search,
-                      selected: widget.selected == Destination.search,
-                      collapsed: collapsed,
-                      below: Space.sm,
-                      onTap: () => widget.onSelected(Destination.search),
+                  ),
+                  const SizedBox(height: Space.sm),
+                  Expanded(
+                    child: _Panel(
+                      laidOut: laidOut,
+                      child: _Library(
+                        fold: fold,
+                        selected: widget.selected == Destination.library,
+                        onLibrary: () => widget.onSelected(Destination.library),
+                        onCollapse: narrow
+                            ? null
+                            : () => change.collapse(collapsed: !collapsed),
+                        shows: _shows,
+                        onShows: (shows) => setState(
+                          () => _shows = shows == _shows ? null : shows,
+                        ),
+                        filter: _filter,
+                        filtering: _filtering,
+                        onFiltering: () => setState(() {
+                          _filtering = !_filtering;
+                          if (!_filtering) _filter.clear();
+                        }),
+                        onFilterChanged: () => setState(() {}),
+                        items: items,
+                      ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(height: Space.sm),
-              Expanded(
-                child: _Panel(
-                  child: _Library(
-                    collapsed: collapsed,
-                    selected: widget.selected == Destination.library,
-                    onLibrary: () => widget.onSelected(Destination.library),
-                    onCollapse: narrow
-                        ? null
-                        : () => change.collapse(collapsed: !collapsed),
-                    shows: _shows,
-                    onShows: (shows) =>
-                        setState(() => _shows = shows == _shows ? null : shows),
-                    filter: _filter,
-                    filtering: _filtering,
-                    onFiltering: () => setState(() {
-                      _filtering = !_filtering;
-                      if (!_filtering) _filter.clear();
-                    }),
-                    onFilterChanged: () => setState(() {}),
-                    items: _items(),
+              // Folded or not, so that a drag goes on across the fold:
+              // dragged in past halfway to covers it folds, and back out it
+              // unfolds.
+              if (!narrow)
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  right: -4,
+                  width: 8,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.resizeColumn,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      // From where the button went down, not where the
+                      // drag was recognized a pixel or two on.
+                      dragStartBehavior: DragStartBehavior.down,
+                      onHorizontalDragStart: _startDrag,
+                      onHorizontalDragUpdate: _drag,
+                      onHorizontalDragEnd: (_) => _endDrag(),
+                      onHorizontalDragCancel: _endDrag,
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
-          // Folded or not, so that a drag goes on across the fold: dragged
-          // in past halfway to covers it folds, and back out it unfolds.
-          if (!narrow)
-            Positioned(
-              top: 0,
-              bottom: 0,
-              right: -4,
-              width: 8,
-              child: MouseRegion(
-                cursor: SystemMouseCursors.resizeColumn,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  // From where the button went down, not where the drag
-                  // was recognized a pixel or two on.
-                  dragStartBehavior: DragStartBehavior.down,
-                  onHorizontalDragStart: _startDrag,
-                  onHorizontalDragUpdate: _drag,
-                  onHorizontalDragEnd: (_) => _endDrag(),
-                  onHorizontalDragCancel: _endDrag,
-                ),
-              ),
-            ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-/// A rounded panel, as the sidebar's parts and the page sit in.
-class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
+/// How big the account's picture is at the top of the folded sidebar; 4
+/// more around it on each side can be pressed.
+const _accountFolded = 32.0;
 
+/// Eases the sidebar between unfolded and folded in one movement, as
+/// [builder] lays it out at each point on the way. With as little as can
+/// be to move, it is at once.
+class _Folding extends StatefulWidget {
+  const _Folding({required this.folded, required this.builder});
+
+  final bool folded;
+  final Widget Function(BuildContext context, _Fold fold) builder;
+
+  /// How long the whole of it takes.
+  static const duration = Duration(milliseconds: 450);
+
+  @override
+  State<_Folding> createState() => _FoldingState();
+}
+
+class _FoldingState extends State<_Folding>
+    with SingleTickerProviderStateMixin {
+  late final _fold = AnimationController(
+    vsync: this,
+    duration: _Folding.duration,
+    value: widget.folded ? 1 : 0,
+  );
+
+  @override
+  void didUpdateWidget(covariant _Folding old) {
+    super.didUpdateWidget(old);
+    if (old.folded == widget.folded) return;
+    final to = widget.folded ? 1.0 : 0.0;
+    if (Motion.reduced(context)) {
+      _fold.value = to;
+    } else {
+      unawaited(_fold.animateTo(to));
+    }
+  }
+
+  @override
+  void dispose() {
+    _fold.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _fold,
+    builder: (context, _) =>
+        widget.builder(context, _Fold(_fold.value, folded: widget.folded)),
+  );
+}
+
+/// Where the sidebar is between unfolded, at 0, and folded, at 1, and so
+/// how it is laid out and what of it shows.
+///
+/// Its width, and the heights and places that differ between the two, go
+/// from the one to the other in one eased movement, [moved] of the way.
+/// What only the unfolded sidebar has, such as the words beside the icons,
+/// fades out before that movement and back in after it; what only the
+/// folded one has fades in at its end and out at its start. The icons and
+/// covers are the same all the way, never faded: they keep their places,
+/// give or take the few pixels between where the one and the other has
+/// them. At rest only the one layout is there, to press and to be told of.
+@immutable
+class _Fold {
+  const _Fold(this.at, {required this.folded});
+
+  /// From 0, unfolded, to 1, folded.
+  final double at;
+
+  /// Whether it is folded, or on its way there.
+  final bool folded;
+
+  /// It sets off gently as the words go, and settles gently.
+  static const _moves = Interval(0.12, 1, curve: Curves.easeInOutCubic);
+
+  /// The unfolded sidebar's words are gone before it has moved a few
+  /// pixels, and the folded one's chevron comes as it settles; the other
+  /// way about as it unfolds.
+  static const _unfoldedGoes = Interval(0, 0.22, curve: Curves.easeInOut);
+  static const _foldedComes = Interval(0.8, 1, curve: Curves.easeInOut);
+
+  bool get atRest => at == 0 || at == 1;
+  bool get restsFolded => at == 1;
+
+  /// How far it has moved from unfolded to folded.
+  double get moved => _moves.transform(at);
+
+  /// [unfolded] as far from it towards [folded] as it has moved.
+  double lerp(double unfolded, double folded) =>
+      lerpDouble(unfolded, folded, moved)!;
+
+  /// [child], which only the unfolded sidebar has; with [collapses], its
+  /// height goes as the sidebar narrows.
+  Widget unfoldedOnly(Widget child, {bool collapses = false}) => at == 1
+      ? const SizedBox.shrink()
+      : _part(
+          child,
+          shown: 1 - _unfoldedGoes.transform(at),
+          stays: !folded,
+          height: collapses ? 1 - moved : 1,
+        );
+
+  /// [child], which only the folded sidebar has; with [grows], its height
+  /// comes as the sidebar narrows.
+  Widget foldedOnly(Widget child, {bool grows = false}) => at == 0
+      ? const SizedBox.shrink()
+      : _part(
+          child,
+          shown: _foldedComes.transform(at),
+          stays: folded,
+          height: grows ? moved : 1,
+        );
+
+  /// The same widgets at rest as on the way, so that what is in [child]
+  /// stays as it was when the sidebar sets off. Only what is there to stay
+  /// may be pressed, and is told of. It is cut off only while it is less
+  /// high than [child].
+  static Widget _part(
+    Widget child, {
+    required double shown,
+    required bool stays,
+    required double height,
+  }) => ClipRect(
+    clipBehavior: height < 1 ? Clip.hardEdge : Clip.none,
+    child: Align(
+      alignment: Alignment.centerLeft,
+      heightFactor: height,
+      child: IgnorePointer(
+        ignoring: !stays,
+        child: ExcludeSemantics(
+          excluding: !stays,
+          child: Opacity(opacity: shown, child: child),
+        ),
+      ),
+    ),
+  );
+}
+
+/// A rounded panel, as the sidebar's parts and the page sit in, with
+/// [child] laid out [laidOut] wide from its left whatever its own width:
+/// what is past its right edge is cut off.
+class _Panel extends StatelessWidget {
+  const _Panel({required this.laidOut, required this.child});
+
+  final double laidOut;
   final Widget child;
 
   @override
@@ -462,7 +736,13 @@ class _Panel extends StatelessWidget {
     color: ModuloColors.of(context).panel,
     borderRadius: BorderRadius.circular(Radii.panel),
     clipBehavior: Clip.antiAlias,
-    child: child,
+    child: OverflowBox(
+      alignment: Alignment.topLeft,
+      minWidth: laidOut,
+      maxWidth: laidOut,
+      fit: OverflowBoxFit.deferToChild,
+      child: child,
+    ),
   );
 }
 
@@ -481,7 +761,7 @@ class _NavItem extends StatelessWidget {
   const _NavItem({
     required this.destination,
     required this.selected,
-    required this.collapsed,
+    required this.fold,
     required this.onTap,
     this.above = 0,
     this.below = 0,
@@ -489,8 +769,10 @@ class _NavItem extends StatelessWidget {
 
   final Destination destination;
   final bool selected;
-  final bool collapsed;
+  final _Fold fold;
   final VoidCallback onTap;
+
+  static const _iconSize = 26.0;
 
   /// Room above and below, inside it: at the panel's edge it reaches the
   /// edge, where the panel rounds its corners.
@@ -502,10 +784,25 @@ class _NavItem extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final color = selected ? theme.colorScheme.onSurface : colors.textSecondary;
-    final icon = Icon(
-      selected ? destination.selectedIcon : destination.icon,
-      color: color,
-      size: 26,
+    // The icon centered in the folded column, and its name beside it
+    // unfolded.
+    final row = Row(
+      children: [
+        Icon(
+          selected ? destination.selectedIcon : destination.icon,
+          color: color,
+          size: _iconSize,
+        ),
+        fold.unfoldedOnly(
+          Padding(
+            padding: const EdgeInsets.only(left: Space.lg),
+            child: Text(
+              destination.label,
+              style: theme.textTheme.titleMedium?.copyWith(color: color),
+            ),
+          ),
+        ),
+      ],
     );
     return Semantics(
       selected: selected,
@@ -514,28 +811,14 @@ class _NavItem extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            collapsed ? 0 : 20,
+            fold.lerp(20, (SidebarLayout.collapsedWidth - _iconSize) / 2),
             10 + above,
-            collapsed ? 0 : 20,
+            0,
             10 + below,
           ),
-          child: collapsed
-              ? Tooltip(
-                  message: destination.label,
-                  child: Center(child: icon),
-                )
-              : Row(
-                  children: [
-                    icon,
-                    const SizedBox(width: Space.lg),
-                    Text(
-                      destination.label,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: color,
-                      ),
-                    ),
-                  ],
-                ),
+          child: fold.folded
+              ? Tooltip(message: destination.label, child: row)
+              : row,
         ),
       ),
     );
@@ -549,7 +832,7 @@ const _foldedRow = 48 + 2 * Space.sm;
 /// The library, in the sidebar: what to show of it, and the list.
 class _Library extends ConsumerWidget {
   const _Library({
-    required this.collapsed,
+    required this.fold,
     required this.selected,
     required this.onLibrary,
     required this.onCollapse,
@@ -562,7 +845,7 @@ class _Library extends ConsumerWidget {
     required this.items,
   });
 
-  final bool collapsed;
+  final _Fold fold;
 
   /// Whether the library's own page is on screen.
   final bool selected;
@@ -609,250 +892,367 @@ class _Library extends ConsumerWidget {
     // Nothing is saved where nothing can be, as in a web browser.
     final downloadsAvailable = ref.watch(downloadsAvailableProvider);
     final order = ref.watch(sidebarLayoutProvider).order;
-    final libraryIcon = Icon(
-      selected ? Icons.library_music : Icons.library_music_outlined,
-      color: selected ? theme.colorScheme.onSurface : colors.textSecondary,
-    );
     // The icon leads to the library's page, folded or not, as Home's and
-    // Search's do to theirs; the chevron folds and unfolds.
-    if (collapsed) {
-      // Across the whole column and rounded, as the covers below are.
-      Widget tile({
-        required String tooltip,
-        required double height,
-        required VoidCallback onTap,
-        required Widget icon,
-        bool? selected,
-      }) => Semantics(
-        button: true,
-        selected: selected,
-        child: Tooltip(
-          message: tooltip,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(Radii.cover),
-            child: SizedBox(
-              height: height,
-              child: Center(child: icon),
-            ),
-          ),
-        ),
-      );
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    // Search's do to theirs; the chevron folds and unfolds. Folded, it is
+    // across the whole column and rounded, as the covers below are, and the
+    // icon is in its middle.
+    final heading = Padding(
+      padding: EdgeInsets.fromLTRB(
+        fold.lerp(Space.sm, 0),
+        fold.lerp(Space.sm, 0),
+        fold.lerp(Space.sm, 0),
+        0,
+      ),
+      child: Row(
         children: [
-          tile(
-            tooltip: 'Your library',
-            height: _foldedRow,
-            onTap: onLibrary,
-            icon: libraryIcon,
-            selected: selected,
-          ),
-          if (onCollapse case final unfold?)
-            tile(
-              tooltip: 'Show your library',
-              height: 40,
-              onTap: unfold,
-              icon: Icon(
-                Icons.chevron_right,
-                size: 20,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          // Every cover, scrolled by the wheel or a finger, with no scroll
-          // bar: there is no room for one beside them.
           Expanded(
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(context)
-                  .copyWith(scrollbars: false),
-              child: ListView(
-                padding: const EdgeInsets.only(bottom: Space.sm),
-                children: [
-                  for (final item in items)
-                    Tooltip(
-                      message: item.title,
-                      child: InkWell(
-                        onTap: () => openInLibrary(ref, item.place),
-                        borderRadius: BorderRadius.circular(Radii.cover),
-                        child: SizedBox(
-                          height: _foldedRow,
-                          child: Center(
-                            child: _MarkedArt(
-                              art: item.art,
-                              playing: markOf(item),
+            child: Semantics(
+              button: fold.folded ? true : null,
+              selected: fold.folded ? selected : null,
+              child: _FoldedTooltip(
+                fold: fold,
+                message: 'Your library',
+                child: InkWell(
+                  onTap: onLibrary,
+                  borderRadius: BorderRadius.circular(Radii.cover),
+                  child: Row(
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: fold.lerp(
+                            12,
+                            (SidebarLayout.collapsedWidth - _iconSize) / 2,
+                          ),
+                          vertical: fold.lerp(12, (_foldedRow - _iconSize) / 2),
+                        ),
+                        child: Icon(
+                          selected
+                              ? Icons.library_music
+                              : Icons.library_music_outlined,
+                          size: _iconSize,
+                          color: selected
+                              ? theme.colorScheme.onSurface
+                              : colors.textSecondary,
+                        ),
+                      ),
+                      Expanded(
+                        child: fold.unfoldedOnly(
+                          Text(
+                            'Your library',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: selected
+                                  ? theme.colorScheme.onSurface
+                                  : colors.textSecondary,
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-        ],
-      );
-    }
-    final heading = Row(
-      children: [
-        Expanded(
-          child: InkWell(
-            onTap: onLibrary,
-            borderRadius: BorderRadius.circular(Radii.cover),
-            child: Row(
-              children: [
-                Padding(padding: const EdgeInsets.all(12), child: libraryIcon),
-                Expanded(
-                  child: Text(
-                    'Your library',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: selected
-                          ? theme.colorScheme.onSurface
-                          : colors.textSecondary,
-                    ),
-                  ),
+          // Playlists and music from links are kept on the server.
+          fold.unfoldedOnly(
+            PopupMenuButton<VoidCallback>(
+              tooltip: 'Add to your library',
+              enabled: ref.watch(onlineProvider),
+              icon: const Icon(Icons.add),
+              onSelected: (run) => run(),
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: () => _newPlaylist(context, ref),
+                  child: const Text('New playlist'),
+                ),
+                PopupMenuItem(
+                  value: () => showAddFromLink(context),
+                  child: const Text('Add from a link'),
                 ),
               ],
             ),
           ),
-        ),
-        // Playlists and music from links are kept on the server.
-        PopupMenuButton<VoidCallback>(
-          tooltip: 'Add to your library',
-          enabled: ref.watch(onlineProvider),
-          icon: const Icon(Icons.add),
-          onSelected: (run) => run(),
-          itemBuilder: (context) => [
-            PopupMenuItem(
-              value: () => _newPlaylist(context, ref),
-              child: const Text('New playlist'),
+          fold.unfoldedOnly(
+            IconButton(
+              tooltip: 'Fold your library away',
+              iconSize: 20,
+              onPressed: onCollapse,
+              icon: const Icon(Icons.chevron_left),
             ),
-            PopupMenuItem(
-              value: () => showAddFromLink(context),
-              child: const Text('Add from a link'),
-            ),
-          ],
-        ),
-        IconButton(
-          tooltip: 'Fold your library away',
-          iconSize: 20,
-          onPressed: onCollapse,
-          icon: const Icon(Icons.chevron_left),
-        ),
-      ],
+          ),
+        ],
+      ),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
-          child: heading,
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(
-            horizontal: Space.lg,
-            vertical: Space.sm,
-          ),
-          child: Row(
-            children: [
-              for (final kind in SidebarShows.values)
-                if (kind != SidebarShows.downloaded || downloadsAvailable) ...[
-                  ChoiceChip(
-                    label: Text(kind.label),
-                    selected: shows == kind,
-                    labelStyle: theme.textTheme.labelMedium?.copyWith(
-                      fontSize: 13,
-                      color: shows == kind ? Palette.panel : Palette.text,
-                    ),
-                    selectedColor: Palette.text,
-                    backgroundColor: Palette.selected,
-                    onSelected: (_) => onShows(kind),
-                  ),
-                  const SizedBox(width: Space.sm),
-                ],
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              IconButton(
-                tooltip: filtering ? 'Stop filtering' : 'Filter your library',
-                isSelected: filtering,
-                iconSize: 20,
-                onPressed: onFiltering,
-                icon: const Icon(Icons.search),
-                selectedIcon: const Icon(Icons.search_off),
+    final chips = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(
+        horizontal: Space.lg,
+        vertical: Space.sm,
+      ),
+      child: Row(
+        children: [
+          for (final kind in SidebarShows.values)
+            if (kind != SidebarShows.downloaded || downloadsAvailable) ...[
+              ChoiceChip(
+                label: Text(kind.label),
+                selected: shows == kind,
+                labelStyle: theme.textTheme.labelMedium?.copyWith(
+                  fontSize: 13,
+                  color: shows == kind ? Palette.panel : Palette.text,
+                ),
+                selectedColor: Palette.text,
+                backgroundColor: Palette.selected,
+                onSelected: (_) => onShows(kind),
               ),
-              if (filtering)
-                Expanded(
-                  child: Shortcuts(
-                    shortcuts: const {
-                      SingleActivator(LogicalKeyboardKey.escape):
-                          DismissIntent(),
-                    },
-                    child: Actions(
-                      actions: {
-                        DismissIntent: CallbackAction<DismissIntent>(
-                          onInvoke: (_) {
-                            onFiltering();
-                            return null;
-                          },
-                        ),
+              const SizedBox(width: Space.sm),
+            ],
+        ],
+      ),
+    );
+    final filtered = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton(
+            tooltip: filtering ? 'Stop filtering' : 'Filter your library',
+            isSelected: filtering,
+            iconSize: 20,
+            onPressed: onFiltering,
+            icon: const Icon(Icons.search),
+            selectedIcon: const Icon(Icons.search_off),
+          ),
+          if (filtering)
+            Expanded(
+              child: Shortcuts(
+                shortcuts: const {
+                  SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+                },
+                child: Actions(
+                  actions: {
+                    DismissIntent: CallbackAction<DismissIntent>(
+                      onInvoke: (_) {
+                        onFiltering();
+                        return null;
                       },
-                      child: TextField(
-                        controller: filter,
-                        autofocus: true,
-                        onChanged: (_) => onFilterChanged(),
-                        style: theme.textTheme.bodyMedium,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          hintText: 'Filter your library',
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: Space.md,
-                            vertical: Space.sm,
-                          ),
-                        ),
+                    ),
+                  },
+                  child: TextField(
+                    controller: filter,
+                    autofocus: true,
+                    onChanged: (_) => onFilterChanged(),
+                    style: theme.textTheme.bodyMedium,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: 'Filter your library',
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: Space.md,
+                        vertical: Space.sm,
                       ),
                     ),
                   ),
                 ),
-              // Beside the filter, only its icon; otherwise its words give
-              // way, in a narrow sidebar or large text.
-              Flexible(
-                flex: filtering ? 0 : 1,
-                child: PopupMenuButton<SidebarOrder>(
-                  tooltip: 'Order your library',
-                  initialValue: order,
-                  onSelected: ref.read(sidebarLayoutProvider.notifier).order,
-                  itemBuilder: (context) => [
-                    for (final option in SidebarOrder.values)
-                      CheckedPopupMenuItem(
-                        value: option,
-                        checked: option == order,
-                        child: Text(option.label),
+              ),
+            ),
+          // Beside the filter, only its icon; otherwise its words give
+          // way, in a narrow sidebar or large text.
+          Flexible(
+            flex: filtering ? 0 : 1,
+            child: PopupMenuButton<SidebarOrder>(
+              tooltip: 'Order your library',
+              initialValue: order,
+              onSelected: ref.read(sidebarLayoutProvider.notifier).order,
+              itemBuilder: (context) => [
+                for (final option in SidebarOrder.values)
+                  CheckedPopupMenuItem(
+                    value: option,
+                    checked: option == order,
+                    child: Text(option.label),
+                  ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!filtering)
+                      Flexible(
+                        child: Text(
+                          order.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
                       ),
+                    const SizedBox(width: Space.xs),
+                    Icon(Icons.sort, size: 18, color: colors.textSecondary),
                   ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        heading,
+        fold.unfoldedOnly(chips, collapses: true),
+        fold.unfoldedOnly(filtered, collapses: true),
+        // Under the library's icon, as wide as the folded column.
+        if (onCollapse case final unfold?)
+          fold.foldedOnly(
+            SizedBox(
+              width: SidebarLayout.collapsedWidth,
+              height: 40,
+              child: Semantics(
+                button: true,
+                child: Tooltip(
+                  message: 'Show your library',
+                  child: InkWell(
+                    onTap: unfold,
+                    borderRadius: BorderRadius.circular(Radii.cover),
+                    child: Center(
+                      child: Icon(
+                        Icons.chevron_right,
+                        size: 20,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            grows: true,
+          )
+        else
+          const SizedBox.shrink(),
+        Expanded(
+          child: items.isEmpty
+              ? fold.unfoldedOnly(
+                  Padding(
+                    padding: const EdgeInsets.all(Space.lg),
+                    child: Text(
+                      filter.text.isEmpty
+                          ? 'Nothing here yet. Albums you add, playlists you '
+                                'make and artists you follow are listed here.'
+                          : 'Nothing in your library matches.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                )
+              // Folded, the covers are scrolled by the wheel or a finger,
+              // with no scroll bar: there is no room for one beside them.
+              // The same list all the way, so it stays where it was
+              // scrolled to.
+              : ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context)
+                      .copyWith(scrollbars: fold.at == 0),
+                  child: ListView.builder(
+                    padding: EdgeInsets.fromLTRB(
+                      fold.lerp(Space.sm, 0),
+                      0,
+                      fold.lerp(Space.sm, 0),
+                      Space.sm,
+                    ),
+                    itemCount: items.length,
+                    itemBuilder: (context, index) => _LibraryRow(
+                      item: items[index],
+                      playing: markOf(items[index]),
+                      fold: fold,
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  static const _iconSize = 24.0;
+}
+
+/// A tooltip saying [message] over [child] while the sidebar is folded, or
+/// on its way there, where its words are not beside it.
+class _FoldedTooltip extends StatelessWidget {
+  const _FoldedTooltip({
+    required this.fold,
+    required this.message,
+    required this.child,
+  });
+
+  final _Fold fold;
+  final String message;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      fold.folded ? Tooltip(message: message, child: child) : child;
+}
+
+/// Something in the library, with its cover, and its names beside it while
+/// the sidebar is unfolded. Folded, the cover is in the middle of the
+/// column.
+class _LibraryRow extends ConsumerWidget {
+  const _LibraryRow({
+    required this.item,
+    required this.playing,
+    required this.fold,
+  });
+
+  final _Item item;
+
+  /// Whether what is playing is from it, and if so, whether it plays or
+  /// is paused; `null` if it is not.
+  final bool? playing;
+  final _Fold fold;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    return _FoldedTooltip(
+      fold: fold,
+      message: item.title,
+      child: InkWell(
+        onTap: () => openInLibrary(ref, item.place),
+        borderRadius: BorderRadius.circular(Radii.cover),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            fold.lerp(
+              Space.sm,
+              (SidebarLayout.collapsedWidth - _MarkedArt._size) / 2,
+            ),
+            Space.sm,
+            Space.sm,
+            Space.sm,
+          ),
+          child: Row(
+            children: [
+              _MarkedArt(art: item.art, playing: playing),
+              Expanded(
+                child: fold.unfoldedOnly(
+                  Padding(
+                    padding: const EdgeInsets.only(left: Space.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (!filtering)
-                          Flexible(
-                            child: Text(
-                              order.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
-                            ),
+                        Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: playing != null ? colors.accent : null,
                           ),
-                        const SizedBox(width: Space.xs),
-                        Icon(Icons.sort, size: 18, color: colors.textSecondary),
+                        ),
+                        Text(
+                          item.detail,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
                       ],
                     ),
                   ),
@@ -860,82 +1260,6 @@ class _Library extends ConsumerWidget {
               ),
             ],
           ),
-        ),
-        Expanded(
-          child: items.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(Space.lg),
-                  child: Text(
-                    filter.text.isEmpty
-                        ? 'Nothing here yet. Albums you add, playlists you '
-                              'make and artists you follow are listed here.'
-                        : 'Nothing in your library matches.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(
-                    Space.sm,
-                    0,
-                    Space.sm,
-                    Space.sm,
-                  ),
-                  itemCount: items.length,
-                  itemBuilder: (context, index) => _LibraryRow(
-                    item: items[index],
-                    playing: markOf(items[index]),
-                  ),
-                ),
-        ),
-      ],
-    );
-  }
-}
-
-class _LibraryRow extends ConsumerWidget {
-  const _LibraryRow({required this.item, required this.playing});
-
-  final _Item item;
-
-  /// Whether what is playing is from it, and if so, whether it plays or
-  /// is paused; `null` if it is not.
-  final bool? playing;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colors = ModuloColors.of(context);
-    return InkWell(
-      onTap: () => openInLibrary(ref, item.place),
-      borderRadius: BorderRadius.circular(Radii.cover),
-      child: Padding(
-        padding: const EdgeInsets.all(Space.sm),
-        child: Row(
-          children: [
-            _MarkedArt(art: item.art, playing: playing),
-            const SizedBox(width: Space.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: playing != null ? colors.accent : null,
-                    ),
-                  ),
-                  Text(
-                    item.detail,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-          ],
         ),
       ),
     );

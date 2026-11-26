@@ -404,6 +404,158 @@ void main() {
       // There is no room to unfold it.
       expect(find.byTooltip('Show your library'), findsNothing);
     });
+
+    testWidgets('folds and unfolds in one smooth movement: its words go '
+        'first, its icons stay, and nothing is laid out again on the way', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, sidebarFolded: false, motion: true);
+      // Fixed steps: with motion, the screen never quite settles.
+      Future<void> wait() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      await wait();
+      final sidebar = find.byType(Sidebar);
+      double width() => tester.getSize(sidebar).width;
+      // How much of a word in the sidebar shows, through what fades it.
+      double shown(String text) {
+        final word = _inSidebar(find.text(text));
+        if (word.evaluate().isEmpty) return 0;
+        return tester
+            .widgetList<Opacity>(
+              find.ancestor(of: word, matching: find.byType(Opacity)),
+            )
+            .fold(1.0, (shown, opacity) => shown * opacity.opacity);
+      }
+
+      // Where the icons and the first cover are across.
+      List<double> icons() => [
+        for (final icon in [
+          find.byIcon(Icons.home_outlined),
+          find.byIcon(Icons.library_music),
+          find.byType(CollectionArtView),
+        ])
+          tester.getCenter(_inSidebar(icon).first).dx,
+      ];
+      final page = find.byType(CurrentPage);
+      final unfolded = width();
+      final iconsAt = icons();
+      final pageBeside = tester.getSize(page).width;
+
+      /// Its width in each frame on the way, until it is at rest.
+      Future<List<double>> go() async {
+        final widths = [width()];
+        // The first frame only starts the clock.
+        await tester.pump(const Duration(milliseconds: 16));
+        for (var frame = 0; frame < 40; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          final now = width();
+          widths.add(now);
+          // Its words show only while it is unfolded, or as good as.
+          if (unfolded - now > 4) {
+            expect(shown('Search'), lessThan(0.05), reason: 'at $now');
+            expect(shown('Favorite songs'), lessThan(0.05), reason: 'at $now');
+          }
+          for (final (index, at) in icons().indexed) {
+            expect(at, moreOrLessEquals(iconsAt[index], epsilon: 4.5));
+          }
+          // The page is laid out as it is beside the folded sidebar all
+          // the way, and moves with the sidebar's edge.
+          if (now != unfolded) {
+            expect(
+              tester.getSize(page).width,
+              pageBeside + unfolded - SidebarLayout.collapsedWidth,
+            );
+          }
+        }
+        return widths;
+      }
+
+      await tester.tap(find.byTooltip('Fold your library away'));
+      final folding = await go();
+      expect(folding.last, SidebarLayout.collapsedWidth);
+      for (var frame = 1; frame < folding.length; frame++) {
+        expect(folding[frame], lessThanOrEqualTo(folding[frame - 1]));
+        expect(folding[frame - 1] - folding[frame], lessThan(32));
+      }
+      // At rest, only the folded layout is there.
+      expect(_inSidebar(find.text('Your library')), findsNothing);
+      expect(_inSidebar(find.text('Search')), findsNothing);
+      expect(find.byTooltip('Show your library'), findsOneWidget);
+      expect(
+        tester.getSize(page).width,
+        pageBeside + unfolded - SidebarLayout.collapsedWidth,
+      );
+
+      await tester.tap(find.byTooltip('Show your library'));
+      final unfolding = await go();
+      expect(unfolding.last, unfolded);
+      for (var frame = 1; frame < unfolding.length; frame++) {
+        expect(unfolding[frame], greaterThanOrEqualTo(unfolding[frame - 1]));
+        expect(unfolding[frame] - unfolding[frame - 1], lessThan(32));
+      }
+      expect(shown('Search'), 1);
+      expect(shown('Favorite songs'), 1);
+      expect(find.byTooltip('Show your library'), findsNothing);
+      expect(tester.getSize(page).width, pageBeside);
+    });
+
+    testWidgets('let go just as a drag folds it, it folds on from where it '
+        'was', (tester) async {
+      await pumpApp(tester, desktop, sidebarFolded: false, motion: true);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      final sidebar = find.byType(Sidebar);
+      double width() => tester.getSize(sidebar).width;
+      final left = tester.getTopLeft(sidebar).dx;
+
+      // Narrowed first, then on past halfway to covers and let go, which
+      // saves the width it had before the drag.
+      final gesture = await tester.startGesture(
+        Offset(left + width() - 2, 400),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveTo(Offset(left + 250 - 2, 400));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(width(), 250);
+      await gesture.moveTo(Offset(left + 100, 400));
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.up();
+      var last = width();
+      for (var frame = 0; frame < 40; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(width(), lessThanOrEqualTo(last));
+        last = width();
+      }
+      expect(last, SidebarLayout.collapsedWidth);
+      await gesture.removePointer();
+    });
+
+    testWidgets('with as little motion as can be, folds and unfolds at once', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, sidebarFolded: false);
+      final sidebar = find.byType(Sidebar);
+      final page = find.byType(CurrentPage);
+      final pageBeside = tester.getSize(page).width;
+
+      await tester.tap(find.byTooltip('Fold your library away'));
+      await tester.pump();
+      expect(tester.getSize(sidebar).width, SidebarLayout.collapsedWidth);
+      expect(_inSidebar(find.text('Your library')), findsNothing);
+      expect(find.byTooltip('Show your library'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Show your library'));
+      await tester.pump();
+      expect(tester.getSize(sidebar).width, SidebarLayout.defaultWidth);
+      expect(_inSidebar(find.text('Your library')), findsOneWidget);
+      expect(find.byTooltip('Show your library'), findsNothing);
+      expect(tester.getSize(page).width, pageBeside);
+    });
   });
 
   group('settings', () {

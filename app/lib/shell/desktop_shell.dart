@@ -79,7 +79,9 @@ class DesktopShell extends ConsumerWidget {
                     Stack(
                       children: [
                         Positioned.fill(
-                          child: CornerRoom(room: pageRoom, child: child),
+                          child: BesideSidebar(
+                            child: CornerRoom(room: pageRoom, child: child),
+                          ),
                         ),
                         if (!ownTitleBar)
                           const Positioned(

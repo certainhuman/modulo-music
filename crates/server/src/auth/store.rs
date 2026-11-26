@@ -304,7 +304,7 @@ pub async fn delete_user(db: &SqlitePool, caller: Uuid, target: Uuid) -> sqlx::R
 
 /// Changes whether `target` is an administrator and whether it is disabled,
 /// as `caller` asks; `None` leaves either as it is. Disabling signs it out
-/// everywhere.
+/// everywhere and takes back its share links.
 pub async fn change_account(
     db: &SqlitePool,
     caller: Uuid,
@@ -334,6 +334,9 @@ pub async fn change_account(
             .bind(target)
             .execute(&mut *tx)
             .await?;
+        // Its share links stop for good, as its sessions do: enabling it
+        // again does not bring them back.
+        crate::share::forget_account(&mut tx, target).await?;
     }
     tx.commit().await?;
     Ok(Outcome::Done)

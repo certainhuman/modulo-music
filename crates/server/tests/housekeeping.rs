@@ -609,3 +609,64 @@ async fn past_their_room_pictures_nothing_saved_needs_go_least_used_first() {
             .exists()
     );
 }
+
+#[tokio::test]
+async fn what_share_links_hold_stays_while_they_last() {
+    let s = setup().await;
+    let (shared_album, shared_tracks) = s.album("Shared", 2, s.long_ago()).await;
+    let (lone_album, lone_tracks) = s.album("Lone", 1, s.long_ago()).await;
+    let (ended_album, _) = s.album("Ended", 1, s.long_ago()).await;
+    let (unshared_album, _) = s.album("Unshared", 1, s.long_ago()).await;
+    s.kept_audio(shared_tracks[0], 100, s.long_ago()).await;
+    let admin = modulo_server::auth::User {
+        id: s.admin().await,
+        username: "admin".to_owned(),
+        is_admin: true,
+    };
+    use modulo_server::share::{Kind, Lasts, create};
+    // Links last from now; housekeeping runs ten days on, past a day.
+    let real_now = seconds(SystemTime::now());
+    create(
+        s.db(),
+        &admin,
+        Kind::Album,
+        shared_album,
+        Lasts::Month,
+        real_now,
+    )
+    .await
+    .unwrap();
+    create(
+        s.db(),
+        &admin,
+        Kind::Song,
+        lone_tracks[0],
+        Lasts::Month,
+        real_now,
+    )
+    .await
+    .unwrap();
+    create(
+        s.db(),
+        &admin,
+        Kind::Album,
+        ended_album,
+        Lasts::Day,
+        real_now,
+    )
+    .await
+    .unwrap();
+
+    let report = s.run().await;
+    assert_eq!(report.share_links, 1, "the ended link goes");
+    for album in [shared_album, lone_album] {
+        assert!(s.exists("album", album).await);
+    }
+    for track in shared_tracks.iter().chain(&lone_tracks) {
+        assert!(s.exists("track", *track).await);
+    }
+    // A shared song's audio is kept like a saved one's, not let go as a cache.
+    assert_eq!(s.count("SELECT COUNT(*) FROM rendition").await, 1);
+    assert!(!s.exists("album", ended_album).await);
+    assert!(!s.exists("album", unshared_album).await);
+}

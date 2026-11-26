@@ -31,6 +31,7 @@ pub mod names;
 pub mod plays;
 pub mod proxy;
 pub mod radio;
+pub mod share;
 pub mod source_fetch;
 pub mod source_levels;
 pub mod sources;
@@ -111,4 +112,7 @@ pub struct AppState {
     pub limits: Arc<limits::Limits>,
     /// Clears away what the server need not keep.
     pub housekeeping: Arc<housekeeping::Housekeeping>,
+    /// Share links: who may ask how often, the address links are made
+    /// with, and what their pages need.
+    pub shares: Arc<share::Shares>,
 }

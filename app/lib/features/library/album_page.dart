@@ -28,6 +28,7 @@ import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/features/share/share_links.dart';
 
 /// One album's track list. Tapping a track plays the album from there.
 class AlbumPage extends ConsumerStatefulWidget {
@@ -270,6 +271,7 @@ class _AlbumMenu extends ConsumerWidget {
           AlbumSeed(album.album.id),
           title: album.album.title,
         ),
+        shareLinkMenuItem(context, ref, ShareKind.album, album.album.id),
         // Getting audio and looking for better are the server's doing.
         // Offered where the server has somewhere to get audio from, as
         // [_FetchStatus] finds out while there are tracks without any.

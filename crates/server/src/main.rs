@@ -192,12 +192,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // What is cached, and for how long, as the Administration page says;
     // what need not be kept is cleared away every hour.
     let limits = Arc::new(modulo_server::limits::Limits::load(db.clone()).await?);
-    let housekeeping = Arc::new(modulo_server::housekeeping::Housekeeping::new(
-        db.clone(),
-        Arc::clone(&audio),
-        Arc::clone(&art),
-        Arc::clone(&limits),
+    // Share links: the address they are made with, and shared songs' videos.
+    let shares = Arc::new(modulo_server::share::Shares::new(
+        modulo_server::share::address::PublicAddress::load(db.clone(), config.public_url.clone())
+            .await?,
+        modulo_server::share::video::Videos::new(config.share_video_dir(), config.ffmpeg.clone()),
     ));
+    let housekeeping = Arc::new(
+        modulo_server::housekeeping::Housekeeping::new(
+            db.clone(),
+            Arc::clone(&audio),
+            Arc::clone(&art),
+            Arc::clone(&limits),
+        )
+        .with_share_videos(Arc::clone(&shares.videos)),
+    );
     housekeeping.start();
 
     let devices = Arc::new(Devices::new(db.clone()));
@@ -240,6 +249,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         contact,
         limits,
         housekeeping,
+        shares,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;

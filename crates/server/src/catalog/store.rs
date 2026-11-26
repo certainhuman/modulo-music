@@ -758,7 +758,10 @@ macro_rules! unanchored {
          AND NOT EXISTS (SELECT 1 FROM track_source s WHERE s.track_id = track.id)
          AND NOT EXISTS (SELECT 1 FROM favorite_track f WHERE f.track_id = track.id)
          AND NOT EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = track.id)
-         AND NOT EXISTS (SELECT 1 FROM play p WHERE p.track_id = track.id)"
+         AND NOT EXISTS (SELECT 1 FROM play p WHERE p.track_id = track.id)
+         AND NOT EXISTS (SELECT 1 FROM share_link l WHERE l.track_id = track.id)
+         AND NOT EXISTS (SELECT 1 FROM album_track at JOIN share_link l ON l.album_id = at.album_id
+                         WHERE at.track_id = track.id)"
     };
 }
 
@@ -1329,12 +1332,16 @@ pub async fn tracks_by_source(
 }
 
 /// Whether anyone has the track among their favorites, or on an album in
-/// their library.
+/// their library, or shares it or its album by a link.
 pub async fn wanted_by_anyone(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM favorite_track WHERE track_id = ?1)
              OR EXISTS (SELECT 1 FROM album_track t
                         JOIN library_album l ON l.album_id = t.album_id
+                        WHERE t.track_id = ?1)
+             OR EXISTS (SELECT 1 FROM share_link WHERE track_id = ?1)
+             OR EXISTS (SELECT 1 FROM album_track t
+                        JOIN share_link l ON l.album_id = t.album_id
                         WHERE t.track_id = ?1)",
     )
     .bind(track)
@@ -1343,14 +1350,18 @@ pub async fn wanted_by_anyone(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool
 }
 
 /// Whether someone keeps a track: it is on an album in a library, a
-/// favorite, or in a playlist. Its audio is then theirs, not a cache (see
-/// docs/persistence.md).
+/// favorite, in a playlist, or shared by a link, alone or on its album. Its
+/// audio is then theirs, not a cache (see docs/persistence.md).
 pub async fn is_saved(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM favorite_track WHERE track_id = ?1)
              OR EXISTS (SELECT 1 FROM playlist_entry WHERE track_id = ?1)
              OR EXISTS (SELECT 1 FROM album_track t
                         JOIN library_album l ON l.album_id = t.album_id
+                        WHERE t.track_id = ?1)
+             OR EXISTS (SELECT 1 FROM share_link WHERE track_id = ?1)
+             OR EXISTS (SELECT 1 FROM album_track t
+                        JOIN share_link l ON l.album_id = t.album_id
                         WHERE t.track_id = ?1)",
     )
     .bind(track)

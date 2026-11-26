@@ -42,6 +42,7 @@ Configuration is by environment variable:
 | `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See Fetching audio and Streaming. |
 | `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
 | `MODULO_CONTACT` | none | A URL or email address sent, in the User-Agent, to MusicBrainz and the other services the server asks for metadata, pictures and lyrics. They ask every client for one, and MusicBrainz may throttle clients without it. A contact set in Administration is sent instead; this is sent where none is, so it can be left unset. |
+| `MODULO_PUBLIC_URL` | none | The address people outside reach the server at, such as `https://music.example.org`: share links, and what other sites are told of them, are made with it. Only a scheme and a host (and port). An address set in Administration is used instead; where neither is set, a link is made with the address it was asked at, which behind a tunnel or proxy is usually what it should be. See Share links. |
 | `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. Administration can point it elsewhere and say how often it is asked (see Administration); this is used where it has not. |
 | `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See Recommendations. Administration can turn it on or off and point it elsewhere; this is used where it has not. |
 | `MODULO_LISTENBRAINZ_API_URL` | `https://api.listenbrainz.org` | Where radio asks for songs by an artist and by artists like them. `off` asks nobody, and radio plays from the library alone; off too when `MODULO_LISTENBRAINZ_URL` is `off` and this is not set. See Radio. Administration can change it, as above. |
@@ -247,6 +248,8 @@ under `/api/v1`:
 | `PUT /admin/limits` | Set all four, as `GET` gives them: hours 1 to 168, days 1 to 365, gigabytes 1 to 2000. Kept in the database, and held to from the next housekeeping, which this brings forward. Answers as `GET` does. Administrators only. |
 | `GET /admin/contact` | Who outside services are told to contact about the server, in the User-Agent of every request to MusicBrainz, the Cover Art Archive, Wikimedia, ListenBrainz and LRCLIB: `{"value", "environment", "in_use", "from", "user_agent"}`. `value` is what Administration set and `environment` what `MODULO_CONTACT` says, each null if not set; `in_use` is `value` when it is set and `environment` otherwise, and `from` says which (`administration`, `environment` or null). Administrators only. |
 | `PUT /admin/contact` | Set the contact. Body: `{"contact": "..."}`, trimmed, at most 200 characters and no control characters; `null` or empty text clears it, so that `MODULO_CONTACT` is sent again. The field must be given. Sent from the next request on, without a restart, and kept in the database. Answers as `GET` does. Administrators only, and still one once the body has arrived. |
+| `GET /admin/public-address` | The address share links are made with: `{"value", "environment", "in_use"}`, as for the contact, `environment` being `MODULO_PUBLIC_URL`. Administrators only. |
+| `PUT /admin/public-address` | Set it: `{"address": "https://music.example.org"}`, only a scheme and host, kept as `https://host`; `null` or empty text clears it. Answers as `GET` does. Administrators only. |
 | `GET /admin/sources` | Every source of audio: whether it is `enabled` and `available` (and if not, `unavailable_reason`), its `lane` (`fill` or `upgrade`) and its settings. Secret settings are only said to be set (`is_set`), never given. Administrators only. |
 | `PUT /admin/sources/{key}` | Turn a source on or off and change its settings. Body: `{"enabled", "settings": {"<setting>": "value" or null}}`; settings left out stay as they are. Administrators only, and still one once the body has arrived. |
 | `PUT /admin/sources/order` | The order sources are asked in. Body: `{"keys": [...]}`, naming every source once. Administrators only, and still one once the body has arrived. |
@@ -327,6 +330,10 @@ from the music folder has no `musicbrainz_id`.
 | `DELETE /playlists/{id}/tracks/{entry_id}` | Take one place out of a playlist. |
 | `GET /accounts` | Everyone else on the server who can sign in, as `{"id", "username"}`, to share playlists with. |
 | `GET /playlists/{id}/shares` | Whom your playlist is shared with. Owner only. |
+| `POST /share-links` | Make a share link: `{"kind": "song" \| "album" \| "playlist", "id", "lasts": "1d" \| "7d" \| "30d" \| "forever"}`, `lasts` 7 days if left out; `forever` is for administrators (403 `not_allowed`). A playlist must be your own or shared with you. Answers the link as `GET` lists it, with its `url`: the only time it is said, as the server keeps only a hash of it. See Share links. |
+| `GET /share-links` | Your links that work, newest first: `{"items": [{"id", "kind", "item_id", "title", "artist", "album_id", "release_group_id", "created_at", "expires_at", "opened_count", "last_opened_at"}]}`, `expires_at` null for one that does not end. `?everyone=true` lists everyone's, each with its `owner`: administrators only. |
+| `PATCH /share-links/{id}` | Make a link last a new length from now: `{"lasts"}`. Yours, or anyone's for an administrator; anyone else's answers 404. |
+| `DELETE /share-links/{id}` | Take a link back: it stops working at once. Yours, or anyone's for an administrator. |
 | `PUT /playlists/{id}/shares/{account_id}`, `DELETE /playlists/{id}/shares/{account_id}` | Share your playlist with someone (`{"can_edit"}`), or stop. Someone it is shared with can delete their own share, to stop seeing it. Refusals answer 403 with the code `not_allowed`. |
 | `POST /playlists/{id}/copy` | Make your own copy of a playlist you can see. Body: `{"name"}`, optional. |
 | `POST /playlists/{id}/tracks/{entry_id}/move` | Move one entry. Body: `{"position"}`, counted from zero. |
@@ -901,6 +908,56 @@ were remembered.
 Without yt-dlp, or with YouTube Music turned off, nothing streams, and
 `GET /capabilities` says so. Soulseek and torrents take too long to start to
 stream from.
+
+### Share links
+
+Anyone signed in can make a link to a song, an album or a playlist from its
+menu in the app. Whoever has the link can listen without an account, in
+any browser, and download the songs, each in its own format. A link lasts
+a day, a week (unless another is chosen) or 30 days; an administrator can
+also make one that does not end. The Shared links page, from the account
+menu, lists your links, changes how long each lasts, and takes them back.
+
+A link is `/s/` and 24 random characters: 144 bits, which cannot be
+guessed, and of which the server keeps only a hash, so a copy of the
+database opens no link. It opens that one song, album or playlist and
+nothing else: the page, its pictures, its songs' audio (with `Range`, so
+seeking works) and nothing of whose link it is. It stops working, for every
+request after, as soon as it ends or is taken back, when its owner's
+account is disabled or deleted (disabling takes the links back for good),
+when a link that does not end belongs to someone who is no longer an
+administrator, and when a playlist's owner can no longer see it. Every link
+that does not work shows the same page, whatever the reason. Nothing under
+`/s/` may be kept by a cache on the way, such as Cloudflare's, or indexed,
+and every address that asks is held to an allowance: plenty for listening,
+and one guess at a link every half minute after 20 that opened nothing. A
+link keeps what it shares, and its audio, as a library does (see
+docs/persistence.md). A playlist's link shows the playlist as it is when
+opened.
+
+| Route | |
+|---|---|
+| `GET /s/{token}` | The page: a song's is its player; an album's or playlist's lists its songs above a player bar, with lock-screen controls. `?play=3` opens it with the third song ready. |
+| `GET /s/{token}/embed` | A small player for other sites to frame, 152 pixels tall for a song and 352 for a list. Only this may be framed. |
+| `GET /s/{token}/cover.jpg`, `/s/{token}/tracks/{track}/cover.jpg` | The cover, 1200 pixels, or 300 with `?size=small`; a playlist's is its first four albums' covers. |
+| `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it; `?download=1` names it "Artist - Title". |
+| `GET /s/{token}/tracks/{track}/video.mp4` | A shared song as a video: its cover, still, with the song as sound, for Discord to play in the chat. |
+| `GET /oembed?url=...` | oEmbed for a link of this server, as JSON only (anything else 501): a `rich` answer whose `html` frames the small player. `maxwidth` and `maxheight` are kept to. |
+
+What other sites show comes from the page itself: Open Graph and Twitter's
+tags, the cover's color as `theme-color`, and oEmbed. Discord draws a card
+from a `discord:component-embed` the page carries: the name, who and from
+where, and for a list its songs a row each, with each song's length on a
+button that opens the page at that song; for a song, its video, which plays
+in the chat, and Download. Discord reads only the first 3000 bytes, so a
+long list shows its first songs and how many more.
+
+The song's video is written by the server itself as H.264 that needs no
+encoder (the picture as it is, once, then that picture again), which the
+image's ffmpeg, with ffmpeg's own codecs only, then puts in an MP4 with the
+song as AAC. It is made when the link is, for a song whose audio is on the
+server, and kept in `share-video/` under the data folder while the link
+lasts.
 
 ### Upgrades
 

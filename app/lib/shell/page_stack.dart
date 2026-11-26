@@ -13,6 +13,7 @@ import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/features/settings/settings_page.dart';
+import 'package:modulo/features/share/shared_links_page.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
@@ -128,6 +129,18 @@ final class UpgradesPlace extends Place {
 
   @override
   int get hashCode => (UpgradesPlace).hashCode;
+}
+
+/// The share links the signed-in person made, and for an administrator
+/// everyone's.
+final class SharedLinksPlace extends Place {
+  const SharedLinksPlace();
+
+  @override
+  bool operator ==(Object other) => other is SharedLinksPlace;
+
+  @override
+  int get hashCode => (SharedLinksPlace).hashCode;
 }
 
 /// An album or a playlist on YouTube Music that a search found, looked at
@@ -894,6 +907,7 @@ class PlaceView extends StatelessWidget {
     SettingsPlace() => const SettingsPage(),
     AdminPlace() => const AdminPage(),
     UpgradesPlace() => const UpgradesPage(),
+    SharedLinksPlace() => const SharedLinksPage(),
   };
 }
 

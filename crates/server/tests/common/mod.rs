@@ -161,6 +161,15 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
     ));
     let devices_db = db.clone();
     let contact_db = db.clone();
+    let shares = Arc::new(modulo_server::share::Shares::new(
+        modulo_server::share::address::PublicAddress::load(db.clone(), None)
+            .await
+            .unwrap(),
+        modulo_server::share::video::Videos::new(
+            std::env::temp_dir().join(format!("modulo-test-share-video-{}", uuid::Uuid::now_v7())),
+            "ffmpeg".into(),
+        ),
+    ));
     let limits = Arc::new(modulo_server::limits::Limits::with(
         db.clone(),
         modulo_server::limits::Settings::default(),
@@ -203,6 +212,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         contact: Arc::new(Contact::load(contact_db, None).await.unwrap()),
         limits,
         housekeeping,
+        shares,
     };
     remeasure_with(&mut state, "ffmpeg");
     state

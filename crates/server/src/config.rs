@@ -64,6 +64,11 @@ pub struct Config {
     /// `MODULO_WEB_DIR`: the web app, as built by `flutter build web`, to
     /// serve at `/`. Not served unless set.
     pub web_dir: Option<PathBuf>,
+    /// `MODULO_PUBLIC_URL`: the address the world reaches the server at,
+    /// such as `https://music.example.org`, which share links are made
+    /// with. One set on the Administration page is used instead. Where
+    /// neither is set, a link is made with the address it was asked at.
+    pub public_url: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -164,6 +169,15 @@ impl Config {
             None => None,
         };
 
+        let public_url = match get("MODULO_PUBLIC_URL") {
+            Some(text) => crate::share::address::tidy(&text).map_err(|why| ConfigError {
+                name: "MODULO_PUBLIC_URL",
+                value: text.clone(),
+                reason: format!("it {why}"),
+            })?,
+            None => None,
+        };
+
         let lrclib_url = match get("MODULO_LRCLIB_URL") {
             Some(off) if off.eq_ignore_ascii_case("off") => None,
             Some(url) => Some(url),
@@ -183,6 +197,7 @@ impl Config {
             music_dir,
             save_to_music_dir,
             web_dir: get("MODULO_WEB_DIR").map(PathBuf::from),
+            public_url,
             musicbrainz_url: get("MODULO_MUSICBRAINZ_URL")
                 .unwrap_or_else(|| DEFAULT_MUSICBRAINZ_URL.to_owned()),
             contact,
@@ -210,6 +225,11 @@ impl Config {
     /// Where songs being streamed are kept while they are.
     pub fn streaming_dir(&self) -> PathBuf {
         self.data_dir.join("streaming")
+    }
+
+    /// Where shared songs' videos are kept while their links last.
+    pub fn share_video_dir(&self) -> PathBuf {
+        self.data_dir.join("share-video")
     }
 }
 
@@ -335,6 +355,15 @@ mod tests {
         assert_eq!(set.web_dir, Some(PathBuf::from("/usr/share/modulo/web")));
         let blank = config(&[("MODULO_WEB_DIR", " ")]).unwrap();
         assert_eq!(blank.web_dir, None);
+    }
+
+    #[test]
+    fn the_public_address_is_an_origin_or_refused() {
+        assert_eq!(config(&[]).unwrap().public_url, None);
+        let set = config(&[("MODULO_PUBLIC_URL", "https://Music.Example.org/")]).unwrap();
+        assert_eq!(set.public_url.as_deref(), Some("https://music.example.org"));
+        assert!(config(&[("MODULO_PUBLIC_URL", "music.example.org")]).is_err());
+        assert!(config(&[("MODULO_PUBLIC_URL", "https://music.example.org/sub")]).is_err());
     }
 
     #[test]

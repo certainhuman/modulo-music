@@ -9,6 +9,7 @@ import 'package:modulo/features/admin/admin_widgets.dart';
 import 'package:modulo/features/admin/attention.dart';
 import 'package:modulo/features/admin/cache_card.dart';
 import 'package:modulo/features/admin/contact_card.dart';
+import 'package:modulo/features/admin/public_address_card.dart';
 import 'package:modulo/features/admin/fetches_card.dart';
 import 'package:modulo/features/admin/library_card.dart';
 import 'package:modulo/features/admin/metadata_section.dart';
@@ -216,6 +217,7 @@ class _DashboardState extends ConsumerState<_Dashboard> {
           SourcesSection(),
           MetadataSection(),
           ContactCard(),
+          PublicAddressCard(),
         ];
         return ListView(
           padding: const EdgeInsets.only(bottom: Space.xxl),

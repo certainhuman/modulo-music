@@ -6,7 +6,7 @@ it is done.
 
 | Kind | What | How long |
 |---|---|---|
-| **Kept** | What people made or chose: accounts, settings, the library's albums and artists, followed artists, favorites, playlists and their shares, play history, the music folder's own files, and the audio of anything in someone's library, favorites or a playlist | Until someone removes it |
+| **Kept** | What people made or chose: accounts, settings, the library's albums and artists, followed artists, favorites, playlists and their shares, share links while they last, play history, the music folder's own files, and the audio of anything in someone's library, favorites or a playlist, or shared by a link | Until someone removes it |
 | **Cached** | What can be had again: catalog entries for what was looked at or streamed but not saved, the audio of those, pictures, lyrics, artist pages, discovery | Until unused for a while, or past a size limit, least recently used first |
 | **Passing** | What is under way or soon stale: searches, stream buffers, upgrade progress, rate limits | In memory, for minutes or until a restart |
 
@@ -32,6 +32,8 @@ Four rules follow from that:
 |---|---|---|
 | Accounts, settings, library, follows, favorites, playlists, shares, plays | Kept | Until removed |
 | Audio of anything in a library, favorites or a playlist; the music folder's files | Kept | Until removed there |
+| Share links, and what each shares: its song, or its album whole, and their audio | Kept | Until the link ends, is taken back, or its owner's account is disabled or deleted. Ended links are removed at the next hourly cleanup, and what only they held goes with them |
+| A shared song's video for Discord (`share-video/`) | Cached | While its link lasts; removed at the next cleanup after |
 | Audio streamed but not saved | Cached | 6 hours after it was last played; 30 days after its last play for a song played 3 times or more in 30 days; within a size limit, 20 GB by default. All three are set in Administration. |
 | Catalog entries (songs, albums, artists) of what was neither saved nor played | Not made | A song comes into the catalog as it starts to play, whether from MusicBrainz, YouTube Music or a link; an album or playlist comes in whole only when added or saved |
 | Catalog entries of what was saved, and is not any more, and was never played | Cached | Removed soon after it is no longer saved (out of every library, favorites and playlist), whole albums at a time |
@@ -42,7 +44,7 @@ Four rules follow from that:
 | Listen parties and their codes | Passing | In memory, until the host ends one, signs out or is away a minute, or the server restarts |
 | Sign-in sessions, and the queue each device keeps | Kept while used | 180 days unused |
 | What slskd and qBittorrent downloaded | Theirs | Left to them: slskd shares it back, a torrent goes on seeding |
-| Searches, artist pages, stream addresses, upgrade progress | Passing | Minutes to an hour, each with a cap |
+| Searches, artist pages, stream addresses, upgrade progress, share links' allowances and lately made covers | Passing | Minutes to an hour, each with a cap |
 
 ## On devices
 

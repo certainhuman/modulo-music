@@ -1,0 +1,762 @@
+//! Share links over HTTP: making, listing, changing and taking back one's
+//! links, for the signed in; and, for anyone with a link, its page, the
+//! small player for other sites, its pictures, audio and video, and oEmbed.
+//! See [`crate::share`].
+
+use std::net::IpAddr;
+use std::time::Duration;
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, ORIGIN,
+    REFERRER_POLICY, RETRY_AFTER, USER_AGENT, X_CONTENT_TYPE_OPTIONS,
+};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Router, middleware};
+use serde::Deserialize;
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
+use uuid::Uuid;
+
+use super::Items;
+use super::auth::{Admin, ClientAddress, refusal};
+use super::error::ApiError;
+use super::library::{Keeping, stream_by_id};
+use crate::AppState;
+use crate::auth::{CurrentSession, unix_now};
+use crate::catalog::store;
+use crate::share::address::{AddressError, AddressView};
+use crate::share::page::{self, Context};
+use crate::share::{self, Cover, Kind, Lasts, Link, LinkView, ShareError, Shared};
+use crate::storage::rendition_file;
+
+const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
+const RENDITION_HEADER: HeaderName = HeaderName::from_static("x-modulo-rendition");
+
+impl From<ShareError> for ApiError {
+    fn from(error: ShareError) -> Self {
+        match error {
+            ShareError::NotFound(what) => Self::NotFound(what),
+            ShareError::NotAllowed(why) => Self::NotAllowed(why),
+            ShareError::Database(error) => error.into(),
+            ShareError::Random(why) => Self::Internal(why),
+        }
+    }
+}
+
+impl From<AddressError> for ApiError {
+    fn from(error: AddressError) -> Self {
+        match error {
+            AddressError::Invalid(why) => Self::BadRequest(why),
+            AddressError::Refused(outcome) => refusal(outcome),
+            AddressError::Database(error) => error.into(),
+        }
+    }
+}
+
+/// Where the world reaches the server, for links and what other sites are
+/// told: the public address where one is set, else the address this
+/// request was made to. A browser says it in `Origin`; anyone else's host
+/// is taken from `Host`, behind a proxy that says it served HTTPS as such.
+fn base_url(state: &AppState, headers: &HeaderMap) -> String {
+    if let Some(address) = state.shares.address.get() {
+        return address;
+    }
+    if let Some(origin) = headers
+        .get(ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|origin| share::address::tidy(origin).ok().flatten())
+    {
+        return origin;
+    }
+    let host = headers
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+        .filter(|host| {
+            !host.is_empty()
+                && host.len() <= 253
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-.:[]".contains(&b))
+        })
+        .unwrap_or("localhost");
+    let https = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"));
+    format!("{}://{host}", if https { "https" } else { "http" })
+}
+
+// --- For the signed in ---------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct NewLink {
+    kind: Kind,
+    id: Uuid,
+    #[serde(default)]
+    lasts: Lasts,
+}
+
+/// Makes a link and answers with it, the only time it is said.
+pub async fn create(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    headers: HeaderMap,
+    Json(new): Json<NewLink>,
+) -> Result<Json<LinkView>, ApiError> {
+    let now = unix_now();
+    let (link, token) =
+        share::create(&state.db, &session.user, new.kind, new.id, new.lasts, now).await?;
+    let mut view = share::view(&state.db, &link).await?;
+    view.url = Some(format!("{}/s/{token}", base_url(&state, &headers)));
+    prepare(state, link);
+    Ok(Json(view))
+}
+
+/// Readies what other sites will ask for as soon as the link is shared:
+/// the cover and its colors, and a song's video. A site gives a page only a
+/// few seconds to show all of it.
+fn prepare(state: AppState, link: Link) {
+    tokio::spawn(async move {
+        let Ok(Some(shared)) = share::contents(&state.db, &link).await else {
+            return;
+        };
+        let _ = state.shares.colors(&state.art, &shared.cover).await;
+        let _ = state.shares.picture(&state.art, &shared.cover, false).await;
+        if shared.kind == Kind::Song {
+            let _ = song_video(&state, &shared).await;
+        }
+    });
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    #[serde(default)]
+    everyone: bool,
+}
+
+/// The caller's links that work, newest first; everyone's, with whose each
+/// is, for an administrator who asks.
+pub async fn list(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<Items<LinkView>>, ApiError> {
+    let owner = if query.everyone {
+        if !session.user.is_admin {
+            return Err(ApiError::Forbidden);
+        }
+        None
+    } else {
+        Some(session.user.id)
+    };
+    Ok(Json(Items {
+        items: share::list(&state.db, owner, unix_now()).await?,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Change {
+    lasts: Lasts,
+}
+
+/// Makes a link last a new length, from now.
+pub async fn change(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path(id): Path<Uuid>,
+    Json(change): Json<Change>,
+) -> Result<Json<LinkView>, ApiError> {
+    Ok(Json(
+        share::change(&state.db, &session.user, id, change.lasts, unix_now()).await?,
+    ))
+}
+
+/// Takes a link back: it stops working at once.
+pub async fn revoke(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    share::revoke(&state.db, &session.user, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn show_address(State(state): State<AppState>, _: Admin) -> Json<AddressView> {
+    Json(state.shares.address.show())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddressChange {
+    /// The new address, or `null` or empty text to clear it.
+    address: Option<String>,
+}
+
+pub async fn update_address(
+    State(state): State<AppState>,
+    Admin(session): Admin,
+    Json(change): Json<AddressChange>,
+) -> Result<Json<AddressView>, ApiError> {
+    Ok(Json(
+        state
+            .shares
+            .address
+            .update(session.user.id, change.address.as_deref())
+            .await?,
+    ))
+}
+
+// --- For anyone with a link ------------------------------------------------
+
+/// Why a shared thing was not given.
+enum Refused {
+    /// Too many requests from here: how long to wait.
+    Busy(Duration),
+    /// The link does not work, or what it asks for is not part of it.
+    Ended,
+    Failed(ApiError),
+}
+
+impl From<ApiError> for Refused {
+    fn from(error: ApiError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<sqlx::Error> for Refused {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Busy(wait) => {
+                let mut response = (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "too many requests; try again soon",
+                )
+                    .into_response();
+                response
+                    .headers_mut()
+                    .insert(RETRY_AFTER, HeaderValue::from(wait.as_secs().max(1)));
+                response
+            }
+            Self::Ended => {
+                let mut response = (StatusCode::NOT_FOUND, page::ended()).into_response();
+                response.headers_mut().insert(
+                    CONTENT_TYPE,
+                    HeaderValue::from_static("text/html; charset=utf-8"),
+                );
+                response.headers_mut().insert(
+                    CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static(
+                        "default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'",
+                    ),
+                );
+                response
+            }
+            Self::Failed(error) => error.into_response(),
+        }
+    }
+}
+
+/// Takes a request from `address`'s allowance.
+fn allow(state: &AppState, address: IpAddr) -> Result<(), Refused> {
+    state.shares.limiter.request(address).map_err(Refused::Busy)
+}
+
+/// The link `token` opens and what it shares, for a request from
+/// `address`, or why not.
+async fn open(state: &AppState, address: IpAddr, token: &str) -> Result<(Link, Shared), Refused> {
+    allow(state, address)?;
+    state
+        .shares
+        .limiter
+        .may_try(address)
+        .map_err(Refused::Busy)?;
+    let link = share::find_live(&state.db, token, unix_now()).await?;
+    let Some(link) = link else {
+        state.shares.limiter.missed(address);
+        return Err(Refused::Ended);
+    };
+    match share::contents(&state.db, &link).await? {
+        Some(shared) => Ok((link, shared)),
+        None => Err(Refused::Ended),
+    }
+}
+
+/// The headers every answer to someone with a link carries: nothing of it
+/// is kept by a cache in between, as a link that ends must stop working, nor
+/// indexed, nor sent on as a referrer.
+async fn shared_headers(request: Request, next: middleware::Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    if !headers.contains_key(CACHE_CONTROL) {
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    }
+    headers.insert(X_ROBOTS_TAG, HeaderValue::from_static("noindex, nofollow"));
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.remove(RENDITION_HEADER);
+    response
+}
+
+/// The routes anyone may use, without signing in.
+pub fn public_routes() -> Router<AppState> {
+    use axum::routing::get;
+    Router::new()
+        .route("/s/_/{file}", get(asset))
+        .route("/s/{token}", get(page_of))
+        .route("/s/{token}/embed", get(embed_of))
+        .route("/s/{token}/cover.jpg", get(cover))
+        .route("/s/{token}/tracks/{track}/cover.jpg", get(track_cover))
+        .route("/s/{token}/tracks/{track}/audio", get(audio))
+        .route("/s/{token}/tracks/{track}/video.mp4", get(video))
+        .route("/oembed", get(oembed))
+        .layer(middleware::from_fn(shared_headers))
+}
+
+/// A page's own stylesheet, script, typeface and spacer.
+async fn asset(Path(file): Path<String>) -> Response {
+    let (body, kind): (&'static [u8], &str) = match file.as_str() {
+        "share.css" => (page::STYLESHEET.as_bytes(), "text/css; charset=utf-8"),
+        "share.js" => (page::SCRIPT.as_bytes(), "text/javascript; charset=utf-8"),
+        "figtree.ttf" => (page::TYPEFACE, "font/ttf"),
+        "spacer.png" => (page::SPACER, "image/png"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        [
+            (CONTENT_TYPE, HeaderValue::from_static(kind)),
+            // The same for every link, and harmless: kept a while.
+            (
+                CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// A per-answer value for the page's `<style>`, which its policy lets run.
+fn nonce() -> String {
+    let mut bytes = [0u8; 16];
+    let _ = getrandom::fill(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn policy(nonce: &str, framed_by_anyone: bool) -> HeaderValue {
+    let ancestors = if framed_by_anyone { "*" } else { "'none'" };
+    HeaderValue::from_str(&format!(
+        "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; \
+         img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; \
+         base-uri 'none'; form-action 'none'; frame-ancestors {ancestors}"
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'"))
+}
+
+/// Whether a request is from a person rather than a service reading the
+/// page for a preview, so that only people count as opening a link.
+fn by_a_person(headers: &HeaderMap) -> bool {
+    let agent = headers
+        .get(USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    ![
+        "bot",
+        "crawler",
+        "spider",
+        "preview",
+        "facebookexternalhit",
+        "whatsapp",
+        "mastodon",
+        "iframely",
+        "embedly",
+        "curl",
+        "wget",
+    ]
+    .iter()
+    .any(|word| agent.contains(word))
+}
+
+/// The video of a shared song, if its audio is on the server: ready, or
+/// begun now. Says which rendition it is of, once ready.
+async fn song_video(state: &AppState, shared: &Shared) -> Result<Option<Uuid>, ApiError> {
+    let track = &shared.tracks[0];
+    let Some((rendition, source)) = store::best_rendition(&state.db, track.id).await? else {
+        return Ok(None);
+    };
+    if state.shares.videos.ready(rendition.id) {
+        return Ok(Some(rendition.id));
+    }
+    let Some(audio) = rendition_file(
+        state.local.as_deref(),
+        &state.audio,
+        &source.provider,
+        &source.provider_ref,
+    ) else {
+        return Ok(None);
+    };
+    let Some(ms) = rendition
+        .duration_ms
+        .or(track.duration_ms)
+        .filter(|ms| *ms > 0)
+    else {
+        return Ok(None);
+    };
+    if let Some(cover) = share::art::load(&state.art, &shared.cover, crate::art::Size::Medium).await
+    {
+        state
+            .shares
+            .videos
+            .make(rendition.id, audio, cover, ms as f64 / 1000.0);
+    }
+    Ok(None)
+}
+
+/// The colors of what is shared, and whether it has a picture at all.
+async fn colors(state: &AppState, shared: &Shared) -> (share::art::Colors, bool) {
+    match state.shares.colors(&state.art, &shared.cover).await {
+        Some(colors) => (colors, true),
+        None => (share::art::Colors::plain(), false),
+    }
+}
+
+async fn page_of(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Refused> {
+    let (link, shared) = open(&state, address, &token).await?;
+    if by_a_person(&headers) {
+        share::opened(&state.db, link.id, unix_now()).await?;
+    }
+    let (colors, cover) = colors(&state, &shared).await;
+    let video = if shared.kind == Kind::Song {
+        song_video(&state, &shared).await?
+    } else {
+        None
+    };
+    let base = base_url(&state, &headers);
+    let nonce = nonce();
+    let html = page::page(&Context {
+        base: &base,
+        token: &token,
+        shared: &shared,
+        colors: &colors,
+        cover,
+        expires_at: link.expires_at,
+        video,
+        nonce: &nonce,
+    });
+    Ok((
+        [
+            (
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (CONTENT_SECURITY_POLICY, policy(&nonce, false)),
+        ],
+        html,
+    )
+        .into_response())
+}
+
+async fn embed_of(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Refused> {
+    let (link, shared) = open(&state, address, &token).await?;
+    let (colors, cover) = colors(&state, &shared).await;
+    let base = base_url(&state, &headers);
+    let nonce = nonce();
+    let html = page::embed(&Context {
+        base: &base,
+        token: &token,
+        shared: &shared,
+        colors: &colors,
+        cover,
+        expires_at: link.expires_at,
+        video: None,
+        nonce: &nonce,
+    });
+    Ok((
+        [
+            (
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (CONTENT_SECURITY_POLICY, policy(&nonce, true)),
+        ],
+        html,
+    )
+        .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CoverQuery {
+    size: Option<String>,
+}
+
+async fn picture(state: &AppState, cover: &Cover, query: &CoverQuery) -> Result<Response, Refused> {
+    let small = query.size.as_deref() == Some("small");
+    let bytes = state
+        .shares
+        .picture(&state.art, cover, small)
+        .await
+        .ok_or(Refused::Failed(ApiError::NoArt))?;
+    Ok((
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
+            // Looked at again each time, so a link taken back takes its
+            // pictures with it.
+            (CACHE_CONTROL, HeaderValue::from_static("private, no-cache")),
+        ],
+        Body::from(bytes.as_ref().clone()),
+    )
+        .into_response())
+}
+
+async fn cover(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path(token): Path<String>,
+    Query(query): Query<CoverQuery>,
+) -> Result<Response, Refused> {
+    let (_, shared) = open(&state, address, &token).await?;
+    picture(&state, &shared.cover, &query).await
+}
+
+async fn track_cover(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path((token, track)): Path<(String, Uuid)>,
+    Query(query): Query<CoverQuery>,
+) -> Result<Response, Refused> {
+    let (_, shared) = open(&state, address, &token).await?;
+    let track = shared.track(track).ok_or(Refused::Ended)?;
+    picture(&state, &track.cover, &query).await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AudioQuery {
+    #[serde(default)]
+    download: Option<String>,
+}
+
+/// What a download is called: "Artist - Title.flac".
+fn file_name(artist: &str, title: &str, content_type: Option<&str>) -> String {
+    let extension = match content_type
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+    {
+        "audio/flac" | "audio/x-flac" => "flac",
+        "audio/mpeg" => "mp3",
+        "audio/ogg" | "audio/opus" => "opus",
+        "audio/mp4" | "audio/aac" | "audio/x-m4a" => "m4a",
+        "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
+        "audio/webm" => "webm",
+        _ => "audio",
+    };
+    let name = if artist.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{artist} - {title}")
+    };
+    // Nothing a file system or a header would take amiss.
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    format!("{}.{extension}", name.trim())
+}
+
+/// `name` for `Content-Disposition`: plain where ASCII will do, and in full
+/// as UTF-8.
+fn disposition(name: &str) -> HeaderValue {
+    let ascii: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && c != '"' && c != '\\' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut encoded = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    HeaderValue::from_str(&format!(
+        "attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static("attachment"))
+}
+
+/// A shared song's audio, in parts as asked; `?download` to save it.
+async fn audio(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path((token, track)): Path<(String, Uuid)>,
+    Query(query): Query<AudioQuery>,
+    request: Request,
+) -> Result<Response, Refused> {
+    let (_, shared) = open(&state, address, &token).await?;
+    let track = shared.track(track).ok_or(Refused::Ended)?.clone();
+    let mut response = stream_by_id(&state, track.id, None, Keeping::IfWanted, request).await?;
+    if query.download.is_some() && response.status().is_success() {
+        let kind = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let name = file_name(&track.artist, &track.title, kind.as_deref());
+        response
+            .headers_mut()
+            .insert(CONTENT_DISPOSITION, disposition(&name));
+    }
+    Ok(response)
+}
+
+/// A shared song's video, once made.
+async fn video(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path((token, track)): Path<(String, Uuid)>,
+    request: Request,
+) -> Result<Response, Refused> {
+    let (_, shared) = open(&state, address, &token).await?;
+    if shared.kind != Kind::Song || shared.tracks[0].id != track {
+        return Err(Refused::Ended);
+    }
+    let Some(rendition) = song_video(&state, &shared).await? else {
+        return Err(Refused::Failed(ApiError::NotFound("video")));
+    };
+    let path = state.shares.videos.path(rendition);
+    let response = ServeFile::new_with_mime(
+        &path,
+        &"video/mp4"
+            .parse()
+            .unwrap_or(mime::APPLICATION_OCTET_STREAM),
+    )
+    .oneshot(request)
+    .await
+    .map_err(|error| Refused::Failed(ApiError::Internal(error.to_string())))?;
+    Ok(response.map(Body::new))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OembedQuery {
+    url: String,
+    format: Option<String>,
+    maxwidth: Option<u32>,
+    maxheight: Option<u32>,
+}
+
+/// oEmbed's answer for a share link: the small player, in a frame.
+async fn oembed(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Query(query): Query<OembedQuery>,
+    headers: HeaderMap,
+) -> Result<Response, Refused> {
+    allow(&state, address)?;
+    if query
+        .format
+        .as_deref()
+        .is_some_and(|format| format != "json")
+    {
+        return Ok((StatusCode::NOT_IMPLEMENTED, "only JSON is answered").into_response());
+    }
+    let base = base_url(&state, &headers);
+    let token = query
+        .url
+        .strip_prefix(&base)
+        .and_then(|rest| rest.strip_prefix("/s/"))
+        .map(|rest| rest.split(['?', '#', '/']).next().unwrap_or_default());
+    let Some(token) = token else {
+        return Ok((StatusCode::NOT_FOUND, "not a link of this server").into_response());
+    };
+    let (link, shared) = match open(&state, address, token).await {
+        Ok(found) => found,
+        Err(Refused::Ended) => return Ok((StatusCode::NOT_FOUND, "no such link").into_response()),
+        Err(other) => return Err(other),
+    };
+    let (colors, cover) = colors(&state, &shared).await;
+    let now = unix_now();
+    let cache_age = link.expires_at.map_or(3600, |at| (at - now).clamp(0, 3600));
+    let answer = page::oembed(
+        &Context {
+            base: &base,
+            token,
+            shared: &shared,
+            colors: &colors,
+            cover,
+            expires_at: link.expires_at,
+            video: None,
+            nonce: "",
+        },
+        query.maxwidth,
+        query.maxheight,
+        cache_age,
+    );
+    Ok(Json(answer).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downloads_are_named_for_what_they_are() {
+        assert_eq!(
+            file_name("Mara Vell", "Halflight", Some("audio/flac")),
+            "Mara Vell - Halflight.flac"
+        );
+        assert_eq!(file_name("", "A/B: C?", Some("audio/mpeg")), "A_B_ C_.mp3");
+        let value = disposition("Sigur Rós - Hoppípolla.flac");
+        let text = value.to_str().unwrap();
+        assert!(text.starts_with("attachment; filename=\"Sigur R_s - Hopp_polla.flac\""));
+        assert!(text.contains("filename*=UTF-8''Sigur%20R%C3%B3s%20-%20Hopp%C3%ADpolla.flac"));
+    }
+
+    #[test]
+    fn preview_readers_are_not_people() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            USER_AGENT,
+            HeaderValue::from_static(
+                "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
+            ),
+        );
+        assert!(!by_a_person(&headers));
+        headers.insert(
+            USER_AGENT,
+            HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0"),
+        );
+        assert!(by_a_person(&headers));
+    }
+}

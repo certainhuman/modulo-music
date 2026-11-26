@@ -2200,3 +2200,122 @@ class AddedFromLink {
     return index < 0 || index >= tracks.length ? null : index;
   }
 }
+
+/// What a share link is to.
+enum ShareKind {
+  song,
+  album,
+  playlist;
+
+  static ShareKind? fromJson(Object? value) => switch (value) {
+    'song' => song,
+    'album' => album,
+    'playlist' => playlist,
+    _ => null,
+  };
+}
+
+/// How long a share link lasts from when it is made or changed.
+enum ShareLength {
+  day('1d', '1 day'),
+  week('7d', '7 days'),
+  month('30d', '30 days'),
+
+  /// Until it is taken back. Only an administrator may choose it.
+  forever('forever', 'No end');
+
+  const ShareLength(this.json, this.label);
+
+  /// As the server says it.
+  final String json;
+
+  /// As a choice says it.
+  final String label;
+}
+
+/// A link anyone may open, without an account, to listen to a song, an
+/// album or a playlist and download its songs.
+class ShareLink {
+  const ShareLink({
+    required this.id,
+    required this.kind,
+    required this.itemId,
+    required this.title,
+    required this.createdAt,
+    this.artist,
+    this.albumId,
+    this.releaseGroupId,
+    this.expiresAt,
+    this.openedCount = 0,
+    this.lastOpenedAt,
+    this.owner,
+    this.url,
+  });
+
+  factory ShareLink.fromJson(Json json) => ShareLink(
+    id: json['id'] as String,
+    kind: ShareKind.fromJson(json['kind']) ?? ShareKind.song,
+    itemId: json['item_id'] as String,
+    title: json['title'] as String? ?? '',
+    artist: json['artist'] as String?,
+    albumId: json['album_id'] as String?,
+    releaseGroupId: json['release_group_id'] as String?,
+    createdAt: _seconds(json['created_at'])!,
+    expiresAt: _seconds(json['expires_at']),
+    openedCount: json['opened_count'] as int? ?? 0,
+    lastOpenedAt: _seconds(json['last_opened_at']),
+    owner: json['owner'] as String?,
+    url: json['url'] as String?,
+  );
+
+  static DateTime? _seconds(Object? value) => value is int
+      ? DateTime.fromMillisecondsSinceEpoch(value * 1000, isUtc: true)
+      : null;
+
+  final String id;
+  final ShareKind kind;
+
+  /// The song's, album's or playlist's ID.
+  final String itemId;
+  final String title;
+
+  /// Who the song or album is by; `null` for a playlist.
+  final String? artist;
+  final String? albumId;
+  final String? releaseGroupId;
+  final DateTime createdAt;
+
+  /// `null` for a link that does not end.
+  final DateTime? expiresAt;
+  final int openedCount;
+  final DateTime? lastOpenedAt;
+
+  /// Whose it is, in an administrator's list of everyone's.
+  final String? owner;
+
+  /// The link itself, given only when it is made: the server keeps no copy.
+  final String? url;
+}
+
+/// The address the world reaches the server at, which share links are made
+/// with. For administrators.
+class PublicAddress {
+  const PublicAddress({this.value, this.environment, this.inUse});
+
+  factory PublicAddress.fromJson(Json json) => PublicAddress(
+    value: json['value'] as String?,
+    environment: json['environment'] as String?,
+    inUse: json['in_use'] as String?,
+  );
+
+  /// What has been set in Administration, if anything.
+  final String? value;
+
+  /// What MODULO_PUBLIC_URL says on the server, if it is set.
+  final String? environment;
+
+  /// What links are made with: [value] when it is set, else [environment].
+  /// Where neither is, a link is made with the address the app reaches the
+  /// server at.
+  final String? inUse;
+}

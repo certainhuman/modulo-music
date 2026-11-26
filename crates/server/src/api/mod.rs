@@ -20,6 +20,7 @@ mod plays;
 mod radio;
 mod recommend;
 mod refresh;
+mod share;
 mod sources;
 mod upgrade;
 
@@ -84,6 +85,10 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/failures", get(admin::failures))
         .route("/admin/contact", get(contact::show).put(contact::update))
         .route("/admin/limits", get(limits::show).put(limits::update))
+        .route(
+            "/admin/public-address",
+            get(share::show_address).put(share::update_address),
+        )
         .route("/admin/sources", get(sources::list))
         .route("/admin/sources/order", put(sources::reorder))
         .route("/admin/sources/{key}", put(sources::update))
@@ -187,6 +192,11 @@ pub fn router(state: AppState) -> Router {
             "/playlists/{id}/shares/{account_id}",
             put(collections::share).delete(collections::unshare),
         )
+        .route("/share-links", get(share::list).post(share::create))
+        .route(
+            "/share-links/{id}",
+            patch(share::change).delete(share::revoke),
+        )
         .route("/playlists/{id}/tracks", post(collections::add_to_playlist))
         .route(
             "/playlists/{id}/tracks/{entry_id}",
@@ -204,6 +214,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .nest("/api/v1", open.merge(signed_in))
+        // Share links, for anyone who has one.
+        .merge(share::public_routes())
         .fallback(not_found)
         .layer(compress_json())
         .with_state(state)

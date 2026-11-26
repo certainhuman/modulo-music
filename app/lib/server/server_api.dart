@@ -993,6 +993,62 @@ class ServerApi {
     ['api', 'v1', 'playlists', playlistId, 'shares', accountId],
   );
 
+  /// Makes a link anyone may open to [kind] [id], lasting [length]. Its
+  /// [ShareLink.url] is given only now.
+  Future<ShareLink> createShareLink(
+    ShareKind kind,
+    String id, {
+    ShareLength length = ShareLength.week,
+  }) async => ShareLink.fromJson(
+    await _post(
+      ['api', 'v1', 'share-links'],
+      {'kind': kind.name, 'id': id, 'lasts': length.json},
+    ),
+  );
+
+  /// The signed-in person's links that work, newest first; with
+  /// [everyone], everyone's, for an administrator.
+  Future<List<ShareLink>> shareLinks({bool everyone = false}) async {
+    final body = await _get([
+      'api',
+      'v1',
+      'share-links',
+    ], query: everyone ? const {'everyone': 'true'} : null);
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        ShareLink.fromJson(item as Json),
+    ];
+  }
+
+  /// Makes a link last [length] from now.
+  Future<ShareLink> changeShareLink(String id, ShareLength length) async =>
+      ShareLink.fromJson(
+        await _send(
+          'PATCH',
+          ['api', 'v1', 'share-links', id],
+          body: {'lasts': length.json},
+        ),
+      );
+
+  /// Takes a link back: it stops working at once.
+  Future<void> revokeShareLink(String id) =>
+      _send('DELETE', ['api', 'v1', 'share-links', id]);
+
+  /// The address share links are made with. For administrators.
+  Future<PublicAddress> publicAddress() async =>
+      PublicAddress.fromJson(await _getAdmin('public-address'));
+
+  /// Sets the address share links are made with: `null` or empty text
+  /// clears it.
+  Future<PublicAddress> setPublicAddress(String? address) async =>
+      PublicAddress.fromJson(
+        await _send(
+          'PUT',
+          ['api', 'v1', 'admin', 'public-address'],
+          body: {'address': address},
+        ),
+      );
+
   /// Makes the signed-in person's own copy of a playlist.
   Future<Playlist> copyPlaylist(String playlistId, {String? name}) async =>
       Playlist.fromJson(

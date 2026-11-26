@@ -63,9 +63,10 @@ Every variable `compose.yaml` reads:
 | `MODULO_PORT` | `4650` | The port on this machine. |
 | `MODULO_IMAGE` | `modulo-server:0.6.0` | The image's name and tag. See Running it where it was not built. |
 | `MODULO_CONTACT` | none | Passed on to the server. See Environment. |
+| `MODULO_PUBLIC_URL` | none | Passed on to the server: the address share links are made with. See Environment. |
 | `MODULO_TRUSTED_PROXIES` | none | Passed on to the server. See Behind a reverse proxy. |
 
-Only the last two reach the server; the others are for Compose.
+Only the last three reach the server; the others are for Compose.
 
 ## Without Compose
 

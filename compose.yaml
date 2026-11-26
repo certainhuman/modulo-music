@@ -42,6 +42,7 @@ services:
       # A URL or email address sent to MusicBrainz, which asks every client
       # for one and may throttle those without it.
       MODULO_CONTACT: ${MODULO_CONTACT:-}
+      MODULO_PUBLIC_URL: ${MODULO_PUBLIC_URL:-}
       # Behind a reverse proxy or a Cloudflare Tunnel, the addresses it
       # connects from (docs/docker.md).
       MODULO_TRUSTED_PROXIES: ${MODULO_TRUSTED_PROXIES:-}

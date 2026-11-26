@@ -26,6 +26,7 @@ import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/features/share/share_links.dart';
 
 /// Runs a change to a playlist and says so if the server refuses it.
 Future<void> _attempt(
@@ -404,6 +405,7 @@ class _Header extends ConsumerWidget {
                     keep: () =>
                         keepPlaylistOnServer(actingOf(context), playlistId),
                   ),
+                shareLinkMenuItem(context, ref, ShareKind.playlist, playlistId),
                 if (playlist.isOwner) ...[
                   PopupMenuItem(
                     enabled: online,

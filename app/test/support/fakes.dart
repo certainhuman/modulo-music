@@ -467,6 +467,128 @@ class FakeServer {
   /// How many scans of the music folder were asked for.
   int scansStarted = 0;
 
+  /// Share links made, oldest first, as the server keeps them: with their
+  /// owner's name, which the server says only in everyone's list.
+  final shareLinks = <Map<String, dynamic>>[];
+
+  /// What a share link to an ID is named, as the catalog would say.
+  final shareTitles = <String, String>{};
+
+  /// The public address set in Administration, if any, and what
+  /// MODULO_PUBLIC_URL says.
+  String? publicAddress;
+  String? publicAddressEnvironment;
+
+  /// Seconds since 1970, as the server's clock says it is.
+  int Function() serverSeconds = () =>
+      DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  static const _shareDays = {'1d': 1, '7d': 7, '30d': 30};
+
+  Map<String, dynamic> get _publicAddress => {
+    'value': publicAddress,
+    'environment': publicAddressEnvironment,
+    'in_use': publicAddress ?? publicAddressEnvironment,
+  };
+
+  http.Response? _shares(
+    http.Request request,
+    Map<String, dynamic> body,
+    FakeAccount me,
+  ) {
+    final path = request.url.pathSegments;
+    final notAllowed = _error(
+      403,
+      'not_allowed',
+      'only an administrator can make a link that does not end',
+    );
+    int? expiry(String lasts) => switch (_shareDays[lasts]) {
+      final days? => serverSeconds() + days * 86400,
+      _ => null,
+    };
+    Map<String, dynamic> view(
+      Map<String, dynamic> link, {
+      bool owner = false,
+    }) => {...link}
+      ..remove('owner_name')
+      ..addAll({if (owner) 'owner': link['owner_name']});
+    switch ((request.method, path)) {
+      case ('POST', ['api', 'v1', 'share-links']):
+        final lasts = body['lasts'] as String? ?? '7d';
+        if (lasts == 'forever' && !me.isAdmin) return notAllowed;
+        final id = body['id'] as String;
+        final link = <String, dynamic>{
+          'id': 'link-${++_serial}',
+          'kind': body['kind'],
+          'item_id': id,
+          'title': shareTitles[id] ?? id,
+          'artist': null,
+          'created_at': serverSeconds(),
+          'expires_at': expiry(lasts),
+          'opened_count': 0,
+          'last_opened_at': null,
+          'owner_name': me.username,
+        };
+        shareLinks.add(link);
+        return _json({
+          ...view(link),
+          'url': 'https://music.example.org/s/token$_serial',
+        });
+      case ('GET', ['api', 'v1', 'share-links']):
+        final everyone = request.url.queryParameters['everyone'] == 'true';
+        if (everyone && !me.isAdmin) {
+          return _error(403, 'forbidden', 'only an administrator can do this');
+        }
+        return _json({
+          'items': [
+            for (final link in shareLinks.reversed)
+              if (everyone || link['owner_name'] == me.username)
+                view(link, owner: everyone),
+          ],
+        });
+      case ('PATCH', ['api', 'v1', 'share-links', final id]):
+      case ('DELETE', ['api', 'v1', 'share-links', final id]):
+        final link = shareLinks
+            .where(
+              (link) =>
+                  link['id'] == id &&
+                  (me.isAdmin || link['owner_name'] == me.username),
+            )
+            .firstOrNull;
+        if (link == null) return _error(404, 'not_found', 'no such link');
+        if (request.method == 'DELETE') {
+          shareLinks.remove(link);
+          return http.Response('', 204);
+        }
+        final lasts = body['lasts'] as String;
+        if (lasts == 'forever' && !me.isAdmin) return notAllowed;
+        link['expires_at'] = expiry(lasts);
+        return _json(view(link));
+      case ('GET', ['api', 'v1', 'admin', 'public-address']):
+        if (!me.isAdmin) {
+          return _error(403, 'forbidden', 'only an administrator can do this');
+        }
+        return _json(_publicAddress);
+      case ('PUT', ['api', 'v1', 'admin', 'public-address']):
+        if (!me.isAdmin) {
+          return _error(403, 'forbidden', 'only an administrator can do this');
+        }
+        final text = (body['address'] as String? ?? '').trim();
+        if (text.isNotEmpty && !RegExp(r'^https?://[^/]+/?$').hasMatch(text)) {
+          return _error(
+            400,
+            'bad_request',
+            'the public address does not start with https:// or http://',
+          );
+        }
+        publicAddress = text.isEmpty
+            ? null
+            : text.toLowerCase().replaceAll(RegExp(r'/$'), '');
+        return _json(_publicAddress);
+    }
+    return null;
+  }
+
   int _devicesOf(String username) =>
       sessions.values.where((owner) => owner == username.toLowerCase()).length;
 
@@ -2042,6 +2164,8 @@ class FakeServer {
     if (collections != null) return collections;
     final library = _library(request, body, me);
     if (library != null) return library;
+    final shares = _shares(request, body, me);
+    if (shares != null) return shares;
 
     final forbidden = _error(
       403,

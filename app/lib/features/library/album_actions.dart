@@ -17,6 +17,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/widgets/toasts.dart';
+import 'package:modulo/features/share/share_links.dart';
 
 /// What can be done with an album in the library, as a menu's entries:
 /// playing it, shuffled or not, saving it on the device, going to its
@@ -47,6 +48,7 @@ List<PopupMenuEntry<VoidCallback>> albumMenu(
       child: const Text('Add to queue'),
     ),
     radioMenuItem(context, ref, AlbumSeed(album.id), title: album.title),
+    shareLinkMenuItem(context, ref, ShareKind.album, album.id),
     if (ref.read(downloadsAvailableProvider)) ...[
       if (download.isWanted)
         PopupMenuItem(

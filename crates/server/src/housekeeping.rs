@@ -45,6 +45,9 @@ pub struct Report {
     pub picture_bytes: u64,
     pub jobs: u64,
     pub sessions: u64,
+    /// Share links that ended, and videos of songs no longer shared.
+    pub share_links: u64,
+    pub share_videos: u64,
 }
 
 impl Report {
@@ -60,6 +63,8 @@ pub struct Housekeeping {
     art: Arc<Art>,
     limits: Arc<Limits>,
     wake: Notify,
+    /// Shared songs' videos, kept while their links last.
+    share_videos: Option<Arc<crate::share::video::Videos>>,
 }
 
 impl Housekeeping {
@@ -70,7 +75,14 @@ impl Housekeeping {
             art,
             limits,
             wake: Notify::new(),
+            share_videos: None,
         }
+    }
+
+    /// Also clears away shared songs' videos whose links have gone.
+    pub fn with_share_videos(mut self, videos: Arc<crate::share::video::Videos>) -> Self {
+        self.share_videos = Some(videos);
+        self
     }
 
     /// Runs every [`EVERY`], and when [`Housekeeping::soon`] asks.
@@ -101,6 +113,8 @@ impl Housekeeping {
     /// One run, as of `now`.
     pub async fn run(&self, now: SystemTime) -> sqlx::Result<Report> {
         let mut report = Report::default();
+        // Before what links hold is let go, so an ended link holds nothing.
+        report.share_links = crate::share::forget_ended(&self.db, unix_seconds(now)).await?;
         self.forget_unsaved(now, &mut report).await?;
         self.let_audio_go(now, &mut report).await?;
         match self.art.forget_gone_albums().await {
@@ -131,6 +145,15 @@ impl Housekeeping {
             .execute(&self.db)
             .await?
             .rows_affected();
+        if let Some(videos) = &self.share_videos {
+            // A shared song's video is of its best audio; others are stale.
+            let wanted: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT r.id FROM share_link l JOIN rendition r ON r.track_id = l.track_id",
+            )
+            .fetch_all(&self.db)
+            .await?;
+            report.share_videos = videos.keep_only(&wanted.into_iter().collect()).await;
+        }
         Ok(report)
     }
 
@@ -167,6 +190,7 @@ impl Housekeeping {
              WHERE EXISTS (SELECT 1 FROM favorite_track f WHERE f.track_id = t.id)
                 OR EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = t.id)
                 OR EXISTS (SELECT 1 FROM play p WHERE p.track_id = t.id)
+                OR EXISTS (SELECT 1 FROM share_link l WHERE l.track_id = t.id)
                 OR EXISTS (SELECT 1 FROM fetch_job j
                            WHERE j.track_id = t.id AND j.state IN ('queued', 'running'))
                 OR EXISTS (SELECT 1 FROM rendition r
@@ -183,12 +207,15 @@ impl Housekeeping {
             .await?;
         held.extend(tracks.iter().filter(|id| fresh(id)).copied());
 
-        let saved: HashSet<Uuid> =
-            sqlx::query_scalar("SELECT DISTINCT album_id FROM library_album")
-                .fetch_all(&self.db)
-                .await?
-                .into_iter()
-                .collect();
+        // Albums in a library, or shared.
+        let saved: HashSet<Uuid> = sqlx::query_scalar(
+            "SELECT album_id FROM library_album
+             UNION SELECT album_id FROM share_link WHERE album_id IS NOT NULL",
+        )
+        .fetch_all(&self.db)
+        .await?
+        .into_iter()
+        .collect();
         let places: Vec<(Uuid, Uuid)> =
             sqlx::query_as("SELECT album_id, track_id FROM album_track")
                 .fetch_all(&self.db)
@@ -316,6 +343,10 @@ impl Housekeeping {
                AND NOT EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = r.track_id)
                AND NOT EXISTS (SELECT 1 FROM album_track at
                                JOIN library_album l ON l.album_id = at.album_id
+                               WHERE at.track_id = r.track_id)
+               AND NOT EXISTS (SELECT 1 FROM share_link s WHERE s.track_id = r.track_id)
+               AND NOT EXISTS (SELECT 1 FROM album_track at
+                               JOIN share_link s ON s.album_id = at.album_id
                                WHERE at.track_id = r.track_id)",
         )
         .bind(now_ms - POPULAR_WITHIN.as_millis() as i64)

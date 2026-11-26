@@ -36,6 +36,12 @@ final adminContactProvider = FutureProvider.autoDispose<ServerContact>(
   retry: _once,
 );
 
+/// The address share links are made with.
+final adminPublicAddressProvider = FutureProvider.autoDispose<PublicAddress>(
+  (ref) => ref.watch(serverApiProvider).publicAddress(),
+  retry: _once,
+);
+
 /// How much room what the server caches may take, and for how long.
 final adminLimitsProvider = FutureProvider.autoDispose<ServerLimits>(
   (ref) => ref.watch(serverApiProvider).limits(),

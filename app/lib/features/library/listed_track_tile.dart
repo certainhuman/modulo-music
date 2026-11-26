@@ -20,6 +20,7 @@ import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/features/share/share_links.dart';
 
 /// Where a listed track's album is: in the catalog, or, for a song added on
 /// its own, as MusicBrainz knows it.
@@ -127,6 +128,7 @@ class TrackMenu extends ConsumerWidget {
         value: () => showAddToPlaylist(context, track: track),
         child: const Text('Add to playlist'),
       ),
+      shareLinkMenuItem(context, ref, ShareKind.song, track.track.id),
       // Asked for there and then; one this person asked for lately leads
       // to how it is going, or went, where it can be asked for again.
       switch (ref.read(myUpgradeProvider(track.track.id))) {

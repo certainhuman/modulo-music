@@ -23,6 +23,10 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/system/system_media_session.dart';
 
+/// What [QueueItem.playedFrom] says of a song played from its own album,
+/// which [QueueItem.albumId] or [QueueItem.albumMusicbrainzId] tells.
+const playedFromAlbum = 'album';
+
 /// A track in the play queue, with what the player shows alongside it.
 class QueueItem {
   const QueueItem({
@@ -119,7 +123,8 @@ class QueueItem {
 
   /// The list it was played from, as `kind:id`, for that list's page to
   /// tell that its songs are playing: `playlist:…`, `artist:…`,
-  /// `favourites`. `null` for one put in the queue by itself.
+  /// `favourites`, or [playedFromAlbum] for its own album. `null` for one
+  /// put in the queue by itself.
   final String? playedFrom;
 
   /// For a song of a page: the page, and where the song streams from, as
@@ -550,16 +555,20 @@ class PlaybackController extends Notifier<PlaybackState> {
     return const PlaybackState();
   }
 
+  /// [album]'s tracks, as the queue holds them when played from it.
+  static List<QueueItem> albumItems(AlbumDetail album) => [
+    for (final entry in album.tracks)
+      QueueItem(
+        track: entry.track,
+        albumTitle: album.album.title,
+        albumId: album.album.id,
+        playedFrom: playedFromAlbum,
+      ),
+  ];
+
   /// Plays [album] starting at the track with [startTrackId].
   Future<void> playAlbum(AlbumDetail album, {required String startTrackId}) {
-    final items = [
-      for (final entry in album.tracks)
-        QueueItem(
-          track: entry.track,
-          albumTitle: album.album.title,
-          albumId: album.album.id,
-        ),
-    ];
+    final items = albumItems(album);
     return playList(
       items,
       startAt: items.indexWhere((item) => item.track.id == startTrackId),
@@ -569,14 +578,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Plays a whole album from its first track that can be played, or all
   /// of it in a random order. Returns whether anything could be.
   Future<bool> playWholeAlbum(AlbumDetail album, {bool shuffle = false}) async {
-    final items = [
-      for (final entry in album.tracks)
-        QueueItem(
-          track: entry.track,
-          albumTitle: album.album.title,
-          albumId: album.album.id,
-        ),
-    ];
+    final items = albumItems(album);
     if (shuffle) items.shuffle(_random);
     return playFromStart(items);
   }
@@ -1091,6 +1093,7 @@ class PlaybackController extends Notifier<PlaybackState> {
         track.upcoming,
         albumTitle: album.title,
         albumMusicbrainzId: album.musicbrainzId,
+        playedFrom: playedFromAlbum,
       ),
   ];
 

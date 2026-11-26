@@ -101,6 +101,25 @@ void main() {
       expect(tester.widget<PlayingBars>(mark).playing, isFalse);
     });
 
+    testWidgets('marks what a song is played from, and not its album', (
+      tester,
+    ) async {
+      final server = FakeServer()..favourites.add(paranoidAndroidTrackId);
+      await pumpApp(tester, desktop, server: server, sidebarFolded: false);
+      await tester.tap(_inSidebar(find.text('Favourite songs')));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPage(find.text('Paranoid Android')));
+      await tester.pumpAndSettle();
+
+      final mark = _inSidebar(find.byType(PlayingBars));
+      expect(mark, findsOneWidget);
+      final row = find.ancestor(of: mark, matching: find.byType(InkWell)).first;
+      expect(
+        find.descendant(of: row, matching: find.text('Favourite songs')),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('folded, marks the cover of what is playing', (tester) async {
       await pumpApp(tester, desktop, sidebarFolded: true);
       await _play(tester);

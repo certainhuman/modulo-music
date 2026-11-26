@@ -16,6 +16,7 @@ void main() {
       albumTitle: 'Album',
       albumId: 'a1',
       albumMusicbrainzId: 'mb1',
+      playedFrom: playedFromAlbum,
     );
     expect(isPlayedFrom(item, const AlbumPlace(catalogId: 'a1')), isTrue);
     expect(isPlayedFrom(item, const AlbumPlace(musicbrainzId: 'mb1')), isTrue);
@@ -32,8 +33,8 @@ void main() {
     expect(isPlayedFrom(fromMix, const PlaylistPlace('p1')), isTrue);
     expect(isPlayedFrom(fromMix, const PlaylistPlace('p2')), isFalse);
     expect(isPlayedFrom(fromMix, const FavouritesPlace()), isFalse);
-    // Its album is marked too, however it came to play.
-    expect(isPlayedFrom(fromMix, const AlbumPlace(catalogId: 'a1')), isTrue);
+    // Not its album: it was not played from there.
+    expect(isPlayedFrom(fromMix, const AlbumPlace(catalogId: 'a1')), isFalse);
     // A song played from no list is from none.
     const alone = QueueItem(track: _track, albumTitle: 'Album');
     expect(isPlayedFrom(alone, const FavouritesPlace()), isFalse);

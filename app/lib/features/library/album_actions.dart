@@ -179,14 +179,8 @@ Future<void> queueAlbum(
 }
 
 /// The album's tracks, as the queue holds them.
-List<QueueItem> albumItems(AlbumDetail album) => [
-  for (final entry in album.tracks)
-    QueueItem(
-      track: entry.track,
-      albumTitle: album.album.title,
-      albumId: album.album.id,
-    ),
-];
+List<QueueItem> albumItems(AlbumDetail album) =>
+    PlaybackController.albumItems(album);
 
 Future<void> _download(BuildContext context, WidgetRef ref, Album album) async {
   final messenger = ScaffoldMessenger.of(context);

@@ -760,6 +760,67 @@ void main() {
       expect(find.byType(NowPlayingBar), findsOneWidget);
     });
 
+    testWidgets('moving: dragged down, its controls go into the mini player '
+        'whole, with nothing cut off on the way', (tester) async {
+      await _playFavorites(tester, motion: true);
+      // What has the names and the controls, unfolded or folded.
+      final fold = find.byWidgetPredicate(
+        (widget) => widget.runtimeType.toString() == '_Fold',
+      );
+      final pause = find.descendant(
+        of: fold,
+        matching: find.byTooltip('Pause'),
+      );
+
+      Future<void> halfwayDown(String showing, {bool movesOut = true}) async {
+        final finger = await tester.startGesture(
+          tester.getCenter(_inPlayer('Paranoid Android')),
+        );
+        await finger.moveBy(const Offset(0, 40));
+        await tester.pump();
+        await finger.moveBy(const Offset(0, 260));
+        await tester.pump();
+        expect(_risen(tester), inExclusiveRange(0.2, 0.8), reason: showing);
+        // Play is drawn on its way to the mini player, out of where it
+        // stands, which is no edge to it. Folded, it stands nearer where
+        // it goes, and is still where it stands halfway.
+        final stands = tester.getRect(fold);
+        final drawn = tester.getRect(pause);
+        expect(
+          drawn.bottom > stands.bottom || drawn.top < stands.top,
+          movesOut,
+          reason: '$showing: play at $drawn, standing in $stands',
+        );
+        expect(
+          tester.renderObject(fold),
+          isNot(paints..clipRect(rect: Offset.zero & tester.getSize(fold))),
+          reason: showing,
+        );
+        // Back up.
+        await finger.moveBy(const Offset(0, -400));
+        await finger.up();
+        await _run(tester);
+        expect(_risen(tester), 1, reason: showing);
+      }
+
+      await tester.tap(find.byType(NowPlayingBar));
+      await _run(tester);
+      await halfwayDown('with the cover');
+
+      // Folded under the lyrics, the same.
+      await tester.tap(
+        orPlayerIcon(
+          'Lyrics',
+          find.descendant(
+            of: find.byType(FullPlayer),
+            matching: find.text('Lyrics'),
+          ),
+        ),
+      );
+      await _run(tester);
+      await halfwayDown('with the lyrics', movesOut: false);
+    });
+
     testWidgets('moving: a flick up opens it, and a flick down closes it', (
       tester,
     ) async {

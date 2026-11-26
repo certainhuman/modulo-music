@@ -1038,8 +1038,25 @@ class _RenderFold extends RenderBox
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
 
+  /// Whether a layout is higher than this, by more than half a pixel, as
+  /// one is between the two heights: what is over its top is cut off. At
+  /// rest it is as high as the one layout there, and cuts nothing off, so
+  /// that on the player's way into the mini player, or out of it, what is
+  /// in it is drawn where it goes, over its edges.
+  bool get _cuts =>
+      math.max(_full.size.height, _compact.size.height) > size.height + 0.5;
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) =>
+      _cuts ? Offset.zero & size : null;
+
   @override
   void paint(PaintingContext context, Offset offset) {
+    if (!_cuts) {
+      _clip.layer = null;
+      defaultPaint(context, offset);
+      return;
+    }
     _clip.layer = context.pushClipRect(
       needsCompositing,
       offset,

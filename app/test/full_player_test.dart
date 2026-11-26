@@ -188,8 +188,14 @@ void main() {
       final between = tester.getSize(fold).height;
       expect(between, greaterThan(folded));
       expect(between, lessThan(full));
+      // Of the layout as high as it is coming to be, what is over its top
+      // is cut off on the way; at rest, nothing is.
+      PaintPattern cuts() =>
+          paints..clipRect(rect: Offset.zero & tester.getSize(fold));
+      expect(tester.renderObject(fold), cuts());
       await wait();
       expect(tester.getSize(fold).height, full);
+      expect(tester.renderObject(fold), isNot(cuts()));
       expect(_inPlayer(find.byType(SeekBar)), findsOneWidget);
       expect(_inPlayer(find.text('Paranoid Android')), findsOneWidget);
     });

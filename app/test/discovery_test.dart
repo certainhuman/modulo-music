@@ -98,15 +98,10 @@ void main() {
       await _search(tester, 'radiohead');
       await _search(tester, 'karma police');
 
+      // Cleared, the search shows them.
       await tester.tap(find.byTooltip('Clear'));
       await tester.pumpAndSettle();
-      // The field is cleared, not the search; another visit shows them.
-      await tester.tap(inNavigation('Home'));
-      await tester.pumpAndSettle();
-      await tester.tap(inNavigation('Search'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '');
-      await tester.pumpAndSettle();
+      expect(find.text('Recent searches'), findsOneWidget);
 
       expect(app.offline.documents['recent-searches']?['words'], [
         'karma police',

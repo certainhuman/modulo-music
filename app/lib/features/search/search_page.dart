@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -49,8 +51,18 @@ class SearchPage extends ConsumerStatefulWidget {
 }
 
 class _SearchPageState extends ConsumerState<SearchPage> {
+  /// How long typing pauses before what is typed is searched for: long
+  /// enough not to ask MusicBrainz, which takes a question a second, about
+  /// every few letters on the way to a word.
+  static const _typing = Duration(milliseconds: 600);
+
+  /// The fewest letters searched for as they are typed; the keyboard's
+  /// search key searches for any.
+  static const _fewestTyped = 2;
+
   late final _text = TextEditingController(text: ref.read(searchProvider).text);
   final _field = FocusNode(debugLabel: 'Search field');
+  Timer? _typed;
 
   @override
   void initState() {
@@ -62,9 +74,36 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
+    _typed?.cancel();
     _text.dispose();
     _field.dispose();
     super.dispose();
+  }
+
+  /// Searches for what is typed once typing pauses, and clears what was
+  /// found as soon as the field is emptied.
+  void _changed(String text) {
+    _typed?.cancel();
+    final words = text.trim();
+    final search = ref.read(searchProvider.notifier);
+    if (words.isEmpty) return search.clear();
+    if (words.length < _fewestTyped) return;
+    _typed = Timer(_typing, () {
+      // Not once Search is out of sight, as when left meanwhile.
+      if (mounted && TickerMode.valuesOf(context).enabled) search.find(words);
+    });
+  }
+
+  void _submitted(String text) {
+    _typed?.cancel();
+    ref.read(searchProvider.notifier).submit(text);
+  }
+
+  void _clear() {
+    _typed?.cancel();
+    _text.clear();
+    ref.read(searchProvider.notifier).clear();
+    _field.requestFocus();
   }
 
   /// Puts the cursor in the field, with what was searched for last chosen
@@ -81,10 +120,28 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    // Searched for from elsewhere, as from the library's search.
-    ref.listen(searchProvider.select((request) => request.text), (_, text) {
-      if (_text.text.trim() != text) _text.text = text;
-    });
+    // Searched for from elsewhere, as from the library's search, or
+    // cleared by leaving Search.
+    ref
+      ..listen(searchProvider.select((request) => request.text), (_, text) {
+        if (_text.text.trim() != text) {
+          _typed?.cancel();
+          _text.text = text;
+        }
+      })
+      // Left with words typed and not yet searched for, as the search is
+      // left with what was: they go too.
+      ..listen(selectedDestinationProvider, (before, now) {
+        if (before == Destination.search &&
+            now != Destination.search &&
+            ref
+                .read(pageStacksProvider.notifier)
+                .of(Destination.search)
+                .isEmpty) {
+          _typed?.cancel();
+          _text.clear();
+        }
+      });
     ref.listen(searchFieldRequestsProvider, (_, asked) {
       // Once Search is what shows: asked from another section, it is
       // still out of the keyboard's reach until the next frame.
@@ -127,7 +184,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         // results, where the keyboard would cover them.
         autofocus: request.text.isEmpty,
         textInputAction: TextInputAction.search,
-        onSubmitted: search.submit,
+        onChanged: _changed,
+        onSubmitted: _submitted,
         decoration: InputDecoration(
           hintText: 'What do you want to listen to?',
           prefixIcon: const Icon(Icons.search),
@@ -150,7 +208,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 : IconButton(
                     tooltip: 'Clear',
                     icon: const Icon(Icons.close),
-                    onPressed: _text.clear,
+                    onPressed: _clear,
                   ),
           ),
         ),
@@ -212,7 +270,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ? _Recent(
                   onSearch: (words) {
                     _text.text = words;
-                    search.submit(words);
+                    _submitted(words);
                   },
                 )
               : isMusicLink(request.text)

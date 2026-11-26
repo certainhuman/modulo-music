@@ -5,6 +5,8 @@ import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/destination.dart';
+import 'package:modulo/shell/page_stack.dart';
 
 /// What a search looks for: everything, or one kind.
 enum SearchKind {
@@ -32,27 +34,80 @@ class SearchRequest {
 /// Holds the search on screen.
 ///
 /// Held in a provider rather than in the page so that a search and its
-/// results are still there after a visit to another section.
+/// results are still there under what is opened from them. Leaving Search's
+/// own page for another section ends it: Search starts afresh on the way
+/// back.
 class Search extends Notifier<SearchRequest> {
+  /// The words last searched for with the keyboard's search key, rather
+  /// than as they were typed.
+  String? _entered;
+
   @override
   SearchRequest build() {
     // A search belongs to whoever made it.
     ref.watch(serverApiProvider);
+    _entered = null;
+    ref
+      ..listen(selectedDestinationProvider, (before, now) {
+        // Left from its own page; from something opened from what it found,
+        // going back on return still leads to the rest.
+        if (before == Destination.search &&
+            now != Destination.search &&
+            ref
+                .read(pageStacksProvider.notifier)
+                .of(Destination.search)
+                .isEmpty) {
+          _entered = null;
+          state = const SearchRequest();
+        }
+      })
+      // Something found was opened: the words found what was wanted, and
+      // are kept to search for again.
+      ..listen(
+        pageStacksProvider.select(
+          (stacks) => stacks[Destination.search]?.length ?? 0,
+        ),
+        (before, now) {
+          if (now > (before ?? 0) && state.text.isNotEmpty) {
+            ref.read(recentSearchesProvider.notifier).remember(state.text);
+          }
+        },
+      );
     return const SearchRequest();
   }
 
-  /// Searches for [text]. Searching for the same words again asks afresh.
+  /// Searches for [text], and remembers it to search for again. Searching
+  /// with the key for the same words again asks afresh; but not for words
+  /// already found as they were typed, which is the same search.
   void submit(String text) {
     final words = text.trim();
     if (words.isEmpty) return;
-    if (words == state.text) {
+    if (words == state.text && words == _entered) {
       ref.invalidate(albumSearchProvider(words));
       ref.invalidate(trackSearchProvider(words));
       ref.invalidate(artistSearchProvider(words));
       ref.invalidate(playlistSearchProvider(words));
     }
+    _entered = words;
     state = SearchRequest(text: words, kind: state.kind);
     ref.read(recentSearchesProvider.notifier).remember(words);
+  }
+
+  /// Searches for [text] as it is typed, once typing pauses: as [submit]
+  /// does, but not remembering what may be half a word, nor asking again
+  /// for what is already found.
+  void find(String text) {
+    final words = text.trim();
+    if (words.isEmpty) return clear();
+    if (words != state.text) {
+      state = SearchRequest(text: words, kind: state.kind);
+    }
+  }
+
+  /// Forgets the words searched for, and what they found.
+  void clear() {
+    _entered = null;
+    state = SearchRequest(kind: state.kind);
   }
 
   void show(SearchKind kind) =>

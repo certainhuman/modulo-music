@@ -313,30 +313,136 @@ void main() {
     expect(inHeader('Radiohead · 1997'), findsOneWidget);
   });
 
-  testWidgets('a search and its results outlast a visit elsewhere', (
+  testWidgets('searches as typing pauses, without remembering the words', (
     tester,
   ) async {
     final app = await pumpApp(tester, desktop);
     await _openSearch(tester);
-    await _searchFor(tester, 'radiohead');
-    await tester.tap(chip('Songs'));
+    await tester.tap(chip('Albums'));
     await tester.pumpAndSettle();
-    expect(app.server.searches, hasLength(2));
+
+    await tester.enterText(find.byType(TextField), 'radio');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byType(TextField), 'radiohead');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(app.server.searches, isEmpty);
+
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(app.server.searches, ['albums: radiohead']);
+    expect(find.text('Pablo Honey'), findsOneWidget);
+    expect(app.offline.documents['recent-searches'], isNull);
+
+    // The search key then keeps the words, without asking again.
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(app.server.searches, hasLength(1));
+    expect(app.offline.documents['recent-searches']?['words'], ['radiohead']);
+  });
+
+  testWidgets('a letter alone waits for the search key', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+
+    await tester.enterText(find.byType(TextField), 'x');
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(app.server.searches, isEmpty);
+
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(app.server.searches, isNotEmpty);
+  });
+
+  testWidgets('opening something found as typed keeps the words', (
+    tester,
+  ) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await tester.tap(chip('Albums'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'radiohead');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pablo Honey'));
+    await tester.pumpAndSettle();
+
+    expect(app.offline.documents['recent-searches']?['words'], ['radiohead']);
+  });
+
+  testWidgets('clearing the field clears what was found', (tester) async {
+    await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+    expect(find.text('Pablo Honey'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pablo Honey'), findsNothing);
+    expect(find.text('Recent searches'), findsOneWidget);
+
+    // As does emptying it by hand.
+    await _searchFor(tester, 'radiohead');
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(find.text('Pablo Honey'), findsNothing);
+    expect(find.text('Recent searches'), findsOneWidget);
+  });
+
+  testWidgets('leaving Search ends the search', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+    await _searchFor(tester, 'radiohead');
+    expect(find.text('Pablo Honey'), findsOneWidget);
 
     await tester.tap(inNavigation('Library'));
     await tester.pumpAndSettle();
     await _openSearch(tester);
 
-    // Still on songs, with the words in the field, and nothing asked again.
-    expect(find.text('Karma Police'), findsNWidgets(3));
+    expect(find.text('Pablo Honey'), findsNothing);
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
-      'radiohead',
+      isEmpty,
     );
-    await tester.tap(chip('Albums'));
+    expect(find.text('Recent searches'), findsOneWidget);
+    // All kinds again, and ready to type.
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find.ancestor(of: chip('All'), matching: find.byType(ChoiceChip)),
+          )
+          .selected,
+      isTrue,
+    );
+    final focused = FocusManager.instance.primaryFocus?.context;
+    expect(
+      find.descendant(
+        of: find.byType(TextField),
+        matching: find.byWidget(focused!.widget),
+      ),
+      findsOneWidget,
+    );
+    expect(app.server.searches, hasLength(1));
+  });
+
+  testWidgets('typing that pauses as Search is left finds nothing', (
+    tester,
+  ) async {
+    final app = await pumpApp(tester, desktop);
+    await _openSearch(tester);
+
+    await tester.enterText(find.byType(TextField), 'radiohead');
+    await tester.tap(inNavigation('Library'));
+    await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.text('Pablo Honey'), findsOneWidget);
-    expect(app.server.searches, hasLength(2));
+    await _openSearch(tester);
+
+    expect(app.server.searches, isEmpty);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
   });
 
   testWidgets('searching for the same words again asks again', (tester) async {

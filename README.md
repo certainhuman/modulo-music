@@ -1523,11 +1523,17 @@ and the ticks on their releases mark what is in your library.
 ### Finding and adding music
 
 The Search section looks albums, songs and artists up on MusicBrainz,
-and albums, songs and playlists on YouTube Music, through the server. It searches when Enter is pressed rather than as you
-type, because the server may ask MusicBrainz only one question a second and
-an answer can take several. With the field empty, it offers what you
-searched for lately, which is kept with your other things on the device
-and goes when you sign out.
+and albums, songs and playlists on YouTube Music, through the server. It
+searches as you type, once typing pauses for 0.6 seconds: no sooner,
+because the server may ask MusicBrainz only one question a second and an
+answer can take several. A single letter waits for Enter, which searches
+at once. Clearing the field clears the results, and leaving Search's own
+page for another section ends the search, so it starts afresh on the way
+back (left from something opened from the results, going back to them
+still works). With the field empty, it offers what you searched for
+lately: words searched for with Enter, or whose results you opened
+something from. They are kept with your other things on the device and
+go when you sign out.
 
 **All**, the first chip, shows everything at once: the likeliest match
 large (an artist of just the name typed, or else the first album), four

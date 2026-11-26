@@ -38,7 +38,7 @@ void main() {
       'albums': {
         'downloaded': ['track-on-download'],
       },
-      'favourites': ['favorite'],
+      'favorites': ['favorite'],
       'leaving': {'leaving': 0},
     });
     for (final name in [

@@ -1642,7 +1642,7 @@ class FakeServer {
     if (path.length < 3 ||
         path[0] != 'api' ||
         path[1] != 'v1' ||
-        (path[2] != 'favourites' && path[2] != 'playlists')) {
+        (path[2] != 'favorites' && path[2] != 'playlists')) {
       return null;
     }
     final owner = me.username.toLowerCase();
@@ -1703,15 +1703,15 @@ class FakeServer {
     }
 
     switch ((request.method, path.sublist(2))) {
-      case ('GET', ['favourites']):
+      case ('GET', ['favorites']):
         return _json({
           'items': [for (final id in favorites) ?_listed(id)],
         });
-      case ('PUT', ['favourites', final trackId]):
+      case ('PUT', ['favorites', final trackId]):
         if (_listed(trackId) == null) return noTrack;
         if (!favorites.contains(trackId)) favorites.insert(0, trackId);
         return noContent;
-      case ('DELETE', ['favourites', final trackId]):
+      case ('DELETE', ['favorites', final trackId]):
         favorites.remove(trackId);
         return noContent;
       case ('GET', ['playlists']):

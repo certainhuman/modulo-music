@@ -219,7 +219,7 @@ pub(crate) async fn listed(
 /// The account's favorite tracks, the most recently added first.
 pub async fn favorites(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<ListedTrack>> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT track_id FROM favourite_track
+        "SELECT track_id FROM favorite_track
          WHERE account_id = ?
          ORDER BY created_at DESC, rowid DESC",
     )
@@ -238,7 +238,7 @@ pub async fn add_favorite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx::
         return Ok(false);
     }
     sqlx::query(
-        "INSERT OR IGNORE INTO favourite_track (account_id, track_id, created_at)
+        "INSERT OR IGNORE INTO favorite_track (account_id, track_id, created_at)
          VALUES (?, ?, ?)",
     )
     .bind(account)
@@ -251,7 +251,7 @@ pub async fn add_favorite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx::
 
 /// Makes the track no longer a favorite. Nothing happens if it was not one.
 pub async fn remove_favorite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM favourite_track WHERE account_id = ? AND track_id = ?")
+    sqlx::query("DELETE FROM favorite_track WHERE account_id = ? AND track_id = ?")
         .bind(account)
         .bind(track)
         .execute(db)

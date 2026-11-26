@@ -141,7 +141,7 @@ impl Setup {
 
     async fn favorite(&self, track: Uuid) {
         sqlx::query(
-            "INSERT INTO favourite_track (account_id, track_id, created_at) VALUES (?, ?, 1)",
+            "INSERT INTO favorite_track (account_id, track_id, created_at) VALUES (?, ?, 1)",
         )
         .bind(self.admin().await)
         .bind(track)

@@ -1058,7 +1058,7 @@ async fn library_songs(
     );
     query.push_bind(account);
     query.push(
-        ") OR EXISTS (SELECT 1 FROM favourite_track f
+        ") OR EXISTS (SELECT 1 FROM favorite_track f
                       WHERE f.track_id = t.id AND f.account_id = ",
     );
     query.push_bind(account);

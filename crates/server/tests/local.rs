@@ -464,7 +464,7 @@ impl Harness {
     /// Makes the track a favorite, puts it in a playlist and records a
     /// play of it.
     async fn keep(&self, track_id: &str) {
-        let request = Request::put(format!("/api/v1/favourites/{track_id}"))
+        let request = Request::put(format!("/api/v1/favorites/{track_id}"))
             .body(Body::empty())
             .unwrap();
         let (status, _, _) = send_raw(&self.app, request).await;
@@ -485,7 +485,7 @@ impl Harness {
     async fn kept(&self, track_id: &str) -> (i64, i64, i64) {
         let id = uuid::Uuid::parse_str(track_id).unwrap();
         sqlx::query_as(
-            "SELECT (SELECT COUNT(*) FROM favourite_track WHERE track_id = ?1),
+            "SELECT (SELECT COUNT(*) FROM favorite_track WHERE track_id = ?1),
                     (SELECT COUNT(*) FROM playlist_entry WHERE track_id = ?1),
                     (SELECT COUNT(*) FROM play WHERE track_id = ?1)",
         )
@@ -882,7 +882,7 @@ async fn a_scan_keeps_songs_that_stream_or_that_someone_kept() {
         .execute(db)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO favourite_track (account_id, track_id, created_at) VALUES (?, ?, 1)")
+    sqlx::query("INSERT INTO favorite_track (account_id, track_id, created_at) VALUES (?, ?, 1)")
         .bind(admin)
         .bind(favorite)
         .execute(db)

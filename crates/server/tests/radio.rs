@@ -579,7 +579,7 @@ async fn a_radio_song_plays_without_musicbrainz_and_joins_no_library() {
     assert_eq!(setup.fetch_jobs(track_id).await, 0);
 
     // ...until it is hearted.
-    let request = Request::put(format!("/api/v1/favourites/{track_id}"))
+    let request = Request::put(format!("/api/v1/favorites/{track_id}"))
         .body(Body::empty())
         .unwrap();
     let (status, _, _) = send_raw(&setup.app, request).await;

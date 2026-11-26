@@ -52,13 +52,13 @@ async fn as_a_favorite(state: &AppState, track: Uuid) -> Value {
     let app = api::router(state.clone());
     let (status, body) = send(
         &app,
-        Request::put(format!("/api/v1/favourites/{track}"))
+        Request::put(format!("/api/v1/favorites/{track}"))
             .body(Body::empty())
             .unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let (status, favorites) = get(&app, "/api/v1/favourites").await;
+    let (status, favorites) = get(&app, "/api/v1/favorites").await;
     assert_eq!(status, StatusCode::OK, "{favorites}");
     favorites["items"][0].clone()
 }

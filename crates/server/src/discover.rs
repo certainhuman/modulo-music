@@ -137,7 +137,7 @@ async fn seeds(db: &SqlitePool, account: Option<Uuid>, limit: u32) -> sqlx::Resu
              WHERE played_at > ?3 AND (?4 IS NULL OR account_id = ?4)
              GROUP BY track_id
              UNION ALL
-             SELECT track_id, ?5 FROM favourite_track WHERE ?4 IS NULL OR account_id = ?4
+             SELECT track_id, ?5 FROM favorite_track WHERE ?4 IS NULL OR account_id = ?4
          )
          SELECT a.id, a.mb_artist_id, a.name
          FROM heard h

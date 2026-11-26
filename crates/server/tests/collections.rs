@@ -98,7 +98,7 @@ impl Setup {
     }
 
     async fn favorite(&self, position: usize, token: &str) {
-        let path = format!("/favourites/{}", self.track(position));
+        let path = format!("/favorites/{}", self.track(position));
         let (status, body) = self.call(Method::PUT, &path, token, None).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     }
@@ -245,14 +245,14 @@ fn titles(tracks: &Value) -> Vec<String> {
 async fn favorites_are_listed_newest_first_with_their_album() {
     let setup = setup().await;
     assert_eq!(
-        setup.get("/favourites", ADMIN_TOKEN).await,
+        setup.get("/favorites", ADMIN_TOKEN).await,
         json!({ "items": [] })
     );
 
     setup.favorite(2, ADMIN_TOKEN).await;
     setup.favorite(6, ADMIN_TOKEN).await;
 
-    let favorites = setup.get("/favourites", ADMIN_TOKEN).await;
+    let favorites = setup.get("/favorites", ADMIN_TOKEN).await;
     assert_eq!(
         titles(&favorites["items"]),
         ["Karma Police", "Paranoid Android"]
@@ -279,18 +279,18 @@ async fn making_a_favorite_twice_or_unmaking_it_twice_changes_nothing_more() {
 
     // Already a favorite: it stays where it was in the list.
     setup.favorite(2, ADMIN_TOKEN).await;
-    let favorites = setup.get("/favourites", ADMIN_TOKEN).await;
+    let favorites = setup.get("/favorites", ADMIN_TOKEN).await;
     assert_eq!(
         titles(&favorites["items"]),
         ["Karma Police", "Paranoid Android"]
     );
 
-    let path = format!("/favourites/{}", setup.track(6));
+    let path = format!("/favorites/{}", setup.track(6));
     for _ in 0..2 {
         let (status, _) = setup.call(Method::DELETE, &path, ADMIN_TOKEN, None).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
-    let favorites = setup.get("/favourites", ADMIN_TOKEN).await;
+    let favorites = setup.get("/favorites", ADMIN_TOKEN).await;
     assert_eq!(titles(&favorites["items"]), ["Paranoid Android"]);
 }
 
@@ -301,7 +301,7 @@ async fn a_track_the_catalog_does_not_have_cannot_be_a_favorite() {
     let (status, body) = setup
         .call(
             Method::PUT,
-            &format!("/favourites/{UNKNOWN}"),
+            &format!("/favorites/{UNKNOWN}"),
             ADMIN_TOKEN,
             None,
         )
@@ -310,7 +310,7 @@ async fn a_track_the_catalog_does_not_have_cannot_be_a_favorite() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "not_found");
     assert_eq!(
-        setup.get("/favourites", ADMIN_TOKEN).await["items"],
+        setup.get("/favorites", ADMIN_TOKEN).await["items"],
         json!([])
     );
 }
@@ -323,21 +323,21 @@ async fn each_person_has_their_own_favorites() {
     setup.favorite(2, SAM).await;
 
     let (admins, sams) = (
-        setup.get("/favourites", ADMIN_TOKEN).await,
-        setup.get("/favourites", SAM).await,
+        setup.get("/favorites", ADMIN_TOKEN).await,
+        setup.get("/favorites", SAM).await,
     );
     assert_eq!(titles(&admins["items"]), ["Paranoid Android"]);
     assert_eq!(titles(&sams["items"]), ["Paranoid Android", "Airbag"]);
 
     // One person changing their mind leaves the other's alone.
-    let path = format!("/favourites/{}", setup.track(2));
+    let path = format!("/favorites/{}", setup.track(2));
     setup.call(Method::DELETE, &path, SAM, None).await;
     assert_eq!(
-        titles(&setup.get("/favourites", ADMIN_TOKEN).await["items"]),
+        titles(&setup.get("/favorites", ADMIN_TOKEN).await["items"]),
         ["Paranoid Android"]
     );
     assert_eq!(
-        titles(&setup.get("/favourites", SAM).await["items"]),
+        titles(&setup.get("/favorites", SAM).await["items"]),
         ["Airbag"]
     );
 }
@@ -851,7 +851,7 @@ async fn deleting_an_account_takes_its_favorites_and_playlists() {
         let db = setup.state.db.clone();
         async move {
             let sql = match table {
-                "favourite_track" => "SELECT COUNT(*) FROM favourite_track",
+                "favorite_track" => "SELECT COUNT(*) FROM favorite_track",
                 "playlist" => "SELECT COUNT(*) FROM playlist",
                 _ => "SELECT COUNT(*) FROM playlist_entry",
             };
@@ -862,7 +862,7 @@ async fn deleting_an_account_takes_its_favorites_and_playlists() {
         }
     };
     // Only the administrator's are left.
-    assert_eq!(count("favourite_track").await, 1);
+    assert_eq!(count("favorite_track").await, 1);
     assert_eq!(count("playlist").await, 1);
     assert_eq!(count("playlist_entry").await, 1);
     assert_eq!(setup.titles(&admins).await, ["Paranoid Android"]);
@@ -875,9 +875,9 @@ async fn none_of_it_is_open_to_people_who_are_not_signed_in() {
     let track = setup.track(1);
 
     let requests = [
-        (Method::GET, "/favourites".to_owned()),
-        (Method::PUT, format!("/favourites/{track}")),
-        (Method::DELETE, format!("/favourites/{track}")),
+        (Method::GET, "/favorites".to_owned()),
+        (Method::PUT, format!("/favorites/{track}")),
+        (Method::DELETE, format!("/favorites/{track}")),
         (Method::GET, "/playlists".to_owned()),
         (Method::POST, "/playlists".to_owned()),
         (Method::GET, format!("/playlists/{playlist}")),

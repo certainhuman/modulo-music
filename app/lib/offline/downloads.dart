@@ -361,7 +361,7 @@ class Downloads extends Notifier<DownloadsState> {
           for (final track in tracks as List<dynamic>)
             LibraryRepository.lyricsDocument(track as String),
         ],
-      if (document?['favourites'] case final List<dynamic> favorites)
+      if (document?['favorites'] case final List<dynamic> favorites)
         for (final track in favorites)
           LibraryRepository.lyricsDocument(track as String),
       if (document?['leaving'] case final Json leaving)
@@ -510,7 +510,7 @@ class Downloads extends Notifier<DownloadsState> {
             playlistId: [...(tracks as List<dynamic>).cast<String>()],
       },
       favorites: {
-        if (document?['favourites'] case final List<dynamic> favorites)
+        if (document?['favorites'] case final List<dynamic> favorites)
           ...favorites.cast<String>(),
       },
       leaving: {
@@ -586,7 +586,7 @@ class Downloads extends Notifier<DownloadsState> {
   Future<void> _save() => _store.writeDocument(_document, {
     'albums': state.wanted,
     'playlists': state.playlists,
-    'favourites': [...state.favorites],
+    'favorites': [...state.favorites],
     'leaving': {
       for (final MapEntry(:key, :value) in state.leaving.entries)
         key: value.millisecondsSinceEpoch,

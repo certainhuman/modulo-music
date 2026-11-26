@@ -502,7 +502,7 @@ impl Art {
             "WITH saved_album AS (
                  SELECT album_id AS id FROM library_album
                  UNION SELECT at.album_id FROM album_track at
-                       JOIN favourite_track f ON f.track_id = at.track_id
+                       JOIN favorite_track f ON f.track_id = at.track_id
                  UNION SELECT at.album_id FROM album_track at
                        JOIN playlist_entry e ON e.track_id = at.track_id
              ),

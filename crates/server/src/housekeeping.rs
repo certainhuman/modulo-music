@@ -164,7 +164,7 @@ impl Housekeeping {
         let fresh = |id: &Uuid| created(id).is_none_or(|at| at > fresh_since);
         let mut held: HashSet<Uuid> = sqlx::query_scalar(
             "SELECT t.id FROM track t
-             WHERE EXISTS (SELECT 1 FROM favourite_track f WHERE f.track_id = t.id)
+             WHERE EXISTS (SELECT 1 FROM favorite_track f WHERE f.track_id = t.id)
                 OR EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = t.id)
                 OR EXISTS (SELECT 1 FROM play p WHERE p.track_id = t.id)
                 OR EXISTS (SELECT 1 FROM fetch_job j
@@ -312,7 +312,7 @@ impl Housekeeping {
                      WHERE p.track_id = r.track_id AND p.played_at >= ?)
              FROM rendition r
              WHERE r.provider <> ?
-               AND NOT EXISTS (SELECT 1 FROM favourite_track f WHERE f.track_id = r.track_id)
+               AND NOT EXISTS (SELECT 1 FROM favorite_track f WHERE f.track_id = r.track_id)
                AND NOT EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = r.track_id)
                AND NOT EXISTS (SELECT 1 FROM album_track at
                                JOIN library_album l ON l.album_id = at.album_id
@@ -377,7 +377,7 @@ pub async fn cached_audio_bytes(db: &SqlitePool) -> sqlx::Result<u64> {
     let bytes: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(r.size_bytes), 0) FROM rendition r
          WHERE r.provider <> ?
-           AND NOT EXISTS (SELECT 1 FROM favourite_track f WHERE f.track_id = r.track_id)
+           AND NOT EXISTS (SELECT 1 FROM favorite_track f WHERE f.track_id = r.track_id)
            AND NOT EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = r.track_id)
            AND NOT EXISTS (SELECT 1 FROM album_track at
                            JOIN library_album l ON l.album_id = at.album_id

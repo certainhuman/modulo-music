@@ -51,7 +51,7 @@ class LibraryRepository {
   static const songsKeptFor = Duration(days: 1);
   static const _artists = 'me-artists';
   static String _album(String id) => albumDocument(id);
-  static const _favorites = 'favourites';
+  static const _favorites = 'favorites';
   static const _recommendations = 'recommendations';
   static const _capabilities = 'capabilities';
   static const _playlists = 'playlists';

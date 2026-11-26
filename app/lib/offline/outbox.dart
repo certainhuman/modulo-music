@@ -19,9 +19,9 @@ sealed class Pending {
   Json toJson();
 
   static Pending? fromJson(Json json) => switch (json['kind']) {
-    'favourite' => FavoriteChange(
+    'favorite' => FavoriteChange(
       listed: ListedTrack.fromJson(json['track'] as Json),
-      favorite: json['favourite'] as bool,
+      favorite: json['favorite'] as bool,
     ),
     'play' => PlayReport(
       trackId: json['track_id'] as String,
@@ -48,9 +48,9 @@ final class FavoriteChange extends Pending {
 
   @override
   Json toJson() => {
-    'kind': 'favourite',
+    'kind': 'favorite',
     'track': listed.toJson(),
-    'favourite': favorite,
+    'favorite': favorite,
   };
 }
 

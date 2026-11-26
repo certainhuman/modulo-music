@@ -122,7 +122,7 @@ pub async fn resolve_retagged(
     // What a person kept of one is theirs of the other, unless they kept it
     // of both already.
     for statement in [
-        "UPDATE OR IGNORE favourite_track SET track_id = ?2 WHERE track_id = ?1",
+        "UPDATE OR IGNORE favorite_track SET track_id = ?2 WHERE track_id = ?1",
         "UPDATE playlist_entry SET track_id = ?2 WHERE track_id = ?1",
         "UPDATE OR IGNORE play SET track_id = ?2 WHERE track_id = ?1",
     ] {

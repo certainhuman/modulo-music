@@ -1059,7 +1059,7 @@ class ServerApi {
   /// The signed-in person's favorite tracks, newest first, as the server
   /// sent them. Kept in this form so it can be saved for offline use and
   /// read back with [parseFavorites].
-  Future<Json> favoritesDocument() => _get(['api', 'v1', 'favourites']);
+  Future<Json> favoritesDocument() => _get(['api', 'v1', 'favorites']);
 
   /// Albums the signed-in person may like, as the server sent them.
   Future<Json> recommendationsDocument() =>
@@ -1077,11 +1077,11 @@ class ServerApi {
 
   /// Makes a track a favorite. Doing so twice is the same as once.
   Future<void> addFavorite(String trackId) =>
-      _send('PUT', ['api', 'v1', 'favourites', trackId]);
+      _send('PUT', ['api', 'v1', 'favorites', trackId]);
 
   /// Makes a track no longer a favorite, whether or not it was one.
   Future<void> removeFavorite(String trackId) =>
-      _send('DELETE', ['api', 'v1', 'favourites', trackId]);
+      _send('DELETE', ['api', 'v1', 'favorites', trackId]);
 
   /// The signed-in person's playlists, by name, as the server sent them.
   Future<Json> playlistsDocument() => _get(['api', 'v1', 'playlists']);

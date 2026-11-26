@@ -565,7 +565,7 @@ async fn a_role_changes_at_once_on_devices_already_signed_in() {
     let (status, _) = h.get("/api/v1/admin/status", &sam_token).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     // Still signed in, as someone like anyone else.
-    let (status, _) = h.get("/api/v1/favourites", &sam_token).await;
+    let (status, _) = h.get("/api/v1/favorites", &sam_token).await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -662,7 +662,7 @@ async fn a_disabled_account_is_signed_out_and_kept_until_enabled() {
     let (status, signed_in) = h.sign_in("sam", PASSWORD).await;
     assert_eq!(status, StatusCode::OK, "{signed_in}");
     let token = signed_in["token"].as_str().unwrap();
-    let (_, favorites) = h.get("/api/v1/favourites", token).await;
+    let (_, favorites) = h.get("/api/v1/favorites", token).await;
     assert_eq!(favorites["items"].as_array().unwrap().len(), 1);
 }
 
@@ -900,7 +900,7 @@ async fn failures_name_their_songs_whatever_asked_for_them_and_never_who() {
 
     // A favorite, as the app makes one, fetched and failing as they do.
     let favorite = h.track("A favorite").await;
-    let uri = format!("/api/v1/favourites/{favorite}");
+    let uri = format!("/api/v1/favorites/{favorite}");
     let (status, _) = h.call(Method::PUT, &uri, &person_token, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(fetcher.run_next().await.unwrap());

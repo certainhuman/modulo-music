@@ -318,8 +318,8 @@ from the music folder has no `musicbrainz_id`.
 | `GET /recommendations` | What the app's Home shows, in `sections`, each with a `kind` (`jump_back_in`, `new_releases`, `your_artists`, `others_playing`, `similar_artists`, `artists_to_try`), a `title`, `albums`, and for `artists_to_try`, `artists` (`{"musicbrainz_id", "name", "catalog_id"}`). An album has a `catalog_id` if the catalog has it, a `musicbrainz_id` to add it by, and for a new release the day it came out (`released`). Sections with nothing in them are left out. |
 | `POST /plays` | Record plays. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}]}`, with `played_at` in Unix milliseconds, at most 500 at a time. Plays of tracks that are gone are left out, and sending the same play twice records it once. Answers `{"recorded"}`. |
 | `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
-| `GET /favourites` | Your favorite tracks, newest first, each with the album it is from. |
-| `PUT /favourites/{track_id}`, `DELETE /favourites/{track_id}` | Make a track a favorite, or no longer one. Doing either twice changes nothing more. |
+| `GET /favorites` | Your favorite tracks, newest first, each with the album it is from. |
+| `PUT /favorites/{track_id}`, `DELETE /favorites/{track_id}` | Make a track a favorite, or no longer one. Doing either twice changes nothing more. |
 | `GET /playlists`, `POST /playlists` | Your playlists by name, then those shared with you; make one. Body: `{"name"}`. Each says its `owner`, whether it `is_owner` and whether you `can_edit` it, and has the `covers` it is pictured by: those of its first four albums, each once, in playing order, as `{"album"}` (a catalog album's ID) or, for a song on no album of the catalog, `{"release_group"}` (MusicBrainz's). Every answer that gives a playlist gives its covers. |
 | `GET /playlists/{id}` | One playlist with its tracks in order. Each has an `entry_id` for its place in the playlist. |
 | `PATCH /playlists/{id}`, `DELETE /playlists/{id}` | Rename a playlist (`{"name"}`); delete it. |

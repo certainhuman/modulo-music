@@ -756,7 +756,7 @@ macro_rules! unanchored {
         "track.mb_recording_id IS NULL
          AND NOT EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = track.id)
          AND NOT EXISTS (SELECT 1 FROM track_source s WHERE s.track_id = track.id)
-         AND NOT EXISTS (SELECT 1 FROM favourite_track f WHERE f.track_id = track.id)
+         AND NOT EXISTS (SELECT 1 FROM favorite_track f WHERE f.track_id = track.id)
          AND NOT EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = track.id)
          AND NOT EXISTS (SELECT 1 FROM play p WHERE p.track_id = track.id)"
     };
@@ -1332,7 +1332,7 @@ pub async fn tracks_by_source(
 /// their library.
 pub async fn wanted_by_anyone(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM favourite_track WHERE track_id = ?1)
+        "SELECT EXISTS (SELECT 1 FROM favorite_track WHERE track_id = ?1)
              OR EXISTS (SELECT 1 FROM album_track t
                         JOIN library_album l ON l.album_id = t.album_id
                         WHERE t.track_id = ?1)",
@@ -1347,7 +1347,7 @@ pub async fn wanted_by_anyone(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool
 /// docs/persistence.md).
 pub async fn is_saved(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM favourite_track WHERE track_id = ?1)
+        "SELECT EXISTS (SELECT 1 FROM favorite_track WHERE track_id = ?1)
              OR EXISTS (SELECT 1 FROM playlist_entry WHERE track_id = ?1)
              OR EXISTS (SELECT 1 FROM album_track t
                         JOIN library_album l ON l.album_id = t.album_id

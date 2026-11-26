@@ -30,7 +30,7 @@ class DownloadFavoritesSetting extends Notifier<bool> {
       _key = null;
       return false;
     }
-    final key = _key = 'download_favourites:$server:$userId';
+    final key = _key = 'download_favorites:$server:$userId';
     return ref.watch(sharedPreferencesProvider).getBool(key) ?? false;
   }
 

@@ -1411,10 +1411,10 @@ void main() {
       await playHere(tester);
       await control(tester);
       await openDevices(tester);
-      // On the row of the device controlled; the player's own is the seek
-      // bar.
+      // On the row of the device controlled, and the only one: the player's
+      // seek bar is folded away under the list.
       expect(inList(find.byType(Slider)), findsOneWidget);
-      expect(inPlayer(find.byType(Slider)), findsNWidgets(2));
+      expect(inPlayer(find.byType(Slider)), findsOneWidget);
 
       controllerOf(tester).controlThisDevice();
       await tester.pumpAndSettle();

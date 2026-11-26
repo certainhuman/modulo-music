@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/widgets/art_image.dart';
 
 import 'support/app_harness.dart';
@@ -94,17 +95,29 @@ void main() {
       expect(app.engine.calls, contains('previous'));
     });
 
-    testWidgets('the lyrics take the cover\'s place, and the controls stay', (
-      tester,
-    ) async {
+    testWidgets('the lyrics take the cover\'s place, and the rest of the '
+        'player folds under them', (tester) async {
       await _playFavourites(tester, phone);
       expect(_inPlayer(find.byType(LyricsView)), findsNothing);
+      final room = tester.getSize(find.byType(AnimatedSwitcher).first).height;
 
       await tester.tap(_pill('Lyrics'));
       await tester.pumpAndSettle();
       expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
+      // Folded: the names on a line, play and next, but no seek bar,
+      // previous, shuffle or repeat, and the lyrics have the room.
       expect(_inPlayer(find.byTooltip('Pause')), findsOneWidget);
       expect(_inPlayer(find.byTooltip('Next')), findsOneWidget);
+      expect(_inPlayer(find.byType(SeekBar)), findsNothing);
+      expect(_inPlayer(find.byTooltip('Previous')), findsNothing);
+      expect(_inPlayer(find.byTooltip('Shuffle up next')), findsNothing);
+      expect(_inPlayer(find.text('Paranoid Android')), findsWidgets);
+      expect(
+        tester.getSize(find.byType(AnimatedSwitcher).first).height,
+        greaterThan(room + 100),
+      );
+      // Its buttons at the foot are still there to go elsewhere.
+      expect(_pill('Up next'), findsOneWidget);
 
       // Up next instead, then the cover again.
       await tester.tap(_pill('Up next'));
@@ -114,6 +127,71 @@ void main() {
       await tester.pumpAndSettle();
       expect(_inPlayer(find.byType(QueueView)), findsNothing);
       expect(_inPlayer(find.text('PLAYING FROM ALBUM')), findsOneWidget);
+      // Unfolded with the cover.
+      expect(_inPlayer(find.byType(SeekBar)), findsOneWidget);
+      expect(_inPlayer(find.byTooltip('Previous')), findsOneWidget);
+    });
+
+    testWidgets('it folds and unfolds in one smooth movement, the names '
+        'gliding between their places', (tester) async {
+      final server = FakeServer()
+        ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+      await pumpApp(tester, phone, server: server, motion: true);
+      Future<void> wait() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      await tester.tap(chip('Playlists'));
+      await wait();
+      await tester.tap(find.text('Favourite songs'));
+      await wait();
+      await tester.tap(find.text('Paranoid Android'));
+      await wait();
+      await tester.tap(find.byType(NowPlayingBar));
+      await wait();
+      final fold = find.byWidgetPredicate(
+        (widget) => widget.runtimeType.toString() == '_Fold',
+      );
+      final full = tester.getSize(fold).height;
+
+      // Folding: the height eases down, never jumping, and what leaves is
+      // not pressed on the way.
+      await tester.tap(_pill('Lyrics'));
+      final heights = <double>[];
+      for (var frame = 0; frame < 16; frame++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        heights.add(tester.getSize(fold).height);
+        if (frame == 6) {
+          expect(
+            _inPlayer(find.byTooltip('Previous')).hitTestable(),
+            findsNothing,
+          );
+        }
+      }
+      final folded = heights.last;
+      expect(folded, lessThan(full - 100));
+      for (var frame = 1; frame < heights.length; frame++) {
+        expect(heights[frame], lessThanOrEqualTo(heights[frame - 1]));
+        expect(heights[frame - 1] - heights[frame], lessThan(40));
+      }
+      // At rest, only the folded layout is there.
+      await wait();
+      expect(_inPlayer(find.byType(SeekBar)), findsNothing);
+      expect(_inPlayer(find.text('Paranoid Android')), findsOneWidget);
+
+      // And back.
+      await tester.tap(_pill('Lyrics'));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 200));
+      final between = tester.getSize(fold).height;
+      expect(between, greaterThan(folded));
+      expect(between, lessThan(full));
+      await wait();
+      expect(tester.getSize(fold).height, full);
+      expect(_inPlayer(find.byType(SeekBar)), findsOneWidget);
+      expect(_inPlayer(find.text('Paranoid Android')), findsOneWidget);
     });
   });
 }

@@ -1260,8 +1260,9 @@ takes the cover's colour; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek
 bar and controls are under it; and the **Listen party**, **Devices**,
 **Lyrics** and **Up next** buttons at the foot, by the thumb, each show
-theirs in the cover's
-place, leaving the controls where they are. Dragged down, anywhere that does not scroll, it goes back into the
+theirs in the cover's place, the rest of the player folding under it to
+make the room: the track's names on a line, play and next, and a line
+for how far along it is, with the buttons still at the foot. Dragged down, anywhere that does not scroll, it goes back into the
 mini player the way it came, with the finger, as the button at its top
 left and the system's back do; Android's back gesture shows it on its way
 before it is let go. A finger can catch it while it is still on its way up

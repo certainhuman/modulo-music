@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -555,6 +557,7 @@ class _Titles extends ConsumerWidget {
   const _Titles({
     required this.current,
     this.large = false,
+    this.folded = false,
     this.around,
     this.lines = 2,
     this.failedLines = 2,
@@ -562,6 +565,11 @@ class _Titles extends ConsumerWidget {
 
   final QueueItem current;
   final bool large;
+
+  /// On a line each, smaller, for the phone's player with something in its
+  /// cover's place, folded under it: the title, and who made it or why it
+  /// could not be played.
+  final bool folded;
 
   /// How many lines the title may take, and why it could not be played.
   final int lines;
@@ -595,6 +603,38 @@ class _Titles extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final error = ref.watch(playbackProvider.select((state) => state.error));
+    if (folded) {
+      final names = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            current.track.title,
+            style: theme.textTheme.titleMedium,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (error == null)
+            LinkedText(
+              playingParts(current),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: ModuloColors.of(context).textSecondary,
+              ),
+              onOpen: () => Navigator.of(context).pop(),
+            )
+          else
+            Text(
+              'Could not play: $error',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+        ],
+      );
+      return around?.call(names) ?? names;
+    }
     final title = Text(
       current.track.title,
       style: large
@@ -631,6 +671,396 @@ class _Titles extends ConsumerWidget {
       ],
     );
     return around?.call(names) ?? names;
+  }
+}
+
+/// What is under the cover on a phone's player standing up: [full], the
+/// track's names and every control; or [compact], the same folded, while
+/// something else is in the cover's place.
+///
+/// One folds into the other in a single movement, as the cover's place
+/// grows into the room it leaves, or gives it back. The height between
+/// them eases from one to the other, clipped at its top as it goes. The
+/// track's names are one thing all the way: they glide from where the one
+/// has them to where the other does, their type easing from the one's size
+/// to the other's ([glide] draws them, [t] of the way), the two layouts'
+/// own names hidden meanwhile under [fullNames] and [compactNames]. Around
+/// them, what leaves fades out over the first part of the way and what
+/// comes fades in over the last. At rest only the one layout is there, to
+/// press and to be told of. With as little as can be to move, it is at
+/// once.
+class _Folding extends StatefulWidget {
+  const _Folding({
+    required this.folded,
+    required this.full,
+    required this.compact,
+    required this.fullNames,
+    required this.compactNames,
+    required this.glide,
+  });
+
+  final bool folded;
+  final Widget full;
+  final Widget compact;
+
+  /// Where each layout has the track's names: see [_FoldNames].
+  final _NamesSlot fullNames;
+  final _NamesSlot compactNames;
+
+  /// The names [t] of the way from the full layout's to the folded one's.
+  final Widget Function(double t) glide;
+
+  /// How long the whole of it takes.
+  static const duration = Duration(milliseconds: 420);
+
+  @override
+  State<_Folding> createState() => _FoldingState();
+}
+
+class _FoldingState extends State<_Folding>
+    with SingleTickerProviderStateMixin {
+  late final _fold = AnimationController(
+    vsync: this,
+    duration: _Folding.duration,
+    value: widget.folded ? 1 : 0,
+  );
+
+  /// The height, and the names' glide, eased in and out: it starts gently
+  /// and settles gently.
+  static const _eased = Curves.easeInOutCubic;
+
+  /// The full layout's controls leave over the first part of the way, and
+  /// come back over the last; the folded one's the other way about. They
+  /// overlap a little, so the space is never empty.
+  static const _fullShown = Interval(0, 0.5, curve: Curves.easeOut);
+  static const _compactShown = Interval(0.5, 1, curve: Curves.easeIn);
+
+  @override
+  void didUpdateWidget(covariant _Folding old) {
+    super.didUpdateWidget(old);
+    if (old.folded == widget.folded) return;
+    final to = widget.folded ? 1.0 : 0.0;
+    if (Motion.reduced(context)) {
+      _fold.value = to;
+    } else {
+      unawaited(_fold.animateTo(to));
+    }
+  }
+
+  @override
+  void dispose() {
+    _fold.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _fold,
+    builder: (context, _) {
+      final at = _fold.value;
+      final resting = at == 0 || at == 1;
+      final t = _eased.transform(at);
+      // Only what is there to stay may be pressed, and is told of. Both are
+      // laid out all the way, the one not yet seen too, so that the height
+      // between them, and where each has the names, is known from the
+      // start; at rest, only the one.
+      Widget layer(Widget child, double shown, bool stays) {
+        if (shown <= 0 && resting) return const SizedBox.shrink();
+        final faded = Opacity(opacity: shown, child: child);
+        return stays
+            ? faded
+            : IgnorePointer(child: ExcludeSemantics(child: faded));
+      }
+
+      return _FoldScope(
+        gliding: !resting,
+        child: _Fold(
+          folded: t,
+          fullNames: widget.fullNames,
+          compactNames: widget.compactNames,
+          children: [
+            layer(widget.full, 1 - _fullShown.transform(at), !widget.folded),
+            layer(widget.compact, _compactShown.transform(at), widget.folded),
+            if (resting)
+              const SizedBox.shrink()
+            else
+              IgnorePointer(child: ExcludeSemantics(child: widget.glide(t))),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// Whether the names glide between the layouts just now, which hides each
+/// layout's own: see [_FoldNames].
+class _FoldScope extends InheritedWidget {
+  const _FoldScope({required this.gliding, required super.child});
+
+  final bool gliding;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_FoldScope>()?.gliding ??
+      false;
+
+  @override
+  bool updateShouldNotify(_FoldScope old) => gliding != old.gliding;
+}
+
+/// Where a layout of the phone's player has the track's names, which its
+/// [slot] tells [_Folding]: hidden while they glide between the layouts,
+/// drawn by it instead.
+class _FoldNames extends StatelessWidget {
+  const _FoldNames({required this.slot, required this.child});
+
+  final _NamesSlot slot;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => _NamesBox(
+    slot: slot,
+    child: Opacity(opacity: _FoldScope.of(context) ? 0 : 1, child: child),
+  );
+}
+
+/// Which box has a layout's names, while there is one in the tree.
+class _NamesSlot {
+  _RenderNamesBox? box;
+}
+
+/// Fills its [slot] while in the tree, and keeps what size it was last
+/// laid out at, for [_RenderFold] to know without asking it in the middle
+/// of laying itself out.
+class _NamesBox extends SingleChildRenderObjectWidget {
+  const _NamesBox({required this.slot, required super.child});
+
+  final _NamesSlot slot;
+
+  @override
+  _RenderNamesBox createRenderObject(BuildContext context) =>
+      _RenderNamesBox(slot);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderNamesBox box) =>
+      box.slot = slot;
+}
+
+class _RenderNamesBox extends RenderProxyBox {
+  _RenderNamesBox(this._slot);
+
+  _NamesSlot _slot;
+  set slot(_NamesSlot value) {
+    if (identical(value, _slot)) return;
+    if (identical(_slot.box, this)) _slot.box = null;
+    _slot = value;
+    if (attached) _slot.box = this;
+  }
+
+  Size? laidOut;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _slot.box = this;
+  }
+
+  @override
+  void detach() {
+    if (identical(_slot.box, this)) _slot.box = null;
+    laidOut = null;
+    super.detach();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    laidOut = size;
+  }
+}
+
+/// Lays out its children, the full layout, the folded one and the names
+/// gliding between them: the two layouts as wide as it is and each as high
+/// as it needs, both at its foot, and itself as high as the one or the
+/// other as far as [folded] is from 0 to 1, with nothing of them over its
+/// top; the names, [folded] of the way from where the full layout has its
+/// own ([fullNames]) to where the folded one does ([compactNames]), as wide
+/// as they are there, that far between.
+class _Fold extends MultiChildRenderObjectWidget {
+  const _Fold({
+    required this.folded,
+    required this.fullNames,
+    required this.compactNames,
+    required super.children,
+  });
+
+  final double folded;
+  final _NamesSlot fullNames;
+  final _NamesSlot compactNames;
+
+  @override
+  _RenderFold createRenderObject(BuildContext context) =>
+      _RenderFold(folded, fullNames, compactNames);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFold renderObject) =>
+      renderObject
+        ..folded = folded
+        ..fullNames = fullNames
+        ..compactNames = compactNames;
+}
+
+class _FoldParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderFold extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _FoldParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _FoldParentData> {
+  _RenderFold(this._folded, this.fullNames, this.compactNames);
+
+  double _folded;
+  set folded(double value) {
+    if (value == _folded) return;
+    _folded = value;
+    markNeedsLayout();
+  }
+
+  _NamesSlot fullNames;
+  _NamesSlot compactNames;
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _FoldParentData) {
+      child.parentData = _FoldParentData();
+    }
+  }
+
+  BoxConstraints _each(BoxConstraints constraints) =>
+      BoxConstraints.tightFor(width: constraints.maxWidth);
+
+  double _between(double full, double compact) =>
+      ui.lerpDouble(full, compact, _folded)!;
+
+  RenderBox get _full => firstChild!;
+  RenderBox get _compact => childAfter(_full)!;
+  RenderBox get _glide => lastChild!;
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    final full = _full.getDryLayout(_each(constraints)).height;
+    final compact = _compact.getDryLayout(_each(constraints)).height;
+    return constraints.constrain(
+      Size(constraints.maxWidth, _between(full, compact)),
+    );
+  }
+
+  /// Where the names are, in this, as [slot]'s layout has them laid out.
+  Rect? _names(_NamesSlot slot) {
+    final box = slot.box;
+    if (box == null || !box.attached) return null;
+    final size = box.laidOut;
+    if (size == null) return null;
+    return MatrixUtils.transformRect(
+      box.getTransformTo(this),
+      Offset.zero & size,
+    );
+  }
+
+  @override
+  void performLayout() {
+    final each = _each(constraints);
+    final full = _full..layout(each, parentUsesSize: true);
+    final compact = _compact..layout(each, parentUsesSize: true);
+    size = constraints.constrain(
+      Size(
+        constraints.maxWidth,
+        _between(full.size.height, compact.size.height),
+      ),
+    );
+    for (final child in [full, compact]) {
+      (child.parentData! as _FoldParentData).offset = Offset(
+        0,
+        size.height - child.size.height,
+      );
+    }
+    // The names, between where each layout has them.
+    final from = _names(fullNames);
+    final to = _names(compactNames);
+    final glide = _glide;
+    if (from == null || to == null) {
+      glide.layout(const BoxConstraints.tightFor(width: 0, height: 0));
+      (glide.parentData! as _FoldParentData).offset = Offset.zero;
+      return;
+    }
+    glide.layout(
+      BoxConstraints(maxWidth: _between(from.width, to.width)),
+      parentUsesSize: true,
+    );
+    (glide.parentData! as _FoldParentData).offset = Offset.lerp(
+      from.topLeft,
+      to.topLeft,
+      _folded,
+    )!;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) => _between(
+    _full.getMinIntrinsicHeight(width),
+    _compact.getMinIntrinsicHeight(width),
+  );
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => _between(
+    _full.getMaxIntrinsicHeight(width),
+    _compact.getMaxIntrinsicHeight(width),
+  );
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    _clip.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      defaultPaint,
+      oldLayer: _clip.layer,
+    );
+  }
+
+  final _clip = LayerHandle<ClipRectLayer>();
+
+  @override
+  void dispose() {
+    _clip.layer = null;
+    super.dispose();
+  }
+}
+
+/// How far along the track is, as a thin line: in the phone's player folded
+/// under what is in its cover's place, where its seek bar was.
+class _Along extends ConsumerWidget {
+  const _Along();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final duration = ref.watch(
+      playbackProvider.select((state) => state.duration),
+    );
+    final position = ref.watch(playbackPositionProvider).value ?? Duration.zero;
+    final along = duration > Duration.zero
+        ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+    return ExcludeSemantics(
+      child: LinearProgressIndicator(
+        value: along,
+        minHeight: 2,
+        borderRadius: BorderRadius.circular(1),
+        color: Theme.of(context).colorScheme.onSurface,
+        backgroundColor: const Color(0x33FFFFFF),
+      ),
+    );
   }
 }
 
@@ -1044,6 +1474,11 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
 
   final _places = MorphPlaces();
 
+  /// Where the full layout, and the folded one, have the track's names,
+  /// for them to glide between: see [_Folding].
+  final _fullNames = _NamesSlot();
+  final _compactNames = _NamesSlot();
+
   /// What shows in the cover's place, kept as it is wherever the player
   /// puts it: a listen party's code being typed stays, and so does the
   /// keyboard, as the player makes room for it.
@@ -1344,7 +1779,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     // What the mini player has too, smaller and beside its cover: the
     // names come from there, growing, taking over from the mini player's
     // own on the way.
-    final names = morph == null
+    Widget Function(Widget child)? flown(TextStyle? to) => morph == null
         ? null
         : (Widget child) => FadeTransition(
             opacity: morph.progress.drive(_namesArriving),
@@ -1354,11 +1789,12 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               places: _places,
               piece: MorphPiece.names,
               other: MorphPiece.smallNames,
-              grows: _grows(text.headlineSmall, text.titleSmall),
+              grows: _grows(to, text.titleSmall),
               beside: const (MorphPiece.smallCover, MorphPiece.cover),
               child: child,
             ),
           );
+    final names = flown(text.headlineSmall);
 
     final size = MediaQuery.sizeOf(context);
     final sideways = _sideways(size);
@@ -1428,6 +1864,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       required EdgeInsets padding,
       int lines = 2,
       int failedLines = 2,
+      bool flies = true,
     }) => Padding(
       padding: padding,
       child: Row(
@@ -1438,11 +1875,14 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                _Titles(
-                  current: current,
-                  around: names,
-                  lines: lines,
-                  failedLines: failedLines,
+                _FoldNames(
+                  slot: _fullNames,
+                  child: _Titles(
+                    current: current,
+                    around: flies ? names : null,
+                    lines: lines,
+                    failedLines: failedLines,
+                  ),
                 ),
               ],
             ),
@@ -1459,9 +1899,111 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       ),
     );
 
-    // The seek bar and the buttons, at the foot where the thumb is, with
-    // [foot] around the last row of them.
-    Widget controls({required EdgeInsets foot}) => arrives(
+    // With something in the cover's place on a phone standing up, the rest
+    // of the player folds under it, for it to have the room: the track's
+    // names on a line, how far along it is, and play and next. The cover
+    // unfolds it again.
+    Widget folded({bool flies = true}) => Padding(
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.sm, 0),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _FoldNames(
+                  slot: _compactNames,
+                  child: _Titles(
+                    current: current,
+                    folded: true,
+                    around: flies ? flown(text.titleMedium) : null,
+                  ),
+                ),
+              ),
+              arrives(
+                byNames: true,
+                const TransportControls(showPrevious: false),
+              ),
+            ],
+          ),
+          arrives(
+            byNames: true,
+            const Padding(
+              padding: EdgeInsets.only(top: Space.sm, right: Space.sm),
+              child: _Along(),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    Widget footRow(EdgeInsets foot) => arrives(
+      byNames: true,
+      Padding(
+        padding: foot,
+        child: Row(
+          children: [
+            const PartyButton(size: 24, forThumb: true),
+            const DevicesButton(size: 24, forThumb: true),
+            _AddToPlaylist(current: current, atFoot: true),
+            // Without their icons where they would not fit with them;
+            // where their names would not fit even so, as on the
+            // narrowest phones, icons alone, as the buttons beside
+            // them are.
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final icons =
+                      _pillsWidth(context, icons: true) <= constraints.maxWidth;
+                  if (_pillsWidth(context, icons: false) >
+                      constraints.maxWidth) {
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        pill(
+                          'Lyrics',
+                          Icons.lyrics_outlined,
+                          PlayerShowing.lyrics,
+                          bare: true,
+                        ),
+                        pill(
+                          'Up next',
+                          Icons.queue_music,
+                          PlayerShowing.queue,
+                          bare: true,
+                        ),
+                      ],
+                    );
+                  }
+                  return FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        pill(
+                          'Lyrics',
+                          icons ? Icons.lyrics_outlined : null,
+                          PlayerShowing.lyrics,
+                        ),
+                        pill(
+                          'Up next',
+                          icons ? Icons.queue_music : null,
+                          PlayerShowing.queue,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    Widget transport() => arrives(
       byNames: true,
       Column(
         mainAxisSize: MainAxisSize.min,
@@ -1491,70 +2033,16 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               ),
             ),
           ),
-          Padding(
-            padding: foot,
-            child: Row(
-              children: [
-                const PartyButton(size: 24, forThumb: true),
-                const DevicesButton(size: 24, forThumb: true),
-                _AddToPlaylist(current: current, atFoot: true),
-                // Without their icons where they would not fit with them;
-                // where their names would not fit even so, as on the
-                // narrowest phones, icons alone, as the buttons beside
-                // them are.
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final icons =
-                          _pillsWidth(context, icons: true) <=
-                          constraints.maxWidth;
-                      if (_pillsWidth(context, icons: false) >
-                          constraints.maxWidth) {
-                        return Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            pill(
-                              'Lyrics',
-                              Icons.lyrics_outlined,
-                              PlayerShowing.lyrics,
-                              bare: true,
-                            ),
-                            pill(
-                              'Up next',
-                              Icons.queue_music,
-                              PlayerShowing.queue,
-                              bare: true,
-                            ),
-                          ],
-                        );
-                      }
-                      return FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            pill(
-                              'Lyrics',
-                              icons ? Icons.lyrics_outlined : null,
-                              PlayerShowing.lyrics,
-                            ),
-                            pill(
-                              'Up next',
-                              icons ? Icons.queue_music : null,
-                              PlayerShowing.queue,
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
+    );
+
+    // The seek bar and the buttons, at the foot where the thumb is, with
+    // [foot] around the last row of them.
+    Widget controls({required EdgeInsets foot}) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [transport(), footRow(foot)],
     );
 
     // Typing, as a listen party's code is, the keyboard takes the room of
@@ -1679,6 +2167,55 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       );
     }
 
+    // Under what is in the cover's place: the track's names and every
+    // control, or, with something else there, the same folded.
+    final isFolded = shown != PlayerShowing.cover;
+    final underneath = _Folding(
+      folded: isFolded,
+      full: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          titled(
+            padding: const EdgeInsets.fromLTRB(
+              Space.xl,
+              Space.lg,
+              Space.md,
+              Space.sm,
+            ),
+            flies: !isFolded,
+          ),
+          transport(),
+        ],
+      ),
+      compact: folded(flies: isFolded),
+      fullNames: _fullNames,
+      compactNames: _compactNames,
+      // The names between the two, their type between the two sizes, on as
+      // many lines as the nearer has.
+      glide: (t) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            current.track.title,
+            style: TextStyle.lerp(text.headlineSmall, text.titleMedium, t),
+            maxLines: t < 0.5 ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          SizedBox(height: ui.lerpDouble(Space.xs, 0, t)),
+          LinkedText(
+            playingParts(current),
+            style: TextStyle.lerp(
+              text.bodyLarge,
+              text.bodySmall,
+              t,
+            )?.copyWith(color: ModuloColors.of(context).textSecondary),
+          ),
+        ],
+      ),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1699,21 +2236,9 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
         Expanded(
           child: KeyedSubtree(key: _inPlace, child: inPlace),
         ),
-        titled(
-          padding: const EdgeInsets.fromLTRB(
-            Space.xl,
-            Space.lg,
-            Space.md,
-            Space.sm,
-          ),
-        ),
-        controls(
-          foot: const EdgeInsets.fromLTRB(
-            Space.md,
-            Space.sm,
-            Space.lg,
-            Space.lg,
-          ),
+        underneath,
+        footRow(
+          const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.lg, Space.lg),
         ),
       ],
     );

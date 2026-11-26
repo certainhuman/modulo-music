@@ -37,6 +37,8 @@ pub enum FieldKind {
     Minutes,
     /// One of the field's `choices`.
     Choice,
+    /// A whole number, at least one.
+    Count,
 }
 
 /// One thing a source needs to know.
@@ -242,6 +244,9 @@ pub struct FieldView {
     /// The value, unless it is a secret or not set.
     pub value: Option<String>,
     pub is_set: bool,
+    /// What is used while it is not set, where that is worth showing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
 }
 
 /// One source as the API shows it.
@@ -409,6 +414,7 @@ impl SourceManager {
                         required: field.required,
                         value: value.filter(|_| !field.secret).map(str::to_owned),
                         is_set: value.is_some(),
+                        fallback: None,
                     }
                 })
                 .collect(),
@@ -636,7 +642,7 @@ impl SourceManager {
 }
 
 /// Checks a value for a setting, and returns it tidied.
-fn validate(field: &FieldSpec, text: &str) -> Result<String, SettingsError> {
+pub(crate) fn validate(field: &FieldSpec, text: &str) -> Result<String, SettingsError> {
     let text = text.trim();
     let invalid = |why: &str| SettingsError::Invalid(format!("{} {why}", field.label));
     if text.is_empty() {
@@ -653,6 +659,10 @@ fn validate(field: &FieldSpec, text: &str) -> Result<String, SettingsError> {
         FieldKind::Minutes => match text.parse::<u32>() {
             Ok(minutes) if minutes > 0 => Ok(minutes.to_string()),
             _ => Err(invalid("must be a whole number of minutes")),
+        },
+        FieldKind::Count => match text.parse::<u32>() {
+            Ok(count) if count > 0 => Ok(count.to_string()),
+            _ => Err(invalid("must be a whole number, at least 1")),
         },
         FieldKind::Choice => match field.choices.iter().find(|choice| **choice == text) {
             Some(choice) => Ok((*choice).to_owned()),

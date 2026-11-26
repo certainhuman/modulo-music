@@ -42,10 +42,10 @@ Configuration is by environment variable:
 | `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See Fetching audio and Streaming. |
 | `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
 | `MODULO_CONTACT` | none | A URL or email address sent, in the User-Agent, to MusicBrainz and the other services the server asks for metadata, pictures and lyrics. They ask every client for one, and MusicBrainz may throttle clients without it. A contact set in Administration is sent instead; this is sent where none is, so it can be left unset. |
-| `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. |
-| `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See Recommendations. |
-| `MODULO_LISTENBRAINZ_API_URL` | `https://api.listenbrainz.org` | Where radio asks for songs by an artist and by artists like them. `off` asks nobody, and radio plays from the library alone; off too when `MODULO_LISTENBRAINZ_URL` is `off` and this is not set. See Radio. |
-| `MODULO_LRCLIB_URL` | `https://lrclib.net/` | Where lyrics are looked up. `off` looks up none; lyrics in the music folder are found all the same. See Lyrics. |
+| `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. Administration can point it elsewhere and say how often it is asked (see Administration); this is used where it has not. |
+| `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See Recommendations. Administration can turn it on or off and point it elsewhere; this is used where it has not. |
+| `MODULO_LISTENBRAINZ_API_URL` | `https://api.listenbrainz.org` | Where radio asks for songs by an artist and by artists like them. `off` asks nobody, and radio plays from the library alone; off too when `MODULO_LISTENBRAINZ_URL` is `off` and this is not set. See Radio. Administration can change it, as above. |
+| `MODULO_LRCLIB_URL` | `https://lrclib.net/` | Where lyrics are looked up. `off` looks up none; lyrics in the music folder are found all the same. See Lyrics. Administration can change it, as above. |
 | `MODULO_YOUTUBE_DIRECT` | `on` | Whether YouTube Music is asked directly, before yt-dlp, when searching and streaming. `off` asks only yt-dlp. See Asking YouTube Music directly. |
 | `MODULO_TRUSTED_PROXIES` | none | Reverse proxies in front of the server, as addresses or CIDR ranges separated by commas, such as `127.0.0.1`. Only these are believed when they say, in `X-Forwarded-For`, who a request comes from. See HTTPS. |
 
@@ -250,6 +250,9 @@ under `/api/v1`:
 | `PUT /admin/sources/{key}` | Turn a source on or off and change its settings. Body: `{"enabled", "settings": {"<setting>": "value" or null}}`; settings left out stay as they are. Administrators only, and still one once the body has arrived. |
 | `PUT /admin/sources/order` | The order sources are asked in. Body: `{"keys": [...]}`, naming every source once. Administrators only, and still one once the body has arrived. |
 | `POST /admin/sources/{key}/check` | Try a source as it is set up. Answers `{"ok", "message"}`. Administrators only. |
+| `GET /admin/metadata` | Every service asked for metadata, pictures and lyrics, in order: `musicbrainz`, `cover_art_archive`, `wikimedia`, `listenbrainz_labs`, `listenbrainz` and `lrclib`. Each is `{"key", "name", "purpose", "about", "optional", "enabled", "address", "fields"}`: `optional` is false only for MusicBrainz, which is always asked; `address` is where it is asked, null for Wikimedia, whose address is fixed. Fields are as sources' are, and each also says what is used while it is not set (`fallback`): the address from the environment variable or built in, and for MusicBrainz's `per_second`, the rate. Administrators only. |
+| `PUT /admin/metadata/{key}` | Turn a service on or off and change its settings, as for sources: `url`, an `http` or `https` address, and for MusicBrainz `per_second`, a whole number from 1. MusicBrainz's own servers are never asked more than once a second, whatever is set; a mirror is asked as often as it says. Used from the next request on, without a restart, and kept in the database. 400 for turning MusicBrainz off. Administrators only, and still one once the body has arrived. |
+| `POST /admin/metadata/{key}/check` | Ask a service something small where it is set to answer, on or off. Answers `{"ok", "message"}`. Administrators only. |
 | `GET /metadata/artists?q=` | Search MusicBrainz for artists. |
 | `GET /metadata/artists/{id}` | An artist's page: who they are (`kind`, `country`, `begin`, `end`), their `catalog_id` if the catalog has them, whether you are `following` them, everything they have released (`releases`, up to 300 release groups, newest first, leaving out those with no official release, such as bootlegs, unless that is all there is; each with its `kind`, `secondary_kinds` such as `Live` or `Compilation`, and `catalog_id` if it is in the catalog), and their songs most played on this server (`popular`, up to 10). What MusicBrainz says is kept for an hour. |
 | `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. Also `youtube_music_albums`: up to eight albums, singles and EPs YouTube Music has that MusicBrainz did not find, each `{"link", "title", "artist", "kind", "year", "picture"}`, best first (see Albums and playlists from YouTube Music); `link` is its YouTube Music page, to pass to `POST /links/preview` and `POST /links`. Empty where the server cannot read links. |
@@ -1136,6 +1139,17 @@ column on a phone, in two in a wide window.
   private to them), or delete it.
 - **Where audio comes from:** the sources, switched on and off, set up,
   tried, and dragged into the order they are asked in.
+- **Where metadata comes from:** MusicBrainz, the Cover Art Archive,
+  Wikimedia, ListenBrainz Labs (similar artists), ListenBrainz (radio) and
+  LRCLIB, each with what it gives and where it answers. Any but
+  MusicBrainz can be switched off: the Cover Art Archive and Wikimedia
+  then show only the covers and photos already kept, radio plays from the
+  library and lyrics come only from the music folder. Each can be pointed
+  at a mirror of your own, and tried there. MusicBrainz is the one most
+  worth it: musicbrainz.org takes a request a second from each server, and
+  a search takes several, so a mirror can be asked as many times a second
+  as it can take. Left empty, an address is what the environment variable
+  says, or the service's own.
 - **Contact:** a web or email address where whoever runs the server can
   be reached. It is sent, in the User-Agent of every request, to
   MusicBrainz, the Cover Art Archive, Wikimedia, ListenBrainz and LRCLIB,

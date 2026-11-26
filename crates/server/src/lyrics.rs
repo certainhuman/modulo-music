@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::USER_AGENT;
@@ -292,8 +292,9 @@ pub struct Lyrics {
     http: reqwest::Client,
     /// Sent with each request, so a new contact is sent at once.
     user_agent: UserAgent,
-    /// LRCLIB's root, or `None` to ask nobody.
-    lrclib: Option<Url>,
+    /// LRCLIB's root, or `None` to ask nobody. Changed on the
+    /// Administration page.
+    lrclib: RwLock<Option<Url>>,
     local: Option<Arc<LocalLibrary>>,
     permits: Semaphore,
     looking: Mutex<HashMap<Uuid, Lookup>>,
@@ -316,12 +317,25 @@ impl Lyrics {
                 .build()
                 .expect("a plain client can be built"),
             user_agent: user_agent.into(),
-            lrclib,
+            lrclib: RwLock::new(lrclib),
             local,
             permits: Semaphore::new(AT_ONCE),
             looking: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Asks LRCLIB at `root` from now on, or, with `None`, nobody.
+    pub fn use_lrclib(&self, root: Option<Url>) {
+        *self.lrclib.write().unwrap_or_else(PoisonError::into_inner) = root;
+        lock(&self.failed).clear();
+    }
+
+    fn lrclib(&self) -> Option<Url> {
+        self.lrclib
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The lyrics of the catalog track `id`, or `None` if none were found.
@@ -333,7 +347,7 @@ impl Lyrics {
         if let Some(kept) = self.kept(id).await? {
             return Ok(kept);
         }
-        if self.lrclib.is_none() {
+        if self.lrclib().is_none() {
             return Ok(None);
         }
         if let Some((reason, at)) = lock(&self.failed).get(&id)
@@ -509,8 +523,9 @@ impl Lyrics {
 
     /// Asks LRCLIB. `Ok(None)` when it has nothing.
     async fn ask_lrclib(&self, wanted: &Wanted) -> Result<Option<Found>, String> {
-        let Some(root) = &self.lrclib else {
-            return Ok(None);
+        // Turned off since it was asked for: not knowing is no answer.
+        let Some(root) = self.lrclib() else {
+            return Err("LRCLIB is turned off.".to_owned());
         };
         let _permit = self
             .permits

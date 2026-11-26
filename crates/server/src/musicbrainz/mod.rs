@@ -4,6 +4,7 @@ pub mod model;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use reqwest::header::{RETRY_AFTER, USER_AGENT};
@@ -143,14 +144,48 @@ pub struct MusicBrainz {
     http: reqwest::Client,
     /// Sent with each request, so a new contact is sent at once.
     user_agent: UserAgent,
-    /// The web service root, e.g. `https://musicbrainz.org/ws/2/`.
-    root: Url,
-    pacing: Pacing,
+    /// The web service root, e.g. `https://musicbrainz.org/ws/2/`. Changed
+    /// on the Administration page, as for a mirror, from the next request.
+    root: RwLock<Url>,
+    pacing: RwLock<Pacing>,
     /// Earliest time the next request may start. Holding the lock while
     /// waiting makes concurrent callers queue up in order.
     next_slot: Mutex<Instant>,
     /// Artists looked up lately, and when.
     artists: std::sync::Mutex<HashMap<Uuid, (ArtistLookup, Instant)>>,
+}
+
+/// The most often MusicBrainz's own servers are asked: once a second, as
+/// they ask of every client.
+const OWN_SERVERS_EVERY: Duration = Duration::from_secs(1);
+
+/// Whether `url` is one of MusicBrainz's own servers, rather than a mirror.
+pub fn is_musicbrainz_org(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|host| host == "musicbrainz.org" || host.ends_with(".musicbrainz.org"))
+}
+
+/// The web service root of the site at `base_url`.
+fn root_of(base_url: &str) -> Result<Url, SetupError> {
+    let invalid = |reason: String| SetupError::Url {
+        url: base_url.to_owned(),
+        reason,
+    };
+    let root = Url::parse(&format!("{}/ws/2/", base_url.trim_end_matches('/')))
+        .map_err(|error| invalid(error.to_string()))?;
+    if !matches!(root.scheme(), "http" | "https") {
+        return Err(invalid("it must start with http:// or https://".to_owned()));
+    }
+    Ok(root)
+}
+
+/// `pacing`, but never quicker than MusicBrainz's own servers allow when
+/// `root` is one of them.
+fn within_limits(root: &Url, mut pacing: Pacing) -> Pacing {
+    if is_musicbrainz_org(root) {
+        pacing.min_interval = pacing.min_interval.max(OWN_SERVERS_EVERY);
+    }
+    pacing
 }
 
 impl MusicBrainz {
@@ -161,27 +196,41 @@ impl MusicBrainz {
         user_agent: impl Into<UserAgent>,
         pacing: Pacing,
     ) -> Result<Self, SetupError> {
-        let invalid = |reason: String| SetupError::Url {
-            url: base_url.to_owned(),
-            reason,
-        };
-        let root = Url::parse(&format!("{}/ws/2/", base_url.trim_end_matches('/')))
-            .map_err(|error| invalid(error.to_string()))?;
-        if !matches!(root.scheme(), "http" | "https") {
-            return Err(invalid("it must start with http:// or https://".to_owned()));
-        }
-
+        let root = root_of(base_url)?;
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()?;
         Ok(Self {
             http,
             user_agent: user_agent.into(),
-            root,
-            pacing,
+            pacing: RwLock::new(within_limits(&root, pacing)),
+            root: RwLock::new(root),
             next_slot: Mutex::new(Instant::now()),
             artists: std::sync::Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Asks the site at `base_url` from the next request on, starting
+    /// requests at least `min_interval` apart; but MusicBrainz's own servers
+    /// never more than once a second.
+    pub fn reconfigure(&self, base_url: &str, min_interval: Duration) -> Result<(), SetupError> {
+        let root = root_of(base_url)?;
+        let mut pacing = *read(&self.pacing);
+        pacing.min_interval = min_interval;
+        let pacing = within_limits(&root, pacing);
+        tracing::info!(
+            root = %root,
+            every = ?pacing.min_interval,
+            "MusicBrainz is asked at"
+        );
+        *write(&self.pacing) = pacing;
+        *write(&self.root) = root;
+        Ok(())
+    }
+
+    /// The spacing between the starts of two requests.
+    pub fn min_interval(&self) -> Duration {
+        read(&self.pacing).min_interval
     }
 
     pub async fn search_artists(&self, text: &str, limit: u32) -> Result<Vec<Artist>, Error> {
@@ -435,13 +484,12 @@ impl MusicBrainz {
         path: &str,
         params: &[(&str, String)],
     ) -> Result<T, Error> {
-        let url = self
-            .root
+        let url = read(&self.root)
             .join(path)
             .expect("paths are built from fixed text and UUIDs");
 
         let mut retries_left = BUSY_RETRIES;
-        let mut backoff = self.pacing.busy_backoff;
+        let mut backoff = read(&self.pacing).busy_backoff;
         loop {
             self.wait_for_slot().await;
             let response = self
@@ -485,8 +533,16 @@ impl MusicBrainz {
     async fn wait_for_slot(&self) {
         let mut next_slot = self.next_slot.lock().await;
         tokio::time::sleep_until(*next_slot).await;
-        *next_slot = Instant::now() + self.pacing.min_interval;
+        *next_slot = Instant::now() + self.min_interval();
     }
+}
+
+fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The wait a "busy" answer asks for, when it gives one in seconds.
@@ -608,6 +664,35 @@ mod tests {
         assert!(matches!(result, Err(SetupError::Url { .. })));
         let result = MusicBrainz::new("not a url", "test", Pacing::default());
         assert!(matches!(result, Err(SetupError::Url { .. })));
+    }
+
+    #[test]
+    fn musicbrainz_org_is_never_asked_more_than_once_a_second() {
+        let quick = Pacing {
+            min_interval: Duration::from_millis(100),
+            busy_backoff: Duration::from_secs(1),
+        };
+        let client = MusicBrainz::new("https://musicbrainz.org", "test", quick).unwrap();
+        assert_eq!(client.min_interval(), Duration::from_secs(1));
+
+        // A mirror may be asked as often as it is set to be.
+        client
+            .reconfigure("http://mb.lan:5000/", Duration::from_millis(100))
+            .unwrap();
+        assert_eq!(client.min_interval(), Duration::from_millis(100));
+        assert_eq!(read(&client.root).as_str(), "http://mb.lan:5000/ws/2/");
+
+        client
+            .reconfigure("https://beta.musicbrainz.org", Duration::ZERO)
+            .unwrap();
+        assert_eq!(client.min_interval(), Duration::from_secs(1));
+
+        // A bad address changes nothing.
+        assert!(client.reconfigure("ftp://mb.lan", Duration::ZERO).is_err());
+        assert_eq!(
+            read(&client.root).as_str(),
+            "https://beta.musicbrainz.org/ws/2/"
+        );
     }
 
     #[tokio::test(start_paused = true)]

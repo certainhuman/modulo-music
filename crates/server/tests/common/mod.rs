@@ -17,6 +17,7 @@ use modulo_server::listen::ListenCache;
 use modulo_server::listenbrainz::ListenBrainzApi;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
 use modulo_server::lyrics::Lyrics;
+use modulo_server::metadata_sources::{Clients, Defaults, Fallback, MetadataSources};
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
 use modulo_server::proxy::TrustedProxies;
 use modulo_server::radio::Radio;
@@ -69,6 +70,23 @@ pub fn lrclib_url(server: &MockServer) -> reqwest::Url {
     reqwest::Url::parse(&format!("{}/lrclib/", server.uri())).unwrap()
 }
 
+/// What the metadata services are, as set up for `server`, while the
+/// Administration page has not changed them.
+pub fn metadata_defaults(server: &MockServer) -> Defaults {
+    let on = |path: &str| Fallback {
+        address: format!("{}{path}", server.uri()),
+        on: true,
+    };
+    Defaults {
+        musicbrainz: server.uri(),
+        musicbrainz_every: Duration::ZERO,
+        cover_art_archive: format!("{}/caa/", server.uri()),
+        listenbrainz_labs: on("/labs"),
+        listenbrainz: on("/listenbrainz"),
+        lrclib: on("/lrclib/"),
+    }
+}
+
 pub fn client(server: &MockServer) -> MusicBrainz {
     let pacing = Pacing {
         min_interval: Duration::ZERO,
@@ -115,6 +133,32 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         None,
         art_services(server),
     ));
+    // ListenBrainz's API for radio, under its own path on the mock.
+    let radio = Arc::new(Radio::new(Some(
+        ListenBrainzApi::new(
+            &format!("{}/listenbrainz", server.uri()),
+            "modulo-server tests",
+        )
+        .unwrap(),
+    )));
+    let lyrics = Arc::new(Lyrics::new(
+        db.clone(),
+        Some(lrclib_url(server)),
+        "modulo-server tests",
+        None,
+    ));
+    let metadata = Arc::new(MetadataSources::new(
+        db.clone(),
+        metadata_defaults(server),
+        Clients {
+            musicbrainz: Arc::clone(&musicbrainz),
+            art: Arc::clone(&art),
+            discovery: None,
+            radio: Arc::clone(&radio),
+            lyrics: Arc::clone(&lyrics),
+            user_agent: "modulo-server tests".into(),
+        },
+    ));
     let devices_db = db.clone();
     let contact_db = db.clone();
     let limits = Arc::new(modulo_server::limits::Limits::with(
@@ -129,6 +173,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
     ));
     let mut state = AppState {
         sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
+        metadata,
         streams: Arc::new(StreamResolver::new(None)),
         source_fetches: Arc::new(modulo_server::source_fetch::SourceFetches::new(
             std::env::temp_dir().join(format!("modulo-test-streams-{}", uuid::Uuid::now_v7())),
@@ -143,21 +188,9 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         )),
         art,
         artists: Arc::new(ArtistPages::new()),
-        // ListenBrainz's API for radio, under its own path on the mock.
-        radio: Arc::new(Radio::new(Some(
-            ListenBrainzApi::new(
-                &format!("{}/listenbrainz", server.uri()),
-                "modulo-server tests",
-            )
-            .unwrap(),
-        ))),
+        radio,
         links: Arc::new(modulo_server::links::Links::with(None, None)),
-        lyrics: Arc::new(Lyrics::new(
-            db.clone(),
-            Some(lrclib_url(server)),
-            "modulo-server tests",
-            None,
-        )),
+        lyrics,
         db,
         musicbrainz,
         local: None,

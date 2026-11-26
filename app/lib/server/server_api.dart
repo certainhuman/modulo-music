@@ -371,6 +371,33 @@ class ServerApi {
     await _post(['api', 'v1', 'admin', 'sources', key, 'check'], null),
   );
 
+  // --- Where metadata comes from (administrators only) ---------------------
+
+  Future<List<MetadataService>> metadataServices() async {
+    final body = await _getAdmin('metadata');
+    return [
+      for (final item in body['items'] as List<dynamic>)
+        MetadataService.fromJson(item as Json),
+    ];
+  }
+
+  /// Turns a service on or off, or changes its settings: a string sets one,
+  /// `null` clears it, and settings left out stay as they are.
+  Future<void> updateMetadataService(
+    String key, {
+    bool? enabled,
+    Map<String, Object?>? settings,
+  }) => _send(
+    'PUT',
+    ['api', 'v1', 'admin', 'metadata', key],
+    body: {'enabled': ?enabled, 'settings': ?settings},
+  );
+
+  Future<SourceCheck> checkMetadataService(String key) async =>
+      SourceCheck.fromJson(
+        await _post(['api', 'v1', 'admin', 'metadata', key, 'check'], null),
+      );
+
   // --- Your library --------------------------------------------------------
 
   /// The signed-in person's albums, most recently added first, as the

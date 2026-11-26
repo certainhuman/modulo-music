@@ -13,7 +13,7 @@ const DEFAULT_MUSICBRAINZ_URL: &str = "https://musicbrainz.org";
 const DEFAULT_FFMPEG: &str = "ffmpeg";
 const DEFAULT_LISTENBRAINZ_URL: &str = crate::listenbrainz::DEFAULT_URL;
 const DEFAULT_LISTENBRAINZ_API_URL: &str = crate::listenbrainz::DEFAULT_API_URL;
-const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net/";
+pub(crate) const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {

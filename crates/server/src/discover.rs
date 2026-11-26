@@ -10,7 +10,7 @@
 //! little at a time as MusicBrainz asks, and kept for a week.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -509,7 +509,8 @@ pub async fn recommend(db: &SqlitePool, account: Uuid) -> sqlx::Result<Recommend
 pub struct Discovery {
     db: SqlitePool,
     musicbrainz: Arc<MusicBrainz>,
-    listenbrainz: Option<ListenBrainz>,
+    /// Changed on the Administration page; `None` while it is off.
+    listenbrainz: RwLock<Option<Arc<ListenBrainz>>>,
 }
 
 /// What one round of background work did.
@@ -531,8 +532,24 @@ impl Discovery {
         Self {
             db,
             musicbrainz,
-            listenbrainz,
+            listenbrainz: RwLock::new(listenbrainz.map(Arc::new)),
         }
+    }
+
+    /// Asks `listenbrainz` for similar artists from the next round on, or,
+    /// with `None`, nobody.
+    pub fn set_listenbrainz(&self, listenbrainz: Option<ListenBrainz>) {
+        *self
+            .listenbrainz
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = listenbrainz.map(Arc::new);
+    }
+
+    fn listenbrainz(&self) -> Option<Arc<ListenBrainz>> {
+        self.listenbrainz
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn start(self: Arc<Self>) {
@@ -583,7 +600,7 @@ impl Discovery {
         let seeds = seeds(&self.db, None, SEED_ARTISTS * 2).await?;
         let seed_ids: Vec<Uuid> = seeds.iter().filter_map(|seed| seed.mb_artist_id).collect();
 
-        if let Some(listenbrainz) = &self.listenbrainz {
+        if let Some(listenbrainz) = self.listenbrainz() {
             for &artist in &seed_ids {
                 if !self.stale("similar", artist).await? {
                     continue;

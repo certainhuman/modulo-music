@@ -15,6 +15,7 @@ mod links;
 mod listen;
 mod me;
 mod metadata;
+mod metadata_sources;
 mod plays;
 mod radio;
 mod recommend;
@@ -87,6 +88,9 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/sources/order", put(sources::reorder))
         .route("/admin/sources/{key}", put(sources::update))
         .route("/admin/sources/{key}/check", post(sources::check))
+        .route("/admin/metadata", get(metadata_sources::list))
+        .route("/admin/metadata/{key}", put(metadata_sources::update))
+        .route("/admin/metadata/{key}/check", post(metadata_sources::check))
         .route("/art/release-groups/{id}", get(art::release_group))
         .route("/art/remote", get(art::remote))
         .route("/art/artists/{id}", get(art::artist))

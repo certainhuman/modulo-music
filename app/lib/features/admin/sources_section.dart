@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/admin/admin_providers.dart';
 import 'package:modulo/features/settings/settings_group.dart';
@@ -104,26 +105,53 @@ class _SourceTile extends StatelessWidget {
       ),
       onTap: () => showDialog<void>(
         context: context,
-        builder: (_) => _SourceDialog(source: source),
+        builder: (_) => SourceSettingsDialog(
+          name: source.name,
+          about: source.about,
+          fields: source.fields,
+          save: (api, changes) =>
+              api.updateSource(source.key, settings: changes),
+          check: (api) => api.checkSource(source.key),
+          refresh: sourcesProvider,
+        ),
       ),
       trailing: Switch(value: source.enabled, onChanged: onEnabled),
     );
   }
 }
 
-/// A source's settings, and a way to try it.
-class _SourceDialog extends ConsumerStatefulWidget {
-  const _SourceDialog({required this.source});
+/// A source's settings, and a way to try it: a source of audio, or of
+/// metadata.
+class SourceSettingsDialog extends ConsumerStatefulWidget {
+  const SourceSettingsDialog({
+    super.key,
+    required this.name,
+    required this.about,
+    required this.fields,
+    required this.save,
+    required this.check,
+    required this.refresh,
+  });
 
-  final SourceInfo source;
+  final String name;
+  final String about;
+  final List<SourceField> fields;
+
+  /// Saves settings: a string sets one, `null` clears it.
+  final Future<void> Function(ServerApi api, Map<String, Object?> changes) save;
+  final Future<SourceCheck> Function(ServerApi api) check;
+
+  /// What shows the source, asked again once it changed.
+  final ProviderOrFamily refresh;
 
   @override
-  ConsumerState<_SourceDialog> createState() => _SourceDialogState();
+  ConsumerState<SourceSettingsDialog> createState() =>
+      _SourceSettingsDialogState();
 }
 
-class _SourceDialogState extends ConsumerState<_SourceDialog> {
+class _SourceSettingsDialogState extends ConsumerState<SourceSettingsDialog> {
   late final _fields = {
-    for (final field in widget.source.fields)
+    for (final field in widget.fields)
       field.key: TextEditingController(text: field.value ?? ''),
   };
 
@@ -143,7 +171,7 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
   }
 
   Map<String, Object?> get _changes => {
-    for (final field in widget.source.fields)
+    for (final field in widget.fields)
       if (!field.secret || _touched.contains(field.key))
         field.key: _fields[field.key]!.text.trim().isEmpty
             ? null
@@ -156,11 +184,9 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
       _problem = null;
     });
     try {
-      await ref
-          .read(serverApiProvider)
-          .updateSource(widget.source.key, settings: _changes);
+      await widget.save(ref.read(serverApiProvider), _changes);
       if (!mounted) return;
-      ref.invalidate(sourcesProvider);
+      ref.invalidate(widget.refresh);
       Navigator.pop(context);
     } on ServerException catch (error) {
       if (mounted) {
@@ -181,13 +207,13 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
     try {
       final api = ref.read(serverApiProvider);
       // Tried as it would be saved.
-      if (widget.source.fields.isNotEmpty) {
-        await api.updateSource(widget.source.key, settings: _changes);
+      if (widget.fields.isNotEmpty) {
+        await widget.save(api, _changes);
         _touched.clear();
         if (!mounted) return;
-        ref.invalidate(sourcesProvider);
+        ref.invalidate(widget.refresh);
       }
-      final result = await api.checkSource(widget.source.key);
+      final result = await widget.check(api);
       if (mounted) {
         setState(() {
           _checked = result.message;
@@ -204,11 +230,10 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final source = widget.source;
     final problem = _problem;
     final checked = _checked;
     return AlertDialog(
-      title: Text(source.name),
+      title: Text(widget.name),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -216,8 +241,8 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(source.about, style: theme.textTheme.bodyMedium),
-              for (final field in source.fields) ...[
+              Text(widget.about, style: theme.textTheme.bodyMedium),
+              for (final field in widget.fields) ...[
                 const SizedBox(height: 12),
                 if (field.kind == SourceFieldKind.choice &&
                     field.choices.isNotEmpty)
@@ -234,9 +259,12 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
                     controller: _fields[field.key],
                     obscureText: field.secret,
                     autocorrect: false,
-                    keyboardType: field.kind == SourceFieldKind.minutes
-                        ? TextInputType.number
-                        : TextInputType.text,
+                    keyboardType: switch (field.kind) {
+                      SourceFieldKind.minutes ||
+                      SourceFieldKind.count => TextInputType.number,
+                      SourceFieldKind.url => TextInputType.url,
+                      _ => TextInputType.text,
+                    },
                     onChanged: (_) => _touched.add(field.key),
                     decoration: InputDecoration(
                       labelText: field.required
@@ -246,6 +274,11 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
                           ? 'Set. Type a new one to replace it.'
                           : field.help,
                       helperMaxLines: 3,
+                      // What is used while it is left empty.
+                      hintText: field.fallback,
+                      floatingLabelBehavior: field.fallback == null
+                          ? null
+                          : FloatingLabelBehavior.always,
                     ),
                   ),
               ],
@@ -284,7 +317,7 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Close'),
         ),
-        if (source.fields.isNotEmpty)
+        if (widget.fields.isNotEmpty)
           FilledButton(
             onPressed: _busy ? null : _save,
             child: const Text('Save'),

@@ -11,6 +11,7 @@ import 'package:modulo/features/admin/cache_card.dart';
 import 'package:modulo/features/admin/contact_card.dart';
 import 'package:modulo/features/admin/fetches_card.dart';
 import 'package:modulo/features/admin/library_card.dart';
+import 'package:modulo/features/admin/metadata_section.dart';
 import 'package:modulo/features/admin/server_card.dart';
 import 'package:modulo/features/admin/sources_section.dart';
 import 'package:modulo/features/admin/storage_card.dart';
@@ -163,6 +164,7 @@ class _DashboardState extends ConsumerState<_Dashboard> {
       ..invalidate(adminStorageProvider)
       ..invalidate(adminToolsProvider)
       ..invalidate(sourcesProvider)
+      ..invalidate(metadataServicesProvider)
       ..invalidate(adminContactProvider);
   }
 
@@ -206,7 +208,12 @@ class _DashboardState extends ConsumerState<_Dashboard> {
           StorageCard(),
           CacheCard(),
         ];
-        const people = [AccountsSection(), SourcesSection(), ContactCard()];
+        const people = [
+          AccountsSection(),
+          SourcesSection(),
+          MetadataSection(),
+          ContactCard(),
+        ];
         return ListView(
           padding: const EdgeInsets.only(bottom: Space.xxl),
           children: [

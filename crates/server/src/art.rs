@@ -22,7 +22,8 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::USER_AGENT;
@@ -99,6 +100,10 @@ impl Size {
     }
 }
 
+/// Where the Cover Art Archive answers, unless the Administration page says
+/// otherwise.
+pub const COVER_ART_ARCHIVE: &str = "https://coverartarchive.org/";
+
 /// Where pictures are asked for: the real services, or stand-ins in tests.
 #[derive(Debug, Clone)]
 pub struct Services {
@@ -113,7 +118,7 @@ pub struct Services {
 impl Default for Services {
     fn default() -> Self {
         Self {
-            cover_art: Url::parse("https://coverartarchive.org/").expect("a fixed address"),
+            cover_art: Url::parse(COVER_ART_ARCHIVE).expect("a fixed address"),
             wikidata: Url::parse("https://www.wikidata.org/").expect("a fixed address"),
             commons: Url::parse("https://commons.wikimedia.org/").expect("a fixed address"),
             wikipedia: None,
@@ -192,6 +197,11 @@ pub struct Art {
     /// Sent with each request, so a new contact is sent at once.
     user_agent: UserAgent,
     services: Services,
+    /// Where the Cover Art Archive answers, or `None` while it is turned
+    /// off on the Administration page.
+    cover_art_archive: RwLock<Option<Url>>,
+    /// Whether Wikimedia is asked for artists' photos.
+    wikimedia_on: AtomicBool,
     musicbrainz: Arc<MusicBrainz>,
     local: Option<Arc<LocalLibrary>>,
     cover_art: Semaphore,
@@ -223,6 +233,8 @@ impl Art {
                 .build()
                 .expect("a plain client can be built"),
             user_agent: user_agent.into(),
+            cover_art_archive: RwLock::new(Some(services.cover_art.clone())),
+            wikimedia_on: AtomicBool::new(true),
             services,
             musicbrainz,
             local,
@@ -235,12 +247,51 @@ impl Art {
         }
     }
 
+    /// Asks the Cover Art Archive at `at` from now on; or, with `None`,
+    /// asks it nothing, and shows only the covers already kept.
+    pub fn use_cover_art_archive(&self, at: Option<Url>) {
+        *self
+            .cover_art_archive
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = at;
+        lock(&self.failed).clear();
+    }
+
+    /// Whether Wikimedia is asked for artists' photos from now on. Off,
+    /// only the photos already kept are shown.
+    pub fn use_wikimedia(&self, on: bool) {
+        self.wikimedia_on.store(on, Ordering::Relaxed);
+        lock(&self.failed).clear();
+    }
+
+    fn cover_art_archive(&self) -> Option<Url> {
+        self.cover_art_archive
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether Wikidata answers, as it is asked for an artist's photo.
+    pub async fn check_wikimedia(&self) -> Result<(), String> {
+        // Radiohead.
+        self.wikidata_image("Q44190").await.map(|_| ())
+    }
+
+    /// What is kept for `key`, without looking for it anywhere.
+    async fn only_kept(&self, key: Key) -> Result<Option<Picture>, String> {
+        Ok(self.kept(key).await?.flatten())
+    }
+
     /// The cover of a MusicBrainz release group: the one the Cover Art
     /// Archive picks for it.
     pub async fn release_group(&self, mbid: Uuid, size: Size) -> Result<Option<Picture>, String> {
         let px = size.cover_art();
-        self.kept_or((Kind::ReleaseGroup, mbid, px), || {
-            self.fetch_cover_art("release-group", mbid, px)
+        let key = (Kind::ReleaseGroup, mbid, px);
+        let Some(archive) = self.cover_art_archive() else {
+            return self.only_kept(key).await;
+        };
+        self.kept_or(key, || {
+            self.fetch_cover_art(archive, "release-group", mbid, px)
         })
         .await
     }
@@ -269,13 +320,17 @@ impl Art {
             }
         }
         if let Some(release) = release {
-            let px = size.cover_art();
-            match self
-                .kept_or((Kind::Release, release, px), || {
-                    self.fetch_cover_art("release", release, px)
-                })
-                .await
-            {
+            let key = (Kind::Release, release, size.cover_art());
+            let found = match self.cover_art_archive() {
+                Some(archive) => {
+                    self.kept_or(key, || {
+                        self.fetch_cover_art(archive, "release", release, key.2)
+                    })
+                    .await
+                }
+                None => self.only_kept(key).await,
+            };
+            match found {
                 Ok(Some(picture)) => return Ok(Some(picture)),
                 Ok(None) => {}
                 Err(error) => failure = failure.or(Some(error)),
@@ -539,6 +594,9 @@ impl Art {
     /// credit.
     pub async fn artist(&self, mbid: Uuid, size: Size) -> Result<Option<Picture>, String> {
         let px = size.commons();
+        if !self.wikimedia_on.load(Ordering::Relaxed) {
+            return self.only_kept((Kind::Artist, mbid, px)).await;
+        }
         self.kept_or((Kind::Artist, mbid, px), || {
             self.fetch_from_commons(mbid, px)
         })
@@ -697,13 +755,12 @@ impl Art {
     /// `release-group` or `release`.
     async fn fetch_cover_art(
         &self,
+        archive: Url,
         what: &str,
         mbid: Uuid,
         px: u32,
     ) -> Result<Option<Fetched>, String> {
-        let url = self
-            .services
-            .cover_art
+        let url = archive
             .join(&format!("{what}/{mbid}/front-{px}"))
             .map_err(|error| error.to_string())?;
         let _permit = self

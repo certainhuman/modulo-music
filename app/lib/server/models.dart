@@ -753,7 +753,7 @@ class SignedIn {
 
 enum SourceLane { fill, upgrade }
 
-enum SourceFieldKind { url, text, folder, minutes, choice }
+enum SourceFieldKind { url, text, folder, minutes, choice, count }
 
 /// One thing a source of audio needs to know.
 class SourceField {
@@ -767,6 +767,7 @@ class SourceField {
     required this.isSet,
     this.choices = const [],
     this.value,
+    this.fallback,
   });
 
   factory SourceField.fromJson(Json json) => SourceField(
@@ -783,6 +784,7 @@ class SourceField {
     required: json['required'] as bool,
     isSet: json['is_set'] as bool,
     value: json['value'] as String?,
+    fallback: json['fallback'] as String?,
   );
 
   final String key;
@@ -800,6 +802,9 @@ class SourceField {
 
   /// The setting, unless it is secret or not set.
   final String? value;
+
+  /// What is used while it is not set, where the server says.
+  final String? fallback;
 }
 
 /// A source of audio, as the server's administrator has set it up.
@@ -836,6 +841,47 @@ class SourceInfo {
   /// says why.
   final bool available;
   final String? unavailableReason;
+  final List<SourceField> fields;
+}
+
+/// A service the server asks for metadata, pictures or lyrics, as the
+/// server's administrator has set it up.
+class MetadataService {
+  const MetadataService({
+    required this.key,
+    required this.name,
+    required this.purpose,
+    required this.about,
+    required this.optional,
+    required this.enabled,
+    required this.fields,
+    this.address,
+  });
+
+  factory MetadataService.fromJson(Json json) => MetadataService(
+    key: json['key'] as String,
+    name: json['name'] as String,
+    purpose: json['purpose'] as String,
+    about: json['about'] as String,
+    optional: json['optional'] as bool,
+    enabled: json['enabled'] as bool,
+    address: json['address'] as String?,
+    fields: _list(json['fields'], SourceField.fromJson),
+  );
+
+  final String key;
+  final String name;
+
+  /// What it gives, in a few words.
+  final String purpose;
+  final String about;
+
+  /// Whether it can be turned off. MusicBrainz cannot.
+  final bool optional;
+  final bool enabled;
+
+  /// Where it is asked, for those whose address can be set.
+  final String? address;
   final List<SourceField> fields;
 }
 

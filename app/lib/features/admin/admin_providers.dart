@@ -48,6 +48,14 @@ final adminAccountsProvider = FutureProvider.autoDispose<List<ManagedAccount>>(
   retry: _once,
 );
 
+/// Where the server asks for metadata, pictures and lyrics, as the
+/// administrator has set it up.
+final metadataServicesProvider =
+    FutureProvider.autoDispose<List<MetadataService>>(
+      (ref) => ref.watch(serverApiProvider).metadataServices(),
+      retry: _once,
+    );
+
 /// Every source of audio the server knows, as the administrator has set
 /// them up.
 final sourcesProvider = FutureProvider.autoDispose<List<SourceInfo>>(

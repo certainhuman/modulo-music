@@ -24,6 +24,7 @@ pub mod listenbrainz;
 pub mod local;
 pub mod loudness;
 pub mod lyrics;
+pub mod metadata_sources;
 pub mod music_search;
 pub mod musicbrainz;
 pub mod names;
@@ -52,6 +53,7 @@ use listen::ListenCache;
 use local::LocalLibrary;
 use loudness::LoudnessWorker;
 use lyrics::Lyrics;
+use metadata_sources::MetadataSources;
 use musicbrainz::MusicBrainz;
 use proxy::TrustedProxies;
 use radio::Radio;
@@ -74,6 +76,8 @@ pub struct AppState {
     pub fetcher: Option<Arc<Fetcher>>,
     /// Which sources are set up, and how.
     pub sources: Arc<SourceManager>,
+    /// Where metadata, pictures and lyrics come from.
+    pub metadata: Arc<MetadataSources>,
     /// Streams tracks the server has no audio for.
     pub streams: Arc<StreamResolver>,
     /// Songs streamed from a source lately, each downloaded once: relayed,

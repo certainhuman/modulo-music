@@ -15,6 +15,7 @@ use modulo_server::listenbrainz::{ListenBrainz, ListenBrainzApi};
 use modulo_server::local::LocalLibrary;
 use modulo_server::loudness::{Analyser, LoudnessWorker};
 use modulo_server::lyrics::Lyrics;
+use modulo_server::metadata_sources::{Clients, Defaults, MetadataSources};
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
 use modulo_server::radio::Radio;
 use modulo_server::sources::{Environment, SourceManager};
@@ -117,21 +118,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     loudness.start();
 
+    // What the environment variables say; the Administration page can
+    // change any of it, as below.
     let listenbrainz = match &config.listenbrainz_url {
         Some(url) => Some(ListenBrainz::new(url, user_agent.clone())?),
-        None => {
-            tracing::info!("MODULO_LISTENBRAINZ_URL is off, so no similar artists are suggested");
-            None
-        }
+        None => None,
     };
     let listenbrainz_api = match &config.listenbrainz_api_url {
         Some(url) => Some(ListenBrainzApi::new(url, user_agent.clone())?),
-        None => {
-            tracing::info!(
-                "MODULO_LISTENBRAINZ_API_URL is off, so radio plays only from the library"
-            );
-            None
-        }
+        None => None,
     };
     let musicbrainz = Arc::new(musicbrainz);
     let lrclib = match &config.lrclib_url {
@@ -139,10 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             reqwest::Url::parse(url)
                 .map_err(|error| format!("MODULO_LRCLIB_URL is not a URL ({url}): {error}"))?,
         ),
-        None => {
-            tracing::info!("MODULO_LRCLIB_URL is off, so lyrics come only from the music folder");
-            None
-        }
+        None => None,
     };
     let lyrics = Arc::new(Lyrics::new(
         db.clone(),
@@ -153,17 +145,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let art = Arc::new(Art::new(
         db.clone(),
         config.art_dir(),
-        user_agent,
+        user_agent.clone(),
         Arc::clone(&musicbrainz),
         local.clone(),
         Services::default(),
     ));
-    Arc::new(Discovery::new(
+    let discovery = Arc::new(Discovery::new(
         db.clone(),
         Arc::clone(&musicbrainz),
         listenbrainz,
-    ))
-    .start();
+    ));
+    let radio = Arc::new(Radio::new(listenbrainz_api));
+    // Where metadata, pictures and lyrics come from, as the Administration
+    // page says, where it says anything.
+    let metadata = Arc::new(MetadataSources::new(
+        db.clone(),
+        Defaults::from_config(&config),
+        Clients {
+            musicbrainz: Arc::clone(&musicbrainz),
+            art: Arc::clone(&art),
+            discovery: Some(Arc::clone(&discovery)),
+            radio: Arc::clone(&radio),
+            lyrics: Arc::clone(&lyrics),
+            user_agent,
+        },
+    ));
+    metadata.apply().await?;
+    discovery.start();
 
     // Songs added on their own before their albums were remembered learn
     // them now, at MusicBrainz's pace, while the server serves.
@@ -213,12 +221,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fetcher,
         loudness,
         sources,
+        metadata,
         streams,
         source_fetches: Arc::clone(&source_fetches),
         listening: Arc::new(ListenCache::new()),
         art,
         artists: Arc::new(ArtistPages::new()),
-        radio: Arc::new(Radio::new(listenbrainz_api)),
+        radio,
         links: Arc::new(modulo_server::links::Links::new(
             config.ytdlp.clone(),
             config.youtube_direct,

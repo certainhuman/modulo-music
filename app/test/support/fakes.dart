@@ -137,6 +137,65 @@ class FakePlaylist {
   };
 }
 
+/// A service the fake server asks for metadata, as its administrator sees
+/// it: MusicBrainz, always on, with an address and a rate; or one that can
+/// be turned off, with an address or none.
+class FakeMetadataService {
+  FakeMetadataService(
+    this.key,
+    this.name,
+    this.purpose, {
+    this.fallback,
+    this.optional = true,
+  });
+
+  final String key;
+  final String name;
+  final String purpose;
+
+  /// Where it answers while no address is set; `null` for one with none.
+  final String? fallback;
+  final bool optional;
+  bool enabled = true;
+  final values = <String, String>{};
+
+  Map<String, Object?> toJson() => {
+    'key': key,
+    'name': name,
+    'purpose': purpose,
+    'about': 'About $name.',
+    'optional': optional,
+    'enabled': enabled,
+    'address': fallback == null ? null : values['url'] ?? fallback,
+    'fields': [
+      if (fallback != null)
+        {
+          'key': 'url',
+          'label': 'Address',
+          'help': 'Or a mirror of it.',
+          'kind': 'url',
+          'secret': false,
+          'required': false,
+          'is_set': values.containsKey('url'),
+          'value': values['url'],
+          'fallback': fallback,
+        },
+      if (!optional)
+        {
+          'key': 'per_second',
+          'label': 'Requests a second',
+          'help': 'As many as a mirror can take.',
+          'kind': 'count',
+          'secret': false,
+          'required': false,
+          'is_set': values.containsKey('per_second'),
+          'value': values['per_second'],
+          'fallback': '1',
+        },
+    ],
+  };
+}
+
 /// A source of audio as the fake server's administrator sees it: YouTube,
 /// ready, and Soulseek, which needs an address and a secret API key, and
 /// may be told how many downloads to queue at once.
@@ -254,6 +313,36 @@ class FakeServer {
 
   /// Set to act as a server from before Administration.
   bool beforeAdministration = false;
+
+  /// Set to act as a server from before metadata could be set up there.
+  bool beforeMetadataServices = false;
+
+  /// Where metadata comes from, in order.
+  final metadataServices = [
+    FakeMetadataService(
+      'musicbrainz',
+      'MusicBrainz',
+      'Albums, songs and artists',
+      fallback: 'https://musicbrainz.org',
+      optional: false,
+    ),
+    FakeMetadataService(
+      'cover_art_archive',
+      'Cover Art Archive',
+      'Album covers',
+      fallback: 'https://coverartarchive.org/',
+    ),
+    FakeMetadataService('wikimedia', 'Wikimedia', 'Artist photos'),
+    FakeMetadataService(
+      'lrclib',
+      'LRCLIB',
+      'Lyrics',
+      fallback: 'https://lrclib.net/',
+    ),
+  ];
+
+  /// Every change to a metadata service's settings, as `key=value`.
+  final metadataChanges = <String>[];
 
   /// How the server is, as Administration is told: well, unless a test
   /// changes it.
@@ -2022,6 +2111,48 @@ class FakeServer {
           }
         }
         return _json(source.toJson());
+      case ('GET', ['api', 'v1', 'admin', 'metadata'])
+          when beforeMetadataServices || beforeAdministration:
+        return _error(404, 'not_found', 'no such address');
+      case ('GET', ['api', 'v1', 'admin', 'metadata']):
+        if (!me.isAdmin) return forbidden;
+        return _json({
+          'items': [for (final service in metadataServices) service.toJson()],
+        });
+      case ('PUT', ['api', 'v1', 'admin', 'metadata', final key]):
+        if (!me.isAdmin) return forbidden;
+        final service = metadataServices
+            .where((service) => service.key == key)
+            .firstOrNull;
+        if (service == null) return _error(404, 'not_found', 'no such source');
+        if (body['enabled'] case final bool enabled) {
+          if (!service.optional && !enabled) {
+            return _error(
+              400,
+              'bad_request',
+              '${service.name} cannot be turned off',
+            );
+          }
+          service.enabled = enabled;
+        }
+        if (body['settings'] case final Map<String, dynamic> changes) {
+          for (final MapEntry(:key, :value) in changes.entries) {
+            metadataChanges.add('$key=${value ?? 'null'}');
+            if (value == null) {
+              service.values.remove(key);
+            } else {
+              service.values[key] = value as String;
+            }
+          }
+        }
+        return _json(service.toJson());
+      case ('POST', ['api', 'v1', 'admin', 'metadata', final key, 'check']):
+        if (!me.isAdmin) return forbidden;
+        final service = metadataServices
+            .where((service) => service.key == key)
+            .firstOrNull;
+        if (service == null) return _error(404, 'not_found', 'no such source');
+        return _json({'ok': true, 'message': '${service.name} answered.'});
       case ('POST', ['api', 'v1', 'admin', 'sources', final key, 'check']):
         if (!me.isAdmin) return forbidden;
         final source = sources.where((source) => source.key == key).firstOrNull;

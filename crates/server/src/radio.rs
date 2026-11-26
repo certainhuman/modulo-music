@@ -16,7 +16,7 @@
 //! its own when it starts to play, as songs from a search do.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -164,7 +164,8 @@ type Answers = HashMap<(Uuid, Reach), (Vec<RadioRecording>, Instant)>;
 
 /// Radio's memory of what ListenBrainz said.
 pub struct Radio {
-    api: Option<ListenBrainzApi>,
+    /// Changed on the Administration page; `None` while it is off.
+    api: RwLock<Option<Arc<ListenBrainzApi>>>,
     answers: Mutex<Answers>,
     fresh_for: Duration,
 }
@@ -174,10 +175,22 @@ impl Radio {
     /// on the library alone.
     pub fn new(api: Option<ListenBrainzApi>) -> Self {
         Self {
-            api,
+            api: RwLock::new(api.map(Arc::new)),
             answers: Mutex::new(HashMap::new()),
             fresh_for: ANSWERS_FRESH_FOR,
         }
+    }
+
+    /// Asks `api` from now on, or, with `None`, draws on the library alone.
+    pub fn set_api(&self, api: Option<ListenBrainzApi>) {
+        *self.api.write().unwrap_or_else(PoisonError::into_inner) = api.map(Arc::new);
+    }
+
+    fn api(&self) -> Option<Arc<ListenBrainzApi>> {
+        self.api
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Asks ListenBrainz anew once an answer is `fresh_for` old: for tests.
@@ -231,7 +244,7 @@ impl Radio {
                 return Some(fresh);
             }
         }
-        let Some(api) = self.api.as_ref() else {
+        let Some(api) = self.api() else {
             return self.kept(key, KEEP_ANSWERS_FOR);
         };
         match api
@@ -256,7 +269,7 @@ impl Radio {
     }
 
     async fn describe(&self, recordings: &[Uuid]) -> HashMap<Uuid, RecordingMetadata> {
-        let Some(api) = &self.api else {
+        let Some(api) = self.api() else {
             return HashMap::new();
         };
         if recordings.is_empty() {
@@ -356,7 +369,7 @@ pub async fn batch(
             }
         }
     }
-    let listenbrainz_failed = radio.api.is_none() || (asked && failed);
+    let listenbrainz_failed = radio.api().is_none() || (asked && failed);
     let mut shuffler = Shuffler::new();
     for (_, songs) in &mut by_artist {
         songs.sort_by_key(|song| std::cmp::Reverse(song.total_listen_count));
@@ -497,7 +510,7 @@ pub async fn batch(
     let artists = from_listenbrainz.len() + library_by_artist.len();
     let per_artist = count.div_ceil(artists.max(1)).max(2);
     let chosen = mix(from_listenbrainz, library_by_artist, count, per_artist);
-    if chosen.is_empty() && listenbrainz_failed && !seeds.is_empty() && radio.api.is_some() {
+    if chosen.is_empty() && listenbrainz_failed && !seeds.is_empty() && radio.api().is_some() {
         return Err(RadioError::Unavailable(
             "ListenBrainz, which radio asks for songs, could not be reached just now.".to_owned(),
         ));

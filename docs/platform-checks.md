@@ -106,7 +106,17 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   middle one saying Restore while maximized. Pictures of the window as
   Windows drew it showed its rounded corners and edge, and the strip at
   the top of the screen when maximized.
-- Pointing at things, the same day, with a UI Automation client reading
+- The title bar as part of the page, on 2026-11-25, with
+  `window_frame_test.dart` on a runner built from that checkout: the whole
+  window answered as Flutter's but for its edges (the strip over signing
+  in too, which the app now moves the window from itself), the top edge
+  still resized it and, maximized, was Flutter's; asked to move the window
+  with no button held, the runner left it where it was and answered at
+  once; asked for the window's menu, the system's opened with Restore
+  greyed out and Maximize not, and closed on WM_CANCELMODE; and the
+  buttons maximized, restored and minimized it. Moving the window by
+  dragging needs a real pointer and was left to a person.
+- Pointing at things, on 2026-11-18, with a UI Automation client reading
   the window so that the engine kept its accessibility tree: a test
   pointed at the title bar's buttons, the hearts on an album's rows and
   every other tooltip, twice over. Before the fix the engine refused an

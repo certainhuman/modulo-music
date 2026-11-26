@@ -1,7 +1,11 @@
 // The window's own title bar, on the real Windows runner: the system's
-// caption is gone, the strip along the top moves the window as the caption
-// did, its top edge still resizes it, and the app's buttons maximize,
-// restore and minimize it. What the runner does is read back from Windows.
+// caption is gone and the whole window is Flutter's but for its edges, the
+// top edge still resizes it, the system's menu for the window opens where
+// the app asks, and the app's buttons maximize, restore and minimize it.
+// What the runner does is read back from Windows. Moving the window takes a
+// real pointer, which a test cannot give without taking the person's: that
+// it is asked for is in the widget tests, and that the system moves the
+// window is checked by hand.
 //
 // From app/, on Windows, against a throwaway server (see
 // docs/platform-checks.md):
@@ -28,9 +32,7 @@ import 'support/sign_in.dart';
 const _server = String.fromEnvironment('MODULO_TEST_SERVER');
 
 // What WM_NCHITTEST answers.
-const _transparent = -1;
 const _client = 1;
-const _caption = 2;
 const _top = 12;
 
 void main() {
@@ -70,25 +72,41 @@ void main() {
       // The page reaches the top of the window: there is no caption above it.
       expect(window.clientTop, window.top);
 
-      // The strip is caption, which Flutter's view passes through to the
-      // window; its buttons are Flutter's; the page below is Flutter's.
-      expect(window.viewHit(200, 16, scale), _transparent);
-      expect(window.hit(200, 16, scale), _caption);
+      // The strip, its buttons and the page below are all Flutter's: the
+      // app moves the window from the strip itself.
+      expect(window.viewHit(200, 16, scale), _client);
+      expect(window.hit(200, 16, scale), _client);
       expect(window.viewHit(width - 23, 16, scale), _client); // Close
       expect(window.viewHit(width - 69, 16, scale), _client); // Maximize
       expect(window.viewHit(200, 200, scale), _client);
       // The top edge resizes the window.
       expect(window.hit(200, 1, scale), _top);
 
+      // Asked to move the window with no button held, as after a quick
+      // flick, it leaves it be and comes back at once.
+      final before = window.top;
+      await WindowChrome.startDrag();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(window.top, before);
+
+      // The system's menu for the window opens where the app asks, with
+      // Restore greyed out while the window is not maximized.
+      await WindowChrome.showSystemMenu();
+      await waitFor(tester, 'the window menu', () => _openMenu() != 0);
+      expect(window.greyed(_scRestore), isTrue);
+      expect(window.greyed(_scMaximize), isFalse);
+      window.cancelMenus();
+      await waitFor(tester, 'the menu closed', () => _openMenu() == 0);
+
       await saveScreenshot(tester, 'w01-title-bar');
       await _readyForAPicture(tester, 'w01-window', window);
 
       // Maximized from the app's button, the window says so, and the button
-      // offers to restore it. The top edge is caption now, not a border.
+      // offers to restore it. The top edge is Flutter's now, not a border.
       await tester.tap(find.byTooltip('Maximize'));
       await waitFor(tester, 'maximized', () => window.maximized);
       await waitFor(tester, 'Restore', () => shown(find.byTooltip('Restore')));
-      expect(window.hit(200, 1, tester.view.devicePixelRatio), _caption);
+      expect(window.hit(200, 1, tester.view.devicePixelRatio), _client);
       await saveScreenshot(tester, 'w02-maximized');
       await _readyForAPicture(tester, 'w02-window-maximized', window);
 
@@ -156,6 +174,15 @@ class _Window {
   final int view;
 
   bool get maximized => _isZoomed(handle) != 0;
+
+  /// Whether [command] is greyed out in the window's menu from the system.
+  bool greyed(int command) =>
+      _getMenuState(_getSystemMenu(handle, 0), command, 0 /* MF_BYCOMMAND */) &
+          0x1 /* MF_GRAYED */ !=
+      0;
+
+  /// Closes any menu open over the window, as clicking elsewhere would.
+  void cancelMenus() => _sendMessage(handle, 0x001F /* WM_CANCELMODE */, 0, 0);
   bool get minimized => _isIconic(handle) != 0;
   void restore() => _showWindow(handle, 9 /* SW_RESTORE */);
 
@@ -200,6 +227,21 @@ class _Window {
   }
 }
 
+const _scRestore = 0xF120;
+const _scMaximize = 0xF030;
+
+/// The menu open on the screen, if one is: the system's menus are windows
+/// of their own class.
+int _openMenu() {
+  final className = '#32768'.toNativeUtf16();
+  try {
+    final menu = _findWindowEx(0, 0, className, nullptr);
+    return menu != 0 && _isWindowVisible(menu) != 0 ? menu : 0;
+  } finally {
+    calloc.free(className);
+  }
+}
+
 final class _Rect extends Struct {
   @Int32()
   external int left;
@@ -237,6 +279,19 @@ final _getWindow = _user32
     .lookupFunction<IntPtr Function(IntPtr, Uint32), int Function(int, int)>(
       'GetWindow',
     );
+final _isWindowVisible = _user32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+      'IsWindowVisible',
+    );
+final _getSystemMenu = _user32
+    .lookupFunction<IntPtr Function(IntPtr, Int32), int Function(int, int)>(
+      'GetSystemMenu',
+    );
+final _getMenuState = _user32
+    .lookupFunction<
+      Uint32 Function(IntPtr, Uint32, Uint32),
+      int Function(int, int, int)
+    >('GetMenuState');
 final _isZoomed = _user32
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsZoomed');
 final _isIconic = _user32

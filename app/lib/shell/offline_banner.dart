@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 
@@ -23,7 +24,7 @@ class OfflineBanner extends ConsumerWidget {
       child: Padding(
         padding: EdgeInsetsDirectional.only(
           start: Space.lg,
-          end: endRoom > Space.xs ? endRoom : Space.xs,
+          end: endRoom > Space.xs ? CornerRoom.of(context) : Space.xs,
           top: Space.xs,
           bottom: Space.xs,
         ),

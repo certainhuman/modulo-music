@@ -20,6 +20,7 @@ import 'package:modulo/shell/player_showing.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -309,6 +310,21 @@ class FullPlayer extends ConsumerStatefulWidget {
 class _FullPlayerState extends ConsumerState<FullPlayer> {
   final _focus = FocusNode(debugLabel: 'the full player');
 
+  /// Told when it comes up and goes, for the window's buttons over it.
+  late final FullPlayersUp _up;
+  bool _isUp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _up = ref.read(fullPlayersUpProvider.notifier);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _isUp = true;
+      _up.up();
+    });
+  }
+
   /// Whether it has yet been somewhere it could be used.
   bool _usable = false;
 
@@ -329,6 +345,10 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
   @override
   void dispose() {
     _focus.dispose();
+    if (_isUp) {
+      final up = _up;
+      WidgetsBinding.instance.addPostFrameCallback((_) => up.down());
+    }
     super.dispose();
   }
 
@@ -807,23 +827,34 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
-          child: Row(
-            children: [
-              _CloseButton(onPressed: onClose),
-              Expanded(
-                child: Center(child: _PlayingFrom(current: current)),
-              ),
-              // Where it plays, when that is not here, by the way to the
-              // devices.
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: const PlayingElsewhere(inPlayer: true),
-              ),
-              const DevicesButton(size: 24),
-              const _PlayerMenu(),
-            ],
+        // Where the app has the window's title bar, what is not pressed on
+        // the row moves the window, as its own buttons sit at its end.
+        WindowDragArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              Space.sm,
+              Space.sm,
+              Space.sm + ref.watch(playerCornerRoomProvider),
+              0,
+            ),
+            child: Row(
+              children: [
+                _CloseButton(onPressed: onClose),
+                Expanded(
+                  child: Center(
+                    child: IgnorePointer(child: _PlayingFrom(current: current)),
+                  ),
+                ),
+                // Where it plays, when that is not here, by the way to the
+                // devices.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: const PlayingElsewhere(inPlayer: true),
+                ),
+                const DevicesButton(size: 24),
+                const _PlayerMenu(),
+              ],
+            ),
           ),
         ),
         Expanded(

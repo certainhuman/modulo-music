@@ -12,13 +12,14 @@
 // The window's own title bar, drawn by Flutter.
 //
 // Until Dart asks for it, the window keeps the system's caption. Once it
-// has, over the "modulo/window" channel, the caption goes; the strip along
-// the top of the window, apart from Dart's buttons at its right end, moves
-// the window as the caption did (dragging, snapping to an edge,
-// double-clicking to maximize, right-clicking for the system menu); and the
-// top edge still resizes it. Dart's buttons minimize, maximize and close it,
-// and Dart is told when the window is maximized or restored, and when it
-// gains or loses focus.
+// has, over the "modulo/window" channel, the caption goes and the whole
+// window is Flutter's, but for its edges, which still resize it. Dart says
+// where the window is moved from: when something there is dragged, Dart
+// asks for the window to be moved, and the system moves it as it did from
+// the caption (snapping to an edge, out of being maximized); when it is
+// right-clicked, Dart asks for the system's menu. Dart's buttons minimize,
+// maximize and close the window, and Dart is told when the window is
+// maximized or restored, and when it gains or loses focus.
 class WindowFrame {
  public:
   // |window| is the top-level window, |view| Flutter's view inside it.
@@ -34,18 +35,14 @@ class WindowFrame {
                                        LPARAM lparam);
 
  private:
-  // Lets the parts of Flutter's view that are caption fall through to the
-  // top-level window, which says what they are.
+  // Lets the band along the top edge of Flutter's view fall through to the
+  // top-level window, which resizes the window from it.
   static LRESULT CALLBACK ViewProc(HWND hwnd, UINT message, WPARAM wparam,
                                    LPARAM lparam, UINT_PTR id, DWORD_PTR data);
 
   void HandleMethodCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
-
-  // Whether a point, in the window's client coordinates, is on the strip
-  // that moves the window.
-  bool InCaption(POINT point) const;
 
   // Whether a point is on the band along the top edge that resizes it.
   bool OnTopEdge(POINT point) const;
@@ -55,14 +52,18 @@ class WindowFrame {
   flutter::EncodableValue State() const;
   void Report();
 
+  // Moves the window with the pointer, as from the caption, while the
+  // left button is held.
+  void StartDrag();
+
+  // Shows the system's menu for the window where the pointer is.
+  void ShowSystemMenu();
+
   HWND window_;
   HWND view_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 
   bool enabled_ = false;
-  // In logical pixels, as Dart lays them out.
-  double caption_height_ = 0;
-  double buttons_width_ = 0;
 
   bool maximized_ = false;
   bool active_ = true;

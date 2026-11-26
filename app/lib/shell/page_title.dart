@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/tokens.dart';
 
 /// The title at the top of a section's own page: Home, Search, the
@@ -22,7 +23,7 @@ class PageTitle extends StatelessWidget {
   static double endRoom(BuildContext context, double otherwise) =>
       MediaQuery.sizeOf(context).width < _accountBeside
       ? otherwise
-      : AccountButton.cornerRoom;
+      : CornerRoom.of(context);
 
   @override
   Widget build(BuildContext context) {
@@ -30,36 +31,39 @@ class PageTitle extends StatelessWidget {
     if (onItsSide(size)) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final narrow = size.width < _accountBeside;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        narrow ? Space.md : Space.xl,
-        narrow ? Space.md : Space.lg,
-        narrow ? Space.lg : AccountButton.cornerRoom,
-        Space.sm,
-      ),
-      child: Row(
-        children: [
-          if (narrow) ...[
-            const AccountButton(),
-            const SizedBox(width: Space.sm),
-          ],
-          Expanded(
-            child: Semantics(
-              header: true,
-              child: Padding(
-                padding: EdgeInsets.zero,
-                child: Text(
-                  title,
-                  style: narrow
-                      ? theme.textTheme.headlineSmall
-                      : theme.textTheme.headlineMedium,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+    // Where the app has the window's title bar, the row moves the window
+    // wherever nothing on it is pressed: the title too.
+    return WindowDragArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          narrow ? Space.md : Space.xl,
+          narrow ? Space.md : Space.lg,
+          narrow ? Space.lg : CornerRoom.of(context),
+          Space.sm,
+        ),
+        child: Row(
+          children: [
+            if (narrow) ...[
+              const AccountButton(),
+              const SizedBox(width: Space.sm),
+            ],
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: IgnorePointer(
+                  child: Text(
+                    title,
+                    style: narrow
+                        ? theme.textTheme.headlineSmall
+                        : theme.textTheme.headlineMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

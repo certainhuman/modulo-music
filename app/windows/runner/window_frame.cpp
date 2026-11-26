@@ -11,24 +11,15 @@ namespace {
 
 constexpr UINT_PTR kViewSubclassId = 1;
 
+// Posted to the window to do what Dart asked once its message has been
+// answered: both run loops of their own until the user is done.
+constexpr UINT kStartDragMessage = WM_APP + 0x4D;
+constexpr UINT kSystemMenuMessage = WM_APP + 0x4E;
+
 // The smallest the window can be made, in logical pixels: the app is laid
 // out to fit a phone this size.
 constexpr double kMinimumWidth = 360;
 constexpr double kMinimumHeight = 560;
-
-double NumberIn(const flutter::EncodableMap& map, const char* key) {
-  const auto found = map.find(flutter::EncodableValue(key));
-  if (found == map.end()) {
-    return 0;
-  }
-  if (const auto* number = std::get_if<double>(&found->second)) {
-    return *number;
-  }
-  if (const auto* number = std::get_if<int32_t>(&found->second)) {
-    return *number;
-  }
-  return 0;
-}
 
 }  // namespace
 
@@ -56,11 +47,6 @@ void WindowFrame::HandleMethodCall(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   const std::string& method = call.method_name();
   if (method == "enable") {
-    if (const auto* arguments =
-            std::get_if<flutter::EncodableMap>(call.arguments())) {
-      caption_height_ = NumberIn(*arguments, "captionHeight");
-      buttons_width_ = NumberIn(*arguments, "buttonsWidth");
-    }
     enabled_ = true;
     // The frame is worked out again, now without the caption.
     SetWindowPos(window_, nullptr, 0, 0, 0, 0,
@@ -76,6 +62,12 @@ void WindowFrame::HandleMethodCall(
   } else if (method == "close") {
     // As the system's close button does, so the app shuts down as usual.
     PostMessage(window_, WM_SYSCOMMAND, SC_CLOSE, 0);
+    result->Success();
+  } else if (method == "startDrag") {
+    PostMessage(window_, kStartDragMessage, 0, 0);
+    result->Success();
+  } else if (method == "showSystemMenu") {
+    PostMessage(window_, kSystemMenuMessage, 0, 0);
     result->Success();
   } else {
     result->NotImplemented();
@@ -122,11 +114,16 @@ std::optional<LRESULT> WindowFrame::HandleMessage(HWND hwnd, UINT message,
       if (OnTopEdge(point)) {
         return HTTOP;
       }
-      if (InCaption(point)) {
-        return HTCAPTION;
-      }
       return HTCLIENT;
     }
+
+    case kStartDragMessage:
+      StartDrag();
+      return 0;
+
+    case kSystemMenuMessage:
+      ShowSystemMenu();
+      return 0;
 
     case WM_SIZE: {
       if (wparam == SIZE_MINIMIZED) {
@@ -169,7 +166,7 @@ LRESULT CALLBACK WindowFrame::ViewProc(HWND hwnd, UINT message, WPARAM wparam,
   if (message == WM_NCHITTEST && frame->enabled_) {
     POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
     ScreenToClient(frame->window_, &point);
-    if (frame->OnTopEdge(point) || frame->InCaption(point)) {
+    if (frame->OnTopEdge(point)) {
       // Passed on to the window beneath, the top-level one.
       return HTTRANSPARENT;
     }
@@ -177,12 +174,55 @@ LRESULT CALLBACK WindowFrame::ViewProc(HWND hwnd, UINT message, WPARAM wparam,
   return DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
-bool WindowFrame::InCaption(POINT point) const {
-  RECT client;
-  GetClientRect(window_, &client);
-  const double scale = Scale();
-  return point.y >= 0 && point.y < caption_height_ * scale && point.x >= 0 &&
-         point.x < client.right - buttons_width_ * scale;
+void WindowFrame::StartDrag() {
+  // Let go already, as by a quick flick, there is nothing to move it with:
+  // the system would go on moving it until the next click.
+  if ((GetKeyState(VK_LBUTTON) & 0x8000) == 0) {
+    return;
+  }
+  POINT cursor;
+  GetCursorPos(&cursor);
+  // As if the button had gone down on the caption: the system moves the
+  // window until it is let go, and snaps it as it would from there.
+  ReleaseCapture();
+  SendMessage(window_, WM_NCLBUTTONDOWN, HTCAPTION,
+              MAKELPARAM(cursor.x, cursor.y));
+  // The system took the button's release, which Flutter's view still waits
+  // for: without it, the view would take the button as held.
+  GetCursorPos(&cursor);
+  ScreenToClient(view_, &cursor);
+  SendMessage(view_, WM_LBUTTONUP, 0, MAKELPARAM(cursor.x, cursor.y));
+}
+
+void WindowFrame::ShowSystemMenu() {
+  HMENU menu = GetSystemMenu(window_, FALSE);
+  if (menu == nullptr) {
+    return;
+  }
+  // As the system has it from the caption: what cannot be done now is
+  // greyed out.
+  const bool maximized = IsZoomed(window_) != 0;
+  const auto enable = [menu](UINT item, bool enabled) {
+    EnableMenuItem(menu, item,
+                   MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_GRAYED));
+  };
+  enable(SC_RESTORE, maximized);
+  enable(SC_MOVE, !maximized);
+  enable(SC_SIZE, !maximized);
+  enable(SC_MINIMIZE, true);
+  enable(SC_MAXIMIZE, !maximized);
+  enable(SC_CLOSE, true);
+  POINT cursor;
+  GetCursorPos(&cursor);
+  const UINT align = GetSystemMetrics(SM_MENUDROPALIGNMENT) != 0
+                         ? TPM_RIGHTALIGN
+                         : TPM_LEFTALIGN;
+  const BOOL command =
+      TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | align, cursor.x,
+                     cursor.y, 0, window_, nullptr);
+  if (command != 0) {
+    PostMessage(window_, WM_SYSCOMMAND, static_cast<WPARAM>(command), 0);
+  }
 }
 
 bool WindowFrame::OnTopEdge(POINT point) const {

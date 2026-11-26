@@ -13,6 +13,7 @@ import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -73,9 +74,26 @@ final rightPanelProvider = NotifierProvider<RightPanelNotifier, RightPanel?>(
 /// artist, a look at the lyrics and what is next; or the whole queue, the
 /// lyrics, or the devices, from the buttons in the player bar.
 class NowPlayingPanel extends ConsumerWidget {
-  const NowPlayingPanel({super.key, required this.panel});
+  const NowPlayingPanel({
+    super.key,
+    required this.panel,
+    this.endRoom = 0,
+    this.hideAtStart = false,
+    this.top = Space.sm,
+  });
 
   final RightPanel panel;
+
+  /// Left at the end of its heading, for what sits over its corner.
+  final double endRoom;
+
+  /// Hidden by a button at the start of its heading, pointing where it
+  /// goes, rather than closed by a cross at the end: where the window's
+  /// own cross is in its corner.
+  final bool hideAtStart;
+
+  /// Above its heading.
+  final double top;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -90,27 +108,45 @@ class NowPlayingPanel extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.xs, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    title.isEmpty ? panel.title : title,
-                    style: theme.textTheme.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+        // Where the app has the window's title bar, what is not pressed on
+        // the heading moves the window: the heading's words too.
+        WindowDragArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              hideAtStart ? Space.xs : Space.lg,
+              top,
+              Space.xs + endRoom,
+              0,
+            ),
+            child: Row(
+              children: [
+                if (hideAtStart)
+                  IconButton(
+                    tooltip: 'Hide the panel',
+                    icon: const Icon(Icons.last_page),
+                    onPressed: ref.read(rightPanelProvider.notifier).close,
+                  ),
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: IgnorePointer(
+                      child: Text(
+                        title.isEmpty ? panel.title : title,
+                        style: theme.textTheme.titleMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Close the panel',
-                icon: const Icon(Icons.close),
-                onPressed: ref.read(rightPanelProvider.notifier).close,
-              ),
-            ],
+                if (!hideAtStart)
+                  IconButton(
+                    tooltip: 'Close the panel',
+                    icon: const Icon(Icons.close),
+                    onPressed: ref.read(rightPanelProvider.notifier).close,
+                  ),
+              ],
+            ),
           ),
         ),
         Expanded(

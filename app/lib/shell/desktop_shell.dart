@@ -13,6 +13,12 @@ import 'package:modulo/theme/tokens.dart';
 /// Desktop-first chrome: the sidebar with the library, the page in a panel
 /// beside it, what is playing in a panel at the right when open, and the
 /// player bar along the foot.
+///
+/// Where the app has the window's title bar, there is no strip above them:
+/// the panels reach the top of the window, the window's buttons are in the
+/// top row of the one furthest right, and the account button is at the top
+/// of the sidebar. The gaps between the panels and the empty parts of their
+/// top rows move the window.
 class DesktopShell extends ConsumerWidget {
   const DesktopShell({
     super.key,
@@ -41,48 +47,70 @@ class DesktopShell extends ConsumerWidget {
       clipBehavior: Clip.antiAlias,
       child: child,
     );
-    // Under the app's own title bar, which is gap enough at the top.
-    final underTitleBar = ref.watch(windowChromeProvider) != null;
+    final ownTitleBar = ref.watch(windowChromeProvider) != null;
+    // What the top of the page keeps free at its end: for the account
+    // button, or for the window's buttons while the page is furthest
+    // right.
+    final pageRoom = switch ((ownTitleBar, panel)) {
+      (false, _) => AccountButton.cornerRoom,
+      (true, null) => SeamlessButtons.fromPanelEnd + Space.md,
+      (true, _) => Space.xl,
+    };
     return Scaffold(
       backgroundColor: colors.canvas,
       // Clear of what a phone or tablet keeps for itself at its edges: the
       // status bar, a camera, the gesture bar. A desktop keeps nothing.
       body: SafeArea(
         bottom: false,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            Space.sm,
-            underTitleBar ? 0 : Space.sm,
-            Space.sm,
-            0,
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Sidebar(selected: selected, onSelected: onSelected),
-              const SizedBox(width: Space.sm),
-              Expanded(
-                child: rounded(
-                  Stack(
-                    children: [
-                      Positioned.fill(child: child),
-                      const Positioned(
-                        top: Space.sm,
-                        right: Space.md,
-                        child: AccountButton(),
-                      ),
-                    ],
+        child: WindowDragArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Sidebar(
+                  selected: selected,
+                  onSelected: onSelected,
+                  account: ownTitleBar,
+                ),
+                const SizedBox(width: Space.sm),
+                Expanded(
+                  child: rounded(
+                    Stack(
+                      children: [
+                        Positioned.fill(
+                          child: CornerRoom(room: pageRoom, child: child),
+                        ),
+                        if (!ownTitleBar)
+                          const Positioned(
+                            top: Space.sm,
+                            right: Space.md,
+                            child: AccountButton(),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              if (panel != null) ...[
-                const SizedBox(width: Space.sm),
-                SizedBox(
-                  width: 340,
-                  child: rounded(NowPlayingPanel(panel: panel)),
-                ),
+                if (panel != null) ...[
+                  const SizedBox(width: Space.sm),
+                  SizedBox(
+                    width: 340,
+                    child: rounded(
+                      ownTitleBar
+                          ? NowPlayingPanel(
+                              panel: panel,
+                              endRoom: SeamlessButtons.fromPanelEnd,
+                              hideAtStart: true,
+                              // Its heading in line with the window's
+                              // buttons over it.
+                              top: Space.xs,
+                            )
+                          : NowPlayingPanel(panel: panel),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

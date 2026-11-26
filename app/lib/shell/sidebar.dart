@@ -15,8 +15,10 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/wordmark.dart';
@@ -168,7 +170,16 @@ class _Item {
 /// The desktop's left side: where to go, and the library itself, always at
 /// hand.
 class Sidebar extends ConsumerStatefulWidget {
-  const Sidebar({super.key, required this.selected, required this.onSelected});
+  const Sidebar({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+    this.account = false,
+  });
+
+  /// Whether the account button is at its top, by the app's name: where
+  /// the window's own buttons have the page's corner.
+  final bool account;
 
   /// The window width below which the sidebar shows covers only.
   static const foldBelow = 1000.0;
@@ -342,7 +353,32 @@ class _SidebarState extends ConsumerState<Sidebar> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (!collapsed) const _Wordmark(),
+                    // At the top of the window, where nothing is pressed,
+                    // it moves the window.
+                    if (widget.account && collapsed)
+                      const WindowDragArea(
+                        child: Padding(
+                          padding: EdgeInsets.only(top: Space.sm),
+                          child: Center(child: AccountButton()),
+                        ),
+                      )
+                    else if (widget.account)
+                      const WindowDragArea(
+                        child: Row(
+                          children: [
+                            Expanded(child: _Wordmark()),
+                            Padding(
+                              padding: EdgeInsets.only(
+                                top: Space.xs,
+                                right: Space.md,
+                              ),
+                              child: AccountButton(size: 28),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (!collapsed)
+                      const _Wordmark(),
                     // Each answers to the panel's edges, with no gap.
                     _NavItem(
                       destination: Destination.home,
@@ -436,7 +472,8 @@ class _Wordmark extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(20, 6 + Space.sm, 16, 10),
-    child: const ExcludeSemantics(child: Wordmark()),
+    // Not pressed, so that the window is moved from it.
+    child: const IgnorePointer(child: ExcludeSemantics(child: Wordmark())),
   );
 }
 

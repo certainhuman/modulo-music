@@ -10,6 +10,22 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 
+/// What a desktop page leaves free at its top right corner, for what sits
+/// over it there: the account button, and in the seamless way of the
+/// title bar the window's buttons too.
+class CornerRoom extends InheritedWidget {
+  const CornerRoom({super.key, required this.room, required super.child});
+
+  final double room;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<CornerRoom>()?.room ??
+      AccountButton.cornerRoom;
+
+  @override
+  bool updateShouldNotify(CornerRoom oldWidget) => room != oldWidget.room;
+}
+
 /// The signed-in person's initial, in a circle: opens Settings, and for
 /// administrators Administration, or signs them out. While upgrades they
 /// asked for wait or are under way, it is marked with how many and how far

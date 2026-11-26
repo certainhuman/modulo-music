@@ -2,7 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/auth/session.dart';
+import 'package:modulo/shell/adaptive_shell.dart' show desktopBreakpoint;
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 
 /// How the window is: maximized or not, and whether it has the focus.
 @immutable
@@ -25,16 +28,13 @@ abstract final class WindowChrome {
   static const channel = MethodChannel('modulo/window');
 
   /// Asks the runner to take the system's title bar away and leave the top
-  /// of the window to [WindowTitleBar], answering whether it did. It does
-  /// not where the runner cannot, as on other systems, or one built before
-  /// it could; the system's title bar stays then.
+  /// of the window to the app, answering whether it did. It does not where
+  /// the runner cannot, as on other systems, or one built before it could;
+  /// the system's title bar stays then.
   static Future<WindowState?> takeOver() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return null;
     try {
-      final state = await channel.invokeMethod<Object?>('enable', {
-        'captionHeight': WindowTitleBar.height,
-        'buttonsWidth': WindowTitleBar.buttonsWidth,
-      });
+      final state = await channel.invokeMethod<Object?>('enable');
       return WindowState.from(state);
     } on MissingPluginException {
       return null;
@@ -47,6 +47,16 @@ abstract final class WindowChrome {
       channel.invokeMethod<void>('toggleMaximize');
 
   static Future<void> close() => channel.invokeMethod<void>('close');
+
+  /// Lets the system move the window with the pointer, its left button
+  /// held, as from the caption it had: snapping to the screen's edges, and
+  /// out of being maximized.
+  static Future<void> startDrag() => channel.invokeMethod<void>('startDrag');
+
+  /// Shows the window's menu from the system, where the pointer is, as a
+  /// right click on the caption it had did.
+  static Future<void> showSystemMenu() =>
+      channel.invokeMethod<void>('showSystemMenu');
 }
 
 /// How the window was when the app took its title bar over, or `null`
@@ -70,8 +80,59 @@ final windowStateProvider = NotifierProvider<WindowStateNotifier, WindowState>(
   WindowStateNotifier.new,
 );
 
-/// The app in its window: under the app's own title bar where it has taken
-/// that over, and as it is otherwise.
+/// The window's buttons over the desktop shell: drawn as the app's own
+/// round buttons, in line with the top row of the panel furthest right, or
+/// of the full player while it is up.
+abstract final class SeamlessButtons {
+  static const size = 40.0;
+  static const gap = 4.0;
+  static const width = 3 * size + 2 * gap;
+
+  /// The page's top row, whose middle they line up with.
+  static const _pageRow = 56.0;
+
+  /// How far they are from the right of the window, and from its top.
+  static double inset({required bool player}) =>
+      player ? Space.sm + Space.xs : Space.sm + (_pageRow - size) / 2;
+
+  /// How far in from the right of the panel furthest right they reach:
+  /// what else is at the top of that panel keeps clear of it.
+  static final fromPanelEnd = inset(player: false) - Space.sm + width;
+}
+
+/// How many full players are up: while one is, the window's buttons line
+/// up with its top row rather than a panel's.
+class FullPlayersUp extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  // Told after a frame, by when the app may have been put away.
+  void up() {
+    if (ref.mounted) state++;
+  }
+
+  void down() {
+    if (ref.mounted) state--;
+  }
+}
+
+final fullPlayersUpProvider = NotifierProvider<FullPlayersUp, int>(
+  FullPlayersUp.new,
+);
+
+/// What the full player's top row leaves at its end for the window's
+/// buttons over it.
+final playerCornerRoomProvider = Provider<double>(
+  (ref) => ref.watch(windowChromeProvider) == null
+      ? 0
+      : SeamlessButtons.width + SeamlessButtons.inset(player: true),
+);
+
+/// The app in its window, where it has taken the title bar over. Over the
+/// desktop shell there is no strip along the top: the panels reach it, and
+/// the window's buttons are in the top row of the one furthest right. Over
+/// anything else, as signing in or a phone's shell in a narrow window, a
+/// strip along the top holds them.
 class WindowFrame extends ConsumerWidget {
   const WindowFrame({super.key, required this.child});
 
@@ -80,76 +141,192 @@ class WindowFrame extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (ref.watch(windowChromeProvider) == null) return child;
+    final shell =
+        ref.watch(sessionProvider.select((session) => session.value != null)) &&
+        MediaQuery.sizeOf(context).width >= desktopBreakpoint;
+    if (shell) {
+      final inset = SeamlessButtons.inset(
+        player: ref.watch(fullPlayersUpProvider) > 0,
+      );
+      // Maximized, the window's corner is the screen's: the buttons reach
+      // up to its top and the last to its corner, where the pointer is
+      // thrown to close the window.
+      final maximized = ref.watch(
+        windowStateProvider.select((window) => window.maximized),
+      );
+      return Stack(
+        children: [
+          Positioned.fill(child: child),
+          Positioned(
+            top: maximized ? 0 : inset,
+            right: maximized ? 0 : inset,
+            child: _OwnOverlay(
+              child: CaptionButtons(
+                height: SeamlessButtons.size,
+                round: true,
+                reach: maximized
+                    ? EdgeInsets.only(top: inset, right: inset)
+                    : EdgeInsets.zero,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Stack(
       children: [
         Positioned.fill(top: WindowTitleBar.height, child: child),
-        // The bar's tooltips need an overlay, and the navigator's is below
-        // it. An overlay covering the app, above the navigator, makes the
-        // framework send semantics updates the Windows engine refuses
-        // ("Failed to update ui::AXTree"), as the seek bar's comment
-        // explains for sliders. So the bar has one of its own, its size,
-        // inside a semantics node of its own, and is painted after the
-        // page, so a tooltip can hang below it over the page.
-        Positioned(
+        const Positioned(
           top: 0,
           left: 0,
           right: 0,
-          child: Overlay.wrap(
-            clipBehavior: Clip.none,
-            alwaysSizeToContent: true,
-            child: Semantics(container: true, child: const WindowTitleBar()),
-          ),
+          child: _OwnOverlay(child: WindowTitleBar()),
         ),
       ],
     );
   }
 }
 
-/// The strip along the top of the window: empty, so it moves the window
-/// as the system's caption would (the runner sees to that), and with the
-/// buttons that minimize, maximize and close it at the right.
-class WindowTitleBar extends ConsumerWidget {
+/// The window's buttons need an overlay for their tooltips, and the
+/// navigator's is below them. An overlay covering the app, above the
+/// navigator, makes the framework send semantics updates the Windows engine
+/// refuses ("Failed to update ui::AXTree"), as the seek bar's comment
+/// explains for sliders. So they have one of their own, their size, inside
+/// a semantics node of its own, painted after the page, so that a tooltip
+/// can hang below them over the page.
+class _OwnOverlay extends StatelessWidget {
+  const _OwnOverlay({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Overlay.wrap(
+    clipBehavior: Clip.none,
+    alwaysSizeToContent: true,
+    child: Semantics(container: true, child: child),
+  );
+}
+
+/// The strip along the top of the window where the desktop shell is not
+/// shown: empty, so it moves the window, with the buttons that minimize,
+/// maximize and close it at the right.
+class WindowTitleBar extends StatelessWidget {
   const WindowTitleBar({super.key});
 
   static const height = 32.0;
   static const _buttonWidth = 46.0;
-  static const buttonsWidth = _buttonWidth * 3;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: ModuloColors.of(context).canvas,
+    child: const SizedBox(
+      height: height,
+      child: Row(
+        children: [
+          Expanded(child: WindowDragArea(child: SizedBox.expand())),
+          CaptionButtons(height: height),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Where the app has the window's title bar, [child] moves the window
+/// wherever nothing on it is pressed: dragged, it takes the window with it,
+/// double-clicked it maximizes or restores the window, and right-clicked it
+/// shows the window's menu, all as the system's caption did. Words on it
+/// that should move the window too are kept from being pressed with
+/// [IgnorePointer]. Elsewhere it is just [child].
+class WindowDragArea extends ConsumerWidget {
+  const WindowDragArea({super.key, required this.child});
+
+  final Widget child;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colors = ModuloColors.of(context);
+    if (ref.watch(windowChromeProvider) == null) return child;
+    // Laid out as [child] would be without it.
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            // What it does is the window's, which a screen reader reaches
+            // through the window's own buttons and menu.
+            excludeFromSemantics: true,
+            onPanStart: (_) => WindowChrome.startDrag(),
+            onDoubleTap: WindowChrome.toggleMaximize,
+            onSecondaryTapUp: (_) => WindowChrome.showSystemMenu(),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+/// The buttons that minimize, maximize and close the window, [height]
+/// tall: drawn as Windows draws its own, or, [round], as the app's own
+/// buttons. [reach] is room around them that is pressed as they are: at
+/// the top for all of them, at the right for the last.
+class CaptionButtons extends ConsumerWidget {
+  const CaptionButtons({
+    super.key,
+    required this.height,
+    this.round = false,
+    this.reach = EdgeInsets.zero,
+  });
+
+  final double height;
+  final bool round;
+  final EdgeInsets reach;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final window = ref.watch(windowStateProvider);
+    final gap = round ? const SizedBox(width: SeamlessButtons.gap) : null;
+    final above = EdgeInsets.only(top: reach.top);
     // Like the system's, its buttons are left out when moving through the
-    // app with Tab.
+    // app with Tab. A Material of its own for the glyphs' text style, where
+    // they sit over the page rather than in the strip.
     return ExcludeFocus(
       child: Material(
-        color: colors.canvas,
-        child: SizedBox(
-          height: height,
-          child: Row(
-            children: [
-              const Spacer(),
-              _CaptionButton(
-                tooltip: 'Minimize',
-                glyph: _Glyph.minimize,
-                active: window.active,
-                onPressed: WindowChrome.minimize,
-              ),
-              _CaptionButton(
-                tooltip: window.maximized ? 'Restore' : 'Maximize',
-                glyph: window.maximized ? _Glyph.restore : _Glyph.maximize,
-                active: window.active,
-                onPressed: WindowChrome.toggleMaximize,
-              ),
-              _CaptionButton(
-                tooltip: 'Close',
-                glyph: _Glyph.close,
-                active: window.active,
-                closes: true,
-                onPressed: WindowChrome.close,
-              ),
-            ],
-          ),
+        type: MaterialType.transparency,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _CaptionButton(
+              tooltip: 'Minimize',
+              glyph: _Glyph.minimize,
+              active: window.active,
+              height: height,
+              round: round,
+              reach: above,
+              onPressed: WindowChrome.minimize,
+            ),
+            ?gap,
+            _CaptionButton(
+              tooltip: window.maximized ? 'Restore' : 'Maximize',
+              glyph: window.maximized ? _Glyph.restore : _Glyph.maximize,
+              active: window.active,
+              height: height,
+              round: round,
+              reach: above,
+              onPressed: WindowChrome.toggleMaximize,
+            ),
+            ?gap,
+            _CaptionButton(
+              tooltip: 'Close',
+              glyph: _Glyph.close,
+              active: window.active,
+              closes: true,
+              height: height,
+              round: round,
+              reach: reach,
+              onPressed: WindowChrome.close,
+            ),
+          ],
         ),
       ),
     );
@@ -175,11 +352,22 @@ class _CaptionButton extends StatefulWidget {
     required this.glyph,
     required this.active,
     required this.onPressed,
+    required this.height,
+    required this.round,
+    required this.reach,
     this.closes = false,
   });
 
   final String tooltip;
   final _Glyph glyph;
+  final double height;
+
+  /// A circle [height] across, as the app's own buttons, rather than a
+  /// rectangle as Windows' own.
+  final bool round;
+
+  /// Room around it that is pressed as it is.
+  final EdgeInsets reach;
 
   /// Whether the window has the focus; the glyph is dimmed when not.
   final bool active;
@@ -225,26 +413,36 @@ class _CaptionButtonState extends State<_CaptionButton> {
             _pressed = false;
           }),
           child: GestureDetector(
+            // All of it, the room around it too.
+            behavior: HitTestBehavior.opaque,
             onTapDown: (_) => setState(() => _pressed = true),
             onTapCancel: () => setState(() => _pressed = false),
             onTap: () {
               setState(() => _pressed = false);
               widget.onPressed();
             },
-            child: ColoredBox(
-              color: background,
-              child: SizedBox(
-                width: WindowTitleBar._buttonWidth,
-                height: WindowTitleBar.height,
-                child: Center(
-                  child: ExcludeSemantics(
-                    child: Text(
-                      String.fromCharCode(widget.glyph.codePoint),
-                      style: TextStyle(
-                        fontFamily: 'Segoe Fluent Icons',
-                        fontFamilyFallback: const ['Segoe MDL2 Assets'],
-                        fontSize: 10,
-                        color: foreground,
+            child: Padding(
+              padding: widget.reach,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: background,
+                  shape: widget.round ? BoxShape.circle : BoxShape.rectangle,
+                ),
+                child: SizedBox(
+                  width: widget.round
+                      ? widget.height
+                      : WindowTitleBar._buttonWidth,
+                  height: widget.height,
+                  child: Center(
+                    child: ExcludeSemantics(
+                      child: Text(
+                        String.fromCharCode(widget.glyph.codePoint),
+                        style: TextStyle(
+                          fontFamily: 'Segoe Fluent Icons',
+                          fontFamilyFallback: const ['Segoe MDL2 Assets'],
+                          fontSize: 10,
+                          color: foreground,
+                        ),
                       ),
                     ),
                   ),

@@ -6,6 +6,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_flight.dart';
@@ -469,42 +470,50 @@ class PageTopBar extends ConsumerWidget {
       duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
       color: color ?? colors.panel,
       height: height,
-      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back),
-            style: IconButton.styleFrom(
-              backgroundColor: const Color(0x66000000),
-              foregroundColor: theme.colorScheme.onSurface,
-            ),
-            onPressed: () => goBack(ref),
-          ),
-          const SizedBox(width: Space.md),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: Motion.hover,
-              layoutBuilder: (current, previous) => Stack(
-                alignment: Alignment.centerLeft,
-                children: [...previous, ?current],
+      // Where the app has the window's title bar, what is not pressed on
+      // the bar moves the window: the name on it too.
+      child: WindowDragArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Back',
+                icon: const Icon(Icons.arrow_back),
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0x66000000),
+                  foregroundColor: theme.colorScheme.onSurface,
+                ),
+                onPressed: () => goBack(ref),
               ),
-              // Only there once the header's own name has gone, and not
-              // read out twice even then: the header has the same words.
-              child: title != null && showTitle
-                  ? ExcludeSemantics(
-                      child: Text(
-                        title,
-                        style: theme.textTheme.titleLarge,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: IgnorePointer(
+                  child: AnimatedSwitcher(
+                    duration: Motion.hover,
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [...previous, ?current],
+                    ),
+                    // Only there once the header's own name has gone, and not
+                    // read out twice even then: the header has the same words.
+                    child: title != null && showTitle
+                        ? ExcludeSemantics(
+                            child: Text(
+                              title,
+                              style: theme.textTheme.titleLarge,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+              ...actions,
+            ],
           ),
-          ...actions,
-        ],
+        ),
       ),
     );
   }

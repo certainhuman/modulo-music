@@ -408,26 +408,28 @@ void main() {
       }
     }
 
-    testWidgets("the title bar's buttons, their tooltips under them", (
+    testWidgets("the window's buttons, their tooltips under them", (
       tester,
     ) async {
       await pumpApp(tester, desktop, window: const WindowState());
       final pointer = await mouse(tester);
+      Finder buttons(Finder matching) =>
+          find.descendant(of: find.byType(CaptionButtons), matching: matching);
 
-      await pointAt(
-        tester,
-        pointer,
-        find.descendant(
-          of: find.byType(WindowTitleBar),
-          matching: find.byTooltip('Minimize'),
-        ),
-      );
+      await pointAt(tester, pointer, buttons(find.byTooltip('Minimize')));
       // Shown below the button, hanging over the page, rather than above
       // it, off the top of the window.
       expect(
         tester.getRect(find.text('Minimize')).top,
-        greaterThan(WindowTitleBar.height / 2),
+        greaterThan(tester.getCenter(buttons(find.byTooltip('Minimize'))).dy),
       );
+      await pointAt(tester, pointer, buttons(find.byType(Tooltip)));
+      expect(binding.tree.violations, isEmpty);
+    });
+
+    testWidgets("the strip's buttons, over signing in", (tester) async {
+      await pumpApp(tester, desktop, window: const WindowState(), token: null);
+      final pointer = await mouse(tester);
       await pointAt(
         tester,
         pointer,
@@ -435,6 +437,10 @@ void main() {
           of: find.byType(WindowTitleBar),
           matching: find.byType(Tooltip),
         ),
+      );
+      expect(
+        tester.getRect(find.text('Close')).top,
+        greaterThan(WindowTitleBar.height / 2),
       );
       expect(binding.tree.violations, isEmpty);
     });

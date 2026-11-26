@@ -7,6 +7,7 @@ import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/app_shortcuts.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/widgets/wheel_glide.dart';
 import 'package:modulo/widgets/wordmark.dart';
 
 /// The system's navigation bar, where a phone has one with buttons, is
@@ -49,6 +50,8 @@ class _ModuloAppState extends State<ModuloApp> {
       theme: _theme,
       darkTheme: _theme,
       themeMode: ThemeMode.dark,
+      // A mouse wheel glides every list rather than jump it.
+      scrollBehavior: const GlidingScrollBehavior(),
       navigatorKey: _navigator,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: _systemBars,

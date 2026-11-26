@@ -27,7 +27,7 @@ use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-pub use party::{MAX_INVITED, PartyMode, Refused};
+pub use party::{MAX_LISTENING, PartyMode, Refused};
 
 /// The most entries a queue may have.
 pub const MAX_QUEUE: usize = 2000;
@@ -432,18 +432,17 @@ impl Devices {
 
     /// The `welcome` frame for a device just connected: its own ID, every
     /// device of the account, queues and all, the server's time (Unix
-    /// milliseconds), which commands are dated by, the party it is in, if
-    /// any, and the parties its account is invited to.
+    /// milliseconds), which commands are dated by, and the party it is in,
+    /// if any.
     pub async fn welcome(&self, account: Uuid, session: Uuid) -> sqlx::Result<String> {
         let devices = self.list(account).await?;
-        let (party, invites) = self.lock().parties_for(account, session);
+        let party = self.lock().party_for(account, session);
         Ok(json!({
             "type": "welcome",
             "device_id": session,
             "devices": devices,
             "now": now_ms(),
             "party": party,
-            "invites": invites,
         })
         .to_string())
     }
@@ -501,12 +500,6 @@ impl Devices {
         }
     }
 
-    /// Sends `frame` to every connected device of `account`, as when
-    /// something is sent to it.
-    pub fn tell(&self, account: Uuid, frame: &str) {
-        self.lock().send_to_account(account, frame);
-    }
-
     /// Starts a listen party hosted by `session` of `account`, whose
     /// username is `username`, or changes the mode of the one it hosts.
     pub fn party_start(&self, account: Uuid, session: Uuid, username: &str, mode: PartyMode) {
@@ -524,35 +517,6 @@ impl Devices {
         Ok(())
     }
 
-    /// Invites `accounts` to the party `session` hosts: those who can sign
-    /// in, but for the host.
-    pub async fn party_invite(
-        &self,
-        session: Uuid,
-        accounts: &[Uuid],
-    ) -> sqlx::Result<Result<(), Refused>> {
-        if let Err(refused) = self.lock().hosted_here(session) {
-            return Ok(Err(refused));
-        }
-        let mut people = Vec::new();
-        for account in accounts.iter().take(MAX_INVITED + 1) {
-            let username: Option<String> =
-                sqlx::query_scalar("SELECT username FROM account WHERE id = ? AND disabled = 0")
-                    .bind(account)
-                    .fetch_optional(&self.db)
-                    .await?;
-            if let Some(username) = username {
-                people.push((*account, username));
-            }
-        }
-        Ok(self.lock().invite(session, &people))
-    }
-
-    /// Takes `who` out of the party `session` hosts.
-    pub fn party_remove(&self, session: Uuid, who: Uuid) -> Result<(), Refused> {
-        self.lock().remove_from_party(session, who)
-    }
-
     /// Ends the party `session` hosts.
     pub fn party_end(&self, session: Uuid) -> Result<(), Refused> {
         let mut hub = self.lock();
@@ -561,9 +525,16 @@ impl Devices {
         Ok(())
     }
 
-    /// Has `session` of `account` listen to party `id`.
-    pub fn party_join(&self, account: Uuid, session: Uuid, id: Uuid) -> Result<(), Refused> {
-        self.lock().join(account, session, id)
+    /// Has `session` of `account`, whose username is `username`, listen to
+    /// the party whose code is `code`.
+    pub fn party_join(
+        &self,
+        account: Uuid,
+        session: Uuid,
+        username: &str,
+        code: &str,
+    ) -> Result<(), Refused> {
+        self.lock().join(account, session, username, code)
     }
 
     /// Has `account` stop listening to its party, if it listens on

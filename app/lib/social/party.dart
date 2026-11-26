@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/server/models.dart';
@@ -31,27 +33,22 @@ enum PartyMode {
   };
 }
 
-/// Someone invited to a party.
+/// Someone listening to a party.
 class PartyPerson {
   const PartyPerson({
     required this.accountId,
     required this.username,
-    this.listening = false,
     this.online = false,
   });
 
   factory PartyPerson.fromJson(Json json) => PartyPerson(
     accountId: json['account_id'] as String,
     username: json['username'] as String? ?? '',
-    listening: json['listening'] as bool? ?? false,
     online: json['online'] as bool? ?? false,
   );
 
   final String accountId;
   final String username;
-
-  /// Whether they have joined.
-  final bool listening;
 
   /// Whether the device they listen on is connected.
   final bool online;
@@ -65,6 +62,7 @@ class Party {
     required this.hostAccount,
     required this.host,
     required this.mode,
+    this.code = '',
     this.people = const [],
   });
 
@@ -106,6 +104,7 @@ class Party {
       hostAccount: host['account_id'] as String? ?? '',
       host: device,
       mode: PartyMode.of(json['mode']),
+      code: json['code'] as String? ?? '',
       people: [
         for (final person in json['people'] as List<dynamic>? ?? const [])
           if (person case final Json person) PartyPerson.fromJson(person),
@@ -133,46 +132,40 @@ class Party {
   final String id;
   final String hostAccount;
 
+  /// What others on the server join it with: six letters and digits.
+  final String code;
+
+  /// [code] as it is shown, and read out: in two threes.
+  String get spacedCode =>
+      code.length == 6 ? '${code.substring(0, 3)} ${code.substring(3)}' : code;
+
   /// The host's device, as the party is told of it: what it plays.
   final RemoteDevice host;
 
   String get hostName => host.name;
   final PartyMode mode;
 
-  /// Those invited, and whether each listens.
+  /// Those listening, by name.
   final List<PartyPerson> people;
-
-  List<PartyPerson> get listening => [
-    for (final person in people)
-      if (person.listening) person,
-  ];
 
   Party copyWith({RemoteDevice? host}) => Party(
     id: id,
     hostAccount: hostAccount,
     host: host ?? this.host,
     mode: mode,
+    code: code,
     people: people,
   );
 }
 
-/// The party this device is in, if any, and those its account is invited
-/// to.
+/// The party this device is in, if any.
 class PartyState {
-  const PartyState({
-    this.party,
-    this.hosting = false,
-    this.invites = const [],
-    this.sittingOut = false,
-  });
+  const PartyState({this.party, this.hosting = false, this.sittingOut = false});
 
   final Party? party;
 
   /// Whether this device is the party's host, rather than listening.
   final bool hosting;
-
-  /// Parties its account is invited to and not in.
-  final List<Party> invites;
 
   /// Whether this device, listening, has paused itself: it follows again
   /// once played.
@@ -184,12 +177,10 @@ class PartyState {
   PartyState copyWith({
     Party? Function()? party,
     bool? hosting,
-    List<Party>? invites,
     bool? sittingOut,
   }) => PartyState(
     party: party == null ? this.party : party(),
     hosting: hosting ?? this.hosting,
-    invites: invites ?? this.invites,
     sittingOut: sittingOut ?? this.sittingOut,
   );
 }
@@ -205,4 +196,37 @@ class PartyNotifier extends Notifier<PartyState> {
 /// Filled in by the devices channel.
 final partyProvider = NotifierProvider<PartyNotifier, PartyState>(
   PartyNotifier.new,
+);
+
+/// Whether the player's own controls are the host's to use, this device
+/// listening to a party in which those listening may not change what
+/// plays: they look it, and say so when pressed. Play and pause, and the
+/// volume, stay this device's.
+final heldByHostProvider = Provider<bool>((ref) {
+  final state = ref.watch(partyProvider);
+  return state.following && state.party!.mode != PartyMode.everyone;
+});
+
+/// A few words on the listen party, for a moment: what those listening
+/// can't do, as they try it, and who has come to listen. Spoken where the
+/// platform speaks such things, and said by the party's button, which
+/// lights up while they are.
+class PartyHintNotifier extends Notifier<String?> {
+  Timer? _timer;
+
+  @override
+  String? build() {
+    ref.onDispose(() => _timer?.cancel());
+    return null;
+  }
+
+  void say(String hint) {
+    _timer?.cancel();
+    state = hint;
+    _timer = Timer(const Duration(seconds: 4), () => state = null);
+  }
+}
+
+final partyHintProvider = NotifierProvider<PartyHintNotifier, String?>(
+  PartyHintNotifier.new,
 );

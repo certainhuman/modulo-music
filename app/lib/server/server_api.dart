@@ -974,30 +974,6 @@ class ServerApi {
         ),
       );
 
-  // --- Sending ----------------------------------------------------------------
-
-  /// Sends the track, album or playlist [id] to the accounts [to]. A
-  /// playlist must be the signed-in person's own, and is shared with them.
-  Future<void> send(SendKind kind, String id, List<String> to) =>
-      _post(['api', 'v1', 'sends'], {'to': to, 'kind': kind.name, 'id': id});
-
-  /// What was sent to the signed-in person, the newest first.
-  Future<List<Send>> sends() async {
-    final body = await _get(['api', 'v1', 'sends']);
-    return [
-      for (final item in body['items'] as List<dynamic>)
-        ?Send.fromJson(item as Json),
-    ];
-  }
-
-  /// Notes that something sent has been opened.
-  Future<void> sendSeen(String id) =>
-      _post(['api', 'v1', 'sends', id, 'seen'], null);
-
-  /// Puts something sent away.
-  Future<void> dismissSend(String id) =>
-      _send('DELETE', ['api', 'v1', 'sends', id]);
-
   // --- Better audio ---------------------------------------------------------
 
   List<String> _upgradePath(String kind, String id) => [

@@ -15,7 +15,6 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
-import 'package:modulo/social/send_to.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_placeholder.dart';
@@ -534,13 +533,6 @@ class _Header extends ConsumerWidget {
                     enabled: online,
                     value: () => showShareDialog(context, playlist),
                     child: const Text('Share…'),
-                  ),
-                  sendToMenuItem(
-                    context,
-                    ref,
-                    kind: SendKind.playlist,
-                    id: playlistId,
-                    title: playlist.name,
                   ),
                   PopupMenuItem(
                     enabled: online,

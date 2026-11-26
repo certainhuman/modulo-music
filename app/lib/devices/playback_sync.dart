@@ -22,7 +22,6 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_follow.dart';
-import 'package:modulo/social/sends.dart';
 
 /// Music on its way from one device to another: it plays on where it was
 /// until the other is heard from.
@@ -166,24 +165,18 @@ final devicesProvider = NotifierProvider<DevicesNotifier, DevicesState>(
   DevicesNotifier.new,
 );
 
-/// Something about other devices to tell the person in passing, with what
-/// to do about it, if anything.
+/// Something about other devices to tell the person in passing.
 class DeviceNotice {
-  const DeviceNotice(this.message, {this.action, this.onAction});
+  const DeviceNotice(this.message);
 
   final String message;
-
-  /// What pressing [onAction] does, in a word or two.
-  final String? action;
-  final void Function()? onAction;
 }
 
 class DeviceNotices extends Notifier<DeviceNotice?> {
   @override
   DeviceNotice? build() => null;
 
-  void say(String message, {String? action, void Function()? onAction}) =>
-      state = DeviceNotice(message, action: action, onAction: onAction);
+  void say(String message) => state = DeviceNotice(message);
 }
 
 final deviceNoticeProvider = NotifierProvider<DeviceNotices, DeviceNotice?>(
@@ -618,9 +611,8 @@ class PlaybackSync {
     );
   }
 
-  void _say(String message, {String? action, void Function()? onAction}) => _ref
-      .read(deviceNoticeProvider.notifier)
-      .say(message, action: action, onAction: onAction);
+  void _say(String message) =>
+      _ref.read(deviceNoticeProvider.notifier).say(message);
 
   // --- What the server says ------------------------------------------------
 
@@ -666,7 +658,7 @@ class PlaybackSync {
         _quickestTrip = null;
         _clocked = 0;
         _sendClock();
-        _heardParty(frame['party'], now: now, invites: frame['invites']);
+        _heardParty(frame['party'], now: now);
         _queueToSend = true;
         // Whatever it was told before may not have reached it.
         _told = null;
@@ -714,41 +706,16 @@ class PlaybackSync {
         _heardParty(frame['party'], now: now);
       case 'party_state':
         _heardHost(frame, now);
-      case 'party_invited':
-        final invited = Party.fromJson(frame['party'], now: now);
-        if (invited == null) return;
-        final state = _partyState;
-        _party = state.copyWith(
-          invites: [
-            for (final party in state.invites)
-              if (party.id != invited.id) party,
-            invited,
-          ],
-        );
-        _say(
-          '${invited.hostName} invited you to a listen party.',
-          action: 'Join',
-          onAction: () => joinParty(invited.id),
-        );
       case 'party_ended':
         _partyEnded('${frame['party']}', frame['reason']);
       case 'party_refused':
         _say(switch (frame['reason']) {
           'ended' => 'That listen party has ended.',
-          'not_invited' => "You aren't invited to that listen party.",
+          'no_party' => 'No listen party has that code.',
           'hosting' => 'End your own listen party first.',
-          'full' => 'As many as can be are invited already.',
+          'full' => 'As many as can be listen to that party already.',
           _ => "That can't be done in the listen party.",
         });
-      case 'sent':
-        final sent = _ref.read(sendsProvider.notifier).heard(frame['send']);
-        if (sent != null) {
-          _say(
-            '${sent.from.username} sent you ${sent.title}.',
-            action: 'Open',
-            onAction: () => _ref.read(sendsProvider.notifier).open(sent),
-          );
-        }
       case 'replaced':
         _replaced = true;
       case 'error':
@@ -790,9 +757,8 @@ class PlaybackSync {
 
   // --- Listen parties -----------------------------------------------------------
 
-  /// Takes in what the server says of the party this device is in, and,
-  /// where it says, the parties its account is invited to.
-  void _heardParty(Object? json, {required DateTime now, Object? invites}) {
+  /// Takes in what the server says of the party this device is in.
+  void _heardParty(Object? json, {required DateTime now}) {
     final before = _partyState;
     final party = Party.fromJson(
       json,
@@ -800,30 +766,22 @@ class PlaybackSync {
       now: now,
       serverAhead: _serverAhead,
     );
-    var invited = before.invites;
-    if (invites is List<dynamic>) {
-      invited = [
-        for (final invite in invites) ?Party.fromJson(invite, now: now),
-      ];
-    }
     final hosting = party != null && party.host.id == _devices.thisDevice;
     _party = PartyState(
       party: party,
       hosting: hosting,
-      invites: [
-        for (final invite in invited)
-          if (invite.id != party?.id) invite,
-      ],
       sittingOut: party != null && party.id == before.party?.id
           ? before.sittingOut
           : false,
     );
-    // The host hears who has come.
+    // The host hears who has come, by the party's button, which counts them.
     final was = before.party;
     if (was != null && hosting && was.id == party.id) {
-      for (final person in party.listening) {
-        if (!was.listening.any((old) => old.accountId == person.accountId)) {
-          _say('${person.username} is listening along.');
+      for (final person in party.people) {
+        if (!was.people.any((old) => old.accountId == person.accountId)) {
+          _ref
+              .read(partyHintProvider.notifier)
+              .say('${person.username} is listening along');
         }
       }
     }
@@ -856,19 +814,14 @@ class PlaybackSync {
     _party = PartyState(
       party: party == null ? state.party : null,
       hosting: party == null && hosting,
-      invites: [
-        for (final invite in state.invites)
-          if (invite.id != id) invite,
-      ],
       sittingOut: party == null && state.sittingOut,
     );
-    // An invitation gone, or the host's own doing.
+    // Another party's, or the host's own doing.
     if (party == null || hosting) return;
     final host = party.hostName;
     final said = switch (reason) {
       'ended' => '$host ended the listen party.',
       'host_gone' => "$host's listen party ended: their device went away.",
-      'removed' => '$host took you out of the listen party.',
       'moved' => 'You listen along on another device now.',
       _ => null,
     };
@@ -895,19 +848,12 @@ class PlaybackSync {
   void setPartyMode(PartyMode mode) =>
       _sendFrame({'type': 'party_mode', 'mode': mode.name});
 
-  /// Invites the accounts with [accountIds] to this device's party.
-  void inviteToParty(List<String> accountIds) =>
-      _sendFrame({'type': 'party_invite', 'accounts': accountIds});
-
-  /// Takes the account with [accountId] out of this device's party.
-  void removeFromParty(String accountId) =>
-      _sendFrame({'type': 'party_remove', 'account': accountId});
-
   /// Ends this device's party.
   void endParty() => _sendFrame({'type': 'party_end'});
 
-  /// Listens to the party with [id] on this device.
-  void joinParty(String id) => _sendFrame({'type': 'party_join', 'party': id});
+  /// Listens on this device to the party whose code is [code], as typed.
+  void joinParty(String code) =>
+      _sendFrame({'type': 'party_join', 'code': code});
 
   /// Stops listening to the party. What plays here plays on.
   void leaveParty() => _sendFrame({'type': 'party_leave'});
@@ -921,11 +867,17 @@ class PlaybackSync {
     final host = party.host;
     bool ask() {
       final version = host.state?.queueVersion;
-      return _link.command(host, action, {
+      final sent = _link.command(host, action, {
         ...arguments,
         if (arguments.containsKey('queue_version') && version != null)
           'queue_version': version,
       });
+      // A change to the queue is made here as well, at once: the host's
+      // queue as it was is not to undo it while the change is on its way.
+      if (sent && const {'move', 'remove', 'clear_up_next'}.contains(action)) {
+        _follower.asked();
+      }
+      return sent;
     }
 
     if (party.mode == PartyMode.everyone) {
@@ -944,11 +896,15 @@ class PlaybackSync {
         return null;
     }
     if (party.mode.allows(action)) return ask();
-    _say(
-      party.mode == PartyMode.add
-          ? '${party.hostName} controls the music. You can add songs.'
-          : '${party.hostName} controls the music.',
-    );
+    // Said where the player says whose music it is, by what was pressed,
+    // rather than over the controls.
+    _ref
+        .read(partyHintProvider.notifier)
+        .say(
+          party.mode == PartyMode.add
+              ? '${party.hostName} controls the music · you can add songs'
+              : '${party.hostName} controls the music',
+        );
     return false;
   }
 
@@ -1175,12 +1131,12 @@ class PlaybackSync {
           whoControls();
         }
       case 'move':
-        final at = _placeOf(command, number('from'));
+        final at = _placeOf(command, number('from_index'));
         if (at == null) return changed;
         whoControls();
         await controller.moveInQueue(
           at,
-          _window.start + number('to'),
+          _window.start + number('to_index'),
           here: true,
         );
       case 'remove':

@@ -5,7 +5,6 @@ import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
-import 'package:modulo/social/party.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -13,14 +12,13 @@ import 'package:modulo/widgets/bits.dart';
 
 /// Where the music is, when that is not simply here: what is said of it,
 /// whether it is waited for, whether the device controlled is out of touch,
-/// where it is another device's own music that is spoken of, that device,
-/// and whether it is a listen party's.
+/// and, where it is another device's own music that is spoken of, that
+/// device.
 typedef WhereLine = ({
   String text,
   bool waits,
   bool outOfTouch,
   RemoteDevice? elsewhere,
-  bool together,
 });
 
 /// What there is to say of where the music is, if anything: music on its
@@ -32,23 +30,19 @@ typedef WhereLine = ({
 /// [inPlayer] is for where the player's own track is shown, which is about
 /// what is in it: what other devices happen to play is left out. [onPhone]
 /// adds what waits, paused, on another device, for a phone with nothing
-/// here, which then has no mini player to find the devices by. In a listen
-/// [party], it says whose music this is, or how many listen along.
+/// here, which then has no mini player to find the devices by.
 WhereLine? whereLine(
   PlaybackState playback,
   DevicesState devices, {
   required bool inPlayer,
   required bool onPhone,
-  PartyState party = const PartyState(),
 }) {
   final remote = playback.remote;
   final moving = devices.moving;
-  final together = party.party;
 
   String? text;
   var waits = false;
   var outOfTouch = false;
-  var inParty = false;
   RemoteDevice? elsewhere;
   if (moving != null) {
     text = moving.to == null
@@ -67,22 +61,6 @@ WhereLine? whereLine(
       waits = true;
     } else {
       text = whereItPlays(remote);
-    }
-  } else if (together != null) {
-    inParty = true;
-    final host = together.hostName;
-    if (party.hosting) {
-      final listening = together.listening.length;
-      text = listening == 0
-          ? 'Listen party'
-          : 'Listen party · $listening listening';
-    } else if (!together.host.online) {
-      text = 'Waiting for $host…';
-      waits = true;
-    } else if (party.sittingOut) {
-      text = "Paused: $host's listen party";
-    } else {
-      text = 'Listening with $host';
     }
   } else if (playback.playing && playback.current != null) {
     if (playback.startedBy case final name?) text = 'Started from $name';
@@ -110,21 +88,8 @@ WhereLine? whereLine(
     waits: waits,
     outOfTouch: outOfTouch,
     elsewhere: elsewhere,
-    together: inParty,
   );
 }
-
-/// Where the music is, as said beside the player's own track: on the mini
-/// player, in place of who made it.
-final whereInPlayerProvider = Provider<WhereLine?>(
-  (ref) => whereLine(
-    ref.watch(playbackProvider),
-    ref.watch(devicesProvider),
-    inPlayer: true,
-    onPhone: false,
-    party: ref.watch(partyProvider),
-  ),
-);
 
 /// The colour for what is said of where the music is: the accent, or that
 /// of something wrong once a device cannot be reached.
@@ -137,11 +102,7 @@ Color whereColor(BuildContext context, WhereLine line) {
 Widget whereMark(WhereLine line, Color color, {double size = 14}) => line.waits
     ? WaitingMark(color: color, size: size - 2)
     : Icon(
-        line.outOfTouch
-            ? Icons.link_off
-            : line.together
-            ? Icons.groups
-            : Icons.devices,
+        line.outOfTouch ? Icons.link_off : Icons.devices,
         size: size,
         color: color,
       );
@@ -200,7 +161,6 @@ class PlayingElsewhere extends ConsumerWidget {
       ref.watch(devicesProvider),
       inPlayer: inPlayer,
       onPhone: false,
-      party: ref.watch(partyProvider),
     );
     if (line == null) return const SizedBox.shrink();
     final color = whereColor(context, line);

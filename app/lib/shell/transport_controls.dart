@@ -1,9 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/social/party.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 
 /// Previous, play or pause, and next.
+///
+/// Listening to a party whose host holds the music, previous and next look
+/// it, and say so when pressed (see [heldByHostProvider]).
 ///
 /// [large] is for the full-screen player, where the buttons are thumb-sized.
 /// [showPrevious] is off where there is no room for it.
@@ -38,6 +42,7 @@ class TransportControls extends ConsumerWidget {
     final controller = ref.read(playbackProvider.notifier);
     final hasTrack = playback.current != null;
     final colors = ModuloColors.of(context);
+    final held = ref.watch(heldByHostProvider) ? colors.textMuted : null;
     final size = large ? _largeSkip - 16 : 26.0;
     final play = large ? _largePlay : 36.0;
     final gap = this.gap ?? (large ? 16.0 : 4.0);
@@ -50,6 +55,7 @@ class TransportControls extends ConsumerWidget {
           IconButton(
             tooltip: 'Previous',
             iconSize: size,
+            color: held,
             icon: const Icon(Icons.skip_previous_rounded),
             onPressed: hasTrack ? controller.previous : null,
           ),
@@ -77,6 +83,7 @@ class TransportControls extends ConsumerWidget {
         IconButton(
           tooltip: 'Next',
           iconSize: size,
+          color: held,
           icon: const Icon(Icons.skip_next_rounded),
           onPressed: playback.hasNext ? controller.next : null,
         ),
@@ -100,12 +107,16 @@ class ShuffleButton extends ConsumerWidget {
       playbackProvider.select((state) => state.current != null),
     );
     final colors = ModuloColors.of(context);
+    final held = ref.watch(heldByHostProvider);
     return IconButton(
       tooltip: shuffled ? 'Put up next back in order' : 'Shuffle up next',
       isSelected: shuffled,
       iconSize: size,
-      color: colors.textSecondary,
-      selectedIcon: Icon(Icons.shuffle, color: colors.accent),
+      color: held ? colors.textMuted : colors.textSecondary,
+      selectedIcon: Icon(
+        Icons.shuffle,
+        color: held ? colors.textMuted : colors.accent,
+      ),
       icon: const Icon(Icons.shuffle),
       onPressed: hasTrack
           ? ref.read(playbackProvider.notifier).toggleShuffle
@@ -127,6 +138,7 @@ class RepeatButton extends ConsumerWidget {
       playbackProvider.select((state) => state.current != null),
     );
     final colors = ModuloColors.of(context);
+    final held = ref.watch(heldByHostProvider);
     return IconButton(
       tooltip: switch (repeat) {
         Repeat.off => 'Repeat: off',
@@ -135,10 +147,10 @@ class RepeatButton extends ConsumerWidget {
       },
       isSelected: repeat != Repeat.off,
       iconSize: size,
-      color: colors.textSecondary,
+      color: held ? colors.textMuted : colors.textSecondary,
       selectedIcon: Icon(
         repeat == Repeat.one ? Icons.repeat_one : Icons.repeat,
-        color: colors.accent,
+        color: held ? colors.textMuted : colors.accent,
       ),
       icon: const Icon(Icons.repeat),
       onPressed: hasTrack

@@ -1,10 +1,11 @@
-//! Listen parties: accounts on the server listening together to what one
-//! device plays.
+//! Listen parties: devices of accounts on the server listening together to
+//! what one device plays.
 //!
-//! The host's device plays as it always does. Each member's device is told
-//! what it plays, as it reports it, and plays the same itself, in step;
-//! what members may change is up to the host. The server keeps parties only
-//! in memory: they end with it, as connections do.
+//! The host's device plays as it always does, and its party has a code:
+//! any device signed in to the server joins with it. Each member's device
+//! is told what the host plays, as it reports it, and plays the same
+//! itself, in step; what members may change is up to the host. The server
+//! keeps parties only in memory: they end with it, as connections do.
 
 use std::collections::HashMap;
 
@@ -14,8 +15,15 @@ use uuid::Uuid;
 
 use super::{Hub, Outgoing, ago, now_ms};
 
-/// The most accounts one party may invite.
-pub const MAX_INVITED: usize = 50;
+/// The most accounts that may listen to one party.
+pub const MAX_LISTENING: usize = 50;
+
+/// What a party's code is made of: letters and digits that can't be taken
+/// for one another when read out or copied by hand.
+const CODE_LETTERS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+/// How long a party's code is.
+const CODE_LENGTH: usize = 6;
 
 /// Who may change what a party plays, besides its host.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,13 +54,13 @@ impl PartyMode {
 pub enum Refused {
     /// There is no such party, or no longer.
     Ended,
+    /// No party has the code given.
+    NoParty,
     /// Only the host may do that.
     NotHost,
-    /// Only those invited may join.
-    NotInvited,
     /// A device hosting a party cannot join another.
     Hosting,
-    /// Too many invited already.
+    /// As many listen as may.
     Full,
 }
 
@@ -60,8 +68,8 @@ impl Refused {
     pub fn code(self) -> &'static str {
         match self {
             Self::Ended => "ended",
+            Self::NoParty => "no_party",
             Self::NotHost => "not_host",
-            Self::NotInvited => "not_invited",
             Self::Hosting => "hosting",
             Self::Full => "full",
         }
@@ -73,14 +81,24 @@ impl Refused {
     }
 }
 
+/// A party's code as typed: in either case, with or without the spaces or
+/// dashes it may be written with.
+fn plain_code(typed: &str) -> String {
+    typed
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
 pub(super) struct Party {
     pub(super) host_account: Uuid,
     pub(super) host_device: Uuid,
     pub(super) mode: PartyMode,
-    /// The username of the host and of each account invited.
+    /// What those joining it give.
+    pub(super) code: String,
+    /// The username of the host and of each account listening.
     pub(super) names: HashMap<Uuid, String>,
-    /// The accounts invited, in the order they were.
-    pub(super) invited: Vec<Uuid>,
     /// The device each account listening listens on.
     pub(super) members: HashMap<Uuid, Uuid>,
     /// Since when the host's device has been offline, while it is.
@@ -115,13 +133,6 @@ impl Hub {
         }
     }
 
-    /// Sends `frame` to every connected device of `account`.
-    pub(super) fn send_to_account(&mut self, account: Uuid, frame: &str) {
-        if let Some(found) = self.accounts.get_mut(&account) {
-            found.broadcast(frame, None);
-        }
-    }
-
     /// The party `session` hosts, if it hosts one.
     pub(super) fn hosted_by(&self, session: Uuid) -> Option<Uuid> {
         self.parties
@@ -145,6 +156,24 @@ impl Hub {
             .find_map(|(id, party)| party.members.get(&account).map(|session| (*id, *session)))
     }
 
+    /// A code no party has, made up anew.
+    fn new_code(&self) -> String {
+        loop {
+            let mut bytes = [0_u8; CODE_LENGTH];
+            if getrandom::fill(&mut bytes).is_err() {
+                // Without the system's randomness, the random end of a UUID.
+                bytes.copy_from_slice(&Uuid::now_v7().as_bytes()[10..]);
+            }
+            let code: String = bytes
+                .iter()
+                .map(|byte| char::from(CODE_LETTERS[usize::from(*byte) % CODE_LETTERS.len()]))
+                .collect();
+            if !self.parties.values().any(|party| party.code == code) {
+                return code;
+            }
+        }
+    }
+
     /// The party as those in it are told of it, with what the host plays
     /// when `with_state`.
     pub(super) fn party_view(&self, id: Uuid, with_state: bool) -> Value {
@@ -152,21 +181,21 @@ impl Hub {
             return Value::Null;
         };
         let name = |account: &Uuid| party.names.get(account).cloned().unwrap_or_default();
-        let people: Vec<Value> = party
-            .invited
-            .iter()
-            .map(|account| {
-                let device = party.members.get(account);
+        let mut listening: Vec<(&Uuid, &Uuid)> = party.members.iter().collect();
+        listening.sort_by_key(|(account, _)| name(account));
+        let people: Vec<Value> = listening
+            .into_iter()
+            .map(|(account, session)| {
                 json!({
                     "account_id": account,
                     "username": name(account),
-                    "listening": device.is_some(),
-                    "online": device.is_some_and(|session| self.online(*account, *session)),
+                    "online": self.online(*account, *session),
                 })
             })
             .collect();
         let mut view = json!({
             "id": id,
+            "code": party.code,
             "host": {
                 "account_id": party.host_account,
                 "username": name(&party.host_account),
@@ -203,16 +232,15 @@ impl Hub {
         }
     }
 
-    /// Ends a party, telling its host's device, and every device of each
-    /// account invited, whose invitation goes with it.
+    /// Ends a party, telling its host's device and each member's.
     pub(super) fn end_party(&mut self, id: Uuid, reason: &str) {
         let Some(party) = self.parties.remove(&id) else {
             return;
         };
         let frame = json!({ "type": "party_ended", "party": id, "reason": reason }).to_string();
         self.send_to(party.host_account, party.host_device, &frame);
-        for account in party.invited {
-            self.send_to_account(account, &frame);
+        for (account, session) in party.members {
+            self.send_to(account, session, &frame);
         }
     }
 
@@ -225,6 +253,7 @@ impl Hub {
         };
         if let Some(party) = self.parties.get_mut(&id) {
             party.members.remove(&account);
+            party.names.remove(&account);
         }
         if let Some(reason) = reason {
             let frame = json!({ "type": "party_ended", "party": id, "reason": reason }).to_string();
@@ -233,9 +262,9 @@ impl Hub {
         self.tell_party(id);
     }
 
-    /// Starts a party hosted by `session`, or changes the mode of the one
-    /// it hosts. One that another device of the account hosts ends, as
-    /// does listening to another party.
+    /// Starts a party hosted by `session`, with a code of its own, or
+    /// changes the mode of the one it hosts. One that another device of the
+    /// account hosts ends, as does listening to another party.
     pub(super) fn start_party(
         &mut self,
         account: Uuid,
@@ -255,14 +284,15 @@ impl Hub {
         }
         self.leave_party(account, Some("left"));
         let id = Uuid::now_v7();
+        let code = self.new_code();
         self.parties.insert(
             id,
             Party {
                 host_account: account,
                 host_device: session,
                 mode,
+                code,
                 names: HashMap::from([(account, username.to_owned())]),
-                invited: Vec::new(),
                 members: HashMap::new(),
                 host_gone_since: None,
             },
@@ -276,65 +306,26 @@ impl Hub {
         self.hosted_by(session).ok_or(Refused::NotHost)
     }
 
-    /// Invites `people` (each account and its username) to the party
-    /// `session` hosts, telling every device of each.
-    pub(super) fn invite(
+    /// Has `session` of `account`, whose username is `username`, listen to
+    /// the party whose code is `code`, from wherever the account listened
+    /// before.
+    pub(super) fn join(
         &mut self,
+        account: Uuid,
         session: Uuid,
-        people: &[(Uuid, String)],
+        username: &str,
+        code: &str,
     ) -> Result<(), Refused> {
-        let id = self.hosted_here(session)?;
-        let Some(party) = self.parties.get_mut(&id) else {
-            return Err(Refused::Ended);
+        let code = plain_code(code);
+        let Some((id, party)) = self.parties.iter().find(|(_, party)| party.code == code) else {
+            return Err(Refused::NoParty);
         };
-        let new: Vec<(Uuid, String)> = people
-            .iter()
-            .filter(|(account, _)| {
-                *account != party.host_account && !party.invited.contains(account)
-            })
-            .cloned()
-            .collect();
-        if party.invited.len() + new.len() > MAX_INVITED {
-            return Err(Refused::Full);
-        }
-        for (account, username) in &new {
-            party.invited.push(*account);
-            party.names.insert(*account, username.clone());
-        }
-        let frame =
-            json!({ "type": "party_invited", "party": self.party_view(id, false) }).to_string();
-        for (account, _) in &new {
-            self.send_to_account(*account, &frame);
-        }
-        self.tell_party(id);
-        Ok(())
-    }
-
-    /// Takes `who` out of the party `session` hosts, invitation and all.
-    pub(super) fn remove_from_party(&mut self, session: Uuid, who: Uuid) -> Result<(), Refused> {
-        let id = self.hosted_here(session)?;
-        let Some(party) = self.parties.get_mut(&id) else {
-            return Err(Refused::Ended);
-        };
-        party.invited.retain(|account| *account != who);
-        party.members.remove(&who);
-        let frame = json!({ "type": "party_ended", "party": id, "reason": "removed" }).to_string();
-        self.send_to_account(who, &frame);
-        self.tell_party(id);
-        Ok(())
-    }
-
-    /// Has `session` of `account` listen to party `id`, from wherever the
-    /// account listened before.
-    pub(super) fn join(&mut self, account: Uuid, session: Uuid, id: Uuid) -> Result<(), Refused> {
-        let Some(party) = self.parties.get(&id) else {
-            return Err(Refused::Ended);
-        };
-        if !party.invited.contains(&account) {
-            return Err(Refused::NotInvited);
-        }
-        if self.hosted_by_account(account).is_some() {
+        let id = *id;
+        if party.host_account == account || self.hosted_by_account(account).is_some() {
             return Err(Refused::Hosting);
+        }
+        if !party.members.contains_key(&account) && party.members.len() >= MAX_LISTENING {
+            return Err(Refused::Full);
         }
         match self.joined_by(account) {
             Some((joined, on)) if joined == id && on == session => {}
@@ -346,29 +337,21 @@ impl Hub {
         }
         if let Some(party) = self.parties.get_mut(&id) {
             party.members.insert(account, session);
+            party.names.insert(account, username.to_owned());
         }
         self.tell_party(id);
         Ok(())
     }
 
-    /// The party a device is in, as its host or listening, and the
-    /// invitations waiting for its account, for its welcome.
-    pub(super) fn parties_for(&self, account: Uuid, session: Uuid) -> (Value, Vec<Value>) {
+    /// The party a device is in, as its host or listening, for its
+    /// welcome.
+    pub(super) fn party_for(&self, account: Uuid, session: Uuid) -> Value {
         let mine = self.hosted_by(session).or_else(|| {
             self.joined_by(account)
                 .filter(|(_, on)| *on == session)
                 .map(|(id, _)| id)
         });
-        let party = mine.map_or(Value::Null, |id| self.party_view(id, true));
-        let invites = self
-            .parties
-            .iter()
-            .filter(|(_, party)| {
-                party.invited.contains(&account) && !party.members.contains_key(&account)
-            })
-            .map(|(id, _)| self.party_view(*id, false))
-            .collect();
-        (party, invites)
+        mine.map_or(Value::Null, |id| self.party_view(id, true))
     }
 
     /// Where a command from `from`, of `account`, to `to` goes when `to`
@@ -404,5 +387,16 @@ impl Hub {
             }
         }
         Err(super::Undelivered::UnknownDevice)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_code;
+
+    #[test]
+    fn a_code_is_read_whatever_its_case_and_however_it_is_split() {
+        assert_eq!(plain_code("k7q-4md"), "K7Q4MD");
+        assert_eq!(plain_code(" K7Q 4MD "), "K7Q4MD");
     }
 }

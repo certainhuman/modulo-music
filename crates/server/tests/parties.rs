@@ -1,5 +1,6 @@
-//! Listen parties: one device's music heard by other accounts' devices in
-//! step, over the devices channel of a real listening server.
+//! Listen parties: one device's music heard in step by other accounts'
+//! devices, joined with the party's code, over the devices channel of a
+//! real listening server.
 
 mod common;
 
@@ -13,7 +14,6 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
-use uuid::Uuid;
 use wiremock::MockServer;
 
 use common::{ADMIN_TOKEN, ADMIN_USERNAME};
@@ -25,14 +25,12 @@ const PHONE_TOKEN: &str = "phone-token";
 /// Sam's two devices.
 const SAM_TOKEN: &str = "sam-token";
 const SAM_PHONE_TOKEN: &str = "sam-phone-token";
-/// Alex, who is not invited.
+/// Alex, a third account.
 const ALEX_TOKEN: &str = "alex-token";
 
 struct Harness {
     address: SocketAddr,
     state: AppState,
-    sam: Uuid,
-    alex: Uuid,
     _musicbrainz: MockServer,
 }
 
@@ -73,8 +71,6 @@ impl Harness {
         Self {
             address,
             state,
-            sam: sam.id,
-            alex: alex.id,
             _musicbrainz: musicbrainz,
         }
     }
@@ -98,18 +94,6 @@ impl Harness {
         assert_eq!(welcome["type"], "welcome", "{welcome}");
         let id = welcome["device_id"].as_str().unwrap().to_owned();
         (socket, id, welcome)
-    }
-
-    async fn accounts(&self, token: &str) -> Value {
-        reqwest::Client::new()
-            .get(format!("http://{}/api/v1/accounts", self.address))
-            .bearer_auth(token)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap()
     }
 }
 
@@ -167,30 +151,37 @@ fn person<'a>(party: &'a Value, username: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {username} in {party}"))
 }
 
-/// The host's PC hosting a party with `mode`, Sam invited, and Sam's laptop
-/// listening. Returns the PC's socket and ID, the party's ID, and Sam's
-/// laptop's socket and ID.
-async fn party_with_sam(h: &Harness, mode: &str) -> (Socket, String, String, Socket, String) {
+/// The usernames of those listening to `party`.
+fn listening(party: &Value) -> Vec<&str> {
+    party["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|person| person["username"].as_str().unwrap())
+        .collect()
+}
+
+/// The host's PC hosting a party with `mode`, and Sam's laptop listening,
+/// having joined with its code. Returns the PC's socket and ID, the
+/// party's ID and code, and Sam's laptop's socket and ID.
+async fn party_with_sam(
+    h: &Harness,
+    mode: &str,
+) -> (Socket, String, String, String, Socket, String) {
     let (mut pc, pc_id, _) = h.connect(ADMIN_TOKEN).await;
     let (mut sam, sam_id, _) = h.connect(SAM_TOKEN).await;
     send(&mut pc, json!({"type": "party_start", "mode": mode})).await;
     let started = receive_a(&mut pc, "party").await;
     let party = started["party"]["id"].as_str().unwrap().to_owned();
-    send(
-        &mut pc,
-        json!({"type": "party_invite", "accounts": [h.sam]}),
-    )
-    .await;
-    receive_a(&mut sam, "party_invited").await;
-    send(&mut sam, json!({"type": "party_join", "party": party})).await;
+    let code = started["party"]["code"].as_str().unwrap().to_owned();
+    send(&mut sam, json!({"type": "party_join", "code": code})).await;
     receive_a(&mut sam, "party").await;
-    receive_a(&mut pc, "party").await; // invited
     receive_a(&mut pc, "party").await; // listening
-    (pc, pc_id, party, sam, sam_id)
+    (pc, pc_id, party, code, sam, sam_id)
 }
 
 #[tokio::test]
-async fn a_party_is_started_and_those_invited_join_it() {
+async fn a_party_is_started_and_joined_with_its_code() {
     let h = Harness::start().await;
     let (mut pc, pc_id, _) = h.connect(ADMIN_TOKEN).await;
     let (mut sam, _, _) = h.connect(SAM_TOKEN).await;
@@ -212,27 +203,26 @@ async fn a_party_is_started_and_those_invited_join_it() {
     assert_eq!(started["party"]["host"]["device_id"], pc_id.as_str());
     assert_eq!(started["party"]["mode"], "add");
     assert_eq!(started["party"]["people"], json!([]));
+    // A code of six that can't be taken for one another.
+    let code = started["party"]["code"].as_str().unwrap().to_owned();
+    assert_eq!(code.len(), 6, "{code}");
+    assert!(
+        code.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && !code.contains(['I', 'L', 'O', '0', '1']),
+        "{code}"
+    );
+    // Nobody else hears of it.
+    none_of(&mut sam, "party").await;
 
-    // Every device of each account invited hears of it.
-    send(
-        &mut pc,
-        json!({"type": "party_invite", "accounts": [h.sam]}),
-    )
-    .await;
-    for socket in [&mut sam, &mut sam_phone] {
-        let invited = receive_a(socket, "party_invited").await;
-        assert_eq!(invited["party"]["id"], party.as_str());
-        assert_eq!(invited["party"]["host"]["username"], ADMIN_USERNAME);
-        // What the host plays is for those listening.
-        assert!(invited["party"].get("state").is_none(), "{invited}");
-    }
-    let told = receive_a(&mut pc, "party").await;
-    assert_eq!(person(&told["party"], "sam")["listening"], false);
-
-    // Joined, the device is told what the host plays, queue and all.
-    send(&mut sam, json!({"type": "party_join", "party": party})).await;
+    // Joined with its code, however it is typed, the device is told what
+    // the host plays, queue and all; the account's other devices are not
+    // in it.
+    let typed = format!("{}-{}", &code[..3], &code[3..]).to_lowercase();
+    send(&mut sam, json!({"type": "party_join", "code": typed})).await;
     let joined = receive_a(&mut sam, "party").await;
     assert_eq!(joined["party"]["id"], party.as_str());
+    assert_eq!(joined["party"]["code"], code.as_str());
     assert_eq!(joined["party"]["state"]["index"], 1);
     assert_eq!(
         joined["party"]["state"]["queue"][1]["track"]["title"],
@@ -243,15 +233,23 @@ async fn a_party_is_started_and_those_invited_join_it() {
         1_700_000_000_000_i64
     );
     assert!(joined["party"]["updated_ms_ago"].as_u64().unwrap() < 5000);
+    none_of(&mut sam_phone, "party").await;
     let told = receive_a(&mut pc, "party").await;
-    assert_eq!(person(&told["party"], "sam")["listening"], true);
+    assert_eq!(listening(&told["party"]), ["sam"]);
     assert_eq!(person(&told["party"], "sam")["online"], true);
+
+    // Anyone on the server may join with it.
+    let (mut alex, _, _) = h.connect(ALEX_TOKEN).await;
+    send(&mut alex, json!({"type": "party_join", "code": code})).await;
+    receive_a(&mut alex, "party").await;
+    let told = receive_a(&mut pc, "party").await;
+    assert_eq!(listening(&told["party"]), ["alex", "sam"]);
 }
 
 #[tokio::test]
 async fn what_the_host_plays_reaches_those_listening() {
     let h = Harness::start().await;
-    let (mut pc, _, party, mut sam, _) = party_with_sam(&h, "host").await;
+    let (mut pc, _, party, _, mut sam, _) = party_with_sam(&h, "host").await;
     let (mut phone, _, _) = h.connect(PHONE_TOKEN).await;
 
     send(
@@ -291,22 +289,23 @@ async fn what_the_host_plays_reaches_those_listening() {
 }
 
 #[tokio::test]
-async fn only_those_invited_join_and_only_parties_that_are_on() {
+async fn only_a_partys_code_joins_it_and_only_while_it_is_on() {
     let h = Harness::start().await;
-    let (_pc, _, party, _sam, _) = party_with_sam(&h, "host").await;
+    let (mut pc, _, _, code, _sam, _) = party_with_sam(&h, "host").await;
     let (mut alex, _, _) = h.connect(ALEX_TOKEN).await;
-    send(&mut alex, json!({"type": "party_join", "party": party})).await;
-    let refused = receive_a(&mut alex, "party_refused").await;
-    assert_eq!(refused["reason"], "not_invited");
-
-    send(
-        &mut alex,
-        json!({"type": "party_join", "party": Uuid::now_v7()}),
-    )
-    .await;
+    // No code has an I in it.
+    send(&mut alex, json!({"type": "party_join", "code": "IIIIII"})).await;
     assert_eq!(
         receive_a(&mut alex, "party_refused").await["reason"],
-        "ended"
+        "no_party"
+    );
+
+    // The host's account doesn't listen to its own party.
+    let (mut phone, _, _) = h.connect(PHONE_TOKEN).await;
+    send(&mut phone, json!({"type": "party_join", "code": code})).await;
+    assert_eq!(
+        receive_a(&mut phone, "party_refused").await["reason"],
+        "hosting"
     );
 
     // Only the host changes the party.
@@ -317,12 +316,23 @@ async fn only_those_invited_join_and_only_parties_that_are_on() {
     );
     send(&mut alex, json!({"type": "party_start", "mode": "dance"})).await;
     assert_eq!(receive_a(&mut alex, "error").await["type"], "error");
+    send(&mut alex, json!({"type": "party_join"})).await;
+    assert_eq!(receive_a(&mut alex, "error").await["type"], "error");
+
+    // Ended, its code is no one's.
+    send(&mut pc, json!({"type": "party_end"})).await;
+    receive_a(&mut pc, "party_ended").await;
+    send(&mut alex, json!({"type": "party_join", "code": code})).await;
+    assert_eq!(
+        receive_a(&mut alex, "party_refused").await["reason"],
+        "no_party"
+    );
 }
 
 #[tokio::test]
 async fn what_members_may_do_is_up_to_the_host() {
     let h = Harness::start().await;
-    let (mut pc, pc_id, party, mut sam, sam_id) = party_with_sam(&h, "host").await;
+    let (mut pc, pc_id, party, _, mut sam, sam_id) = party_with_sam(&h, "host").await;
     let command = |id: u32, action: &str| json!({"type": "command", "to": pc_id, "id": id, "action": action, "items": []});
 
     // Only the host: nothing.
@@ -386,56 +396,32 @@ async fn what_members_may_do_is_up_to_the_host() {
 }
 
 #[tokio::test]
-async fn members_leave_are_removed_and_the_host_ends_it() {
+async fn members_leave_move_between_devices_and_the_host_ends_it() {
     let h = Harness::start().await;
-    let (mut pc, _, party, mut sam, _) = party_with_sam(&h, "host").await;
+    let (mut pc, _, _, code, mut sam, _) = party_with_sam(&h, "host").await;
     let (mut sam_phone, _, _) = h.connect(SAM_PHONE_TOKEN).await;
 
     send(&mut sam, json!({"type": "party_leave"})).await;
     let ended = receive_a(&mut sam, "party_ended").await;
     assert_eq!(ended["reason"], "left");
     let told = receive_a(&mut pc, "party").await;
-    assert_eq!(person(&told["party"], "sam")["listening"], false);
+    assert_eq!(told["party"]["people"], json!([]));
 
     // Joining from another device of the account moves it there.
-    send(&mut sam, json!({"type": "party_join", "party": party})).await;
+    send(&mut sam, json!({"type": "party_join", "code": code})).await;
     receive_a(&mut sam, "party").await;
-    send(
-        &mut sam_phone,
-        json!({"type": "party_join", "party": party}),
-    )
-    .await;
+    send(&mut sam_phone, json!({"type": "party_join", "code": code})).await;
     assert_eq!(receive_a(&mut sam, "party_ended").await["reason"], "moved");
     receive_a(&mut sam_phone, "party").await;
 
-    // Removed, every device of the account hears so.
-    send(&mut pc, json!({"type": "party_remove", "account": h.sam})).await;
-    assert_eq!(
-        receive_a(&mut sam_phone, "party_ended").await["reason"],
-        "removed"
-    );
-    assert_eq!(
-        receive_a(&mut sam, "party_ended").await["reason"],
-        "removed"
-    );
-    // The host hears of it, after what came before.
-    loop {
-        let told = receive_a(&mut pc, "party").await;
-        if told["party"]["people"] == json!([]) {
-            break;
-        }
-    }
-
-    // Ended, it is gone for everyone invited.
-    send(
-        &mut pc,
-        json!({"type": "party_invite", "accounts": [h.sam, h.alex]}),
-    )
-    .await;
-    receive_a(&mut sam, "party_invited").await;
+    // Ended, it is gone for everyone in it.
     send(&mut pc, json!({"type": "party_end"})).await;
     assert_eq!(receive_a(&mut pc, "party_ended").await["reason"], "ended");
-    assert_eq!(receive_a(&mut sam, "party_ended").await["reason"], "ended");
+    assert_eq!(
+        receive_a(&mut sam_phone, "party_ended").await["reason"],
+        "ended"
+    );
+    none_of(&mut sam, "party_ended").await;
     send(&mut pc, json!({"type": "party_mode", "mode": "add"})).await;
     assert_eq!(
         receive_a(&mut pc, "party_refused").await["reason"],
@@ -447,7 +433,7 @@ async fn members_leave_are_removed_and_the_host_ends_it() {
 async fn a_party_waits_a_while_for_its_host_and_then_ends() {
     let h = Harness::start().await;
     h.state.devices.set_party_grace(Duration::from_millis(1500));
-    let (pc, _, _, mut sam, _) = party_with_sam(&h, "host").await;
+    let (pc, _, _, _, mut sam, _) = party_with_sam(&h, "host").await;
 
     // Back in time: it goes on.
     drop(pc);
@@ -470,71 +456,22 @@ async fn a_party_waits_a_while_for_its_host_and_then_ends() {
 }
 
 #[tokio::test]
-async fn a_device_connecting_again_is_told_its_party_and_invitations() {
+async fn a_device_connecting_again_is_told_its_party() {
     let h = Harness::start().await;
-    let (mut pc, _, party, sam, _) = party_with_sam(&h, "everyone").await;
+    let (mut pc, _, party, code, sam, _) = party_with_sam(&h, "everyone").await;
     drop(sam);
     receive_a(&mut pc, "party").await; // sam away
     let (_sam, _, welcome) = h.connect(SAM_TOKEN).await;
     assert_eq!(welcome["party"]["id"], party.as_str());
+    assert_eq!(welcome["party"]["code"], code.as_str());
     assert_eq!(welcome["party"]["mode"], "everyone");
-    assert_eq!(welcome["invites"], json!([]));
     // The host hears the member is back.
     let told = receive_a(&mut pc, "party").await;
     assert_eq!(person(&told["party"], "sam")["online"], true);
 
-    // Another device of the account is not in it, but may join there.
+    // Another device of the account is not in it.
     let (_phone, _, welcome) = h.connect(SAM_PHONE_TOKEN).await;
     assert_eq!(welcome["party"], Value::Null);
-    assert_eq!(welcome["invites"], json!([]));
-
-    send(
-        &mut pc,
-        json!({"type": "party_invite", "accounts": [h.alex]}),
-    )
-    .await;
-    receive_a(&mut pc, "party").await;
-    let (_alex, _, welcome) = h.connect(ALEX_TOKEN).await;
-    assert_eq!(welcome["invites"][0]["id"], party.as_str());
-    assert_eq!(welcome["party"], Value::Null);
-}
-
-#[tokio::test]
-async fn what_is_sent_reaches_every_device_of_whom_it_is_sent_to() {
-    let h = Harness::start().await;
-    common::mount_album(&h._musicbrainz).await;
-    let client = reqwest::Client::new();
-    let url = |path: &str| format!("http://{}/api/v1{path}", h.address);
-    let album: Value = client
-        .post(url("/catalog/albums"))
-        .bearer_auth(ADMIN_TOKEN)
-        .json(&json!({ "musicbrainz_id": common::ALBUM }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let (mut sam, _, _) = h.connect(SAM_TOKEN).await;
-    let (mut sam_phone, _, _) = h.connect(SAM_PHONE_TOKEN).await;
-    let (mut pc, _, _) = h.connect(ADMIN_TOKEN).await;
-
-    let status = client
-        .post(url("/sends"))
-        .bearer_auth(ADMIN_TOKEN)
-        .json(&json!({ "to": [h.sam], "kind": "album", "id": album["id"] }))
-        .send()
-        .await
-        .unwrap()
-        .status();
-    assert_eq!(status, 204);
-    for socket in [&mut sam, &mut sam_phone] {
-        let sent = receive_a(socket, "sent").await;
-        assert_eq!(sent["send"]["kind"], "album");
-        assert_eq!(sent["send"]["from"]["username"], ADMIN_USERNAME);
-        assert_eq!(sent["send"]["album"]["id"], album["id"]);
-    }
-    none_of(&mut pc, "sent").await;
 }
 
 #[tokio::test]
@@ -547,36 +484,4 @@ async fn the_clock_says_the_servers_time() {
     let now = modulo_server::devices::now_ms();
     let said = clock["now"].as_i64().unwrap();
     assert!((now - said).abs() < 5000, "{said} against {now}");
-}
-
-#[tokio::test]
-async fn disabled_accounts_are_neither_listed_nor_invited() {
-    let h = Harness::start().await;
-    sqlx::query("UPDATE account SET disabled = 1 WHERE id = ?")
-        .bind(h.alex)
-        .execute(&h.state.db)
-        .await
-        .unwrap();
-    let accounts = h.accounts(ADMIN_TOKEN).await;
-    let names: Vec<&str> = accounts
-        .as_array()
-        .or_else(|| accounts["items"].as_array())
-        .unwrap()
-        .iter()
-        .map(|person| person["username"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["sam"]);
-
-    let (mut pc, _, _) = h.connect(ADMIN_TOKEN).await;
-    send(&mut pc, json!({"type": "party_start"})).await;
-    receive_a(&mut pc, "party").await;
-    send(
-        &mut pc,
-        json!({"type": "party_invite", "accounts": [h.alex, h.sam]}),
-    )
-    .await;
-    let told = receive_a(&mut pc, "party").await;
-    let people = told["party"]["people"].as_array().unwrap();
-    assert_eq!(people.len(), 1, "{told}");
-    assert_eq!(people[0]["username"], "sam");
 }

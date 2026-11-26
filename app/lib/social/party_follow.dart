@@ -26,9 +26,32 @@ class PartyFollower {
   /// the next one: it got there first.
   static const aheadAtEnd = Duration(seconds: 3);
 
+  /// How long a change to the queue asked of the host, and made here
+  /// already, is waited for before this device's queue is the host's again.
+  static const answerWithin = Duration(seconds: 3);
+
   Timer? _ticking;
   bool _aligning = false;
   bool _again = false;
+
+  /// The host's count of changes to its queue as this device asked it to
+  /// change it, and until when that is waited for; see [asked].
+  int? _askedOf;
+  DateTime? _askedUntil;
+  Timer? _waiting;
+
+  /// This device asked the host to change the queue, and made the change
+  /// itself: until the host's queue changes, or [answerWithin] passes, its
+  /// queue is not put back as the host's was. Should the host not make it,
+  /// its queue is then this device's again.
+  void asked() {
+    final host = _party.party?.host;
+    if (host == null) return;
+    _askedOf = host.state?.queueVersion;
+    _askedUntil = _ref.read(clockProvider)().add(answerWithin);
+    _waiting?.cancel();
+    _waiting = Timer(answerWithin, check);
+  }
 
   PlaybackController get _controller => _ref.read(playbackProvider.notifier);
 
@@ -53,6 +76,9 @@ class PartyFollower {
   void stop() {
     _ticking?.cancel();
     _ticking = null;
+    _waiting?.cancel();
+    _waiting = null;
+    _askedUntil = null;
   }
 
   /// Where the host is in its track at [now].
@@ -90,8 +116,17 @@ class PartyFollower {
     final now = _ref.read(clockProvider)();
     var at = hostPosition(host, now);
 
+    final until = _askedUntil;
+    final waiting =
+        until != null &&
+        now.isBefore(until) &&
+        snapshot.queueVersion == _askedOf &&
+        local.current?.track.id == wanted.track.id;
+    if (!waiting) _askedUntil = null;
     final sameQueue = _sameTracks(local.queue, snapshot.queue);
-    if (sameQueue && local.index == snapshot.index) {
+    if (waiting) {
+      // Changed here already, and asked of the host, which has yet to say.
+    } else if (sameQueue && local.index == snapshot.index) {
       // As it should be.
     } else if (sameQueue &&
         local.index == snapshot.index + 1 &&

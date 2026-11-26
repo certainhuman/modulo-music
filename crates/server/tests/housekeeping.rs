@@ -419,57 +419,6 @@ async fn past_its_room_streamed_audio_goes_longest_unplayed_first() {
 }
 
 #[tokio::test]
-async fn what_was_sent_is_kept_until_put_away_or_a_month_old() {
-    let s = setup().await;
-    let (album, _) = s.album("Sent whole", 2, s.long_ago()).await;
-    let (other, songs) = s.album("Sent a song of", 2, s.long_ago()).await;
-    let admin = s.admin().await;
-    let sent = |kind: &'static str, item: Uuid, at: SystemTime| {
-        let db = s.db().clone();
-        async move {
-            let id = Uuid::now_v7();
-            sqlx::query(
-                "INSERT INTO send (id, from_account, to_account, kind, item_id, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?)",
-            )
-            .bind(id)
-            .bind(admin)
-            .bind(admin)
-            .bind(kind)
-            .bind(item)
-            .bind(seconds(at))
-            .execute(&db)
-            .await
-            .unwrap();
-            id
-        }
-    };
-    let album_sent = sent("album", album, s.now - DAY).await;
-    sent("track", songs[1], s.now - 20 * DAY).await;
-
-    s.run().await;
-    assert!(s.exists("album", album).await);
-    assert!(s.exists("album", other).await);
-
-    // Put away, the album goes.
-    sqlx::query("DELETE FROM send WHERE id = ?")
-        .bind(album_sent)
-        .execute(s.db())
-        .await
-        .unwrap();
-    s.run().await;
-    assert!(!s.exists("album", album).await);
-    assert!(s.exists("album", other).await);
-
-    // A month after it was sent, the send goes, and then the song's album.
-    let later = s.now + 11 * DAY;
-    assert_eq!(s.run_at(later).await.sends, 1);
-    assert_eq!(s.count("SELECT COUNT(*) FROM send").await, 0);
-    s.run_at(later).await;
-    assert!(!s.exists("album", other).await);
-}
-
-#[tokio::test]
 async fn long_ended_jobs_and_long_unused_sign_ins_go() {
     let s = setup().await;
     let (album, songs) = s.album("Fetched", 1, s.long_ago()).await;

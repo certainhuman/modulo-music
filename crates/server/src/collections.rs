@@ -672,8 +672,8 @@ pub async fn copy_playlist(
     Ok(copy)
 }
 
-/// Everyone on the server but the account, to share playlists with, send
-/// things to and invite to a listen party: those who can sign in.
+/// Everyone on the server but the account who can sign in, to share
+/// playlists with.
 pub async fn others(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Person>> {
     sqlx::query_as(
         "SELECT id, username FROM account WHERE id <> ? AND disabled = 0 ORDER BY username",

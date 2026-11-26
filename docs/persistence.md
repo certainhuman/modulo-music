@@ -39,8 +39,7 @@ Four rules follow from that:
 | Lyrics | Cached with their song | As long as the song is |
 | Discovery (similar artists, their albums, new releases) | Cached | As now: refreshed weekly, new releases daily, a year of them |
 | Ended upgrades and fetches | Cached | 30 days (the Upgrades page shows a week) |
-| Songs, albums and playlists sent to someone | Kept | Until the recipient puts it away, or 30 days; while kept, the song or album it is of is kept too |
-| Listen parties | Passing | In memory, until the host ends one, signs out or is away a minute, or the server restarts |
+| Listen parties and their codes | Passing | In memory, until the host ends one, signs out or is away a minute, or the server restarts |
 | Sign-in sessions, and the queue each device keeps | Kept while used | 180 days unused |
 | What slskd and qBittorrent downloaded | Theirs | Left to them: slskd shares it back, a torrent goes on seeding |
 | Searches, artist pages, stream addresses, upgrade progress | Passing | Minutes to an hour, each with a cap |

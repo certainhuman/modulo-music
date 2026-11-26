@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -16,6 +17,8 @@ import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
+import 'package:modulo/social/party.dart';
+import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -152,8 +155,6 @@ class _TrackSummary extends ConsumerWidget {
                         playingParts(current),
                         style: theme.textTheme.bodySmall,
                       ),
-                    // Where it plays, when that is not here.
-                    const PlayingElsewhere(),
                   ],
                 ),
         ),
@@ -193,6 +194,12 @@ class _Playing extends StatelessWidget {
   );
 }
 
+/// How wide a compact icon button in the bar is.
+const _button = 40.0;
+
+/// The least the volume's slider is worth having at.
+const _slider = 64.0;
+
 /// The panels, the volume, and the full-screen player: as many of them as
 /// there is room for.
 class _Extras extends StatelessWidget {
@@ -204,19 +211,41 @@ class _Extras extends StatelessWidget {
       // Where the panel at the right cannot open, its buttons would do
       // nothing; the full-screen player has the queue and lyrics.
       final panels = MediaQuery.sizeOf(context).width >= DesktopPanels.from;
-      final room = constraints.maxWidth;
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (panels) ...const [
-            PanelButton(panel: RightPanel.nowPlaying, icon: Icons.slideshow),
-            PanelButton(panel: RightPanel.lyrics, icon: Icons.lyrics_outlined),
-            PanelButton(panel: RightPanel.queue, icon: Icons.queue_music),
-          ],
-          const DevicesButton(),
-          _VolumeControl(slider: room >= (panels ? 300 : 180)),
-          const _FullScreen(),
-        ],
+      return Consumer(
+        builder: (context, ref, _) {
+          // The listen party's button while this device is in one, and
+          // otherwise only beside room for the volume's slider: the
+          // account menu leads there too.
+          final always = ref.watch(
+            partyProvider.select((party) => party.party != null),
+          );
+          final room = constraints.maxWidth - ((panels ? 3 : 0) + 3) * _button;
+          final withParty = always || room - _button >= _slider;
+          // The volume's slider has what the buttons leave, up to its own
+          // width, and goes where that is too little to move it by.
+          final left = room - (withParty ? _button : 0);
+          final slider = left < _slider ? null : math.min(left, 96.0);
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (panels) ...const [
+                PanelButton(
+                  panel: RightPanel.nowPlaying,
+                  icon: Icons.slideshow,
+                ),
+                PanelButton(
+                  panel: RightPanel.lyrics,
+                  icon: Icons.lyrics_outlined,
+                ),
+                PanelButton(panel: RightPanel.queue, icon: Icons.queue_music),
+              ],
+              if (withParty) const PartyButton(),
+              const DevicesButton(),
+              _VolumeControl(slider: slider),
+              const _FullScreen(),
+            ],
+          );
+        },
       );
     },
   );
@@ -245,8 +274,8 @@ class _FullScreen extends ConsumerWidget {
 class _VolumeControl extends ConsumerWidget {
   const _VolumeControl({required this.slider});
 
-  /// Whether there is room for the slider beside the button.
-  final bool slider;
+  /// How wide the slider beside the button is, if there is room for it.
+  final double? slider;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -267,9 +296,9 @@ class _VolumeControl extends ConsumerWidget {
           }),
           onPressed: change.toggleMute,
         ),
-        if (slider)
+        if (slider case final width?)
           SizedBox(
-            width: 96,
+            width: width,
             child: Semantics(
               label: 'Volume',
               child: SliderTheme(
@@ -308,7 +337,6 @@ class MiniPlayerSummary extends StatelessWidget {
     super.key,
     required this.item,
     this.error,
-    this.where,
     this.art,
     this.names,
   });
@@ -334,9 +362,6 @@ class MiniPlayerSummary extends StatelessWidget {
   /// Why it could not be played, said in place of who made it.
   final String? error;
 
-  /// Where it plays, when that is not here: said in place of who made it,
-  /// unless it could not be played.
-  final WhereLine? where;
   final Widget Function(Widget art)? art;
 
   /// Around the title and, under it, who made it.
@@ -358,37 +383,14 @@ class MiniPlayerSummary extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
-    final where = error == null ? this.where : null;
-    final Widget artist;
-    if (where == null) {
-      artist = Text(
-        error == null ? item.track.artist : 'Could not play: $error',
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: error == null
-              ? palette.textSecondary
-              : theme.colorScheme.error,
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      );
-    } else {
-      final color = whereColor(context, where);
-      artist = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          whereMark(where, color, size: 13),
-          const SizedBox(width: Space.xs),
-          Flexible(
-            child: Text(
-              where.text,
-              style: theme.textTheme.bodySmall?.copyWith(color: color),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      );
-    }
+    final artist = Text(
+      error == null ? item.track.artist : 'Could not play: $error',
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: error == null ? palette.textSecondary : theme.colorScheme.error,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
     final names = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -444,9 +446,10 @@ class MiniPlayerFace extends ConsumerWidget {
     final playing = ref.watch(
       playbackProvider.select((state) => state.playing),
     );
-    final devices = ref.watch(
-      playbackProvider.select((state) => state.remote != null),
-    );
+    // Its devices button says where the music is, while that is not here.
+    final devices =
+        ref.watch(playbackProvider.select((state) => state.remote != null)) ||
+        ref.watch(devicesProvider.select((devices) => devices.moving != null));
     final heart = !devices || MediaQuery.sizeOf(context).width >= roomForBoth;
     Widget rest(Widget child) => this.rest?.call(child) ?? child;
     final row = Column(
@@ -567,8 +570,6 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
         ? null
         : ref.watch(artColorsProvider(current.art!)).value;
     final error = ref.watch(playbackProvider.select((state) => state.error));
-    // Where it plays, when that is not here.
-    final where = ref.watch(whereInPlayerProvider);
     final card = ArtColorsScope(
       colors: colors,
       child: Padding(
@@ -596,17 +597,12 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
                   if (error != null)
                     'Could not play: $error'
                   else
-                    where?.text ?? current.track.artist,
+                    current.track.artist,
                 ].join('\n'),
-                // Where the platform does not speak announcements, a change
-                // of device is spoken as it happens.
-                liveRegion:
-                    where != null && !MediaQuery.supportsAnnounceOf(context),
                 child: QueuePager(
                   page: (context, item, playing) => MiniPlayerSummary(
                     item: item,
                     error: playing ? error : null,
-                    where: playing ? where : null,
                   ),
                 ),
               ),

@@ -6,8 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
-import 'package:modulo/devices/playback_sync.dart';
-import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favourite_button.dart';
 import 'package:modulo/offline/connection.dart';
@@ -20,6 +18,7 @@ import 'package:modulo/shell/player_showing.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
+import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -390,7 +389,12 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
                       ),
                     ],
                   )
-                : _PhonePlayer(current: current, onClose: _close),
+                : _PhonePlayer(
+                    current: current,
+                    onClose: _close,
+                    // Told here, as the page under the keyboard is not.
+                    typing: MediaQuery.viewInsetsOf(context).bottom > 0,
+                  ),
           ),
         ),
       ),
@@ -399,7 +403,8 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
 }
 
 /// The player with nothing in it: on which device, and the devices
-/// themselves, to bring music from or to play on.
+/// themselves, to bring music from or to play on; or the listen party,
+/// where that is what was asked for.
 class _NothingPlaying extends ConsumerWidget {
   const _NothingPlaying();
 
@@ -409,6 +414,8 @@ class _NothingPlaying extends ConsumerWidget {
     final remote = ref.watch(
       playbackProvider.select((state) => state.remote?.name),
     );
+    final party = ref.watch(playerShowingProvider) == PlayerShowing.party;
+    final atFoot = MediaQuery.sizeOf(context).width < desktopBreakpoint;
     return SafeArea(
       top: false,
       child: Center(
@@ -448,9 +455,14 @@ class _NothingPlaying extends ConsumerWidget {
               ),
               // On a phone, at the foot, where a thumb reaches them.
               Expanded(
-                child: DevicesList(
-                  atFoot: MediaQuery.sizeOf(context).width < desktopBreakpoint,
-                ),
+                child: party
+                    ? PartyList(atFoot: atFoot)
+                    : DevicesList(atFoot: atFoot),
+              ),
+              // The way to the listen party and back, under them.
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: Space.sm),
+                child: Row(children: [PartyButton(size: 24, forThumb: true)]),
               ),
               const SizedBox(height: Space.sm),
             ],
@@ -624,15 +636,24 @@ class _Titles extends ConsumerWidget {
 
 /// Adds what is playing to a playlist, which needs the server.
 class _AddToPlaylist extends ConsumerWidget {
-  const _AddToPlaylist({required this.current, this.size = 26});
+  const _AddToPlaylist({
+    required this.current,
+    this.size = 26,
+    this.atFoot = false,
+  });
 
   final QueueItem current;
   final double size;
+
+  /// At the foot of a phone's player, in the colour of the buttons and
+  /// pills beside it there.
+  final bool atFoot;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => IconButton(
     tooltip: 'Add to playlist',
     iconSize: size,
+    color: atFoot ? Theme.of(context).colorScheme.onSurface : null,
     icon: const Icon(Icons.playlist_add),
     onPressed: ref.watch(onlineProvider)
         ? () => showAddToPlaylist(context, track: current.listed)
@@ -716,11 +737,6 @@ class _PlayerMenu extends ConsumerWidget {
   }
 }
 
-/// The least height with room, on a phone's player, for the line about
-/// devices under the track's name. Shorter, the line goes at the top, in
-/// the place of where what plays is from.
-const _tallEnoughForLine = 480.0;
-
 /// The least height for the player standing up: on a phone the cover over
 /// the controls, and in a window the cover over the names beside what is up
 /// next. Shorter, and wider than high, as a phone on its side is even when
@@ -731,12 +747,6 @@ const _tallEnoughUpright = 540.0;
 /// Whether the player for a screen of [size] lies on its side.
 bool _sideways(Size size) =>
     size.width > size.height && size.height < _tallEnoughUpright;
-
-/// Whether a player has to say where its music is: on another device, or on
-/// its way to one.
-bool _aboutDevices(WidgetRef ref) =>
-    ref.watch(playbackProvider.select((state) => state.remote != null)) ||
-    ref.watch(devicesProvider.select((devices) => devices.moving != null));
 
 /// The player in a wide window: the cover large at the left; what is up
 /// next, the lyrics and the devices at the right; the controls along the
@@ -759,6 +769,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
     PlayerShowing.queue,
     PlayerShowing.lyrics,
     PlayerShowing.devices,
+    PlayerShowing.party,
   ];
 
   static int _tabOf(PlayerShowing showing) =>
@@ -815,12 +826,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
               Expanded(
                 child: Center(child: _PlayingFrom(current: current)),
               ),
-              // Where it plays, when that is not here, by the way to the
-              // devices.
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: const PlayingElsewhere(inPlayer: true),
-              ),
+              const PartyButton(size: 24),
               const DevicesButton(size: 24),
               const _PlayerMenu(),
             ],
@@ -911,6 +917,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
                             Tab(text: 'Up next'),
                             Tab(text: 'Lyrics'),
                             Tab(text: 'Devices'),
+                            Tab(child: PartyTabLabel()),
                           ],
                         ),
                         Expanded(
@@ -920,6 +927,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
                               QueueView(),
                               LyricsView(large: true),
                               DevicesList(),
+                              PartyList(),
                             ],
                           ),
                         ),
@@ -1012,10 +1020,17 @@ double? _grows(TextStyle? large, TextStyle? small) {
 /// It is the mini player grown: see [PlayerMorph]. With as little as can
 /// be to move there is none of that, and it is simply there.
 class _PhonePlayer extends ConsumerStatefulWidget {
-  const _PhonePlayer({required this.current, required this.onClose});
+  const _PhonePlayer({
+    required this.current,
+    required this.onClose,
+    this.typing = false,
+  });
 
   final QueueItem current;
   final VoidCallback onClose;
+
+  /// Whether the keyboard is up, as for a listen party's code.
+  final bool typing;
 
   @override
   ConsumerState<_PhonePlayer> createState() => _PhonePlayerState();
@@ -1028,6 +1043,11 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       ref.read(playerShowingProvider.notifier).toggle(showing);
 
   final _places = MorphPlaces();
+
+  /// What shows in the cover's place, kept as it is wherever the player
+  /// puts it: a listen party's code being typed stays, and so does the
+  /// keyboard, as the player makes room for it.
+  final _inPlace = GlobalKey();
 
   /// How far out of the mini player it is, if it moves at all.
   PlayerMorph? _morph;
@@ -1158,8 +1178,35 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     final colors = ModuloColors.of(context);
     final morph = _morph;
     final shown = ref.watch(playerShowingProvider);
-    Widget pill(String label, IconData? icon, PlayerShowing showing) {
+    Widget pill(
+      String label,
+      IconData? icon,
+      PlayerShowing showing, {
+      bool bare = false,
+    }) {
       final on = shown == showing;
+      final scheme = Theme.of(context).colorScheme;
+      // Its icon alone, as large as a thumb needs, with its name said when
+      // pointed at or read out.
+      if (bare) {
+        return Semantics(
+          selected: on,
+          child: IconButton(
+            tooltip: label,
+            iconSize: 24,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            style: on
+                ? IconButton.styleFrom(
+                    backgroundColor: scheme.onSurface,
+                    foregroundColor: colors.panel,
+                  )
+                : null,
+            color: on ? colors.panel : scheme.onSurface,
+            icon: Icon(icon),
+            onPressed: () => _show(showing),
+          ),
+        );
+      }
       final mark = icon == null ? null : Icon(icon, size: _pillIcon);
       return Padding(
         padding: const EdgeInsets.only(left: Space.sm),
@@ -1169,7 +1216,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               ? FilledButton.icon(
                   onPressed: () => _show(showing),
                   style: FilledButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.onSurface,
+                    backgroundColor: scheme.onSurface,
                     foregroundColor: colors.panel,
                     minimumSize: const Size(0, 36),
                     padding: const EdgeInsets.symmetric(
@@ -1267,7 +1314,13 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     BuildContext context,
     QueueItem current,
     PlayerShowing shown,
-    Widget Function(String label, IconData? icon, PlayerShowing showing) pill,
+    Widget Function(
+      String label,
+      IconData? icon,
+      PlayerShowing showing, {
+      bool bare,
+    })
+    pill,
   ) {
     final morph = _morph;
     final text = Theme.of(context).textTheme;
@@ -1308,10 +1361,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
           );
 
     final size = MediaQuery.sizeOf(context);
-    final height = size.height;
     final sideways = _sideways(size);
-    final short = height < _tallEnoughForLine;
-    final aboutDevices = _aboutDevices(ref);
 
     // The cover, or the lyrics, what is up next or the devices fading in
     // over it.
@@ -1327,6 +1377,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
           // With the volume of the device the player controls on its row,
           // the one place it is on a phone.
           PlayerShowing.devices => arrives(const DevicesList(atFoot: true)),
+          PlayerShowing.party => arrives(const PartyList(atFoot: true)),
           PlayerShowing.cover => LayoutBuilder(
             builder: (context, constraints) {
               final cover = math.max(
@@ -1371,13 +1422,12 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     );
 
     // The track's names, with up to [lines] of title and [failedLines] of
-    // why it could not be played, and the heart beside them; under them,
-    // with [line], where it plays when that is not here.
+    // why it could not be played, and the heart beside them. Where it plays,
+    // when that is not here, is the devices button's to say.
     Widget titled({
       required EdgeInsets padding,
       int lines = 2,
       int failedLines = 2,
-      bool line = false,
     }) => Padding(
       padding: padding,
       child: Row(
@@ -1394,14 +1444,6 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                   lines: lines,
                   failedLines: failedLines,
                 ),
-                if (line)
-                  arrives(
-                    const Padding(
-                      padding: EdgeInsets.only(top: Space.xs),
-                      child: PlayingElsewhere(inPlayer: true),
-                    ),
-                    byNames: true,
-                  ),
               ],
             ),
           ),
@@ -1453,17 +1495,39 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             padding: foot,
             child: Row(
               children: [
-                _AddToPlaylist(current: current),
+                const PartyButton(size: 24, forThumb: true),
                 const DevicesButton(size: 24, forThumb: true),
-                // Without their icons where they would not fit with them,
-                // as on the narrowest phones; a little smaller only where
-                // they would not fit even so.
+                _AddToPlaylist(current: current, atFoot: true),
+                // Without their icons where they would not fit with them;
+                // where their names would not fit even so, as on the
+                // narrowest phones, icons alone, as the buttons beside
+                // them are.
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final icons =
                           _pillsWidth(context, icons: true) <=
                           constraints.maxWidth;
+                      if (_pillsWidth(context, icons: false) >
+                          constraints.maxWidth) {
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            pill(
+                              'Lyrics',
+                              Icons.lyrics_outlined,
+                              PlayerShowing.lyrics,
+                              bare: true,
+                            ),
+                            pill(
+                              'Up next',
+                              Icons.queue_music,
+                              PlayerShowing.queue,
+                              bare: true,
+                            ),
+                          ],
+                        );
+                      }
                       return FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerRight,
@@ -1493,6 +1557,24 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       ),
     );
 
+    // Typing, as a listen party's code is, the keyboard takes the room of
+    // all that is under what shows in the cover's place: that alone shows,
+    // over the keyboard, with the way out of the player above it.
+    if (widget.typing) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _CloseButton(onPressed: widget.onClose),
+          ),
+          Expanded(
+            child: KeyedSubtree(key: _inPlace, child: inPlace),
+          ),
+        ],
+      );
+    }
+
     if (sideways) {
       // On its side, the cover, or what is in its place, at the left, and
       // everything that is pressed at the right, under the right thumb:
@@ -1518,7 +1600,9 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                     ),
                   ),
                 ),
-                Expanded(child: inPlace),
+                Expanded(
+                  child: KeyedSubtree(key: _inPlace, child: inPlace),
+                ),
                 const SizedBox(height: Space.sm),
               ],
             ),
@@ -1530,21 +1614,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                 arrives(
                   const Padding(
                     padding: EdgeInsets.only(left: Space.lg, right: Space.xs),
-                    child: Row(
-                      children: [
-                        // As high as the bar, for the thumb.
-                        Expanded(
-                          child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: PlayingElsewhere(
-                              inPlayer: true,
-                              forThumb: true,
-                            ),
-                          ),
-                        ),
-                        _PlayerMenu(),
-                      ],
-                    ),
+                    child: Row(children: [Spacer(), _PlayerMenu()]),
                   ),
                 ),
                 Expanded(
@@ -1619,22 +1689,16 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               children: [
                 _CloseButton(onPressed: widget.onClose),
                 Expanded(
-                  child: short && aboutDevices
-                      // As high as the bar, for the thumb.
-                      ? const Center(
-                          child: PlayingElsewhere(
-                            inPlayer: true,
-                            forThumb: true,
-                          ),
-                        )
-                      : Center(child: _PlayingFrom(current: current)),
+                  child: Center(child: _PlayingFrom(current: current)),
                 ),
                 const _PlayerMenu(),
               ],
             ),
           ),
         ),
-        Expanded(child: inPlace),
+        Expanded(
+          child: KeyedSubtree(key: _inPlace, child: inPlace),
+        ),
         titled(
           padding: const EdgeInsets.fromLTRB(
             Space.xl,
@@ -1642,8 +1706,6 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             Space.md,
             Space.sm,
           ),
-          // Where it plays, when that is not here.
-          line: !short,
         ),
         controls(
           foot: const EdgeInsets.fromLTRB(
@@ -1818,7 +1880,6 @@ class _Likeness extends ConsumerWidget {
             summary: MiniPlayerSummary(
               item: current,
               error: error,
-              where: ref.watch(whereInPlayerProvider),
               art: (art) => MorphFlight(
                 progress: progress,
                 places: places,

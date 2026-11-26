@@ -385,4 +385,25 @@ async fn everyone_else_can_be_listed_to_share_with() {
         .map(|person| person["username"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["admin", "kim", "lee"]);
+
+    // Those who can't sign in are not.
+    let (status, _) = setup
+        .call(
+            ADMIN_TOKEN,
+            Method::PATCH,
+            &format!("/api/v1/users/{}", setup.ids["kim"]),
+            Some(json!({ "disabled": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = setup
+        .call("sam", Method::GET, "/api/v1/accounts", None)
+        .await;
+    let names: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|person| person["username"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["admin", "lee"]);
 }

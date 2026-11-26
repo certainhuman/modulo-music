@@ -257,7 +257,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byTooltip('Shuffle up next'), findsOneWidget);
 
-      await tester.tap(find.text('Up next'));
+      await tester.tap(orPlayerIcon('Up next', find.text('Up next')));
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);

@@ -17,15 +17,18 @@ Finder _inPlayer(Finder finder) =>
     find.descendant(of: find.byType(FullPlayer), matching: finder);
 
 /// The button on a phone's player that shows [label] in the cover's place.
-Finder _pill(String label) => _inPlayer(
-  find
-      .ancestor(
-        of: find.text(label),
-        matching: find.byWidgetPredicate(
-          (widget) => widget is ButtonStyleButton,
-        ),
-      )
-      .first,
+Finder _pill(String label) => orPlayerIcon(
+  label,
+  _inPlayer(
+    find
+        .ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ButtonStyleButton,
+          ),
+        )
+        .first,
+  ),
 );
 
 /// Plays Paranoid Android, then Night Drive, from favourites, and opens

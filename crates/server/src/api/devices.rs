@@ -311,12 +311,6 @@ async fn handle(
         serde_json::from_value(frame.get("mode").cloned().unwrap_or(json!("host")))
             .map_err(|_| "a party's `mode` is host, add or everyone".to_owned())
     };
-    let id = |key: &str| {
-        frame
-            .get(key)
-            .and_then(Value::as_str)
-            .and_then(|id| Uuid::parse_str(id).ok())
-    };
     match frame.get("type").and_then(Value::as_str) {
         // For the device to tell how far the server's clock is from its
         // own: `t` is its own time as it sent this.
@@ -341,34 +335,15 @@ async fn handle(
             Ok(mode) => refused(state.devices.party_mode(device, mode)),
             Err(message) => Some(error_frame(&message)),
         },
-        Some("party_invite") => {
-            let accounts: Vec<Uuid> = frame
-                .get("accounts")
-                .and_then(Value::as_array)
-                .map(|accounts| {
-                    accounts
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .filter_map(|id| Uuid::parse_str(id).ok())
-                        .collect()
-                })
-                .unwrap_or_default();
-            match state.devices.party_invite(device, &accounts).await {
-                Ok(result) => refused(result),
-                Err(error) => {
-                    tracing::warn!(%error, "could not look up those invited");
-                    None
-                }
-            }
-        }
-        Some("party_remove") => match id("account") {
-            Some(who) => refused(state.devices.party_remove(device, who)),
-            None => Some(error_frame("whom to remove goes in `account`")),
-        },
         Some("party_end") => refused(state.devices.party_end(device)),
-        Some("party_join") => match id("party") {
-            Some(party) => refused(state.devices.party_join(account, device, party)),
-            None => Some(error_frame("which party to join goes in `party`")),
+        Some("party_join") => match frame.get("code").and_then(Value::as_str) {
+            Some(code) => refused(state.devices.party_join(
+                account,
+                device,
+                &session.user.username,
+                code,
+            )),
+            None => Some(error_frame("the party's code goes in `code`")),
         },
         Some("party_leave") => {
             state.devices.party_leave(account, device);

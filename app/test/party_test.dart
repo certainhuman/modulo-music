@@ -1,7 +1,9 @@
-// Listen parties: hosting one from the devices list, and listening along,
+// Listen parties: hosting one from its own panel, and joining one with its
+// code to listen along,
 // in step with the host, as far as the host lets those listening change
 // the music.
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +11,11 @@ import 'package:modulo/app.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/social/party.dart';
+import 'package:modulo/social/party_list.dart';
+import 'package:modulo/theme/modulo_theme.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -27,7 +33,7 @@ PartyState partyOf(WidgetTester tester) =>
     containerOf(tester).read(partyProvider);
 
 Finder inList(Finder matching) =>
-    find.descendant(of: find.byType(DevicesList), matching: matching);
+    find.descendant(of: find.byType(PartyList), matching: matching);
 
 /// The frames of [type] the app sent.
 List<Map<String, dynamic>> sentOf(FakeServer server, String type) => [
@@ -35,10 +41,47 @@ List<Map<String, dynamic>> sentOf(FakeServer server, String type) => [
     if (frame['type'] == type) frame,
 ];
 
-Future<void> openDevices(WidgetTester tester) async {
-  if (find.byType(DevicesList).evaluate().isNotEmpty) return;
-  await tester.tap(find.byType(DevicesButton).first);
+Future<void> openParty(WidgetTester tester) async {
+  if (find.byType(PartyList).evaluate().isNotEmpty) return;
+  await tester.tap(find.byType(PartyButton).first);
   await tester.pumpAndSettle();
+}
+
+/// What marks the party's button: how many listen to the party this
+/// device hosts.
+Badge badgeOf(WidgetTester tester) => tester.widget<Badge>(
+  find
+      .descendant(
+        of: find.byType(PartyButton).first,
+        matching: find.byType(Badge),
+      )
+      .first,
+);
+
+/// The party's button, saying [words] when pointed at.
+Finder partyButtonSaying(String words) => find.descendant(
+  of: find.byType(PartyButton),
+  matching: find.byTooltip(words),
+);
+
+/// What the player says of the party in words of its own: nothing, but
+/// for its button and tab.
+void expectNoWordsOfTheParty() {
+  for (final words in [
+    'Listening with sam',
+    'Listen party · 1 listening',
+    'sam controls the music',
+    'sam is listening along',
+  ]) {
+    expect(
+      find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.textContaining(words),
+      ),
+      findsNothing,
+      reason: words,
+    );
+  }
 }
 
 /// What Sam's laptop plays: Lucky, then The Tourist.
@@ -60,65 +103,92 @@ Map<String, dynamic> samPlays({
 FakeServer clocked(WidgetTester tester) =>
     FakeServer()..devices.clock = (() => tester.binding.clock.now());
 
-/// The app's device listening to Sam's party, in [mode].
+/// The app's device listening to Sam's party, in [mode], joined with its
+/// code.
 Future<TestApp> listening(WidgetTester tester, {String mode = 'host'}) async {
   final app = await pumpApp(tester, desktop, server: clocked(tester));
-  app.server.devices.invite(
+  app.server.devices.host(
     FakeDeviceHub.partyView(mode: mode, state: samPlays()),
   );
-  await tester.pumpAndSettle();
-  containerOf(tester).read(playbackSyncProvider).joinParty('party-1');
+  containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
   await tester.pumpAndSettle();
   return app;
 }
 
+/// What the app put on the clipboard.
+List<String> clipboardOf(WidgetTester tester) {
+  final copied = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add(
+          (call.arguments as Map<Object?, Object?>)['text']! as String,
+        );
+      }
+      return null;
+    },
+  );
+  return copied;
+}
+
 void main() {
   group('hosting', () {
-    testWidgets('a party is started, people invited and who changes the '
-        'music chosen, in the devices list', (tester) async {
-      final server = FakeServer()
-        ..addAccount('sam', 'x')
-        ..addAccount('alex', 'x');
+    testWidgets('a party is started in place, its code given, and who '
+        'changes the music chosen', (tester) async {
+      final server = FakeServer();
       await pumpApp(tester, desktop, server: server);
-      await openDevices(tester);
+      final copied = clipboardOf(tester);
+      await openParty(tester);
+      expect(find.byType(DevicesList), findsNothing);
 
-      await tester.tap(inList(find.text('Start a listen party')));
+      expect(inList(find.text('Listen together')), findsOneWidget);
+      await tester.tap(inList(find.bySemanticsLabel('Start a listen party')));
       await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
       expect(sentOf(server, 'party_start').single['mode'], 'host');
       expect(partyOf(tester).hosting, isTrue);
       expect(inList(find.text('Listen party')), findsOneWidget);
+      expect(inList(find.text('Give others the code to join')), findsOneWidget);
       expect(inList(find.text('Only me')), findsOneWidget);
 
-      // Invited in place, one by one.
-      await tester.tap(inList(find.text('Invite')));
-      await tester.pumpAndSettle();
-      expect(find.byType(Dialog), findsNothing);
-      final sam = server.accounts['sam']!.id;
-      await tester.tap(inList(find.bySemanticsLabel('Invite sam')));
-      await tester.pumpAndSettle();
-      expect(sentOf(server, 'party_invite').single['accounts'], [sam]);
-      expect(inList(find.text('Invited')), findsOneWidget);
-      expect(inList(find.bySemanticsLabel('Invite sam')), findsNothing);
-      expect(inList(find.bySemanticsLabel('Invite alex')), findsOneWidget);
+      // Its code, in two threes, to read out or copy.
+      expect(inList(find.text('ABC 234')), findsOneWidget);
+      await tester.tap(inList(find.byTooltip('Copy the code')));
+      await tester.pump();
+      expect(copied, ['ABC234']);
+      expect(inList(find.byTooltip('Copied')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
 
       await tester.tap(inList(find.text('Everyone')));
       await tester.pumpAndSettle();
       expect(sentOf(server, 'party_mode').single['mode'], 'everyone');
 
-      // Someone coming is said.
+      // Someone coming is said by the party's button, which counts
+      // them, and not in words over the player.
       server.devices.tellParty({
         ...server.devices.party!,
         'people': [FakeDeviceHub.partyPerson('sam')],
       });
       await tester.pumpAndSettle();
-      expect(find.text('sam is listening along.'), findsOneWidget);
+      expect(partyButtonSaying('sam is listening along'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      expectNoWordsOfTheParty();
       expect(inList(find.text('1 listening')), findsOneWidget);
+      expect(inList(find.text('sam')), findsOneWidget);
+      expect((badgeOf(tester).label! as Text).data, '1');
+      await tester.pump(const Duration(seconds: 5));
+      expect(partyButtonSaying('Listen party, 1 listening'), findsOneWidget);
 
+      // With someone listening, ending asks again, in place.
       await tester.tap(inList(find.text('End')));
+      await tester.pumpAndSettle();
+      expect(sentOf(server, 'party_end'), isEmpty);
+      await tester.tap(inList(find.text('End for 1?')));
       await tester.pumpAndSettle();
       expect(sentOf(server, 'party_end'), hasLength(1));
       expect(partyOf(tester).party, isNull);
-      expect(inList(find.text('Start a listen party')), findsOneWidget);
+      expect(inList(find.text('Listen together')), findsOneWidget);
     });
 
     testWidgets('the host says when it was where it was, more often, and '
@@ -144,24 +214,41 @@ void main() {
   });
 
   group('listening', () {
-    testWidgets('an invitation is said, and joined plays what the host '
-        'plays, in step', (tester) async {
+    testWidgets('joined with its code, it plays what the host plays, in '
+        'step', (tester) async {
       final app = await pumpApp(tester, desktop, server: clocked(tester));
-      app.server.devices.invite(FakeDeviceHub.partyView(state: samPlays()));
+      app.server.devices.host(FakeDeviceHub.partyView(state: samPlays()));
+      await openParty(tester);
+      final code = inList(find.byType(TextField));
+
+      // Typed into its boxes, one letter to each, as it is shown; joined
+      // once the last is filled, and not before. A wrong one is said.
+      await tester.enterText(code, 'k7q');
+      await tester.pump();
+      for (final letter in ['K', '7', 'Q']) {
+        expect(inList(find.text(letter)), findsOneWidget, reason: letter);
+      }
+      expect(sentOf(app.server, 'party_join'), isEmpty);
+      await tester.enterText(code, 'zzz999');
       await tester.pumpAndSettle();
-      expect(find.text('sam invited you to a listen party.'), findsOneWidget);
-      await openDevices(tester);
-      expect(inList(find.text("sam's listen party")), findsOneWidget);
-      await tester.tap(inList(find.text('Join')));
+      expect(sentOf(app.server, 'party_join').single['code'], 'ZZZ999');
+      expect(find.text('No listen party has that code.'), findsOneWidget);
+      expect(partyOf(tester).party, isNull);
+
+      // Pasted with its space, in either case.
+      await tester.enterText(code, 'k7q 4md');
       await tester.pumpAndSettle();
 
-      expect(sentOf(app.server, 'party_join').single['party'], 'party-1');
+      expect(sentOf(app.server, 'party_join').last['code'], 'K7Q4MD');
       expect(partyOf(tester).following, isTrue);
       expect(playbackOf(tester).current!.track.title, 'Lucky');
       expect(playbackOf(tester).playing, isTrue);
       expect(app.engine.openedAt.inSeconds, closeTo(30, 1));
-      expect(find.text('Listening with sam'), findsWidgets);
+      expect(partyButtonSaying('Listen party, with sam'), findsOneWidget);
+      expectNoWordsOfTheParty();
+      expect(inList(find.text("sam's listen party")), findsOneWidget);
       expect(inList(find.text('sam controls the music')), findsOneWidget);
+      expect(inList(find.text('K7Q 4MD')), findsOneWidget);
 
       // Drifted behind, it catches up.
       await tester.pump(const Duration(seconds: 5));
@@ -214,18 +301,26 @@ void main() {
       final app = await listening(tester);
       final controller = containerOf(tester).read(playbackProvider.notifier);
 
-      // Only the host: nothing goes to it, and that is said.
+      // Only the host: nothing goes to it, and the party's button says
+      // so, for a moment.
       await controller.next();
       await tester.pumpAndSettle();
-      expect(find.text('sam controls the music.'), findsOneWidget);
+      expect(partyButtonSaying('sam controls the music'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      expectNoWordsOfTheParty();
       expect(app.server.devices.commands, isEmpty);
+      await tester.pump(const Duration(seconds: 5));
+      expect(partyButtonSaying('Listen party, with sam'), findsOneWidget);
 
       // Pausing sits out, here only; playing again catches up.
       await controller.pause();
       await tester.pumpAndSettle();
       expect(playbackOf(tester).playing, isFalse);
       expect(partyOf(tester).sittingOut, isTrue);
-      expect(find.text("Paused: sam's listen party"), findsWidgets);
+      expect(
+        partyButtonSaying('Listen party, with sam, paused here'),
+        findsOneWidget,
+      );
       app.server.devices.hostState(samPlays(positionMs: 60000));
       await tester.pump(told);
       expect(playbackOf(tester).playing, isFalse);
@@ -251,7 +346,7 @@ void main() {
       await controller.next();
       await tester.pumpAndSettle();
       expect(
-        find.text('sam controls the music. You can add songs.'),
+        partyButtonSaying('sam controls the music · you can add songs'),
         findsOneWidget,
       );
 
@@ -270,22 +365,84 @@ void main() {
       );
     });
 
+    testWidgets('a change to the queue made while listening shows at once, '
+        'and is not undone while the host makes it', (tester) async {
+      final app = await listening(tester, mode: 'everyone');
+      final hub = app.server.devices;
+      final controller = containerOf(tester).read(playbackProvider.notifier);
+      final three = [
+        fakeQueueEntry('remote-1', 'Lucky'),
+        fakeQueueEntry('remote-2', 'The Tourist'),
+        fakeQueueEntry('remote-3', 'Airbag'),
+      ];
+      hub.hostState(samPlays(queue: three, queueVersion: 2));
+      await tester.pump(told);
+      List<String> order() => [
+        for (final item in playbackOf(tester).queue) item.track.title,
+      ];
+      expect(order(), ['Lucky', 'The Tourist', 'Airbag']);
+      app.engine.calls.clear();
+
+      // Here at once, and asked of the host.
+      await controller.moveInQueue(2, 1);
+      await tester.pump();
+      expect(order(), ['Lucky', 'Airbag', 'The Tourist']);
+      expect(app.engine.calls, ['move 2 1']);
+      final move = hub.commands.last;
+      expect(move['action'], 'move');
+      expect(move['from_index'], 2);
+      expect(move['to_index'], 1);
+      expect(move['queue_version'], 2);
+
+      // Neither what the host said before it made the change, nor a check
+      // meanwhile, undoes it.
+      hub.hostState(samPlays(queue: three, queueVersion: 2, positionMs: 31000));
+      await tester.pump(const Duration(milliseconds: 2100));
+      expect(order(), ['Lucky', 'Airbag', 'The Tourist']);
+
+      // The host made it: nothing more happens here.
+      app.engine.calls.clear();
+      hub.hostState(
+        samPlays(queue: [three[0], three[2], three[1]], queueVersion: 3),
+      );
+      await tester.pump(told);
+      expect(order(), ['Lucky', 'Airbag', 'The Tourist']);
+      expect(
+        app.engine.calls.where((call) => !call.startsWith('seek')),
+        isEmpty,
+      );
+
+      // One the host does not make is put back, once it has been waited for.
+      await controller.moveInQueue(2, 1);
+      await tester.pump();
+      expect(order(), ['Lucky', 'The Tourist', 'Airbag']);
+      await tester.pump(const Duration(seconds: 4));
+      expect(order(), ['Lucky', 'Airbag', 'The Tourist']);
+
+      // Where the host holds the music, nothing changes here.
+      hub.tellParty({...hub.party!, 'mode': 'host'});
+      await tester.pump(told);
+      await controller.moveInQueue(2, 1);
+      await tester.pump();
+      expect(order(), ['Lucky', 'Airbag', 'The Tourist']);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     testWidgets('leaving keeps the music, and an ending is said', (
       tester,
     ) async {
       final app = await listening(tester);
-      await openDevices(tester);
+      await openParty(tester);
       await tester.tap(inList(find.text('Leave')));
       await tester.pumpAndSettle();
       expect(sentOf(app.server, 'party_leave'), hasLength(1));
       expect(partyOf(tester).party, isNull);
       expect(playbackOf(tester).playing, isTrue);
-      expect(find.text('Listening with sam'), findsNothing);
+      expect(partyButtonSaying('Listen party'), findsOneWidget);
+      expect(inList(find.text('Listen together')), findsOneWidget);
 
       // Joined again, Sam ends it.
-      app.server.devices.invite(FakeDeviceHub.partyView(state: samPlays()));
-      await tester.pumpAndSettle();
-      containerOf(tester).read(playbackSyncProvider).joinParty('party-1');
+      containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
       await tester.pumpAndSettle();
       app.server.devices.endParty('party-1', 'ended');
       await tester.pumpAndSettle();
@@ -303,6 +460,155 @@ void main() {
       await tester.pumpAndSettle();
       expect(partyOf(tester).following, isTrue);
       expect(partyOf(tester).party!.mode, PartyMode.everyone);
+    });
+  });
+
+  group('its own panel', () {
+    testWidgets('the party is on its button and its tab, and in no words '
+        'of its own', (tester) async {
+      await listening(tester);
+      expectNoWordsOfTheParty();
+      await tester.tap(partyButtonSaying('Listen party, with sam'));
+      await tester.pumpAndSettle();
+      expect(inList(find.text("sam's listen party")), findsOneWidget);
+      expect(find.byType(DevicesList), findsNothing);
+      // Its button closes it again.
+      await tester.tap(find.byType(PartyButton).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(PartyList), findsNothing);
+
+      // In the full player, its tab says it too.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NowPlayingBar),
+          matching: find.byTooltip('Open the player'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(RegExp('^Party, with sam')), findsOneWidget);
+      final colors = Theme.of(tester.element(find.byType(PartyTabLabel)));
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byType(PartyTabLabel),
+                matching: find.text('Party'),
+              ),
+            )
+            .style
+            ?.color,
+        colors.colorScheme.primary,
+      );
+    });
+
+    testWidgets('on a phone it is at the foot of the player, by the '
+        'devices, and in the account menu with nothing playing', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      await pumpApp(tester, phone, server: server);
+      Finder inPlayer(Finder matching) =>
+          find.descendant(of: find.byType(FullPlayer), matching: matching);
+
+      // Nothing plays: the account menu leads to it, in the player.
+      await tester.tap(find.byTooltip('Account').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Listen party'));
+      await tester.pumpAndSettle();
+      expect(inPlayer(find.byType(PartyList)), findsOneWidget);
+      expect(inPlayer(find.byType(DevicesList)), findsNothing);
+      // Its button is at the foot too, where a thumb reaches it.
+      expect(
+        tester.getCenter(inPlayer(find.byType(PartyButton))).dy,
+        greaterThan(phone.height * 0.75),
+      );
+      // It goes back to the devices.
+      await tester.tap(inPlayer(find.byType(PartyButton)));
+      await tester.pumpAndSettle();
+      expect(inPlayer(find.byType(DevicesList)), findsOneWidget);
+      await tester.tap(find.byTooltip('Close the player'));
+      await tester.pumpAndSettle();
+
+      // Something plays: its button is at the player's foot.
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(NowPlayingBar));
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsOneWidget);
+      await tester.tap(inPlayer(find.byType(PartyButton)));
+      await tester.pumpAndSettle();
+      expect(inPlayer(find.byType(PartyList)), findsOneWidget);
+      await tester.tap(inPlayer(find.bySemanticsLabel('Start a listen party')));
+      await tester.pumpAndSettle();
+      expect(sentOf(server, 'party_start'), hasLength(1));
+      expect(inPlayer(find.text('Only me')), findsOneWidget);
+      expect(inPlayer(find.text('ABC 234')), findsOneWidget);
+    });
+
+    testWidgets('on a phone a party is joined with its code at the foot of '
+        'the player, and the mini player says nothing of it', (tester) async {
+      final app = await pumpApp(tester, phone, server: clocked(tester));
+      app.server.devices.host(FakeDeviceHub.partyView(state: samPlays()));
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(NowPlayingBar));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(PartyButton).last);
+      await tester.pumpAndSettle();
+      await tester.enterText(inList(find.byType(TextField)), 'k7q');
+      // The keyboard up, the player makes room for it with what is typed
+      // kept, as it is shown.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(inList(find.text('Q')), findsOneWidget);
+      expect(find.byTooltip('Next'), findsNothing);
+      await tester.enterText(inList(find.byType(TextField)), 'k7q4md');
+      await tester.pumpAndSettle();
+      expect(partyOf(tester).following, isTrue);
+      expect(inList(find.text("sam's listen party")), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Close the player'));
+      await tester.pumpAndSettle();
+      expectNoWordsOfTheParty();
+    });
+
+    testWidgets("the host's controls look the host's, and play stays "
+        'bright', (tester) async {
+      final app = await listening(tester);
+      final colors = ModuloColors.of(
+        tester.element(find.byType(NowPlayingBar)),
+      );
+      Color? colorOf(String tooltip) => tester
+          .widget<IconButton>(
+            find
+                .ancestor(
+                  of: find.byTooltip(tooltip),
+                  matching: find.byType(IconButton),
+                )
+                .first,
+          )
+          .color;
+      expect(colorOf('Next'), colors.textMuted);
+      expect(colorOf('Previous'), colors.textMuted);
+      expect(colorOf('Repeat: off'), colors.textMuted);
+      expect(colorOf('Pause'), isNot(colors.textMuted));
+
+      // Everyone: they are everyone's.
+      app.server.devices.tellParty({
+        ...app.server.devices.party!,
+        'mode': 'everyone',
+      });
+      await tester.pump(told);
+      expect(colorOf('Next'), isNot(colors.textMuted));
     });
   });
 }

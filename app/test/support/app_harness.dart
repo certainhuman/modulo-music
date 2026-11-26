@@ -6,6 +6,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
+import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
@@ -205,6 +206,23 @@ Future<void> changeAccount(
   await tester.tap(find.text(action).last);
   await tester.pumpAndSettle();
 }
+
+/// What shows [label] in the cover's place, at the foot of a phone's
+/// player: [words], its pill, or where the foot has no room for the pills'
+/// names, as with the test font, which is wide, its icon alone.
+Finder orPlayerIcon(String label, Finder words) {
+  final icon = find.byWidgetPredicate(
+    (widget) => widget is IconButton && widget.tooltip == label,
+  );
+  return icon.evaluate().isNotEmpty ? icon : words;
+}
+
+/// A devices button saying [words] when pointed at: where the music is,
+/// when that is not here, which the player says nowhere else.
+Finder devicesSaying(String words) => find.descendant(
+  of: find.byType(DevicesButton),
+  matching: find.byTooltip(words),
+);
 
 /// One of the chips that choose what a page shows: the library's lists,
 /// the kinds of search result.

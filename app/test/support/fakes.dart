@@ -1521,23 +1521,7 @@ class FakeServer {
         ],
       });
     }
-    switch ((request.method, path)) {
-      case ('GET', ['api', 'v1', 'sends']):
-        return _json({'items': sends});
-      case ('POST', ['api', 'v1', 'sends']):
-        sendRequests.add(body);
-        return http.Response('', 204);
-      case ('POST', ['api', 'v1', 'sends', final id, 'seen']):
-        seenSends.add(id);
-        for (final send in sends) {
-          if (send['id'] == id) send['seen'] = true;
-        }
-        return http.Response('', 204);
-      case ('DELETE', ['api', 'v1', 'sends', final id]):
-        sends.removeWhere((send) => send['id'] == id);
-        dismissedSends.add(id);
-        return http.Response('', 204);
-    }
+    switch ((request.method, path)) {}
     if (path.length < 3 ||
         path[0] != 'api' ||
         path[1] != 'v1' ||
@@ -1799,14 +1783,6 @@ class FakeServer {
       List.generate(2000, (index) => (trackId.hashCode + index) % 256);
 
   int _serial = 0;
-
-  /// What others sent the signed-in person, as the server gives them.
-  final sends = <Map<String, dynamic>>[];
-
-  /// What the app asked to send, and the sends it opened and put away.
-  final sendRequests = <Map<String, dynamic>>[];
-  final seenSends = <String>[];
-  final dismissedSends = <String>[];
 
   FakeAccount addAccount(
     String username,
@@ -2923,14 +2899,16 @@ class FakeDeviceHub {
   }
 
   /// The party the app's device is in, as the server would say it, if
-  /// any; and those its account is invited to.
+  /// any; and those others host, which it may join with their codes.
   Map<String, dynamic>? party;
-  final invites = <Map<String, dynamic>>[];
+  final hosted = <Map<String, dynamic>>[];
 
   /// A party as the server says it: hosted by [hostName] on [hostDevice]
-  /// (this device if that is [thisDevice]), with [people] invited.
+  /// (this device if that is [thisDevice]), with [code], and [people]
+  /// listening.
   static Map<String, dynamic> partyView({
     String id = 'party-1',
+    String code = 'K7Q4MD',
     String hostName = 'sam',
     String hostDevice = 'sam-laptop',
     bool hostOnline = true,
@@ -2939,6 +2917,7 @@ class FakeDeviceHub {
     Map<String, dynamic>? state,
   }) => {
     'id': id,
+    'code': code,
     'host': {
       'account_id': 'account-$hostName',
       'username': hostName,
@@ -2951,28 +2930,22 @@ class FakeDeviceHub {
     if (state != null) 'updated_ms_ago': 0,
   };
 
-  /// Someone in a party, as [partyView] lists them.
+  /// Someone listening to a party, as [partyView] lists them.
   static Map<String, dynamic> partyPerson(
     String username, {
-    bool listening = true,
     bool online = true,
   }) => {
     'account_id': 'account-$username',
     'username': username,
-    'listening': listening,
     'online': online,
   };
 
-  /// Invites the app's account to [view] (see [partyView]), which it joins
-  /// as it asks to.
-  void invite(Map<String, dynamic> view) {
-    invites
+  /// Someone else hosts [view] (see [partyView]), which the app joins with
+  /// its code as it asks to. Nothing is said of it to the app.
+  void host(Map<String, dynamic> view) {
+    hosted
       ..removeWhere((party) => party['id'] == view['id'])
       ..add(view);
-    channel?.receive({
-      'type': 'party_invited',
-      'party': {...view}..remove('state'),
-    });
   }
 
   /// Tells the app of the party it is in, as it is now.
@@ -2998,14 +2971,8 @@ class FakeDeviceHub {
   /// The party ends, for [reason].
   void endParty(String id, String reason) {
     if (party?['id'] == id) party = null;
-    invites.removeWhere((party) => party['id'] == id);
+    hosted.removeWhere((party) => party['id'] == id);
     channel?.receive({'type': 'party_ended', 'party': id, 'reason': reason});
-  }
-
-  /// Something sent to the app's account, as the server tells its devices.
-  void sendToThisAccount(Map<String, dynamic> send) {
-    _server.sends.insert(0, send);
-    channel?.receive({'type': 'sent', 'send': send});
   }
 
   /// A command from another device, as the server passes it on.
@@ -3014,6 +2981,9 @@ class FakeDeviceHub {
       ...?args,
       'type': 'command',
       'action': action,
+      // As the server passes it on: still saying which device it is for,
+      // and saying which it is from.
+      'to': thisDevice,
       'from': from,
       'from_name': others[from]?['name'] ?? 'A device',
       'id': 'from-$from',
@@ -3110,9 +3080,6 @@ class FakeSyncChannel implements SyncChannel {
             ..._hub.others.values,
           ],
           'party': _hub.party,
-          'invites': [
-            for (final invite in _hub.invites) {...invite}..remove('state'),
-          ],
         });
       case 'command':
         final party = _hub.party;
@@ -3138,6 +3105,8 @@ class FakeSyncChannel implements SyncChannel {
       case 'party_start':
         _hub.tellParty(
           FakeDeviceHub.partyView(
+            id: 'party-mine',
+            code: 'ABC234',
             hostName: 'admin',
             hostDevice: FakeDeviceHub.thisDevice,
             mode: decoded['mode'] as String,
@@ -3147,51 +3116,25 @@ class FakeSyncChannel implements SyncChannel {
         if (_hub.party case final party?) {
           _hub.tellParty({...party, 'mode': decoded['mode']});
         }
-      case 'party_invite':
-        if (_hub.party case final party?) {
-          final people = [...party['people'] as List<dynamic>];
-          for (final id in decoded['accounts'] as List<dynamic>) {
-            final name = _hub._server.accounts.values
-                .where((account) => account.id == id)
-                .firstOrNull
-                ?.username;
-            if (name == null) continue;
-            people.add({
-              ...FakeDeviceHub.partyPerson(name, listening: false),
-              'account_id': id,
-            });
-          }
-          _hub.tellParty({...party, 'people': people});
-        }
-      case 'party_remove':
-        if (_hub.party case final party?) {
-          _hub.tellParty({
-            ...party,
-            'people': [
-              for (final person in party['people'] as List<dynamic>)
-                if ((person as Map<String, dynamic>)['account_id'] !=
-                    decoded['account'])
-                  person,
-            ],
-          });
-        }
       case 'party_end':
         if (_hub.party case final party?) {
           _hub.endParty(party['id'] as String, 'ended');
         }
       case 'party_join':
-        final invite = _hub.invites
-            .where((party) => party['id'] == decoded['party'])
+        final code = '${decoded['code']}'
+            .replaceAll(RegExp('[^A-Za-z0-9]'), '')
+            .toUpperCase();
+        final found = _hub.hosted
+            .where((party) => party['code'] == code)
             .firstOrNull;
-        if (invite == null) {
-          receive({'type': 'party_refused', 'reason': 'ended'});
+        if (found == null) {
+          receive({'type': 'party_refused', 'reason': 'no_party'});
           return;
         }
-        _hub.invites.remove(invite);
         _hub.tellParty({
-          ...invite,
+          ...found,
           'people': [
-            ...invite['people'] as List<dynamic>,
+            ...found['people'] as List<dynamic>,
             {
               ...FakeDeviceHub.partyPerson('admin'),
               'account_id': _hub._server.accounts['admin']!.id,
@@ -3199,8 +3142,14 @@ class FakeSyncChannel implements SyncChannel {
           ],
         });
       case 'party_leave':
+        // The party goes on without it.
         if (_hub.party case final party?) {
-          _hub.endParty(party['id'] as String, 'left');
+          _hub.party = null;
+          receive({
+            'type': 'party_ended',
+            'party': party['id'],
+            'reason': 'left',
+          });
         }
     }
   }

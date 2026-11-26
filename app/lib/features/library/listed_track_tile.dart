@@ -12,7 +12,6 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
-import 'package:modulo/social/send_to.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
@@ -128,14 +127,6 @@ class TrackMenu extends ConsumerWidget {
         value: () => showAddToPlaylist(context, track: track),
         child: const Text('Add to playlist'),
       ),
-      if (canSendTrack(track.track.id))
-        sendToMenuItem(
-          context,
-          ref,
-          kind: SendKind.track,
-          id: track.track.id,
-          title: track.track.title,
-        ),
       // Asked for there and then; one this person asked for lately leads
       // to how it is going, or went, where it can be asked for again.
       switch (ref.read(myUpgradeProvider(track.track.id))) {

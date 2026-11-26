@@ -835,9 +835,14 @@ class PlaybackController extends Notifier<PlaybackState> {
     queue.insert(to, moved);
     final index = queue.indexWhere((item) => identical(item, current));
     if (!here &&
-        _toRemote('move', {'from': from, 'to': to, ..._place(moved)})) {
-      // The other device's own word follows, and replaces this.
-      _guess(queue: queue, index: index, sameTrack: true);
+        // Not `from` and `to`, which a command already has: the devices it
+        // is from and to.
+        _queueAskedElsewhere(
+          'move',
+          {'from_index': from, 'to_index': to, ..._place(moved)},
+          // The other device's own word follows, and replaces this.
+          () => _guess(queue: queue, index: index, sameTrack: true),
+        )) {
       return;
     }
     _local = _local.copyWith(queue: queue, index: index);
@@ -853,8 +858,11 @@ class PlaybackController extends Notifier<PlaybackState> {
     final removed = shown.queue[index];
     final queue = [...shown.queue]..removeAt(index);
     final playing = index < shown.index ? shown.index - 1 : shown.index;
-    if (!here && _toRemote('remove', {'index': index, ..._place(removed)})) {
-      _guess(queue: queue, index: playing, sameTrack: true);
+    if (!here &&
+        _queueAskedElsewhere('remove', {
+          'index': index,
+          ..._place(removed),
+        }, () => _guess(queue: queue, index: playing, sameTrack: true))) {
       return;
     }
     _local = _local.copyWith(queue: queue, index: playing);
@@ -864,8 +872,12 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Takes everything after what is playing out of the queue.
   Future<void> clearUpNext({bool here = false}) async {
-    if (!here && _toRemote('clear_up_next')) {
-      _guess(queue: state.queue.take(state.index + 1).toList());
+    if (!here &&
+        _queueAskedElsewhere(
+          'clear_up_next',
+          const {},
+          () => _guess(queue: state.queue.take(state.index + 1).toList()),
+        )) {
       return;
     }
     final local = _local;
@@ -1668,6 +1680,25 @@ class PlaybackController extends Notifier<PlaybackState> {
     if (remote == null) return _toParty(action, arguments) != null;
     ref.read(remoteLinkProvider).command(remote, action, arguments);
     return true;
+  }
+
+  /// Asks [action], a change to the queue, of the device the app controls,
+  /// showing it at once with [guess]; or of the listen party's host, as far
+  /// as it lets this device. Returns whether nothing more is to be done
+  /// here: listening to a party, the change is made here too, at once, as
+  /// the host makes it, rather than show the queue as it was until the
+  /// host says so (see [PartyFollower.asked]).
+  bool _queueAskedElsewhere(
+    String action,
+    Json arguments,
+    void Function() guess,
+  ) {
+    if (state.remote != null) {
+      _toRemote(action, arguments);
+      guess();
+      return true;
+    }
+    return _toParty(action, arguments) == false;
   }
 
   /// Whether this device listens to a listen party.

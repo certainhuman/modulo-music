@@ -6,7 +6,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/admin/admin_page.dart';
 import 'package:modulo/features/artist/artist_screen.dart';
 import 'package:modulo/features/library/album_page.dart';
-import 'package:modulo/features/library/favourites_view.dart';
+import 'package:modulo/features/library/favorites_view.dart';
 import 'package:modulo/features/library/playlists_view.dart';
 import 'package:modulo/features/search/album_preview_page.dart';
 import 'package:modulo/features/search/search.dart';
@@ -85,15 +85,15 @@ final class ArtistPlace extends Place {
   int get hashCode => Object.hash(ArtistPlace, musicbrainzId ?? catalogId);
 }
 
-/// The signed-in person's favourite songs.
-final class FavouritesPlace extends Place {
-  const FavouritesPlace();
+/// The signed-in person's favorite songs.
+final class FavoritesPlace extends Place {
+  const FavoritesPlace();
 
   @override
-  bool operator ==(Object other) => other is FavouritesPlace;
+  bool operator ==(Object other) => other is FavoritesPlace;
 
   @override
-  int get hashCode => (FavouritesPlace).hashCode;
+  int get hashCode => (FavoritesPlace).hashCode;
 }
 
 /// Settings: the account, the server, how things play and downloads.
@@ -811,7 +811,7 @@ class _PageLayer extends StatelessWidget {
                   child: RepaintBoundary(
                     // Pages have no background of their own: one over
                     // another would show through. Material rather than a
-                    // plain colour: rows' ink shows on it.
+                    // plain color: rows' ink shows on it.
                     child: Material(
                       key: box,
                       color: ModuloColors.of(context).panel,
@@ -890,7 +890,7 @@ class PlaceView extends StatelessWidget {
     final ArtistPlace artist => ArtistScreen(place: artist),
     PlaylistPlace(:final id) => PlaylistPage(playlistId: id),
     final LinkPlace found => LinkPreviewPage(place: found),
-    FavouritesPlace() => const FavouritesPage(),
+    FavoritesPlace() => const FavoritesPage(),
     SettingsPlace() => const SettingsPage(),
     AdminPlace() => const AdminPage(),
     UpgradesPlace() => const UpgradesPage(),

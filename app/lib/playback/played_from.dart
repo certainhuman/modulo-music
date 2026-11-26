@@ -2,12 +2,12 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/page_stack.dart';
 
 /// What [QueueItem.playedFrom] says of a song played from [place]'s list:
-/// an album, a playlist, the favourites, an artist's popular songs or a
+/// an album, a playlist, the favorites, an artist's popular songs or a
 /// page at a link.
 String? playedFromTag(Place place) => switch (place) {
   AlbumPlace() => playedFromAlbum,
   PlaylistPlace(:final id) => 'playlist:$id',
-  FavouritesPlace() => 'favourites',
+  FavoritesPlace() => 'favourites',
   ArtistPlace(:final musicbrainzId, :final catalogId, :final name) =>
     'artist:${musicbrainzId ?? catalogId ?? name}',
   LinkPlace(:final link) => 'link:$link',

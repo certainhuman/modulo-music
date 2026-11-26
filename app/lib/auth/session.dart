@@ -54,7 +54,7 @@ final needsSetupProvider = FutureProvider<bool>(
 /// completed a sign-in to remember.
 ///
 /// The music downloaded to the device outlasts a sign-out, for the same
-/// account to find again: see [OfflineOwner]. So do plays and favourite
+/// account to find again: see [OfflineOwner]. So do plays and favorite
 /// changes the server has not been told of: see [Outbox].
 final sessionProvider = AsyncNotifierProvider<SessionController, Session?>(
   SessionController.new,

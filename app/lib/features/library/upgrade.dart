@@ -403,7 +403,7 @@ String? upgradeFacts(TrackUpgrade upgrade, {required DateTime now}) {
   return null;
 }
 
-/// An upgrade's three steps as a row of icons, each coloured by how it
+/// An upgrade's three steps as a row of icons, each colored by how it
 /// stands: searching, downloading, then checking and putting it in place.
 /// Only for the eye: the words beside it, or the row's mark, say it.
 class UpgradeStepStrip extends StatelessWidget {
@@ -417,7 +417,7 @@ class UpgradeStepStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
-    Color colour(StepMark mark) => switch (mark) {
+    Color color(StepMark mark) => switch (mark) {
       StepMark.done => colors.textSecondary,
       StepMark.current => theme.colorScheme.primary,
       StepMark.ahead => colors.textMuted.withValues(alpha: 0.5),
@@ -438,7 +438,7 @@ class UpgradeStepStrip extends StatelessWidget {
               join,
               const SizedBox(width: 3),
             ],
-            Icon(_icons[index], size: 15, color: colour(mark)),
+            Icon(_icons[index], size: 15, color: color(mark)),
           ],
         ],
       ),

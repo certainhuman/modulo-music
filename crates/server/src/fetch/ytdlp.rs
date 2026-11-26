@@ -205,7 +205,7 @@ impl YtDlp {
 /// The arguments every run starts with.
 fn common_arguments() -> Vec<String> {
     [
-        // The server's behaviour must not depend on a configuration file
+        // The server's behavior must not depend on a configuration file
         // that happens to be lying around.
         "--ignore-config",
         "--no-warnings",

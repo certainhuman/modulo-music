@@ -6,7 +6,7 @@ import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
-import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -48,7 +48,7 @@ List<LinkPart> playingParts(QueueItem item) => joinParts([
 /// The default is the desktop bar along the foot of the window: the track
 /// at the left, playing in the middle, and the panels and volume at the
 /// right. [compact] is the phone's mini player, a card in the cover's
-/// colour that opens the full player when tapped, there only while
+/// color that opens the full player when tapped, there only while
 /// something is playing.
 class NowPlayingBar extends ConsumerWidget {
   const NowPlayingBar({super.key, this.compact = false});
@@ -158,9 +158,9 @@ class _TrackSummary extends ConsumerWidget {
                   ],
                 ),
         ),
-        // Always in the same place whatever is on screen, so favouriting
+        // Always in the same place whatever is on screen, so favoriting
         // what is playing is one press away.
-        if (current != null) FavouriteButton(track: current.listed),
+        if (current != null) FavoriteButton(track: current.listed),
       ],
     );
   }
@@ -465,7 +465,7 @@ class MiniPlayerFace extends ConsumerWidget {
                 if (devices)
                   rest(const DevicesButton(size: 24, forThumb: true)),
                 if (heart)
-                  rest(FavouriteButton(track: current.listed, forThumb: true)),
+                  rest(FavoriteButton(track: current.listed, forThumb: true)),
                 rest(
                   IconButton(
                     tooltip: playing ? 'Pause' : 'Play',
@@ -508,7 +508,7 @@ class MiniPlayerFace extends ConsumerWidget {
   }
 }
 
-/// The phone's mini player: a card in the cover's colour over the tabs.
+/// The phone's mini player: a card in the cover's color over the tabs.
 ///
 /// Tapped, it grows into the full player; dragged up by a finger, it grows
 /// with the finger. Swiped sideways, it goes on to the next track or back

@@ -11,7 +11,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/offline/download_limit.dart';
 import 'package:modulo/offline/downloads.dart';
-import 'package:modulo/offline/favourite_downloads.dart';
+import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -141,9 +141,9 @@ void main() {
     expect(downloads().size, 0);
   });
 
-  test('keep what a favourite downloaded still needs', () async {
-    server.favourites.add(_nightDrive);
-    await container.read(downloadFavouritesProvider.notifier).set(true);
+  test('keep what a favorite downloaded still needs', () async {
+    server.favorites.add(_nightDrive);
+    await container.read(downloadFavoritesProvider.notifier).set(true);
     await settle();
     await download(fixturesAlbumId);
     expect(downloads().covers, {_nightDrive: _fixturesCover});
@@ -151,13 +151,13 @@ void main() {
     await downloader().removeAlbum(fixturesAlbumId);
     await settle();
 
-    // Still a favourite, so still downloaded, with its lyrics and cover.
+    // Still a favorite, so still downloaded, with its lyrics and cover.
     expect(store.audio.keys, [_nightDrive]);
     expect(store.documents, contains('lyrics-$_nightDrive'));
     expect(store.keptArt, [_fixturesCover]);
 
-    // Not downloaded for being a favourite any more: all of it goes.
-    await container.read(downloadFavouritesProvider.notifier).set(false);
+    // Not downloaded for being a favorite any more: all of it goes.
+    await container.read(downloadFavoritesProvider.notifier).set(false);
     await settle();
 
     expect(store.audio, isEmpty);

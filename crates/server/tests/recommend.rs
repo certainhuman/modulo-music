@@ -209,19 +209,19 @@ async fn more_albums_by_the_artists_you_play_that_you_have_not_played() {
 }
 
 #[tokio::test]
-async fn favourites_count_too() {
+async fn favorites_count_too() {
     let server = server().await;
     let db = &server.state.db;
     let radiohead = artist(db, "Radiohead", None).await;
     let (_, airbag) = album(db, radiohead, "OK Computer", "1997").await;
     album(db, radiohead, "Kid A", "2000").await;
-    modulo_server::collections::add_favourite(db, server.admin, airbag)
+    modulo_server::collections::add_favorite(db, server.admin, airbag)
         .await
         .unwrap();
 
     let sections = server.sections().await;
 
-    // A favourite never played still says the artist is liked; its album
+    // A favorite never played still says the artist is liked; its album
     // has not been played, so it is suggested too.
     assert_eq!(titles(&sections[0]), ["Kid A", "OK Computer"]);
 }

@@ -136,19 +136,19 @@ void main() {
       // Only that one: the rest wait until they start.
       expect(_playback(tester).queue[2].isUpcoming, isTrue);
 
-      // As a real track it can be made a favourite.
-      await tester.tap(find.byTooltip('Add to favourites').last);
+      // As a real track it can be made a favorite.
+      await tester.tap(find.byTooltip('Add to favorites').last);
       await tester.pumpAndSettle();
-      expect(app.server.favourites, [_fitterHappierTrackId]);
+      expect(app.server.favorites, [_fitterHappierTrackId]);
     });
 
-    testWidgets('a song found can be a favourite before it is played', (
+    testWidgets('a song found can be a favorite before it is played', (
       tester,
     ) async {
       final app = await _searchForSongs(tester);
       final heart = find.descendant(
         of: _row(_radiohead),
-        matching: find.byTooltip('Add to favourites'),
+        matching: find.byTooltip('Add to favorites'),
       );
 
       await tester.tap(heart);
@@ -156,11 +156,11 @@ void main() {
 
       // Added as a song on its own, as playing it would, then hearted.
       expect(app.server.listens, [_karmaPolice]);
-      expect(app.server.favourites, hasLength(1));
+      expect(app.server.favorites, hasLength(1));
       expect(
         find.descendant(
           of: _row(_radiohead),
-          matching: find.byTooltip('Remove from favourites'),
+          matching: find.byTooltip('Remove from favorites'),
         ),
         findsOneWidget,
       );
@@ -335,9 +335,9 @@ void main() {
       expect(tester.widget<ListTile>(_row('Airbag')).enabled, isFalse);
     });
 
-    testWidgets('favourites without audio stream too', (tester) async {
+    testWidgets('favorites without audio stream too', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
-      server.favourites.add(airbagTrackId);
+      server.favorites.add(airbagTrackId);
       final app = await pumpApp(tester, desktop, server: server);
       await tester.tap(
         find.descendant(
@@ -346,7 +346,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Favourite songs'));
+      await tester.tap(find.text('Favorite songs'));
       await tester.pumpAndSettle();
 
       expect(mark(Availability.streams), findsOneWidget);

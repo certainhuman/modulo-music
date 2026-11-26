@@ -138,7 +138,7 @@ class HomePage extends ConsumerWidget {
   }
 }
 
-/// The places at the top of Home, up to eight: favourite songs, the albums
+/// The places at the top of Home, up to eight: favorite songs, the albums
 /// played lately, playlists, then the albums added lately; each once.
 List<Shortcut> _shortcuts(
   BuildContext context,
@@ -147,7 +147,7 @@ List<Shortcut> _shortcuts(
   List<Album> added,
 ) {
   final library = {for (final album in added) album.id: album};
-  final favourites = ref.watch(favouritesProvider).value ?? const [];
+  final favorites = ref.watch(favoritesProvider).value ?? const [];
   final playlists = ref.watch(playlistsProvider).value ?? const [];
   final shortcuts = <Shortcut>[];
   // The same album, whether or not its MusicBrainz ID came with it.
@@ -170,14 +170,14 @@ List<Shortcut> _shortcuts(
     );
   }
 
-  if (favourites.isNotEmpty) {
+  if (favorites.isNotEmpty) {
     add(
       Shortcut(
-        title: 'Favourite songs',
-        art: const FavouritesArt(),
-        place: const FavouritesPlace(),
+        title: 'Favorite songs',
+        art: const FavoritesArt(),
+        place: const FavoritesPlace(),
         play: () => ref.read(playbackProvider.notifier).playList([
-          for (final listed in favourites) QueueItem.listed(listed),
+          for (final listed in favorites) QueueItem.listed(listed),
         ], startAt: 0),
       ),
     );

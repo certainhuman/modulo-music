@@ -170,7 +170,7 @@ class _Artist {
   final String? catalogId;
   final ArtSource? photo;
 
-  /// Whether the photo's licence asks for its author to be named, as the
+  /// Whether the photo's license asks for its author to be named, as the
   /// photos MusicBrainz leads to do.
   final bool photoCredit;
 
@@ -536,7 +536,7 @@ class _FromLibrary extends ConsumerWidget {
   }
 }
 
-/// The page around an artist's heading and what follows it, in the colour
+/// The page around an artist's heading and what follows it, in the color
 /// of their photo.
 class _Scaffold extends StatelessWidget {
   const _Scaffold({
@@ -582,7 +582,7 @@ class _Heading extends StatelessWidget {
   /// `null` for an artist only the library knows, who has no photo.
   final ArtSource? photo;
 
-  /// Whether the photo's licence asks for its author to be named, as the
+  /// Whether the photo's license asks for its author to be named, as the
   /// photos MusicBrainz leads to do.
   final bool credit;
 
@@ -618,7 +618,7 @@ class _Heading extends StatelessWidget {
   }
 }
 
-/// Whom the licence of an artist's photo asks to be named, once the photo
+/// Whom the license of an artist's photo asks to be named, once the photo
 /// has come.
 class _PhotoCredit extends ConsumerWidget {
   const _PhotoCredit({required this.photo, required this.size});

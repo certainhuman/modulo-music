@@ -92,7 +92,7 @@ impl Housekeeping {
         });
     }
 
-    /// Something was taken out of a library, favourites or a playlist:
+    /// Something was taken out of a library, favorites or a playlist:
     /// what it leaves that nothing holds goes soon, not in up to an hour.
     pub fn soon(&self) {
         self.wake.notify_one();
@@ -156,7 +156,7 @@ impl Housekeeping {
     }
 
     /// Removes albums, songs and artists nothing holds: albums in nobody's
-    /// library whose songs nobody has made a favourite, put in a playlist,
+    /// library whose songs nobody has made a favorite, put in a playlist,
     /// played, queued or is fetching, and that have no music-folder file;
     /// each album whole. See docs/persistence.md.
     async fn forget_unsaved(&self, now: SystemTime, report: &mut Report) -> sqlx::Result<()> {

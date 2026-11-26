@@ -69,7 +69,7 @@ class UpgradesMark extends ConsumerWidget {
       (item) => item.status.state == UpgradeState.done,
     );
     // While some are under way, as the rest of the screen is; once they
-    // ended, in colour where better audio arrived.
+    // ended, in color where better audio arrived.
     final color = summary != null
         ? theme.colorScheme.onSurface
         : upgraded

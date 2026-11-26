@@ -322,7 +322,7 @@ async fn a_persistently_busy_service_gives_up_after_five_attempts() {
 #[tokio::test]
 async fn a_busy_answer_that_says_when_to_retry_is_taken_at_its_word() {
     // MusicBrainz sheds load with "503, Retry-After: 0". Left to its own
-    // judgement this client would wait an hour.
+    // judgment this client would wait an hour.
     let server = MockServer::start().await;
     Mock::given(path(format!("/ws/2/recording/{RECORDING}")))
         .respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "0"))

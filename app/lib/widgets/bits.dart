@@ -263,7 +263,7 @@ Future<void> showMenuAt(
 
 /// The middle of [context]'s widget, on screen: where a menu opened by a
 /// long press goes.
-Offset centreOf(BuildContext context) {
+Offset centerOf(BuildContext context) {
   final box = context.findRenderObject()! as RenderBox;
   return box.localToGlobal(box.size.center(Offset.zero));
 }

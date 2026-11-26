@@ -19,7 +19,7 @@
 //! Someone can also choose an offer themselves, which is then fetched and
 //! kept even if the server would not have ranked it best, or it is not as
 //! long as the track. And whoever asked can stop an upgrade: one under way
-//! is cancelled at its source.
+//! is canceled at its source.
 //!
 //! Once better audio has arrived, audio fetched for the track before is
 //! deleted. Files in the music folder are never touched.
@@ -385,7 +385,7 @@ impl Fetcher {
     }
 
     /// Stops the track's upgrade if one is waiting or under way: a download
-    /// under way is cancelled at its source, and waited for a moment to end.
+    /// under way is canceled at its source, and waited for a moment to end.
     /// Returns whether there was one.
     pub async fn stop_upgrade(&self, track_id: Uuid) -> sqlx::Result<bool> {
         let Some(job) = jobs::latest_upgrade(&self.db, track_id)

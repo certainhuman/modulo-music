@@ -41,7 +41,7 @@ pub enum Codec {
     Vorbis,
     Musepack,
     Speex,
-    /// A container Modulo can read whose codec it does not recognise.
+    /// A container Modulo can read whose codec it does not recognize.
     Unknown,
 }
 
@@ -190,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn opus_is_recognised() {
+    fn opus_is_recognized() {
         let file = fixture("opus.opus");
         assert_eq!(file.format.codec, Codec::Opus);
         assert_eq!(file.tags.title.as_deref(), Some("Night Drive"));

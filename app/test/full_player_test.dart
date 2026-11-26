@@ -1,5 +1,5 @@
 // The full player: over its cover blurred on a desktop, where Esc closes
-// it; in its cover's colour on a phone, where the cover is swiped to skip
+// it; in its cover's color on a phone, where the cover is swiped to skip
 // and the lyrics or what is up next take its place.
 
 import 'package:flutter/services.dart';
@@ -32,15 +32,15 @@ Finder _pill(String label) => orPlayerIcon(
   ),
 );
 
-/// Plays Paranoid Android, then Night Drive, from favourites, and opens
+/// Plays Paranoid Android, then Night Drive, from favorites, and opens
 /// the player.
-Future<TestApp> _playFavourites(WidgetTester tester, Size size) async {
+Future<TestApp> _playFavorites(WidgetTester tester, Size size) async {
   final server = FakeServer()
-    ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+    ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
   final app = await pumpApp(tester, size, server: server);
   await tester.tap(chip('Playlists'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Favourite songs'));
+  await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Paranoid Android'));
   await tester.pumpAndSettle();
@@ -63,7 +63,7 @@ void main() {
     testWidgets('it is over its cover, blurred, and says where it plays from', (
       tester,
     ) async {
-      await _playFavourites(tester, desktop);
+      await _playFavorites(tester, desktop);
 
       expect(_inPlayer(find.byType(ImageFiltered)), findsOneWidget);
       expect(_inPlayer(find.text('PLAYING FROM ALBUM')), findsOneWidget);
@@ -72,7 +72,7 @@ void main() {
     });
 
     testWidgets('Esc closes it', (tester) async {
-      await _playFavourites(tester, desktop);
+      await _playFavorites(tester, desktop);
       expect(find.byType(FullPlayer), findsOneWidget);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -83,7 +83,7 @@ void main() {
 
   group('on a phone', () {
     testWidgets('the cover is swiped to go on, and back', (tester) async {
-      final app = await _playFavourites(tester, phone);
+      final app = await _playFavorites(tester, phone);
       final cover = _inPlayer(find.byType(ArtImage));
 
       await tester.fling(cover, const Offset(-300, 0), 1000);
@@ -97,7 +97,7 @@ void main() {
 
     testWidgets('the lyrics take the cover\'s place, and the rest of the '
         'player folds under them', (tester) async {
-      await _playFavourites(tester, phone);
+      await _playFavorites(tester, phone);
       expect(_inPlayer(find.byType(LyricsView)), findsNothing);
       final room = tester.getSize(find.byType(AnimatedSwitcher).first).height;
 
@@ -135,7 +135,7 @@ void main() {
     testWidgets('it folds and unfolds in one smooth movement, the names '
         'gliding between their places', (tester) async {
       final server = FakeServer()
-        ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+        ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
       await pumpApp(tester, phone, server: server, motion: true);
       Future<void> wait() async {
         for (var i = 0; i < 6; i++) {
@@ -145,7 +145,7 @@ void main() {
 
       await tester.tap(chip('Playlists'));
       await wait();
-      await tester.tap(find.text('Favourite songs'));
+      await tester.tap(find.text('Favorite songs'));
       await wait();
       await tester.tap(find.text('Paranoid Android'));
       await wait();

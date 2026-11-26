@@ -815,16 +815,16 @@ class _EverythingState extends ConsumerState<_Everything> {
   }
 }
 
-/// The playlists shown together, favourite songs first, as covers.
+/// The playlists shown together, favorite songs first, as covers.
 List<Widget> _playlistShelf(BuildContext context, WidgetRef ref) {
-  final favourites = ref.watch(favouritesProvider).value;
+  final favorites = ref.watch(favoritesProvider).value;
   final shown = _playlistsShown(
     ref,
     ref.watch(playlistsProvider).value ?? const [],
   );
   return [
-    if (favourites != null && favourites.isNotEmpty && shown.favourites)
-      _favouritesCover(context, ref, favourites.length),
+    if (favorites != null && favorites.isNotEmpty && shown.favorites)
+      _favoritesCover(context, ref, favorites.length),
     // Those made here first, then those shared, as their list has them.
     for (final playlist in [...shown.mine, ...shown.shared].take(_onAShelf))
       _playlistCover(context, ref, playlist),
@@ -833,13 +833,13 @@ List<Widget> _playlistShelf(BuildContext context, WidgetRef ref) {
 
 // --- Playlists --------------------------------------------------------------
 
-/// The playlists shown of [playlists]: whether the favourite songs are, and
+/// The playlists shown of [playlists]: whether the favorite songs are, and
 /// those made here and those shared with the signed-in person, as their
 /// list has them. The filter cuts them down, and so does asking for only
 /// what is downloaded; but not being without the server, when those opened
 /// before show as they were, with whatever of them is downloaded.
 typedef _ShownPlaylists = ({
-  bool favourites,
+  bool favorites,
   List<Playlist> mine,
   List<Playlist> shared,
 });
@@ -854,9 +854,9 @@ _ShownPlaylists _playlistsShown(WidgetRef ref, List<Playlist> playlists) {
       (downloads == null || downloads.playlist(playlist.id).saved > 0) &&
       options.matches([playlist.name, playlist.owner]);
   return (
-    favourites:
-        (downloads == null || downloads.favouritesDownload.saved > 0) &&
-        options.matches(['Favourite songs']),
+    favorites:
+        (downloads == null || downloads.favoritesDownload.saved > 0) &&
+        options.matches(['Favorite songs']),
     mine: [
       for (final playlist in playlists)
         if (playlist.isOwner && shown(playlist)) playlist,
@@ -868,7 +868,7 @@ _ShownPlaylists _playlistsShown(WidgetRef ref, List<Playlist> playlists) {
   );
 }
 
-/// A playlist, or the favourite songs at [place], as a cover with a button
+/// A playlist, or the favorite songs at [place], as a cover with a button
 /// to play it.
 Widget _collectionCover(
   BuildContext context,
@@ -889,14 +889,14 @@ Widget _collectionCover(
   onTap: () => openPlace(ref, place),
 );
 
-Widget _favouritesCover(BuildContext context, WidgetRef ref, int? count) =>
+Widget _favoritesCover(BuildContext context, WidgetRef ref, int? count) =>
     _collectionCover(
       context,
       ref,
-      title: 'Favourite songs',
+      title: 'Favorite songs',
       detail: count == null ? '' : trackCount(count),
-      art: const FavouritesArt(),
-      place: const FavouritesPlace(),
+      art: const FavoritesArt(),
+      place: const FavoritesPlace(),
     );
 
 Widget _playlistCover(BuildContext context, WidgetRef ref, Playlist playlist) =>
@@ -956,7 +956,7 @@ class _PlaylistsView extends ConsumerWidget {
     // Playlists are kept on the server, so making one needs it; and it is
     // not among what is filtered for.
     final canMake = online && !cutDown;
-    if (!shown.favourites &&
+    if (!shown.favorites &&
         shown.mine.isEmpty &&
         shown.shared.isEmpty &&
         !canMake) {
@@ -966,7 +966,7 @@ class _PlaylistsView extends ConsumerWidget {
         empty: const _NoPlaylists(),
       );
     }
-    final favourites = ref.watch(favouritesProvider).value?.length;
+    final favorites = ref.watch(favoritesProvider).value?.length;
     final theme = Theme.of(context);
     final none = playlists.isEmpty && !cutDown
         ? Padding(
@@ -986,7 +986,7 @@ class _PlaylistsView extends ConsumerWidget {
     );
     if (grid) {
       final mine = [
-        if (shown.favourites) _favouritesCover(context, ref, favourites),
+        if (shown.favorites) _favoritesCover(context, ref, favorites),
         if (canMake)
           CoverTile(
             key: const ValueKey('New playlist'),
@@ -1027,14 +1027,12 @@ class _PlaylistsView extends ConsumerWidget {
       onRefresh: () => ref.refresh(playlistsProvider.future),
       child: ListView(
         children: [
-          if (shown.favourites)
+          if (shown.favorites)
             ListTile(
               leading: const ArtPlaceholder(icon: Icons.favorite),
-              title: const Text('Favourite songs'),
-              subtitle: favourites == null
-                  ? null
-                  : Text(trackCount(favourites)),
-              onTap: () => openPlace(ref, const FavouritesPlace()),
+              title: const Text('Favorite songs'),
+              subtitle: favorites == null ? null : Text(trackCount(favorites)),
+              onTap: () => openPlace(ref, const FavoritesPlace()),
             ),
           if (canMake)
             ListTile(
@@ -1311,7 +1309,7 @@ class _AlbumRow extends ConsumerWidget {
       },
       onLongPress: () => showMenuAt(
         context,
-        centreOf(context),
+        centerOf(context),
         (context) => albumMenu(context, ref, album),
       ),
     );

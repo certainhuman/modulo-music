@@ -395,7 +395,7 @@ pub async fn choose(
 }
 
 /// Stops looking for better audio for a track: a request still waiting is
-/// dropped, and a download under way is cancelled at its source. Only
+/// dropped, and a download under way is canceled at its source. Only
 /// whoever asked for it, or an administrator, may. Stopping what is not
 /// waiting or under way changes nothing.
 pub async fn stop(
@@ -492,7 +492,7 @@ pub async fn request_album(
     album_status(&state, album_id).await
 }
 
-/// An upgrade in someone's list: the track as favourites list one, and how
+/// An upgrade in someone's list: the track as favorites list one, and how
 /// its upgrade stands.
 #[derive(Debug, Serialize)]
 pub struct UpgradeItem {

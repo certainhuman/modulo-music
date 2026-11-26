@@ -228,12 +228,12 @@ impl LevelsMeter {
         self.received += self.mono.len() as u64;
 
         let half = self.window.len() as u64 / 2;
-        while self.next < MAX_FRAMES && self.centre(self.next) + half <= self.received {
-            self.analyse(self.next);
+        while self.next < MAX_FRAMES && self.center(self.next) + half <= self.received {
+            self.analyze(self.next);
             self.next += 1;
         }
         // What no frame to come will look at again.
-        let needed = self.centre(self.next).saturating_sub(half);
+        let needed = self.center(self.next).saturating_sub(half);
         let dead = needed.saturating_sub(self.first) as usize;
         if dead > self.window.len() {
             self.pending.drain(..dead);
@@ -244,7 +244,7 @@ impl LevelsMeter {
     pub fn finish(mut self) -> Levels {
         let frames = self.frame_count().min(MAX_FRAMES);
         while self.next < frames {
-            self.analyse(self.next);
+            self.analyze(self.next);
             self.next += 1;
         }
         scale_to_bytes(&self.decibels)
@@ -255,8 +255,8 @@ impl LevelsMeter {
         index as u64 * self.rate * u64::from(FRAME_MS) / 1000
     }
 
-    /// The sample frame `index`'s window is centred on.
-    fn centre(&self, index: usize) -> u64 {
+    /// The sample frame `index`'s window is centered on.
+    fn center(&self, index: usize) -> u64 {
         (self.start(index) + self.start(index + 1)) / 2
     }
 
@@ -265,9 +265,9 @@ impl LevelsMeter {
         (self.received * 1000).div_ceil(self.rate * u64::from(FRAME_MS)) as usize
     }
 
-    fn analyse(&mut self, index: usize) {
+    fn analyze(&mut self, index: usize) {
         let size = self.window.len();
-        let from = self.centre(index) as i64 - (size / 2) as i64;
+        let from = self.center(index) as i64 - (size / 2) as i64;
         for (offset, slot) in self.spectrum.iter_mut().enumerate() {
             let at = from + offset as i64;
             let sample = if at < self.first as i64 || at >= self.received as i64 {

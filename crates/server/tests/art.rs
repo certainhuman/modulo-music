@@ -244,10 +244,10 @@ async fn album_with_folder_cover(name: &str, cover: &[u8]) -> (Setup, MusicFolde
     (setup, folder, id)
 }
 
-/// A square picture of one colour, `side` pixels wide, as a PNG.
-fn square_png(side: u32, colour: [u8; 3]) -> Vec<u8> {
+/// A square picture of one color, `side` pixels wide, as a PNG.
+fn square_png(side: u32, color: [u8; 3]) -> Vec<u8> {
     let mut data = std::io::Cursor::new(Vec::new());
-    image::RgbImage::from_pixel(side, side, image::Rgb(colour))
+    image::RgbImage::from_pixel(side, side, image::Rgb(color))
         .write_to(&mut data, image::ImageFormat::Png)
         .unwrap();
     data.into_inner()

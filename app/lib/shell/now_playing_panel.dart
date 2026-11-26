@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
-import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
@@ -231,7 +231,7 @@ class _NowPlaying extends ConsumerWidget {
                   ],
                 ),
               ),
-              FavouriteButton(track: current.listed),
+              FavoriteButton(track: current.listed),
             ],
           ),
           if (artist != null) ...[

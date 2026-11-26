@@ -1427,18 +1427,18 @@ class FakeServer {
   static const _okComputerMusicbrainzId =
       'b1392450-e666-3926-a536-22c65f834433';
 
-  /// When set, changes to favourites and playlists fail as they would if
+  /// When set, changes to favorites and playlists fail as they would if
   /// the server's database were in trouble.
   bool collectionsBroken = false;
 
-  /// Favourite tracks by lower-cased username, newest first.
-  final favouritesOf = <String, List<String>>{};
+  /// Favorite tracks by lower-cased username, newest first.
+  final favoritesOf = <String, List<String>>{};
 
   /// Playlists by lower-cased username.
   final playlistsOf = <String, List<FakePlaylist>>{};
 
-  /// The administrator's favourite tracks, newest first.
-  List<String> get favourites => favouritesOf.putIfAbsent('admin', () => []);
+  /// The administrator's favorite tracks, newest first.
+  List<String> get favorites => favoritesOf.putIfAbsent('admin', () => []);
 
   /// The administrator's playlists.
   List<FakePlaylist> get playlists =>
@@ -1562,7 +1562,7 @@ class FakeServer {
     return null;
   }
 
-  /// A track as favourites and playlists list one: as on its album, with
+  /// A track as favorites and playlists list one: as on its album, with
   /// audio added if it was fetched since, and with the album it is from.
   Map<String, dynamic>? _listed(String trackId) {
     for (final albumId in [
@@ -1621,7 +1621,7 @@ class FakeServer {
     };
   }
 
-  /// Favourites and playlists, for the account that is asking. Returns
+  /// Favorites and playlists, for the account that is asking. Returns
   /// `null` for a request that is about neither.
   http.Response? _collections(
     http.Request request,
@@ -1646,7 +1646,7 @@ class FakeServer {
       return null;
     }
     final owner = me.username.toLowerCase();
-    final favourites = favouritesOf.putIfAbsent(owner, () => []);
+    final favorites = favoritesOf.putIfAbsent(owner, () => []);
     final playlists = playlistsOf.putIfAbsent(owner, () => []);
     if (request.method != 'GET' && collectionsBroken) {
       return _error(500, 'internal', 'internal error');
@@ -1705,14 +1705,14 @@ class FakeServer {
     switch ((request.method, path.sublist(2))) {
       case ('GET', ['favourites']):
         return _json({
-          'items': [for (final id in favourites) ?_listed(id)],
+          'items': [for (final id in favorites) ?_listed(id)],
         });
       case ('PUT', ['favourites', final trackId]):
         if (_listed(trackId) == null) return noTrack;
-        if (!favourites.contains(trackId)) favourites.insert(0, trackId);
+        if (!favorites.contains(trackId)) favorites.insert(0, trackId);
         return noContent;
       case ('DELETE', ['favourites', final trackId]):
-        favourites.remove(trackId);
+        favorites.remove(trackId);
         return noContent;
       case ('GET', ['playlists']):
         final sorted = [

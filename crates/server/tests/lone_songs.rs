@@ -47,8 +47,8 @@ fn song(id: Uuid, releases: Vec<RecordingRelease>) -> Recording {
     }
 }
 
-/// The favourites of the administrator, after making `track` one.
-async fn as_a_favourite(state: &AppState, track: Uuid) -> Value {
+/// The favorites of the administrator, after making `track` one.
+async fn as_a_favorite(state: &AppState, track: Uuid) -> Value {
     let app = api::router(state.clone());
     let (status, body) = send(
         &app,
@@ -58,9 +58,9 @@ async fn as_a_favourite(state: &AppState, track: Uuid) -> Value {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let (status, favourites) = get(&app, "/api/v1/favourites").await;
-    assert_eq!(status, StatusCode::OK, "{favourites}");
-    favourites["items"][0].clone()
+    let (status, favorites) = get(&app, "/api/v1/favourites").await;
+    assert_eq!(status, StatusCode::OK, "{favorites}");
+    favorites["items"][0].clone()
 }
 
 #[tokio::test]
@@ -81,7 +81,7 @@ async fn a_song_added_on_its_own_shows_the_album_it_comes_from() {
         .await
         .unwrap();
 
-    let listed = as_a_favourite(&state, track).await;
+    let listed = as_a_favorite(&state, track).await;
     assert_eq!(listed["title"], "Grow Back");
     assert_eq!(listed["album"], Value::Null);
     assert_eq!(
@@ -133,7 +133,7 @@ async fn songs_added_before_learn_their_album_from_musicbrainz() {
         .unwrap();
 
     assert_eq!((found, again), (1, 0));
-    let listed = as_a_favourite(&state, track).await;
+    let listed = as_a_favorite(&state, track).await;
     assert_eq!(listed["release_group"]["title"], "Under the Shade");
 }
 
@@ -152,7 +152,7 @@ async fn a_song_on_an_album_of_the_catalog_shows_that_album_only() {
     assert_eq!(status, StatusCode::OK, "{album}");
     let track: Uuid = album["tracks"][0]["id"].as_str().unwrap().parse().unwrap();
 
-    let listed = as_a_favourite(&state, track).await;
+    let listed = as_a_favorite(&state, track).await;
 
     assert_eq!(listed["album"]["title"], "OK Computer");
     assert!(listed.get("release_group").is_none(), "{listed}");

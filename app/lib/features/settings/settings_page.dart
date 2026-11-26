@@ -11,7 +11,7 @@ import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_limit.dart';
 import 'package:modulo/offline/downloads.dart';
-import 'package:modulo/offline/favourite_downloads.dart';
+import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/offline/offline_owner.dart';
 import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
@@ -85,7 +85,7 @@ class SettingsPage extends ConsumerWidget {
                           children: [
                             const _DownloadsTile(),
                             const _DownloadLimitTile(),
-                            const _FavouritesTile(),
+                            const _FavoritesTile(),
                             if (ref.watch(wifiOnlyAvailableProvider))
                               const _WiFiOnlyTile(),
                           ],
@@ -274,21 +274,21 @@ class _DownloadLimitTile extends ConsumerWidget {
   }
 }
 
-/// Whether every favourite is downloaded to this device as well.
-class _FavouritesTile extends ConsumerWidget {
-  const _FavouritesTile();
+/// Whether every favorite is downloaded to this device as well.
+class _FavoritesTile extends ConsumerWidget {
+  const _FavoritesTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
     secondary: const Icon(Icons.favorite_border),
-    title: const Text('Download favourites'),
+    title: const Text('Download favorites'),
     subtitle: const Text(
       'Every song you heart is downloaded here too. One you unheart goes a '
       'day later, and turning this off removes them all, except songs on '
       'albums you downloaded.',
     ),
-    value: ref.watch(downloadFavouritesProvider),
-    onChanged: ref.read(downloadFavouritesProvider.notifier).set,
+    value: ref.watch(downloadFavoritesProvider),
+    onChanged: ref.read(downloadFavoritesProvider.notifier).set,
   );
 }
 
@@ -382,7 +382,7 @@ class _VisualizerTile extends ConsumerWidget {
     title: const Text('Bars behind the player'),
     subtitle: const Text(
       'Soft bars move with the music behind the small player, in a deeper '
-      "shade of the cover's colour. They stay away while the system asks for "
+      "shade of the cover's color. They stay away while the system asks for "
       'less motion.',
     ),
     value: ref.watch(visualizerProvider),

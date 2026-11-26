@@ -535,7 +535,7 @@ class PlaybackSync {
     final channel = _channel;
     if (channel == null) return;
     _channel = null;
-    // It stops at once, whenever the cancelling is said to be over.
+    // It stops at once, whenever the canceling is said to be over.
     unawaited(_messages?.cancel());
     _messages = null;
     _lostTouch();

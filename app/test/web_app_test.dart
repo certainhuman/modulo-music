@@ -253,7 +253,7 @@ void main() {
       expect(MediaKitEngine.amplitudeFor(level: 0.5, decibels: 0), 0.125);
     });
 
-    test('can make the audio louder, as levelling asks', () {
+    test('can make the audio louder, as leveling asks', () {
       expect(
         MediaKitEngine.amplitudeFor(level: 1, decibels: 12),
         closeTo(3.981, 0.001),

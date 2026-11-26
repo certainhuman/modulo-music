@@ -357,7 +357,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('can be one someone streamed or favourited'),
+        find.textContaining('can be one someone streamed or favorited'),
         findsOneWidget,
       );
       expect(find.text('Older 3', skipOffstage: false), findsNothing);
@@ -744,7 +744,7 @@ void main() {
       expect(
         find.textContaining(
           'you included, can sign in as them and see their private library, '
-          'favourites, playlists and plays.',
+          'favorites, playlists and plays.',
         ),
         findsOneWidget,
       );

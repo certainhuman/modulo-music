@@ -6,7 +6,7 @@
 // started with `MODULO_YTDLP` set, so with yt-dlp and ffmpeg at hand, and
 // that can reach MusicBrainz and YouTube. It plays songs from Nine Inch
 // Nails' "The Slip", an album its makers released under a Creative Commons
-// licence. It is skipped unless it is given the server's address and told
+// license. It is skipped unless it is given the server's address and told
 // that all this is all right:
 //
 //   flutter test integration_test/stream_test.dart -d windows \

@@ -1,4 +1,4 @@
-// Favourites and playlists, through the real app widgets against a fake
+// Favorites and playlists, through the real app widgets against a fake
 // server that keeps them the way the real one does.
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,10 +21,10 @@ Finder _row(String title) =>
 Finder _inRow(String title, Finder what) =>
     find.descendant(of: _row(title), matching: what);
 
-const _favourite = 'Add to favourites';
-const _unfavourite = 'Remove from favourites';
+const _favorite = 'Add to favorites';
+const _unfavorite = 'Remove from favorites';
 
-/// Switches the library to one of its lists, or opens the favourites,
+/// Switches the library to one of its lists, or opens the favorites,
 /// which are first among the playlists.
 Future<void> _show(WidgetTester tester, String view) async {
   // Back to the lists from whatever is open on top of them.
@@ -35,12 +35,12 @@ Future<void> _show(WidgetTester tester, String view) async {
   await tester.tap(
     find.descendant(
       of: find.byType(ChoiceChip),
-      matching: find.text(view == 'Favourites' ? 'Playlists' : view),
+      matching: find.text(view == 'Favorites' ? 'Playlists' : view),
     ),
   );
   await tester.pumpAndSettle();
-  if (view == 'Favourites') {
-    await tester.tap(find.text('Favourite songs'));
+  if (view == 'Favorites') {
+    await tester.tap(find.text('Favorite songs'));
     await tester.pumpAndSettle();
   }
 }
@@ -97,27 +97,27 @@ List<String> _queued(TestApp app) => [
 ];
 
 void main() {
-  group('favourites', () {
-    testWidgets('a track is made a favourite from its row in an album', (
+  group('favorites', () {
+    testWidgets('a track is made a favorite from its row in an album', (
       tester,
     ) async {
       final app = await pumpApp(tester, desktop);
       await _open(tester, 'OK Computer');
 
-      await tester.tap(_inRow('Paranoid Android', find.byTooltip(_favourite)));
+      await tester.tap(_inRow('Paranoid Android', find.byTooltip(_favorite)));
       await tester.pumpAndSettle();
 
-      expect(app.server.favourites, [paranoidAndroidTrackId]);
+      expect(app.server.favorites, [paranoidAndroidTrackId]);
       expect(
-        _inRow('Paranoid Android', find.byTooltip(_unfavourite)),
+        _inRow('Paranoid Android', find.byTooltip(_unfavorite)),
         findsOneWidget,
       );
       // Only that one.
-      expect(_inRow('Airbag', find.byTooltip(_favourite)), findsOneWidget);
+      expect(_inRow('Airbag', find.byTooltip(_favorite)), findsOneWidget);
 
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
 
       expect(_titles(tester), ['Paranoid Android']);
       // Who made it, and on a wide screen its album in a column of its own.
@@ -131,24 +131,24 @@ void main() {
       );
     });
 
-    testWidgets('a track without audio can be a favourite all the same', (
+    testWidgets('a track without audio can be a favorite all the same', (
       tester,
     ) async {
       final app = await pumpApp(tester, desktop);
       await _open(tester, 'OK Computer');
 
-      await tester.tap(_inRow('Airbag', find.byTooltip(_favourite)));
+      await tester.tap(_inRow('Airbag', find.byTooltip(_favorite)));
       await tester.pumpAndSettle();
 
-      expect(app.server.favourites, [airbagTrackId]);
+      expect(app.server.favorites, [airbagTrackId]);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
       expect(find.text('No audio'), findsOneWidget);
       expect(tester.widget<ListTile>(_row('Airbag')).enabled, isFalse);
     });
 
-    testWidgets('the heart beside what is playing favourites it', (
+    testWidgets('the heart beside what is playing favorites it', (
       tester,
     ) async {
       final app = await pumpApp(tester, desktop);
@@ -157,18 +157,18 @@ void main() {
       await tester.pumpAndSettle();
       final onPlayer = find.descendant(
         of: find.byType(NowPlayingBar),
-        matching: find.byTooltip(_favourite),
+        matching: find.byTooltip(_favorite),
       );
 
       await tester.tap(onPlayer);
       await tester.pumpAndSettle();
 
-      expect(app.server.favourites, [paranoidAndroidTrackId]);
+      expect(app.server.favorites, [paranoidAndroidTrackId]);
       // The row and the player show the same thing.
       expect(onPlayer, findsNothing);
-      expect(find.byTooltip(_unfavourite), findsNWidgets(2));
+      expect(find.byTooltip(_unfavorite), findsNWidgets(2));
       expect(
-        _inRow('Paranoid Android', find.byTooltip(_unfavourite)),
+        _inRow('Paranoid Android', find.byTooltip(_unfavorite)),
         findsOneWidget,
       );
     });
@@ -181,42 +181,42 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(NowPlayingBar),
-          matching: find.byTooltip(_favourite),
+          matching: find.byTooltip(_favorite),
         ),
         findsNothing,
       );
     });
 
-    testWidgets('favourites list newest first and start empty', (tester) async {
+    testWidgets('favorites list newest first and start empty', (tester) async {
       final app = await pumpApp(tester, desktop);
-      await _show(tester, 'Favourites');
-      expect(find.text('No favourites yet'), findsOneWidget);
+      await _show(tester, 'Favorites');
+      expect(find.text('No favorites yet'), findsOneWidget);
 
       await _show(tester, 'Albums');
       await _open(tester, 'OK Computer');
-      await tester.tap(_inRow('Airbag', find.byTooltip(_favourite)));
+      await tester.tap(_inRow('Airbag', find.byTooltip(_favorite)));
       await tester.pumpAndSettle();
       await scrollTo(tester, find.text('Karma Police'));
-      await tester.tap(_inRow('Karma Police', find.byTooltip(_favourite)));
+      await tester.tap(_inRow('Karma Police', find.byTooltip(_favorite)));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
 
       expect(_titles(tester), ['Karma Police', 'Airbag']);
-      expect(app.server.favourites, [karmaPoliceTrackId, airbagTrackId]);
+      expect(app.server.favorites, [karmaPoliceTrackId, airbagTrackId]);
     });
 
-    testWidgets('favourites play as a list from the one tapped, skipping '
+    testWidgets('favorites play as a list from the one tapped, skipping '
         'what has no audio', (tester) async {
       final server = FakeServer()
-        ..favourites.addAll([
+        ..favorites.addAll([
           nightDriveTrackId,
           airbagTrackId,
           paranoidAndroidTrackId,
         ]);
       final app = await pumpApp(tester, desktop, server: server);
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
       expect(_titles(tester), ['Night Drive', 'Airbag', 'Paranoid Android']);
       expect(
         _inRow('Night Drive', find.text('The Placeholders')),
@@ -240,19 +240,19 @@ void main() {
       expect(_playback(tester).current!.track.title, 'Paranoid Android');
     });
 
-    testWidgets('taking the heart off a favourite takes it off the list', (
+    testWidgets('taking the heart off a favorite takes it off the list', (
       tester,
     ) async {
       final server = FakeServer()
-        ..favourites.addAll([nightDriveTrackId, paranoidAndroidTrackId]);
+        ..favorites.addAll([nightDriveTrackId, paranoidAndroidTrackId]);
       await pumpApp(tester, desktop, server: server);
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
 
-      await tester.tap(_inRow('Night Drive', find.byTooltip(_unfavourite)));
+      await tester.tap(_inRow('Night Drive', find.byTooltip(_unfavorite)));
       await tester.pumpAndSettle();
 
       expect(_titles(tester), ['Paranoid Android']);
-      expect(server.favourites, [paranoidAndroidTrackId]);
+      expect(server.favorites, [paranoidAndroidTrackId]);
     });
 
     testWidgets('a change the server refuses is undone and explained', (
@@ -262,12 +262,12 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await _open(tester, 'OK Computer');
 
-      await tester.tap(_inRow('Airbag', find.byTooltip(_favourite)));
+      await tester.tap(_inRow('Airbag', find.byTooltip(_favorite)));
       await tester.pumpAndSettle();
 
       expect(find.text('Internal error.'), findsOneWidget);
-      expect(_inRow('Airbag', find.byTooltip(_favourite)), findsOneWidget);
-      expect(server.favourites, isEmpty);
+      expect(_inRow('Airbag', find.byTooltip(_favorite)), findsOneWidget);
+      expect(server.favorites, isEmpty);
     });
   });
 
@@ -275,7 +275,7 @@ void main() {
     testWidgets('a playlist is made and starts empty', (tester) async {
       final app = await pumpApp(tester, desktop);
       await _show(tester, 'Playlists');
-      expect(_titles(tester), ['Favourite songs', 'New playlist']);
+      expect(_titles(tester), ['Favorite songs', 'New playlist']);
 
       await tester.tap(find.text('New playlist'));
       await tester.pumpAndSettle();
@@ -289,7 +289,7 @@ void main() {
       await _giveName(tester, '  Running ', 'Create');
 
       expect(app.server.playlists.single.name, 'Running');
-      expect(_titles(tester), ['Favourite songs', 'New playlist', 'Running']);
+      expect(_titles(tester), ['Favorite songs', 'New playlist', 'Running']);
       expect(_inRow('Running', find.text('No tracks')), findsOneWidget);
 
       await _open(tester, 'Running');
@@ -572,7 +572,7 @@ void main() {
 
       expect(server.playlists.single.name, 'Dinner');
       // Back among the playlists, without it.
-      expect(_titles(tester), ['Favourite songs', 'New playlist', 'Dinner']);
+      expect(_titles(tester), ['Favorite songs', 'New playlist', 'Dinner']);
     });
 
     testWidgets('a playlist changed elsewhere is up to date when reopened', (
@@ -605,7 +605,7 @@ void main() {
       await tester.tap(inNavigation('Library'));
       await tester.pumpAndSettle();
 
-      expect(_titles(tester), ['Favourite songs', 'New playlist', 'Mix']);
+      expect(_titles(tester), ['Favorite songs', 'New playlist', 'Mix']);
     });
 
     testWidgets('each section keeps the pages opened in it', (tester) async {
@@ -655,7 +655,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Back'), findsNothing);
-      expect(_titles(tester), ['Favourite songs', 'New playlist', 'Mix']);
+      expect(_titles(tester), ['Favorite songs', 'New playlist', 'Mix']);
     });
 
     testWidgets('whoever signs in next starts with nothing open, at the list '
@@ -674,7 +674,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Back'), findsNothing);
-      expect(find.text('Favourite songs'), findsOneWidget);
+      expect(find.text('Favorite songs'), findsOneWidget);
       expect(find.text('Mix'), findsOneWidget);
     });
   });
@@ -682,7 +682,7 @@ void main() {
   group('on a phone', () {
     testWidgets('the lists and a playlist fit', (tester) async {
       final server = FakeServer()
-        ..favourites.addAll([nightDriveTrackId, airbagTrackId])
+        ..favorites.addAll([nightDriveTrackId, airbagTrackId])
         ..addPlaylist('A playlist with rather a long name for a phone', [
           nightDriveTrackId,
           airbagTrackId,
@@ -691,7 +691,7 @@ void main() {
       await pumpApp(tester, phone, server: server);
       expect(tester.takeException(), isNull);
 
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
       expect(tester.takeException(), isNull);
       expect(_titles(tester), ['Night Drive', 'Airbag']);
 
@@ -719,11 +719,11 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(NowPlayingBar),
-          matching: find.byTooltip(_favourite),
+          matching: find.byTooltip(_favorite),
         ),
       );
       await tester.pumpAndSettle();
-      expect(server.favourites, [nightDriveTrackId]);
+      expect(server.favorites, [nightDriveTrackId]);
 
       // Opening the full player: the same heart, now filled, at its foot.
       await tester.tap(
@@ -736,10 +736,10 @@ void main() {
       expect(tester.takeException(), isNull);
       final sheet = find.byType(FullPlayer);
       await tester.tap(
-        find.descendant(of: sheet, matching: find.byTooltip(_unfavourite)),
+        find.descendant(of: sheet, matching: find.byTooltip(_unfavorite)),
       );
       await tester.pumpAndSettle();
-      expect(server.favourites, isEmpty);
+      expect(server.favorites, isEmpty);
 
       // Adding to a playlist from there: the list comes up over the player.
       await tester.tap(
@@ -756,15 +756,15 @@ void main() {
   });
 
   group('without the server', () {
-    /// Runs the app online long enough to look at the favourites and at a
+    /// Runs the app online long enough to look at the favorites and at a
     /// playlist, then starts it again over what that saved, with the
     /// server unreachable.
     Future<TestApp> restartOffline(WidgetTester tester) async {
       final online = FakeServer()
-        ..favourites.addAll([nightDriveTrackId, paranoidAndroidTrackId])
+        ..favorites.addAll([nightDriveTrackId, paranoidAndroidTrackId])
         ..addPlaylist('Mix', [paranoidAndroidTrackId, nightDriveTrackId]);
       final first = await pumpApp(tester, desktop, server: online);
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
       await _show(tester, 'Playlists');
       await _open(tester, 'Mix');
       await tester.pumpWidget(const SizedBox.shrink());
@@ -772,7 +772,7 @@ void main() {
 
       // The same server, out of reach for now.
       final server = FakeServer()
-        ..favourites.addAll(online.favourites)
+        ..favorites.addAll(online.favorites)
         ..addPlaylist('Mix', [paranoidAndroidTrackId, nightDriveTrackId])
         ..unreachable = true;
       return pumpApp(
@@ -784,11 +784,11 @@ void main() {
       );
     }
 
-    testWidgets('favourites show from the saved copy', (tester) async {
+    testWidgets('favorites show from the saved copy', (tester) async {
       await restartOffline(tester);
       expect(find.textContaining('Offline.'), findsOneWidget);
 
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
 
       expect(_titles(tester), ['Night Drive', 'Paranoid Android']);
       // Nothing was downloaded, so nothing can be played.
@@ -799,14 +799,14 @@ void main() {
       tester,
     ) async {
       final app = await restartOffline(tester);
-      await _show(tester, 'Favourites');
+      await _show(tester, 'Favorites');
 
-      await tester.tap(_inRow('Night Drive', find.byTooltip(_unfavourite)));
+      await tester.tap(_inRow('Night Drive', find.byTooltip(_unfavorite)));
       await tester.pumpAndSettle();
 
       // Shown at once, and kept on the device until the server has it.
       expect(_titles(tester), ['Paranoid Android']);
-      expect(app.server.favourites, hasLength(2));
+      expect(app.server.favorites, hasLength(2));
       final waiting = app.offline.documents['outbox']!['items'] as List;
       expect(waiting, hasLength(1));
 
@@ -817,7 +817,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Offline.'), findsNothing);
-      expect(app.server.favourites, [paranoidAndroidTrackId]);
+      expect(app.server.favorites, [paranoidAndroidTrackId]);
       expect(app.offline.documents['outbox']!['items'], isEmpty);
       expect(_titles(tester), ['Paranoid Android']);
     });
@@ -829,7 +829,7 @@ void main() {
 
       await _show(tester, 'Playlists');
       // Making one needs the server.
-      expect(_titles(tester), ['Favourite songs', 'Mix']);
+      expect(_titles(tester), ['Favorite songs', 'Mix']);
       await _open(tester, 'Mix');
 
       expect(_titles(tester), ['Paranoid Android', 'Night Drive']);

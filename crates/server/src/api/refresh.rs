@@ -3,7 +3,7 @@
 //! An album can come from MusicBrainz, the music folder, a link's page, or
 //! more than one of these. Refreshing asks each it came from again: it adds
 //! songs and updates what they are, and takes nothing away that people have
-//! made of them, their plays, favourites and kept audio.
+//! made of them, their plays, favorites and kept audio.
 
 use axum::Json;
 use axum::extract::{Path, State};

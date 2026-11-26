@@ -2,7 +2,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
 
-/// Modulo's colours. Dark only: music, and its covers, are the colour.
+/// Modulo's colors. Dark only: music, and its covers, are the color.
 abstract final class Palette {
   /// Behind everything, between panels.
   static const canvas = Color(0xFF0B0B0B);
@@ -28,13 +28,13 @@ abstract final class Palette {
   static const text = Color(0xFFF2F2F2);
 
   /// Supporting text: who made it, when, how long. Light enough to read
-  /// on the darkest colour a cover gives a page, as well as on panels.
+  /// on the darkest color a cover gives a page, as well as on panels.
   static const textSecondary = Color(0xFFB3B3B3);
 
   /// Hints, and what cannot be used now. Still 5:1 on [panel].
   static const textMuted = Color(0xFF8C8C8C);
 
-  /// For when there is no cover to take a colour from.
+  /// For when there is no cover to take a color from.
   static const accent = Color(0xFFF2B544);
   static const onAccent = Color(0xFF1A1200);
 

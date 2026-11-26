@@ -513,7 +513,7 @@ void main() {
     });
   });
 
-  group('favourites and playlists', () {
+  group('favorites and playlists', () {
     late FakeServer server;
     late ServerApi api;
 
@@ -522,21 +522,21 @@ void main() {
       api = _apiWith(server.client);
     });
 
-    Future<List<ListedTrack>> favourites() async =>
-        ServerApi.parseFavourites(await api.favouritesDocument());
+    Future<List<ListedTrack>> favorites() async =>
+        ServerApi.parseFavorites(await api.favoritesDocument());
 
     Future<PlaylistDetail> playlist(String id) async =>
         PlaylistDetail.fromJson(await api.playlistDocument(id));
 
-    test('favourites come newest first, each with its album', () async {
-      expect(await favourites(), isEmpty);
+    test('favorites come newest first, each with its album', () async {
+      expect(await favorites(), isEmpty);
 
-      await api.addFavourite(paranoidAndroidTrackId);
-      await api.addFavourite(nightDriveTrackId);
+      await api.addFavorite(paranoidAndroidTrackId);
+      await api.addFavorite(nightDriveTrackId);
       // Again changes nothing.
-      await api.addFavourite(paranoidAndroidTrackId);
+      await api.addFavorite(paranoidAndroidTrackId);
 
-      final listed = await favourites();
+      final listed = await favorites();
       expect(listed.map((listed) => listed.track.title), [
         'Night Drive',
         'Paranoid Android',
@@ -546,14 +546,14 @@ void main() {
       expect(listed[1].album!.id, okComputerAlbumId);
       expect(listed[1].album!.title, 'OK Computer');
 
-      await api.removeFavourite(nightDriveTrackId);
-      await api.removeFavourite(nightDriveTrackId);
-      expect((await favourites()).single.track.id, paranoidAndroidTrackId);
+      await api.removeFavorite(nightDriveTrackId);
+      await api.removeFavorite(nightDriveTrackId);
+      expect((await favorites()).single.track.id, paranoidAndroidTrackId);
     });
 
-    test('a track the server does not know cannot be a favourite', () async {
+    test('a track the server does not know cannot be a favorite', () async {
       await expectLater(
-        api.addFavourite('missing'),
+        api.addFavorite('missing'),
         throwsA(_serverError('No such track.')),
       );
     });
@@ -620,13 +620,10 @@ void main() {
     test('each account has its own', () async {
       server.addAccount('sam', 'sams-password');
       final sam = _apiWith(server.client, token: server.startSession('sam'));
-      await api.addFavourite(nightDriveTrackId);
+      await api.addFavorite(nightDriveTrackId);
       final mine = await api.createPlaylist('Mine');
 
-      expect(
-        ServerApi.parseFavourites(await sam.favouritesDocument()),
-        isEmpty,
-      );
+      expect(ServerApi.parseFavorites(await sam.favoritesDocument()), isEmpty);
       expect(ServerApi.parsePlaylists(await sam.playlistsDocument()), isEmpty);
       await expectLater(
         sam.playlistDocument(mine.id),

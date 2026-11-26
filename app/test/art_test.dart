@@ -177,7 +177,7 @@ void main() {
 
   testWidgets('a cover shown small keeps its fine lines', (tester) async {
     // Wide, as a video's thumbnail is: white, with a black line one pixel
-    // wide every seven, which shrunk to a tenth is an even grey. Sampled
+    // wide every seven, which shrunk to a tenth is an even gray. Sampled
     // rather than averaged, it is stripes of black and white.
     const width = 640, height = 360, every = 7;
     final shrunk = (await tester.runAsync(() async {
@@ -221,7 +221,7 @@ void main() {
     final reds = [
       for (var i = 0; i < pixels.lengthInBytes; i += 4) pixels.getUint8(i),
     ];
-    final grey = 255 * (every - 1) / every;
-    expect(reds, everyElement(closeTo(grey, 32)));
+    final gray = 255 * (every - 1) / every;
+    expect(reds, everyElement(closeTo(gray, 32)));
   });
 }

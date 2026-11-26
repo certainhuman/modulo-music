@@ -141,7 +141,7 @@ void main() {
     tester,
   ) async {
     final server = FakeServer()
-      ..favourites.add(airbagTrackId)
+      ..favorites.add(airbagTrackId)
       ..addPlaylist('Radio days', [nightDriveTrackId]);
     await pumpApp(tester, desktop, server: server);
     await _ctrlK(tester);
@@ -156,9 +156,9 @@ void main() {
     expect(found['Artists'], ['Radiohead']);
     expect(found['Songs'], hasLength(5));
 
-    await _type(tester, 'favourite');
+    await _type(tester, 'favorite');
     expect(_found(tester), {
-      'Playlists': ['Favourite songs'],
+      'Playlists': ['Favorite songs'],
     });
 
     await _type(tester, 'night drive');

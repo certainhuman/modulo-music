@@ -114,7 +114,7 @@ int levelOfMpv(String level) => switch (level) {
 };
 
 /// [text] with each sign-in token, password or API key in it that it can
-/// recognise replaced by `<hidden>`.
+/// recognize replaced by `<hidden>`.
 String hideSecrets(String text) {
   var hidden = text;
   for (final pattern in _secrets) {

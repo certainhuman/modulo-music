@@ -5,7 +5,7 @@
 //! files, or a picture inside one. Artist photos come from Wikimedia
 //! Commons: the "image" of the artist's Wikidata entry, which MusicBrainz
 //! links to, or else the freely licensed picture that leads the artist's
-//! Wikipedia article. Their licences ask for their authors to be named, so
+//! Wikipedia article. Their licenses ask for their authors to be named, so
 //! each carries a credit.
 //!
 //! Each picture is fetched once, kept in the data folder's `art/` folder
@@ -131,7 +131,7 @@ impl Default for Services {
 pub struct Picture {
     pub path: PathBuf,
     pub mime_type: String,
-    /// Who to thank, where the licence asks for it.
+    /// Who to thank, where the license asks for it.
     pub credit: Option<String>,
 }
 
@@ -494,7 +494,7 @@ impl Art {
 
     /// Removes kept pictures nothing saved needs, least recently used
     /// first, until those left take no more than `budget` bytes. Pictures
-    /// of albums in someone's library, or holding someone's favourite or
+    /// of albums in someone's library, or holding someone's favorite or
     /// playlist song, and of the artists of those or followed, are kept
     /// whatever their size. Returns how many files went, and their bytes.
     pub async fn trim(&self, budget: u64) -> Result<(usize, u64), String> {
@@ -978,18 +978,18 @@ impl Art {
         }
         let metadata = &image["extmetadata"];
         let author = metadata["Artist"]["value"].as_str().map(plain_text);
-        let licence = metadata["LicenseShortName"]["value"]
+        let license = metadata["LicenseShortName"]["value"]
             .as_str()
             .map(plain_text);
         let credit = match (
             author.filter(|a| !a.is_empty()),
-            licence.filter(|l| !l.is_empty()),
+            license.filter(|l| !l.is_empty()),
         ) {
-            (Some(author), Some(licence)) => {
-                format!("Photo: {author}, {licence}, via Wikimedia Commons")
+            (Some(author), Some(license)) => {
+                format!("Photo: {author}, {license}, via Wikimedia Commons")
             }
             (Some(author), None) => format!("Photo: {author}, via Wikimedia Commons"),
-            (None, Some(licence)) => format!("Photo: {licence}, via Wikimedia Commons"),
+            (None, Some(license)) => format!("Photo: {license}, via Wikimedia Commons"),
             (None, None) => "Photo via Wikimedia Commons".to_owned(),
         };
         Ok(picture_of(read_limited(response).await?, Some(credit)))

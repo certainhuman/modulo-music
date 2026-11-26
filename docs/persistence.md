@@ -6,7 +6,7 @@ it is done.
 
 | Kind | What | How long |
 |---|---|---|
-| **Kept** | What people made or chose: accounts, settings, the library's albums and artists, followed artists, favourites, playlists and their shares, play history, the music folder's own files, and the audio of anything in someone's library, favourites or a playlist | Until someone removes it |
+| **Kept** | What people made or chose: accounts, settings, the library's albums and artists, followed artists, favorites, playlists and their shares, play history, the music folder's own files, and the audio of anything in someone's library, favorites or a playlist | Until someone removes it |
 | **Cached** | What can be had again: catalog entries for what was looked at or streamed but not saved, the audio of those, pictures, lyrics, artist pages, discovery | Until unused for a while, or past a size limit, least recently used first |
 | **Passing** | What is under way or soon stale: searches, stream buffers, upgrade progress, rate limits | In memory, for minutes or until a restart |
 
@@ -30,11 +30,11 @@ Four rules follow from that:
 
 | What | Kind | How long |
 |---|---|---|
-| Accounts, settings, library, follows, favourites, playlists, shares, plays | Kept | Until removed |
-| Audio of anything in a library, favourites or a playlist; the music folder's files | Kept | Until removed there |
+| Accounts, settings, library, follows, favorites, playlists, shares, plays | Kept | Until removed |
+| Audio of anything in a library, favorites or a playlist; the music folder's files | Kept | Until removed there |
 | Audio streamed but not saved | Cached | 6 hours after it was last played; 30 days after its last play for a song played 3 times or more in 30 days; within a size limit, 20 GB by default. All three are set in Administration. |
 | Catalog entries (songs, albums, artists) of what was neither saved nor played | Not made | A song comes into the catalog as it starts to play, whether from MusicBrainz, YouTube Music or a link; an album or playlist comes in whole only when added or saved |
-| Catalog entries of what was saved, and is not any more, and was never played | Cached | Removed soon after it is no longer saved (out of every library, favourites and playlist), whole albums at a time |
+| Catalog entries of what was saved, and is not any more, and was never played | Cached | Removed soon after it is no longer saved (out of every library, favorites and playlist), whole albums at a time |
 | Pictures | Kept for saved albums and artists; otherwise cached | Within a size limit, 2 GB by default, set in Administration |
 | Lyrics | Cached with their song | As long as the song is |
 | Discovery (similar artists, their albums, new releases) | Cached | As now: refreshed weekly, new releases daily, a year of them |
@@ -49,17 +49,17 @@ Four rules follow from that:
 | What | Kind | How long |
 |---|---|---|
 | Downloads, with their covers, lyrics and levels | Kept | Until removed, which takes all of it; their size shows in Settings, with a limit if set. Downloading an album adds it to the library, so the server keeps it too; a playlist is kept already |
-| The library, favourites and playlists, as last seen | Cached | Asked again whenever online; kept for offline |
+| The library, favorites and playlists, as last seen | Cached | Asked again whenever online; kept for offline |
 | Pages looked at but not saved (albums, playlists, lyrics) | Cached | 7 days. Online, every page is asked for again when it opens, so this copy only serves offline. |
 | Pictures | Cached | 300 MB on desktop and Android; about 50 MB in a browser, which holds them in memory |
-| Plays and favourite changes not yet sent | Kept | Until the server has them, sign-out or not |
+| Plays and favorite changes not yet sent | Kept | Until the server has them, sign-out or not |
 | The queue | Kept | Restored, paused, when the app starts |
 | Settings, sign-in | Kept | Until changed or signed out |
 
 ## Where it stands
 
 - [x] The music-folder scan's cleanup no longer removes songs that stream
-      from a link or YouTube Music, or that are someone's favourite, in a
+      from a link or YouTube Music, or that are someone's favorite, in a
       playlist or played (0.3.1).
 - [x] Songs from YouTube Music or a link come into the catalog one by one
       as they play, not their whole album or playlist.
@@ -69,5 +69,5 @@ Four rules follow from that:
 - [x] The devices' side: pages looked at kept a week, pictures within
       300 MB (50 MB in a browser), the downloads' size and an optional
       limit in Settings, a removed download taking its lyrics and cover,
-      unsent plays and favourites kept through sign-out for the same
+      unsent plays and favorites kept through sign-out for the same
       account, and the queue restored, paused, at start.

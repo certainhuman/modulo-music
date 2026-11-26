@@ -152,10 +152,10 @@ pub fn router(state: AppState) -> Router {
         .route("/listen/{recording}/next", get(listen::next))
         .route("/plays", post(plays::record))
         .route("/plays/recent", get(plays::recent))
-        .route("/favourites", get(collections::favourites))
+        .route("/favourites", get(collections::favorites))
         .route(
             "/favourites/{track_id}",
-            put(collections::add_favourite).delete(collections::remove_favourite),
+            put(collections::add_favorite).delete(collections::remove_favorite),
         )
         .route(
             "/playlists",

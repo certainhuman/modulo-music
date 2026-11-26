@@ -78,7 +78,7 @@ enum Availability {
 }
 
 /// The mark for where a track's or album's audio is. Only "downloaded" is
-/// in colour: the one state that holds without the server.
+/// in color: the one state that holds without the server.
 class AvailabilityMark extends StatelessWidget {
   const AvailabilityMark(
     this.availability, {

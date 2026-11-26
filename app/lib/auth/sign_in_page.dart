@@ -71,7 +71,7 @@ class SignInPage extends ConsumerWidget {
       backgroundColor: colors.canvas,
       body: DecoratedBox(
         // A glow of the accent from above, where there is no cover yet to
-        // take a colour from.
+        // take a color from.
         decoration: BoxDecoration(
           gradient: RadialGradient(
             center: const Alignment(0, -1.4),

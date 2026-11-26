@@ -5,7 +5,7 @@
 // started with `MODULO_YTDLP` set, so with yt-dlp and ffmpeg at hand, and
 // that can reach MusicBrainz and YouTube. It adds Nine Inch Nails' "The
 // Slip" to that server's library, an album its makers released under a
-// Creative Commons licence, and starts the server fetching all ten tracks.
+// Creative Commons license, and starts the server fetching all ten tracks.
 // It is skipped unless it is given the server's address and told that all
 // this is all right:
 //

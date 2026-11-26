@@ -1,6 +1,6 @@
 //! Recommendations, for the app's Home: albums someone played lately, what
 //! artists they follow have just released, albums they may like from what
-//! they play and favourite, what others on the server play, and artists
+//! they play and favorite, what others on the server play, and artists
 //! like theirs.
 //!
 //! Recommendations are worked out when asked for, from the database alone,
@@ -28,8 +28,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(10 * 60);
 /// month ago counts half as much as one today.
 const PLAYS_SINCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 const HALF_LIFE_MS: f64 = 30.0 * 24.0 * 60.0 * 60.0 * 1000.0;
-/// A favourite counts as this many plays today.
-const FAVOURITE_WEIGHT: f64 = 3.0;
+/// A favorite counts as this many plays today.
+const FAVORITE_WEIGHT: f64 = 3.0;
 /// What others play counts for the last month.
 const OTHERS_SINCE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// An album shows as what others play only once this many other people
@@ -125,7 +125,7 @@ struct Seed {
     name: String,
 }
 
-/// The artists `account` listens to most, by recent plays and favourites.
+/// The artists `account` listens to most, by recent plays and favorites.
 /// With no account, everyone's.
 async fn seeds(db: &SqlitePool, account: Option<Uuid>, limit: u32) -> sqlx::Result<Vec<Seed>> {
     let now_ms = now().as_millis() as i64;
@@ -151,7 +151,7 @@ async fn seeds(db: &SqlitePool, account: Option<Uuid>, limit: u32) -> sqlx::Resu
     .bind(HALF_LIFE_MS)
     .bind(since)
     .bind(account)
-    .bind(FAVOURITE_WEIGHT)
+    .bind(FAVORITE_WEIGHT)
     .bind(limit)
     .fetch_all(db)
     .await

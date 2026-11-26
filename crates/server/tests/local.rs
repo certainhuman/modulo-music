@@ -461,7 +461,7 @@ async fn retagging_a_file_moves_its_rendition() {
 }
 
 impl Harness {
-    /// Makes the track a favourite, puts it in a playlist and records a
+    /// Makes the track a favorite, puts it in a playlist and records a
     /// play of it.
     async fn keep(&self, track_id: &str) {
         let request = Request::put(format!("/api/v1/favourites/{track_id}"))
@@ -481,7 +481,7 @@ impl Harness {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
 
-    /// How many favourites, playlist entries and plays `track_id` has.
+    /// How many favorites, playlist entries and plays `track_id` has.
     async fn kept(&self, track_id: &str) -> (i64, i64, i64) {
         let id = uuid::Uuid::parse_str(track_id).unwrap();
         sqlx::query_as(
@@ -809,7 +809,7 @@ async fn refreshing_an_album_reads_its_files_again() {
     let id = album["id"].as_str().unwrap();
     assert_eq!(album["tracks"][0]["title"], "Old Name");
 
-    // Unchanged, it is left as it is: the same track, favourites and all.
+    // Unchanged, it is left as it is: the same track, favorites and all.
     let (status, refreshed) = h.refresh(id).await;
     assert_eq!(status, StatusCode::OK, "{refreshed}");
     assert_eq!(refreshed["refreshed"], json!(["music_folder"]));
@@ -873,7 +873,7 @@ async fn a_scan_keeps_songs_that_stream_or_that_someone_kept() {
         .await
         .unwrap();
     let streams = add_song_without_audio(db, album, 1, "Streams from YouTube Music").await;
-    let favourite = add_song_without_audio(db, album, 2, "A favourite").await;
+    let favorite = add_song_without_audio(db, album, 2, "A favorite").await;
     let listed = add_song_without_audio(db, album, 3, "In a playlist").await;
     let played = add_song_without_audio(db, album, 4, "Played").await;
     let nothing = add_song_without_audio(db, album, 5, "Nothing at all").await;
@@ -884,7 +884,7 @@ async fn a_scan_keeps_songs_that_stream_or_that_someone_kept() {
         .unwrap();
     sqlx::query("INSERT INTO favourite_track (account_id, track_id, created_at) VALUES (?, ?, 1)")
         .bind(admin)
-        .bind(favourite)
+        .bind(favorite)
         .execute(db)
         .await
         .unwrap();
@@ -932,7 +932,7 @@ async fn a_scan_keeps_songs_that_stream_or_that_someone_kept() {
         left,
         [
             "Streams from YouTube Music",
-            "A favourite",
+            "A favorite",
             "In a playlist",
             "Played"
         ]

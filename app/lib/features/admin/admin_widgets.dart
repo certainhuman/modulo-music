@@ -66,7 +66,7 @@ class StatTile extends StatelessWidget {
 }
 
 /// A part against its whole: what it is, the figures, and a bar of how
-/// much, in the colour of danger when that is bad, which [detail] says in
+/// much, in the color of danger when that is bad, which [detail] says in
 /// words as well.
 class Meter extends StatelessWidget {
   const Meter({

@@ -132,7 +132,7 @@ class ArtCache {
   final _loading = <String, Future<Uint8List?>>{};
   int _keptSinceTrim = 0;
 
-  /// Whom to credit for pictures whose licences ask for it, by key; read
+  /// Whom to credit for pictures whose licenses ask for it, by key; read
   /// from the device the first time one is wanted.
   Map<String, String>? _credits;
 
@@ -242,7 +242,7 @@ class ArtCache {
   }
 
   /// Whom to credit for the picture of [source] at [size], once it has
-  /// been loaded, if its licence asks for that.
+  /// been loaded, if its license asks for that.
   Future<String?> credit(ArtSource source, int size) async {
     await load(source, size);
     return (await _readCredits())[source.key(size)];

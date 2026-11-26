@@ -12,7 +12,7 @@ import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/downloads.dart';
-import 'package:modulo/offline/favourite_downloads.dart';
+import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/wifi_only.dart';
@@ -73,15 +73,11 @@ class _SystemTransport implements DownloadTransport {
   Future<Uri> fetch(
     DownloadJob job, {
     required void Function(double? progress) onProgress,
-    required bool Function() isCancelled,
+    required bool Function() isCanceled,
   }) async {
     handed.add(job.trackId);
     await _held.future;
-    return _fetcher.fetch(
-      job,
-      onProgress: onProgress,
-      isCancelled: isCancelled,
-    );
+    return _fetcher.fetch(job, onProgress: onProgress, isCanceled: isCanceled);
   }
 
   @override
@@ -157,7 +153,7 @@ void main() {
 
   setUp(() async {
     server = FakeServer();
-    server.favourites.addAll([_paranoidAndroid, _nightDrive]);
+    server.favorites.addAll([_paranoidAndroid, _nightDrive]);
     store = MemoryOfflineStore();
     SharedPreferences.setMockInitialValues({});
     preferences = await SharedPreferences.getInstance();
@@ -299,12 +295,12 @@ void main() {
       expect(downloads().isSaved(_nightDrive), isTrue);
     });
 
-    test('of favourites wait for Wi-Fi too', () async {
+    test('of favorites wait for Wi-Fi too', () async {
       container = await startApp(wifi: false);
-      await container.read(downloadFavouritesProvider.notifier).set(true);
+      await container.read(downloadFavoritesProvider.notifier).set(true);
       await settle();
 
-      expect(downloads().favourites, {_paranoidAndroid, _nightDrive});
+      expect(downloads().favorites, {_paranoidAndroid, _nightDrive});
       expect(downloads().waiting, hasLength(2));
       expect(server.audioRequests, isEmpty);
 

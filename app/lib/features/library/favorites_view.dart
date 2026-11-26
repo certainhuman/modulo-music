@@ -6,7 +6,7 @@ import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
-import 'package:modulo/offline/favourite_downloads.dart';
+import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/playback/list_play_button.dart';
@@ -17,16 +17,16 @@ import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
-/// The page of the signed-in person's favourite songs, newest first.
+/// The page of the signed-in person's favorite songs, newest first.
 /// Tapping one plays them all from there.
-class FavouritesPage extends ConsumerWidget {
-  const FavouritesPage({super.key});
+class FavoritesPage extends ConsumerWidget {
+  const FavoritesPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final online = ref.watch(onlineProvider);
-    final favourites = ref.watch(favouritesProvider);
-    final tracks = favourites.value;
+    final favorites = ref.watch(favoritesProvider);
+    final tracks = favorites.value;
     final player = ref.read(playbackProvider.notifier);
     final items = tracks == null
         ? null
@@ -34,56 +34,56 @@ class FavouritesPage extends ConsumerWidget {
             for (final listed in tracks)
               QueueItem.listed(
                 listed,
-                playedFrom: playedFromTag(const FavouritesPlace()),
+                playedFrom: playedFromTag(const FavoritesPlace()),
               ),
           ];
     void playFrom(int index) => player.playList(items!, startAt: index);
-    final favouritesSetting = ref.read(downloadFavouritesProvider.notifier);
+    final favoritesSetting = ref.read(downloadFavoritesProvider.notifier);
     Widget filling(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
     return CollectionPage(
-      art: const FavouritesArt(),
-      title: 'Favourite songs',
-      onRefresh: () => ref.refresh(favouritesProvider.future),
+      art: const FavoritesArt(),
+      title: 'Favorite songs',
+      onRefresh: () => ref.refresh(favoritesProvider.future),
       slivers: [
         SliverToBoxAdapter(
           child: CollectionHeader(
-            art: const FavouritesArt(),
+            art: const FavoritesArt(),
             eyebrow: 'Playlist',
-            title: 'Favourite songs',
+            title: 'Favorite songs',
             details: [?tracks == null ? null : trackCount(tracks.length)],
             actions: [
               if (items != null)
                 ...listActions(
                   play: ListPlayButton(
-                    name: 'favourite songs',
+                    name: 'favorite songs',
                     isOurs: (item) =>
-                        isPlayedFrom(item, const FavouritesPlace()),
+                        isPlayedFrom(item, const FavoritesPlace()),
                     onPlay: items.isEmpty ? null : () => playFrom(0),
                   ),
                   onShuffle: items.isEmpty
                       ? null
                       : () => player.playShuffled(items),
-                  // As the setting does: every favourite, as they come and
+                  // As the setting does: every favorite, as they come and
                   // go.
                   download: DownloadButton(
                     status: ref.watch(
                       downloadsProvider.select(
-                        (downloads) => downloads.favouritesDownload,
+                        (downloads) => downloads.favoritesDownload,
                       ),
                     ),
-                    noun: 'favourites',
+                    noun: 'favorites',
                     onDownload: online
-                        ? () => favouritesSetting.set(true)
+                        ? () => favoritesSetting.set(true)
                         : null,
-                    onRemove: () => favouritesSetting.set(false),
+                    onRemove: () => favoritesSetting.set(false),
                   ),
                   menu: ListMenuButton(
                     tooltip: 'Playlist options',
                     items: (context) => queueEntries(
                       context,
                       ref,
-                      what: 'favourite songs',
+                      what: 'favorite songs',
                       items: () => items,
                     ),
                   ),
@@ -94,16 +94,16 @@ class FavouritesPage extends ConsumerWidget {
         switch (tracks) {
           // Offline with no saved copy is not a fault to report: the banner
           // above already says why there is nothing.
-          null when favourites.hasError => filling(
+          null when favorites.hasError => filling(
             online
                 ? ErrorState(
-                    message: '${favourites.error}',
-                    onRetry: () => ref.invalidate(favouritesProvider),
+                    message: '${favorites.error}',
+                    onRetry: () => ref.invalidate(favoritesProvider),
                   )
-                : const _NoFavourites(),
+                : const _NoFavorites(),
           ),
           null => const SliverToBoxAdapter(child: SkeletonRows()),
-          [] => filling(const _NoFavourites()),
+          [] => filling(const _NoFavorites()),
           final tracks => SliverList.builder(
             // The heads of the columns first, on a wide screen.
             itemCount: tracks.length + 1,
@@ -121,14 +121,14 @@ class FavouritesPage extends ConsumerWidget {
   }
 }
 
-class _NoFavourites extends StatelessWidget {
-  const _NoFavourites();
+class _NoFavorites extends StatelessWidget {
+  const _NoFavorites();
 
   @override
   Widget build(BuildContext context) {
     return const EmptyState(
       icon: Icons.favorite_border,
-      title: 'No favourites yet',
+      title: 'No favorites yet',
       message: 'Tap the heart on a track and it is kept here.',
     );
   }

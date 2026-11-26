@@ -135,7 +135,7 @@ void main() {
       expect((await again(heard)).renditions, isEmpty);
 
       // ...until it is hearted.
-      await api.addFavourite(heard.id);
+      await api.addFavorite(heard.id);
       final kept = Stopwatch()..start();
       var copy = await again(heard);
       while (copy.renditions.isEmpty && kept.elapsed.inSeconds < 120) {
@@ -145,7 +145,7 @@ void main() {
       // ignore: avoid_print
       print('radio: hearted song kept after ${kept.elapsed.inSeconds} s');
       expect(copy.renditions, isNotEmpty);
-      await api.removeFavourite(heard.id);
+      await api.removeFavorite(heard.id);
       await controller.stop();
     },
     timeout: const Timeout(Duration(minutes: 8)),

@@ -11,7 +11,7 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
 
-/// Plays a playlist, or the favourite songs at [place], from the first of
+/// Plays a playlist, or the favorite songs at [place], from the first of
 /// its songs that can be played, without opening it: as its cover's button
 /// does. [name] is what it is called, to say if none of it can be.
 Future<void> playPlaylist(
@@ -30,7 +30,7 @@ Future<void> playPlaylist(
         )).entries)
           entry.listed,
       ],
-      _ => await ref.read(favouritesProvider.future),
+      _ => await ref.read(favoritesProvider.future),
     };
   } on ServerException catch (error) {
     messenger.showSnackBar(SnackBar(content: Text(error.message)));

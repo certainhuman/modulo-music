@@ -1,4 +1,4 @@
-// Downloading favourites to the device, as the setting asks, without the
+// Downloading favorites to the device, as the setting asks, without the
 // screens: providers wired to the fake server and an in-memory store.
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,7 +7,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/offline/downloads.dart';
-import 'package:modulo/offline/favourite_downloads.dart';
+import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -64,7 +64,7 @@ void main() {
 
   setUp(() async {
     server = FakeServer();
-    server.favourites.addAll([_paranoidAndroid, _nightDrive]);
+    server.favorites.addAll([_paranoidAndroid, _nightDrive]);
     store = MemoryOfflineStore();
     SharedPreferences.setMockInitialValues({});
     preferences = await SharedPreferences.getInstance();
@@ -77,22 +77,22 @@ void main() {
   Downloads downloader() => container.read(downloadsProvider.notifier);
 
   Future<void> setting(bool on) async {
-    await container.read(downloadFavouritesProvider.notifier).set(on);
+    await container.read(downloadFavoritesProvider.notifier).set(on);
     await settle();
   }
 
   /// Hearts or unhearts [trackId], as its heart does.
   Future<void> toggle(String trackId) async {
-    final favourites = await container.read(favouritesProvider.future);
+    final favorites = await container.read(favoritesProvider.future);
     final listed =
-        favourites.where((listed) => listed.track.id == trackId).firstOrNull ??
+        favorites.where((listed) => listed.track.id == trackId).firstOrNull ??
         await _listedFromAlbum(container, trackId);
-    await container.read(favouritesProvider.notifier).toggle(listed);
+    await container.read(favoritesProvider.notifier).toggle(listed);
     await settle();
   }
 
   test('are not downloaded while the setting is off, as it is at first', () {
-    expect(container.read(downloadFavouritesProvider), isFalse);
+    expect(container.read(downloadFavoritesProvider), isFalse);
     expect(server.audioRequests, isEmpty);
     expect(store.audio, isEmpty);
   });
@@ -101,12 +101,12 @@ void main() {
     await setting(true);
 
     expect(store.audio.keys, unorderedEquals([_paranoidAndroid, _nightDrive]));
-    expect(downloads().favourites, {_paranoidAndroid, _nightDrive});
+    expect(downloads().favorites, {_paranoidAndroid, _nightDrive});
     expect(downloads().wanted, isEmpty);
   });
 
   test('and so is a song hearted afterwards', () async {
-    server.favourites.remove(_nightDrive);
+    server.favorites.remove(_nightDrive);
     await setting(true);
     expect(store.audio.keys, [_paranoidAndroid]);
 
@@ -125,13 +125,13 @@ void main() {
     expect(downloads().leaving.keys, [_nightDrive]);
 
     // A day on, the next run of the app lets it go.
-    now = now.add(favouriteGrace);
+    now = now.add(favoriteGrace);
     container = await startApp();
     await settle();
 
     expect(store.audio.keys, [_paranoidAndroid]);
     expect(downloads().leaving, isEmpty);
-    expect(downloads().favourites, {_paranoidAndroid});
+    expect(downloads().favorites, {_paranoidAndroid});
   });
 
   test('cost no second download when hearted again in time', () async {
@@ -141,7 +141,7 @@ void main() {
     await toggle(_nightDrive);
 
     expect(downloads().leaving, isEmpty);
-    expect(downloads().favourites, contains(_nightDrive));
+    expect(downloads().favorites, contains(_nightDrive));
     expect(
       server.audioRequests.where((track) => track == _nightDrive),
       hasLength(1),
@@ -149,9 +149,9 @@ void main() {
   });
 
   test('that were still to download are dropped when unhearted', () async {
-    // The favourites are known, but the server goes before their audio
+    // The favorites are known, but the server goes before their audio
     // could come.
-    await container.read(favouritesProvider.future);
+    await container.read(favoritesProvider.future);
     server.unreachable = true;
     await setting(true);
     expect(downloads().paused, isTrue);
@@ -173,7 +173,7 @@ void main() {
     await setting(false);
 
     expect(store.audio, isEmpty);
-    expect(downloads().favourites, isEmpty);
+    expect(downloads().favorites, isEmpty);
   });
 
   test('on an album that was downloaded stay when let go of', () async {
@@ -213,7 +213,7 @@ void main() {
     await settle();
 
     expect(store.audio, isEmpty);
-    expect(container.read(downloadFavouritesProvider), isFalse);
+    expect(container.read(downloadFavoritesProvider), isFalse);
   });
 
   test('are remembered by the next run of the app', () async {
@@ -222,8 +222,8 @@ void main() {
     container = await startApp();
     await settle();
 
-    expect(container.read(downloadFavouritesProvider), isTrue);
-    expect(downloads().favourites, {_paranoidAndroid, _nightDrive});
+    expect(container.read(downloadFavoritesProvider), isTrue);
+    expect(downloads().favorites, {_paranoidAndroid, _nightDrive});
     // Nothing fetched again.
     expect(server.audioRequests, hasLength(2));
   });
@@ -238,11 +238,11 @@ void main() {
         .signIn(username: 'guest', password: 'guest-password');
     await settle();
 
-    expect(container.read(downloadFavouritesProvider), isFalse);
+    expect(container.read(downloadFavoritesProvider), isFalse);
   });
 }
 
-/// [trackId] as favourites list it, from the album it is on.
+/// [trackId] as favorites list it, from the album it is on.
 Future<ListedTrack> _listedFromAlbum(
   ProviderContainer container,
   String trackId,

@@ -102,7 +102,7 @@ class ConnectionMonitor {
       ..invalidate(songPagesProvider)
       ..invalidate(libraryArtistsProvider)
       ..invalidate(albumProvider)
-      ..invalidate(favouritesProvider)
+      ..invalidate(favoritesProvider)
       ..invalidate(playlistsProvider)
       ..invalidate(playlistProvider);
     unawaited(_ref.read(outboxProvider.notifier).send());

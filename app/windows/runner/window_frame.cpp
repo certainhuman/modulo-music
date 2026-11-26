@@ -200,7 +200,7 @@ void WindowFrame::ShowSystemMenu() {
     return;
   }
   // As the system has it from the caption: what cannot be done now is
-  // greyed out.
+  // grayed out.
   const bool maximized = IsZoomed(window_) != 0;
   const auto enable = [menu](UINT item, bool enabled) {
     EnableMenuItem(menu, item,

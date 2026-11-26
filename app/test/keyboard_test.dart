@@ -19,14 +19,14 @@ Future<void> _playParanoidAndroid(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// Plays Paranoid Android from favourites, with Night Drive after it.
-Future<TestApp> _playFavourites(WidgetTester tester) async {
+/// Plays Paranoid Android from favorites, with Night Drive after it.
+Future<TestApp> _playFavorites(WidgetTester tester) async {
   final server = FakeServer()
-    ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+    ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
   final app = await pumpApp(tester, desktop, server: server);
   await tester.tap(chip('Playlists'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Favourite songs'));
+  await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Paranoid Android'));
   await tester.pumpAndSettle();
@@ -111,7 +111,7 @@ void main() {
   });
 
   testWidgets('keys typed in a text field stay there', (tester) async {
-    final app = await _playFavourites(tester);
+    final app = await _playFavorites(tester);
     await _press(tester, LogicalKeyboardKey.keyF);
     app.engine.calls.clear();
 
@@ -143,7 +143,7 @@ void main() {
   });
 
   testWidgets('Ctrl+→ and Ctrl+← change the track', (tester) async {
-    final app = await _playFavourites(tester);
+    final app = await _playFavorites(tester);
     app.engine.calls.clear();
 
     await _press(tester, LogicalKeyboardKey.arrowRight);

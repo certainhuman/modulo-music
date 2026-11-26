@@ -19,9 +19,9 @@ or more.
 
 Checked on Windows 11 on 2026-11-17, against a throwaway server:
 
-- All integration tests: playback, offline playback, favourites and
+- All integration tests: playback, offline playback, favorites and
   playlists, the credential store, Windows' media controls, and the volume
-  levelling (that a gain set in libmpv comes out at the expected level).
+  leveling (that a gain set in libmpv comes out at the expected level).
 - That the server measures the loudness of the music folder.
 - Pictures, against a throwaway server: the covers of "OK Computer" (1.1 s
   the first time, 0.02 s after) and "The Slip" (2.1 s); none for D☆DATE's
@@ -88,7 +88,7 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   `lyrics_test.dart` passed on the real engine, with the queue and lyrics
   now in tabs beside the cover. On a desktop the player showed over its
   cover blurred, with "Playing from album" over it and the controls along
-  its foot; on a phone, in its cover's colour, the lyrics and Up next took
+  its foot; on a phone, in its cover's color, the lyrics and Up next took
   the cover's place from the buttons under the controls, and the line
   being sung moved on as the tone played.
 - The finishing touches, the same day, in a tour of every screen against
@@ -113,7 +113,7 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   still resized it and, maximized, was Flutter's; asked to move the window
   with no button held, the runner left it where it was and answered at
   once; asked for the window's menu, the system's opened with Restore
-  greyed out and Maximize not, and closed on WM_CANCELMODE; and the
+  grayed out and Maximize not, and closed on WM_CANCELMODE; and the
   buttons maximized, restored and minimized it. Moving the window by
   dragging needs a real pointer and was left to a person.
 - Pointing at things, on 2026-11-18, with a UI Automation client reading
@@ -146,7 +146,7 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
 ## Android
 
 Checked on the Android 16 emulator (API 36, x86_64) on 2026-11-17, against
-a throwaway server: all integration tests, including the volume levelling
+a throwaway server: all integration tests, including the volume leveling
 on the real audio engine, and `background_download_test.dart`, which has the
 system's background work (WorkManager) download a track and the app take it
 into its store. Not checked yet: the steps by hand below, among them a

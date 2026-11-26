@@ -292,7 +292,7 @@ class ReleaseGroupRef {
   Json toJson() => {'musicbrainz_id': musicbrainzId, 'title': title};
 }
 
-/// A track as it stands in someone's favourites or in a playlist: by
+/// A track as it stands in someone's favorites or in a playlist: by
 /// itself, so it says which album it is from.
 class ListedTrack {
   const ListedTrack({required this.track, this.album, this.releaseGroup});

@@ -1,4 +1,4 @@
-//! Favourites and playlists through the HTTP API, for two people on one
+//! Favorites and playlists through the HTTP API, for two people on one
 //! server whose catalog holds OK Computer.
 
 mod common;
@@ -97,7 +97,7 @@ impl Setup {
         self.album["tracks"][position - 1]["id"].as_str().unwrap()
     }
 
-    async fn favourite(&self, position: usize, token: &str) {
+    async fn favorite(&self, position: usize, token: &str) {
         let path = format!("/favourites/{}", self.track(position));
         let (status, body) = self.call(Method::PUT, &path, token, None).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
@@ -242,22 +242,22 @@ fn titles(tracks: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn favourites_are_listed_newest_first_with_their_album() {
+async fn favorites_are_listed_newest_first_with_their_album() {
     let setup = setup().await;
     assert_eq!(
         setup.get("/favourites", ADMIN_TOKEN).await,
         json!({ "items": [] })
     );
 
-    setup.favourite(2, ADMIN_TOKEN).await;
-    setup.favourite(6, ADMIN_TOKEN).await;
+    setup.favorite(2, ADMIN_TOKEN).await;
+    setup.favorite(6, ADMIN_TOKEN).await;
 
-    let favourites = setup.get("/favourites", ADMIN_TOKEN).await;
+    let favorites = setup.get("/favourites", ADMIN_TOKEN).await;
     assert_eq!(
-        titles(&favourites["items"]),
+        titles(&favorites["items"]),
         ["Karma Police", "Paranoid Android"]
     );
-    let karma_police = &favourites["items"][0];
+    let karma_police = &favorites["items"][0];
     assert_eq!(karma_police["id"], setup.track(6));
     assert_eq!(karma_police["artists"][0]["name"], "Radiohead");
     assert_eq!(karma_police["renditions"], json!([]));
@@ -272,16 +272,16 @@ async fn favourites_are_listed_newest_first_with_their_album() {
 }
 
 #[tokio::test]
-async fn making_a_favourite_twice_or_unmaking_it_twice_changes_nothing_more() {
+async fn making_a_favorite_twice_or_unmaking_it_twice_changes_nothing_more() {
     let setup = setup().await;
-    setup.favourite(2, ADMIN_TOKEN).await;
-    setup.favourite(6, ADMIN_TOKEN).await;
+    setup.favorite(2, ADMIN_TOKEN).await;
+    setup.favorite(6, ADMIN_TOKEN).await;
 
-    // Already a favourite: it stays where it was in the list.
-    setup.favourite(2, ADMIN_TOKEN).await;
-    let favourites = setup.get("/favourites", ADMIN_TOKEN).await;
+    // Already a favorite: it stays where it was in the list.
+    setup.favorite(2, ADMIN_TOKEN).await;
+    let favorites = setup.get("/favourites", ADMIN_TOKEN).await;
     assert_eq!(
-        titles(&favourites["items"]),
+        titles(&favorites["items"]),
         ["Karma Police", "Paranoid Android"]
     );
 
@@ -290,12 +290,12 @@ async fn making_a_favourite_twice_or_unmaking_it_twice_changes_nothing_more() {
         let (status, _) = setup.call(Method::DELETE, &path, ADMIN_TOKEN, None).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
-    let favourites = setup.get("/favourites", ADMIN_TOKEN).await;
-    assert_eq!(titles(&favourites["items"]), ["Paranoid Android"]);
+    let favorites = setup.get("/favourites", ADMIN_TOKEN).await;
+    assert_eq!(titles(&favorites["items"]), ["Paranoid Android"]);
 }
 
 #[tokio::test]
-async fn a_track_the_catalog_does_not_have_cannot_be_a_favourite() {
+async fn a_track_the_catalog_does_not_have_cannot_be_a_favorite() {
     let setup = setup().await;
 
     let (status, body) = setup
@@ -316,11 +316,11 @@ async fn a_track_the_catalog_does_not_have_cannot_be_a_favourite() {
 }
 
 #[tokio::test]
-async fn each_person_has_their_own_favourites() {
+async fn each_person_has_their_own_favorites() {
     let setup = setup().await;
-    setup.favourite(2, ADMIN_TOKEN).await;
-    setup.favourite(1, SAM).await;
-    setup.favourite(2, SAM).await;
+    setup.favorite(2, ADMIN_TOKEN).await;
+    setup.favorite(1, SAM).await;
+    setup.favorite(2, SAM).await;
 
     let (admins, sams) = (
         setup.get("/favourites", ADMIN_TOKEN).await,
@@ -820,9 +820,9 @@ async fn nobody_can_see_or_change_somebody_elses_playlist() {
 }
 
 #[tokio::test]
-async fn deleting_an_account_takes_its_favourites_and_playlists() {
+async fn deleting_an_account_takes_its_favorites_and_playlists() {
     let setup = setup().await;
-    setup.favourite(1, SAM).await;
+    setup.favorite(1, SAM).await;
     let sams = setup.playlist("Sam's", SAM).await;
     let (status, _) = setup
         .call(
@@ -833,7 +833,7 @@ async fn deleting_an_account_takes_its_favourites_and_playlists() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    setup.favourite(2, ADMIN_TOKEN).await;
+    setup.favorite(2, ADMIN_TOKEN).await;
     let admins = setup.playlist("Admin's", ADMIN_TOKEN).await;
     setup.fill(&admins, &[2]).await;
 

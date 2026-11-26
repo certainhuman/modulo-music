@@ -333,7 +333,7 @@ class MorphPlaces {
 }
 
 /// The full player's frame as it grows out of the mini player's card: the
-/// card's colour and shape at first, the whole screen in the end, with
+/// card's color and shape at first, the whole screen in the end, with
 /// what is behind dimmed as it grows. [child] is drawn within that shape.
 ///
 /// Its top goes up with the finger, and its sides go out to the edges of
@@ -362,9 +362,9 @@ class MorphFrame extends SingleChildRenderObjectWidget {
   static double belowAt(double t) =>
       Curves.easeInOut.transform((t / filled).clamp(0.0, 1.0));
 
-  /// How far up the player is when its colour has come to fade all the way
+  /// How far up the player is when its color has come to fade all the way
   /// down into the ground, as the full player's does. Below that it draws
-  /// towards the one colour of the mini player's card: only near the mini
+  /// towards the one color of the mini player's card: only near the mini
   /// player, so that for most of the way the player keeps its own look.
   static const shaded = 0.2;
 
@@ -376,7 +376,7 @@ class MorphFrame extends SingleChildRenderObjectWidget {
   final Animation<double> progress;
   final MorphPlaces places;
 
-  /// The cover's colour, which the card is and the player fades down from.
+  /// The cover's color, which the card is and the player fades down from.
   final Color tint;
 
   /// What the foot of the player fades into.
@@ -743,7 +743,7 @@ class _RenderFlight extends _RenderMoving {
   /// Where it is on its way [from] beside a picture [to] under it, and how
   /// large the mini player's one is drawn there, [straight] being how
   /// large it would be on a straight path. `null` if it keeps to no
-  /// picture, or the picture is not travelling.
+  /// picture, or the picture is not traveling.
   ({Offset at, double small})? _byPicture(
     Rect from,
     Rect to,

@@ -11,7 +11,7 @@ import 'package:modulo/widgets/play_button.dart';
 
 /// Soft bars along the foot of the mini player's card that rise and fall
 /// with the music: bass on the left, treble on the right, in a deeper shade
-/// of the card's colour, so the card's light text over them reads better,
+/// of the card's color, so the card's light text over them reads better,
 /// if anything, than it does without them.
 ///
 /// They move only while music plays and its levels are known, and not at
@@ -29,7 +29,7 @@ class LevelsBackdrop extends ConsumerWidget {
   /// too faint to be seen.
   static const depth = 12.0;
 
-  /// The bars' colour on a card of [card]: the same hue, deeper.
+  /// The bars' color on a card of [card]: the same hue, deeper.
   static Color colorOn(Color card) {
     final hct = Hct.fromInt(card.toARGB32());
     return Color(
@@ -63,7 +63,7 @@ class LevelsBackdrop extends ConsumerWidget {
             ),
             clock: ref.watch(playbackClockProvider),
             now: ref.watch(steadyClockProvider),
-            // The card's colour, as the mini player sets it.
+            // The card's color, as the mini player sets it.
             color: colorOn(
               ArtColorsScope.of(context)?.tint ??
                   ModuloColors.of(context).selected,

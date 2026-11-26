@@ -379,19 +379,19 @@ pub struct Fetcher {
     save_to_music: bool,
     /// The enabled sources, in the order they are asked.
     sources: RwLock<Vec<Arc<dyn Source>>>,
-    /// Signalled when something is queued, or sources change.
+    /// Signaled when something is queued, or sources change.
     wake: Notify,
     /// The same, for the upgrade queue: something is waiting to be
     /// searched for.
     wake_upgrade: Notify,
-    /// Signalled when an upgrade has something to download, or a download
+    /// Signaled when an upgrade has something to download, or a download
     /// has ended.
     wake_downloads: Notify,
     /// Where each upgrade under way has got to.
     board: Arc<progress::Board>,
     /// What tells each upgrade under way to stop, by request.
     stops: Mutex<HashMap<Uuid, Arc<upgrade::Stop>>>,
-    /// Signalled when audio has been fetched.
+    /// Signaled when audio has been fetched.
     fetched: OnceLock<Arc<Notify>>,
     /// What streamed lately, to keep a copy of without fetching it again.
     streamed: OnceLock<Arc<dyn Streamed>>,
@@ -460,7 +460,7 @@ impl Fetcher {
         !self.sources_in(Lane::Fill).is_empty()
     }
 
-    /// Has `notify` signalled each time audio has been fetched and recorded.
+    /// Has `notify` signaled each time audio has been fetched and recorded.
     /// Only the first call counts.
     pub fn notify_fetched(&self, notify: Arc<Notify>) {
         let _ = self.fetched.set(notify);

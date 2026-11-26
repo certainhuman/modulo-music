@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/theme/tokens.dart';
 
-/// Grey shapes where something will be once it has loaded, with a light
+/// Gray shapes where something will be once it has loaded, with a light
 /// passing over them, still where the system asks for little movement.
 ///
 /// The shapes are [SkeletonBox]es, laid out like what they stand for, so
@@ -82,7 +82,7 @@ class _Sweep extends GradientTransform {
       Matrix4.translationValues(bounds.width * (progress * 2 - 1), 0, 0);
 }
 
-/// One grey shape in a [Skeleton].
+/// One gray shape in a [Skeleton].
 class SkeletonBox extends StatelessWidget {
   const SkeletonBox({
     super.key,

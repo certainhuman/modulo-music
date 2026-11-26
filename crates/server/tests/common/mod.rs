@@ -15,7 +15,7 @@ use modulo_server::contact::Contact;
 use modulo_server::devices::Devices;
 use modulo_server::listen::ListenCache;
 use modulo_server::listenbrainz::ListenBrainzApi;
-use modulo_server::loudness::{Analyser, LoudnessWorker};
+use modulo_server::loudness::{Analyzer, LoudnessWorker};
 use modulo_server::lyrics::Lyrics;
 use modulo_server::metadata_sources::{Clients, Defaults, Fallback, MetadataSources};
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
@@ -184,7 +184,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
             db.clone(),
             None,
             Arc::clone(&audio),
-            Analyser::new("ffmpeg".into()),
+            Analyzer::new("ffmpeg".into()),
         )),
         art,
         artists: Arc::new(ArtistPages::new()),
@@ -227,7 +227,7 @@ pub fn remeasure_with(state: &mut AppState, ffmpeg: &str) {
         state.db.clone(),
         state.local.clone(),
         Arc::clone(&state.audio),
-        Analyser::new(ffmpeg.into()),
+        Analyzer::new(ffmpeg.into()),
     ));
 }
 

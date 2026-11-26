@@ -155,7 +155,7 @@ The image sets these, so that the server works as it is:
 | `MODULO_YTDLP` | `/opt/yt-dlp/yt-dlp` | The bundled yt-dlp. |
 | `MODULO_FFMPEG` | `/opt/ffmpeg/bin/ffmpeg` | The bundled ffmpeg. |
 | `MODULO_WEB_DIR` | `/usr/share/modulo/web` | The web app, built into the image and served at `/`. Set it empty to serve only the API. |
-| `NO_COLOR` | `1` | Plain log lines, without terminal colours. |
+| `NO_COLOR` | `1` | Plain log lines, without terminal colors. |
 | `XDG_CACHE_HOME` | `/tmp/cache` | Where yt-dlp keeps its cache, whatever the user. |
 
 Every other variable in the README's table can be set in `compose.yaml`'s

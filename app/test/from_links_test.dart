@@ -38,8 +38,8 @@ Finder _heartIn(String text) => find.descendant(
   matching: find.byWidgetPredicate(
     (widget) =>
         widget is IconButton &&
-        (widget.tooltip == 'Add to favourites' ||
-            widget.tooltip == 'Remove from favourites'),
+        (widget.tooltip == 'Add to favorites' ||
+            widget.tooltip == 'Remove from favorites'),
   ),
 );
 
@@ -201,7 +201,7 @@ void main() {
     expect(server.library, contains(okComputerAlbumId));
   });
 
-  testWidgets('a song from YouTube Music can be a favourite before it is '
+  testWidgets('a song from YouTube Music can be a favorite before it is '
       'played', (tester) async {
     final server = FakeServer()
       ..youtubeMusic = [_demiseOnItsAlbum]
@@ -215,10 +215,10 @@ void main() {
 
     // Brought in with its album, not into the library, then hearted.
     expect(server.linksAdded.single['library'], isFalse);
-    expect(server.favourites, [paranoidAndroidTrackId]);
+    expect(server.favorites, [paranoidAndroidTrackId]);
     expect(
       tester.widget<IconButton>(_heartIn('DEMISE')).tooltip,
-      'Remove from favourites',
+      'Remove from favorites',
     );
   });
 

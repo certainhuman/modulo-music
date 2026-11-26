@@ -19,9 +19,9 @@ sealed class Pending {
   Json toJson();
 
   static Pending? fromJson(Json json) => switch (json['kind']) {
-    'favourite' => FavouriteChange(
+    'favourite' => FavoriteChange(
       listed: ListedTrack.fromJson(json['track'] as Json),
-      favourite: json['favourite'] as bool,
+      favorite: json['favourite'] as bool,
     ),
     'play' => PlayReport(
       trackId: json['track_id'] as String,
@@ -35,14 +35,14 @@ sealed class Pending {
   };
 }
 
-/// A track made a favourite, or no longer one.
-final class FavouriteChange extends Pending {
-  const FavouriteChange({required this.listed, required this.favourite});
+/// A track made a favorite, or no longer one.
+final class FavoriteChange extends Pending {
+  const FavoriteChange({required this.listed, required this.favorite});
 
-  /// The whole track, so it can be shown among the favourites before the
+  /// The whole track, so it can be shown among the favorites before the
   /// server has heard of the change.
   final ListedTrack listed;
-  final bool favourite;
+  final bool favorite;
 
   String get trackId => listed.track.id;
 
@@ -50,7 +50,7 @@ final class FavouriteChange extends Pending {
   Json toJson() => {
     'kind': 'favourite',
     'track': listed.toJson(),
-    'favourite': favourite,
+    'favourite': favorite,
   };
 }
 
@@ -181,23 +181,23 @@ class Outbox extends AsyncNotifier<List<Pending>> {
       !saved.containsKey('server') ||
       (saved['server'] == account.server && saved['user_id'] == account.user);
 
-  /// The favourite changes waiting, by track.
-  Map<String, FavouriteChange> get favouriteChanges => {
+  /// The favorite changes waiting, by track.
+  Map<String, FavoriteChange> get favoriteChanges => {
     for (final pending in state.value ?? const <Pending>[])
-      if (pending is FavouriteChange) pending.trackId: pending,
+      if (pending is FavoriteChange) pending.trackId: pending,
   };
 
   /// Keeps [pending] until the server has it, and sends it now if the
   /// server can be reached.
   ///
-  /// A favourite change replaces any change to the same track still
+  /// A favorite change replaces any change to the same track still
   /// waiting: only the last one matters.
   Future<void> add(Pending pending) async {
     await _change(
       (now) => [
         for (final other in now)
-          if (!(pending is FavouriteChange &&
-              other is FavouriteChange &&
+          if (!(pending is FavoriteChange &&
+              other is FavoriteChange &&
               other.trackId == pending.trackId))
             other,
         pending,
@@ -206,22 +206,22 @@ class Outbox extends AsyncNotifier<List<Pending>> {
     if (ref.mounted && ref.read(onlineProvider)) unawaited(send());
   }
 
-  /// Drops any change to [trackId]'s favourite that is waiting, because a
+  /// Drops any change to [trackId]'s favorite that is waiting, because a
   /// newer one reached the server directly.
-  Future<void> forgetFavourite(String trackId) => _change((now) {
-    if (!now.any((p) => p is FavouriteChange && p.trackId == trackId)) {
+  Future<void> forgetFavorite(String trackId) => _change((now) {
+    if (!now.any((p) => p is FavoriteChange && p.trackId == trackId)) {
       return null;
     }
     return [
       for (final other in now)
-        if (!(other is FavouriteChange && other.trackId == trackId)) other,
+        if (!(other is FavoriteChange && other.trackId == trackId)) other,
     ];
   });
 
   /// Sends everything waiting, and whatever is added meanwhile. Stops at
   /// the first sign that the server cannot be reached or has failed,
   /// keeping the rest. Something the server refuses for good, such as a
-  /// favourite of a track it no longer has, is dropped.
+  /// favorite of a track it no longer has, is dropped.
   ///
   /// Called while sending, it has the send under way go on to what was
   /// added, and completes with it.
@@ -246,47 +246,47 @@ class Outbox extends AsyncNotifier<List<Pending>> {
 
   Future<void> _sendAll() async {
     _retry?.cancel();
-    var favouritesChanged = false;
+    var favoritesChanged = false;
     try {
       do {
         _sendAgain = false;
-        final (:sentAll, :favourites) = await _sendWaiting();
-        favouritesChanged |= favourites;
+        final (:sentAll, :favorites) = await _sendWaiting();
+        favoritesChanged |= favorites;
         if (!sentAll) break;
       } while (_sendAgain && ref.mounted);
     } finally {
-      if (favouritesChanged && ref.mounted) {
-        ref.invalidate(favouritesProvider);
+      if (favoritesChanged && ref.mounted) {
+        ref.invalidate(favoritesProvider);
       }
     }
   }
 
   /// Sends what is waiting now, once. Says whether all of it was dealt
-  /// with, and whether any favourite changed.
-  Future<({bool sentAll, bool favourites})> _sendWaiting() async {
-    if (!ref.mounted) return (sentAll: false, favourites: false);
+  /// with, and whether any favorite changed.
+  Future<({bool sentAll, bool favorites})> _sendWaiting() async {
+    if (!ref.mounted) return (sentAll: false, favorites: false);
     final api = ref.read(serverApiProvider);
     final account = _account;
     await future;
     // Signed out or in as someone else meanwhile.
     if (account == null || _account != account) {
-      return (sentAll: false, favourites: false);
+      return (sentAll: false, favorites: false);
     }
     final waiting = state.value ?? const <Pending>[];
     final done = <Pending>{};
-    var favourites = false;
+    var favorites = false;
     try {
-      for (final change in waiting.whereType<FavouriteChange>()) {
+      for (final change in waiting.whereType<FavoriteChange>()) {
         final delivery = await _deliver(
-          () => change.favourite
-              ? api.addFavourite(change.trackId)
-              : api.removeFavourite(change.trackId),
-          refused: 'Dropped a favourite change the server refused',
+          () => change.favorite
+              ? api.addFavorite(change.trackId)
+              : api.removeFavorite(change.trackId),
+          refused: 'Dropped a favorite change the server refused',
         );
         if (delivery == _Delivery.later) {
-          return (sentAll: false, favourites: favourites);
+          return (sentAll: false, favorites: favorites);
         }
-        favourites |= delivery == _Delivery.taken;
+        favorites |= delivery == _Delivery.taken;
         done.add(change);
       }
       final plays = waiting.whereType<PlayReport>().toList();
@@ -297,7 +297,7 @@ class Outbox extends AsyncNotifier<List<Pending>> {
           refused: 'Dropped plays the server refused',
         );
         if (delivery == _Delivery.later) {
-          return (sentAll: false, favourites: favourites);
+          return (sentAll: false, favorites: favorites);
         }
         // Songs ordered by plays may be in another order now.
         if (delivery == _Delivery.taken) {
@@ -305,7 +305,7 @@ class Outbox extends AsyncNotifier<List<Pending>> {
         }
         done.addAll(batch);
       }
-      return (sentAll: true, favourites: favourites);
+      return (sentAll: true, favorites: favorites);
     } finally {
       // Anything added while sending stays.
       if (done.isNotEmpty) {

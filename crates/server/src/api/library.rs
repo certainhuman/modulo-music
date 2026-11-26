@@ -74,7 +74,7 @@ pub struct StreamQuery {
 pub enum Keeping {
     /// Always: someone chose to play it.
     Always,
-    /// Only if someone has it among their favourites or on an album in
+    /// Only if someone has it among their favorites or on an album in
     /// their library: radio plays a great many songs, most heard once.
     IfWanted,
 }

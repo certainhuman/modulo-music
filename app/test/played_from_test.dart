@@ -32,11 +32,11 @@ void main() {
     );
     expect(isPlayedFrom(fromMix, const PlaylistPlace('p1')), isTrue);
     expect(isPlayedFrom(fromMix, const PlaylistPlace('p2')), isFalse);
-    expect(isPlayedFrom(fromMix, const FavouritesPlace()), isFalse);
+    expect(isPlayedFrom(fromMix, const FavoritesPlace()), isFalse);
     // Not its album: it was not played from there.
     expect(isPlayedFrom(fromMix, const AlbumPlace(catalogId: 'a1')), isFalse);
     // A song played from no list is from none.
     const alone = QueueItem(track: _track, albumTitle: 'Album');
-    expect(isPlayedFrom(alone, const FavouritesPlace()), isFalse);
+    expect(isPlayedFrom(alone, const FavoritesPlace()), isFalse);
   });
 }

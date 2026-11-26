@@ -201,7 +201,7 @@ impl Feed for Meters {
 /// Decodes the file at `path` and measures it.
 ///
 /// This reads and decodes the whole file, which takes a noticeable fraction
-/// of a second per track even in an optimised build, so run it on a thread
+/// of a second per track even in an optimized build, so run it on a thread
 /// that may block.
 pub fn measure_file(path: impl AsRef<Path>) -> Result<Loudness, LoudnessError> {
     decode_into::<Meter>(path.as_ref())?
@@ -211,7 +211,7 @@ pub fn measure_file(path: impl AsRef<Path>) -> Result<Loudness, LoudnessError> {
 
 /// Decodes the file at `path` once, and measures its loudness and works out
 /// its levels. As slow as [`measure_file`], and to be run the same way.
-pub fn analyse_file(path: impl AsRef<Path>) -> Result<Analysis, LoudnessError> {
+pub fn analyze_file(path: impl AsRef<Path>) -> Result<Analysis, LoudnessError> {
     decode_into::<Meters>(path.as_ref())?
         .ok_or(LoudnessError::Silent)?
         .finish()
@@ -430,13 +430,13 @@ mod tests {
     }
 
     #[test]
-    fn a_wav_file_is_analysed_in_one_decode() {
+    fn a_wav_file_is_analyzed_in_one_decode() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("tone.wav");
         let samples = sine(2, 48_000, 1000.0, REFERENCE_AMPLITUDE, 5.0);
         std::fs::write(&path, wav(2, 48_000, &samples)).unwrap();
 
-        let analysis = analyse_file(&path).unwrap();
+        let analysis = analyze_file(&path).unwrap();
 
         let loudness = analysis.loudness.unwrap();
         assert!(
@@ -454,7 +454,7 @@ mod tests {
         let path = folder.path().join("silence.wav");
         std::fs::write(&path, wav(2, 48_000, &vec![0.0; 48_000 * 2 * 2])).unwrap();
 
-        let analysis = analyse_file(&path).unwrap();
+        let analysis = analyze_file(&path).unwrap();
 
         assert_eq!(analysis.loudness, None);
         assert_eq!(analysis.levels.frames(), 40);

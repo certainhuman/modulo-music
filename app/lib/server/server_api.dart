@@ -53,7 +53,7 @@ class LevelsPendingException extends ServerException {
   const LevelsPendingException(super.message) : super(code: 'levels_pending');
 }
 
-/// A picture, and whom its licence asks to be credited, if anyone.
+/// A picture, and whom its license asks to be credited, if anyone.
 typedef Picture = ({Uint8List bytes, String? credit});
 
 /// Client for the Modulo server's HTTP API.
@@ -1035,7 +1035,7 @@ class ServerApi {
   );
 
   /// Stops looking for better audio for a track: a request still waiting
-  /// is dropped, and a download under way is cancelled at its source.
+  /// is dropped, and a download under way is canceled at its source.
   Future<TrackUpgrade> stopUpgrade(String trackId) async =>
       TrackUpgrade.fromJson(
         await _post([..._upgradePath('tracks', trackId), 'stop'], null),
@@ -1054,12 +1054,12 @@ class ServerApi {
   Future<Upgrades> upgrades() async =>
       Upgrades.fromJson(await _get(['api', 'v1', 'upgrades']));
 
-  // --- Favourites and playlists --------------------------------------------
+  // --- Favorites and playlists --------------------------------------------
 
-  /// The signed-in person's favourite tracks, newest first, as the server
+  /// The signed-in person's favorite tracks, newest first, as the server
   /// sent them. Kept in this form so it can be saved for offline use and
-  /// read back with [parseFavourites].
-  Future<Json> favouritesDocument() => _get(['api', 'v1', 'favourites']);
+  /// read back with [parseFavorites].
+  Future<Json> favoritesDocument() => _get(['api', 'v1', 'favourites']);
 
   /// Albums the signed-in person may like, as the server sent them.
   Future<Json> recommendationsDocument() =>
@@ -1070,17 +1070,17 @@ class ServerApi {
       RecommendationSection.fromJson(item as Json),
   ];
 
-  static List<ListedTrack> parseFavourites(Json document) => [
+  static List<ListedTrack> parseFavorites(Json document) => [
     for (final item in document['items'] as List<dynamic>)
       ListedTrack.fromJson(item as Json),
   ];
 
-  /// Makes a track a favourite. Doing so twice is the same as once.
-  Future<void> addFavourite(String trackId) =>
+  /// Makes a track a favorite. Doing so twice is the same as once.
+  Future<void> addFavorite(String trackId) =>
       _send('PUT', ['api', 'v1', 'favourites', trackId]);
 
-  /// Makes a track no longer a favourite, whether or not it was one.
-  Future<void> removeFavourite(String trackId) =>
+  /// Makes a track no longer a favorite, whether or not it was one.
+  Future<void> removeFavorite(String trackId) =>
       _send('DELETE', ['api', 'v1', 'favourites', trackId]);
 
   /// The signed-in person's playlists, by name, as the server sent them.
@@ -1246,7 +1246,7 @@ class ServerApi {
   /// own in the app they read better as sentences.
   static String _sentence(String message) {
     if (message.isEmpty) return message;
-    final capitalised = message[0].toUpperCase() + message.substring(1);
-    return capitalised.endsWith('.') ? capitalised : '$capitalised.';
+    final capitalized = message[0].toUpperCase() + message.substring(1);
+    return capitalized.endsWith('.') ? capitalized : '$capitalized.';
   }
 }

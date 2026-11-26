@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The launcher icon from Android 8 on: the launcher cuts it to its own
      shape. Android 13 and later tint the monochrome layer for themed
-     icons. tool/make_icons.py makes the layers and the colour. -->
+     icons. tool/make_icons.py makes the layers and the color. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background"/>
     <foreground android:drawable="@mipmap/ic_launcher_foreground"/>

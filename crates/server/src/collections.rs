@@ -1,4 +1,4 @@
-//! What each person has gathered for themselves: favourite tracks and
+//! What each person has gathered for themselves: favorite tracks and
 //! playlists.
 //!
 //! Everything here belongs to one account. Every function takes the account
@@ -23,7 +23,7 @@ use crate::catalog::store;
 /// The longest name a playlist can have, in characters.
 pub const LONGEST_NAME: usize = 200;
 
-/// A track as it stands in someone's favourites or in a playlist: by
+/// A track as it stands in someone's favorites or in a playlist: by
 /// itself, away from any album page, so it says which album it is from.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListedTrack {
@@ -214,10 +214,10 @@ pub(crate) async fn listed(
         .collect())
 }
 
-// --- Favourites -------------------------------------------------------------
+// --- Favorites -------------------------------------------------------------
 
-/// The account's favourite tracks, the most recently added first.
-pub async fn favourites(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<ListedTrack>> {
+/// The account's favorite tracks, the most recently added first.
+pub async fn favorites(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<ListedTrack>> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT track_id FROM favourite_track
          WHERE account_id = ?
@@ -230,10 +230,10 @@ pub async fn favourites(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<List
     Ok(ids.iter().filter_map(|id| tracks.remove(id)).collect())
 }
 
-/// Makes the track a favourite. Returns `false`, changing nothing, if the
-/// catalog has no such track. A track that is already a favourite keeps its
+/// Makes the track a favorite. Returns `false`, changing nothing, if the
+/// catalog has no such track. A track that is already a favorite keeps its
 /// place in the list.
-pub async fn add_favourite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx::Result<bool> {
+pub async fn add_favorite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx::Result<bool> {
     if !store::track_exists(db, track).await? {
         return Ok(false);
     }
@@ -249,8 +249,8 @@ pub async fn add_favourite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx:
     Ok(true)
 }
 
-/// Makes the track no longer a favourite. Nothing happens if it was not one.
-pub async fn remove_favourite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx::Result<()> {
+/// Makes the track no longer a favorite. Nothing happens if it was not one.
+pub async fn remove_favorite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM favourite_track WHERE account_id = ? AND track_id = ?")
         .bind(account)
         .bind(track)

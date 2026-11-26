@@ -34,7 +34,7 @@ class _FetchesCardState extends ConsumerState<FetchesCard> {
       title: 'Fetches and upgrades',
       description:
           'Songs waiting are only counted. A failed one is named, and can '
-          'be one someone streamed or favourited. Who asked is never shown.',
+          'be one someone streamed or favorited. Who asked is never shown.',
       children: [
         ...cardContent(
           context,

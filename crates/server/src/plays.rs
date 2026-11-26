@@ -70,7 +70,7 @@ pub async fn record(db: &SqlitePool, account: Uuid, plays: &[Play]) -> Result<u3
     Ok(recorded)
 }
 
-/// A play, with the track as favourites and playlists show one.
+/// A play, with the track as favorites and playlists show one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecentPlay {
     #[serde(flatten)]

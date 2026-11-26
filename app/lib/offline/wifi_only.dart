@@ -34,7 +34,7 @@ Stream<bool> watchWiFi() async* {
 
 /// Whether downloads wait for Wi-Fi while this device is on another network,
 /// such as mobile data, and carry on once it is on Wi-Fi again. On at
-/// first, where it can be asked for: downloading every favourite can
+/// first, where it can be asked for: downloading every favorite can
 /// queue hundreds of songs, too much to take from a data plan by surprise.
 ///
 /// A setting of the device, as most are, whoever is signed in: it is about

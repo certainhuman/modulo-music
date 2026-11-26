@@ -19,7 +19,7 @@ final class TrackNumber extends TrackLeading {
   final int number;
 }
 
-/// A small cover, for rows away from the album: favourites, playlists,
+/// A small cover, for rows away from the album: favorites, playlists,
 /// search, the queue.
 final class TrackCover extends TrackLeading {
   const TrackCover(this.art);
@@ -47,7 +47,7 @@ class CoverMark extends StatelessWidget {
 
 /// Whether the pointer is over the row a widget is in. Rows hide what is
 /// only wanted when pointed at, such as the heart of a track that is not a
-/// favourite; outside a row, or on a touch screen, everything shows.
+/// favorite; outside a row, or on a touch screen, everything shows.
 class RowHover extends InheritedNotifier<ValueNotifier<bool>> {
   const RowHover({super.key, required super.notifier, required super.child});
 
@@ -83,9 +83,9 @@ class RevealOnRowHover extends StatelessWidget {
 }
 
 /// One track in a list, the same everywhere: on its album's page, in
-/// favourites and playlists, in search results and the queue.
+/// favorites and playlists, in search results and the queue.
 ///
-/// Built on a [ListTile], so a track that cannot be played now is greyed
+/// Built on a [ListTile], so a track that cannot be played now is grayed
 /// out ([enabled]) and the one playing stands out ([current]).
 class TrackRow extends StatefulWidget {
   const TrackRow({
@@ -102,7 +102,7 @@ class TrackRow extends StatefulWidget {
     this.availability,
     this.mark,
     this.progress,
-    this.favourite,
+    this.favorite,
     this.menu,
     this.contextMenu,
     this.handle,
@@ -149,8 +149,8 @@ class TrackRow extends StatefulWidget {
   /// where there is room for it: not on a phone.
   final Widget? progress;
 
-  /// The heart, for tracks that can be favourites.
-  final Widget? favourite;
+  /// The heart, for tracks that can be favorites.
+  final Widget? favorite;
 
   /// The button at the end of the row that opens its menu.
   final Widget? menu;
@@ -169,7 +169,7 @@ class TrackRow extends StatefulWidget {
   final String? busyLabel;
 
   /// The album it is on, as a column of its own on a wide screen, for rows
-  /// away from it: songs, favourites, playlists.
+  /// away from it: songs, favorites, playlists.
   final Widget? album;
 
   /// The subtitle when [album] has a column: who made it, without the album.
@@ -241,7 +241,7 @@ class _TrackRowState extends State<TrackRow> {
     final contextMenu = widget.contextMenu;
     final openMenu = contextMenu == null
         ? null
-        : () => showMenuAt(context, centreOf(context), contextMenu);
+        : () => showMenuAt(context, centerOf(context), contextMenu);
     final meta = theme.textTheme.bodySmall?.copyWith(
       color: widget.enabled ? colors.textSecondary : colors.textMuted,
       fontFeatures: tabularFigures,
@@ -335,7 +335,7 @@ class _TrackRowState extends State<TrackRow> {
                           detail: widget.status ?? widget.format,
                         ),
                       ),
-                    ?widget.favourite,
+                    ?widget.favorite,
                     if (widget.duration case final duration?)
                       ConstrainedBox(
                         constraints: const BoxConstraints(minWidth: 40),

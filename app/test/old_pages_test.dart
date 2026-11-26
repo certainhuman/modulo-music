@@ -38,7 +38,7 @@ void main() {
       'albums': {
         'downloaded': ['track-on-download'],
       },
-      'favourites': ['favourite'],
+      'favourites': ['favorite'],
       'leaving': {'leaving': 0},
     });
     for (final name in [
@@ -48,7 +48,7 @@ void main() {
       'playlist-listed',
       'playlist-shared-and-looked-at',
       'lyrics-track-on-download',
-      'lyrics-favourite',
+      'lyrics-favorite',
       'lyrics-leaving',
       'lyrics-played',
       'recent-searches',
@@ -78,7 +78,7 @@ void main() {
         'album-downloaded',
         'playlist-listed',
         'lyrics-track-on-download',
-        'lyrics-favourite',
+        'lyrics-favorite',
         'lyrics-leaving',
         // Not pages.
         'recent-searches',

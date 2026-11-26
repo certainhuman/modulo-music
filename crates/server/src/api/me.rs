@@ -38,7 +38,7 @@ pub async fn add_album(
 
 /// Takes an album out of the library, whether or not it was there. The
 /// catalog keeps it while anything else holds it: another library, a song
-/// of it played, made a favourite or in a playlist (see
+/// of it played, made a favorite or in a playlist (see
 /// docs/persistence.md).
 pub async fn remove_album(
     State(state): State<AppState>,

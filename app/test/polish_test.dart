@@ -1,4 +1,4 @@
-// What shows while there is nothing to show yet, or nothing at all: grey
+// What shows while there is nothing to show yet, or nothing at all: gray
 // placeholders shaped like what is coming, and empty pages that offer the
 // way to fill them. And Settings in its cards, and the sign-in card.
 
@@ -24,7 +24,7 @@ TextField? _focusedField(WidgetTester tester) {
 
 void main() {
   group('while it loads', () {
-    testWidgets('an album shows grey rows, then its tracks', (tester) async {
+    testWidgets('an album shows gray rows, then its tracks', (tester) async {
       final server = FakeServer()..holdAlbums = Completer<void>();
       await pumpApp(tester, desktop, server: server);
 
@@ -128,13 +128,13 @@ void main() {
       );
       expect(louder.selected, isTrue);
       // Dark on the light chip, so it can be read.
-      Color? labelColour(String label) => tester
+      Color? labelColor(String label) => tester
           .renderObject<RenderParagraph>(find.text(label))
           .text
           .style
           ?.color;
-      expect(labelColour('Louder'), Palette.panel);
-      expect(labelColour('Quieter'), Palette.text);
+      expect(labelColor('Louder'), Palette.panel);
+      expect(labelColor('Quieter'), Palette.text);
       expect(
         tester
             .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Standard'))

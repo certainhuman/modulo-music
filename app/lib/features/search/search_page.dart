@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
-import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/found_tracks.dart';
 import 'package:modulo/features/search/from_links.dart';
@@ -528,7 +528,7 @@ class _TrackTile extends ConsumerWidget {
       busyLabel: 'Starting ${track.title}',
       // Hearting a song the catalog has not got adds it as a song on its
       // own, as playing it does.
-      favourite: FoundFavouriteButton(
+      favorite: FoundFavoriteButton(
         trackId: trackId,
         title: track.title,
         obtain: () async {

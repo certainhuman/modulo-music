@@ -157,7 +157,7 @@ NAS's `modulo-linux`), can reach them.
   libraries, ffmpeg for the server's tests, gh for the release, and rustup;
 - on Windows, what building the app by hand needs: Flutter at
   `FLUTTER_VERSION` on the `PATH`, Visual Studio's C++ tools, the Android
-  SDK with its licences accepted, `JAVA_HOME` pointing at a JDK 21, rustup,
+  SDK with its licenses accepted, `JAVA_HOME` pointing at a JDK 21, rustup,
   and Git;
 - gh, signed in as someone who administers the repository, to register the
   runners.
@@ -221,4 +221,4 @@ is fine.
 The NAS's runner was unregistered on 2026-11-22. Its app (`modulo-runner` on
 TrueNAS) and that app's volumes can go too. A run uses the workflow of the
 tag it runs on, so re-running v0.1.5 or older now waits for a runner that
-never comes: don't. (v0.1.5 has no release: its run was cancelled.)
+never comes: don't. (v0.1.5 has no release: its run was canceled.)

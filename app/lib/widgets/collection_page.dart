@@ -19,7 +19,7 @@ import 'package:modulo/widgets/play_button.dart';
 sealed class CollectionArt {
   const CollectionArt();
 
-  /// The picture whose colour the page takes on.
+  /// The picture whose color the page takes on.
   ArtSource? get tintSource;
 }
 
@@ -122,23 +122,23 @@ class PlaylistMark extends StatelessWidget {
   }
 }
 
-/// Favourite songs: a heart.
-final class FavouritesArt extends CollectionArt {
-  const FavouritesArt();
+/// Favorite songs: a heart.
+final class FavoritesArt extends CollectionArt {
+  const FavoritesArt();
 
   @override
   ArtSource? get tintSource => null;
 }
 
-/// The warm gradient favourites are shown in, everywhere.
-const favouritesGradient = LinearGradient(
+/// The warm gradient favorites are shown in, everywhere.
+const favoritesGradient = LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
   colors: [Color(0xFFF2B544), Color(0xFFD2465F)],
 );
 
-/// The tint behind favourites, which have no cover to take one from.
-const _favouritesTint = Color(0xFF5A2A1C);
+/// The tint behind favorites, which have no cover to take one from.
+const _favoritesTint = Color(0xFF5A2A1C);
 
 /// Draws [art] [size] across: as it is at [standIn] until it is ready at
 /// [size], if it is on screen at that size already.
@@ -193,9 +193,9 @@ class CollectionArtView extends StatelessWidget {
       standIn: standIn,
       overlay: sources.isEmpty ? null : PlaylistMark(size: size),
     ),
-    FavouritesArt() => DecoratedBox(
+    FavoritesArt() => DecoratedBox(
       decoration: BoxDecoration(
-        gradient: favouritesGradient,
+        gradient: favoritesGradient,
         borderRadius: BorderRadius.circular(artCorner(size)),
       ),
       child: SizedBox.square(
@@ -206,16 +206,16 @@ class CollectionArtView extends StatelessWidget {
   };
 }
 
-/// The colour behind a collection's page: its cover's, darkened, or a
-/// neutral grey until that is known.
+/// The color behind a collection's page: its cover's, darkened, or a
+/// neutral gray until that is known.
 Color tintFor(CollectionArt art, ArtColors? colors) => switch (art) {
-  FavouritesArt() => _favouritesTint,
+  FavoritesArt() => _favoritesTint,
   _ => colors?.tint ?? const Color(0xFF2E2E2E),
 };
 
 /// The top of an album's, artist's or playlist's page: its picture, what
 /// kind of thing it is, its name as large as fits, who made it, and the
-/// things done most with it, over its colour fading into the page.
+/// things done most with it, over its color fading into the page.
 class CollectionHeader extends StatelessWidget {
   const CollectionHeader({
     super.key,
@@ -360,13 +360,13 @@ class CollectionHeader extends StatelessWidget {
   }
 }
 
-/// The shadow under a header's picture, so it stands off its colour.
+/// The shadow under a header's picture, so it stands off its color.
 const _lifted = [
   BoxShadow(color: Color(0x80000000), blurRadius: 40, offset: Offset(0, 8)),
 ];
 
-/// The colour at the top of a page, fading into the page under it, moving
-/// to a new colour when the cover's is known.
+/// The color at the top of a page, fading into the page under it, moving
+/// to a new color when the cover's is known.
 class _TintFade extends StatelessWidget {
   const _TintFade({required this.tint, required this.child});
 
@@ -454,7 +454,7 @@ class PageTopBar extends ConsumerWidget {
   final String? title;
   final bool showTitle;
 
-  /// The page's colour, or none, over the top of the page's header; the
+  /// The page's color, or none, over the top of the page's header; the
   /// page's own background unless given.
   final Color? color;
   final List<Widget> actions;
@@ -522,7 +522,7 @@ class PageTopBar extends ConsumerWidget {
 /// A page about one collection: an album, an artist, a playlist. Its
 /// header scrolls away under a bar that keeps the way back and, once the
 /// header is gone, the collection's name. Everything on it takes on the
-/// colour of [art].
+/// color of [art].
 class CollectionPage extends ConsumerStatefulWidget {
   const CollectionPage({
     super.key,
@@ -587,7 +587,7 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
     );
     return ArtColorsScope(
       colors: colors,
-      // The bar floats over the header, clear, and takes on its colour as
+      // The bar floats over the header, clear, and takes on its color as
       // the header goes under it.
       child: Stack(
         children: [

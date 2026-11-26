@@ -22,10 +22,10 @@ Future<void> _search(WidgetTester tester, String words) async {
 
 void main() {
   group('Home', () {
-    testWidgets('starts with shortcuts: favourites, then albums', (
+    testWidgets('starts with shortcuts: favorites, then albums', (
       tester,
     ) async {
-      final server = FakeServer()..favourites.add(karmaPoliceTrackId);
+      final server = FakeServer()..favorites.add(karmaPoliceTrackId);
       await pumpApp(tester, desktop, server: server, start: Destination.home);
 
       final titles = [
@@ -34,11 +34,11 @@ void main() {
         ))
           text.data,
       ];
-      expect(titles.first, 'Favourite songs');
+      expect(titles.first, 'Favorite songs');
       expect(titles, containsAll(['OK Computer', 'Fixtures']));
       expect(titles.length, lessThanOrEqualTo(8));
 
-      await tester.tap(_inShortcuts(find.text('Favourite songs')));
+      await tester.tap(_inShortcuts(find.text('Favorite songs')));
       await tester.pumpAndSettle();
       expect(find.text('Karma Police'), findsOneWidget);
     });

@@ -193,23 +193,23 @@ class _LibrarySearchState extends ConsumerState<LibrarySearch> {
             for (final album in albums)
               for (final credit in album.artists) ?credit.artistId,
           };
-    final favourites = ref.watch(favouritesProvider).value;
+    final favorites = ref.watch(favoritesProvider).value;
 
     final playlists = <_Found>[
-      if (favourites != null &&
-          favourites.isNotEmpty &&
-          (downloads == null || downloads.favouritesDownload.saved > 0) &&
-          _matches(['Favourite songs']))
+      if (favorites != null &&
+          favorites.isNotEmpty &&
+          (downloads == null || downloads.favoritesDownload.saved > 0) &&
+          _matches(['Favorite songs']))
         _Found(
-          title: 'Favourite songs',
-          detail: trackCount(favourites.length),
-          art: const CollectionArtView(art: FavouritesArt(), size: _art),
-          choose: () => openPlace(ref, const FavouritesPlace()),
+          title: 'Favorite songs',
+          detail: trackCount(favorites.length),
+          art: const CollectionArtView(art: FavoritesArt(), size: _art),
+          choose: () => openPlace(ref, const FavoritesPlace()),
           play: () => playPlaylist(
             context,
             ref,
-            const FavouritesPlace(),
-            name: 'Favourite songs',
+            const FavoritesPlace(),
+            name: 'Favorite songs',
           ),
         ),
       for (final playlist in _best(

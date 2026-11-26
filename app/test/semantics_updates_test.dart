@@ -364,7 +364,7 @@ void main() {
       app.engine.reportPosition(const Duration(seconds: 75));
       await tester.pumpAndSettle();
 
-      // The seek bar's, not the volume's, which is told in per cent.
+      // The seek bar's, not the volume's, which is told in percent.
       final slider = find.semantics
           .byPredicate(
             (node) =>
@@ -454,7 +454,7 @@ void main() {
       // Told about while hidden, for a keyboard or screen reader to reach.
       expect(
         find.semantics.byPredicate(
-          (node) => node.tooltip == 'Add to favourites',
+          (node) => node.tooltip == 'Add to favorites',
         ),
         findsWidgets,
       );
@@ -465,7 +465,7 @@ void main() {
 
     testWidgets('everything on the main screens', (tester) async {
       final server = FakeServer()
-        ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+        ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
       await pumpApp(
         tester,
         desktop,
@@ -485,7 +485,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(chip('Playlists').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Favourite songs').last);
+      await tester.tap(find.text('Favorite songs').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Paranoid Android'));
       await tester.pumpAndSettle();

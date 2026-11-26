@@ -90,11 +90,11 @@ void main() {
       expect(window.top, before);
 
       // The system's menu for the window opens where the app asks, with
-      // Restore greyed out while the window is not maximized.
+      // Restore grayed out while the window is not maximized.
       await WindowChrome.showSystemMenu();
       await waitFor(tester, 'the window menu', () => _openMenu() != 0);
-      expect(window.greyed(_scRestore), isTrue);
-      expect(window.greyed(_scMaximize), isFalse);
+      expect(window.grayed(_scRestore), isTrue);
+      expect(window.grayed(_scMaximize), isFalse);
       window.cancelMenus();
       await waitFor(tester, 'the menu closed', () => _openMenu() == 0);
 
@@ -175,8 +175,8 @@ class _Window {
 
   bool get maximized => _isZoomed(handle) != 0;
 
-  /// Whether [command] is greyed out in the window's menu from the system.
-  bool greyed(int command) =>
+  /// Whether [command] is grayed out in the window's menu from the system.
+  bool grayed(int command) =>
       _getMenuState(_getSystemMenu(handle, 0), command, 0 /* MF_BYCOMMAND */) &
           0x1 /* MF_GRAYED */ !=
       0;

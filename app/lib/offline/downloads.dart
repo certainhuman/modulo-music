@@ -9,7 +9,7 @@ import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/download_limit.dart';
 import 'package:modulo/offline/download_transport.dart';
-import 'package:modulo/offline/favourite_downloads.dart';
+import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/wifi_only.dart';
@@ -125,7 +125,7 @@ class DownloadsState {
     this.renditions = const {},
     this.wanted = const {},
     this.playlists = const {},
-    this.favourites = const {},
+    this.favorites = const {},
     this.leaving = const {},
     this.active,
     this.progress,
@@ -152,11 +152,11 @@ class DownloadsState {
   /// last stood.
   final Map<String, List<String>> playlists;
 
-  /// The tracks kept for being favourites, while the setting to download
-  /// them is on: see [downloadFavouritesProvider].
-  final Set<String> favourites;
+  /// The tracks kept for being favorites, while the setting to download
+  /// them is on: see [downloadFavoritesProvider].
+  final Set<String> favorites;
 
-  /// Tracks kept for being favourites that no longer are, and when each is
+  /// Tracks kept for being favorites that no longer are, and when each is
   /// removed, unless it becomes one again or an album has it meanwhile.
   final Map<String, DateTime> leaving;
 
@@ -181,7 +181,7 @@ class DownloadsState {
   /// whether or not anything is left to download.
   final bool waitingForWiFi;
 
-  /// The cover kept on the device for each track in [favourites],
+  /// The cover kept on the device for each track in [favorites],
   /// [leaving] or [playlists], by the key it is kept under, where it has
   /// one: see [ArtSource.key]. A downloaded album's is known by the album.
   final Map<String, String> covers;
@@ -199,18 +199,18 @@ class DownloadsState {
   SavedAudio get savedAudio => SavedAudio(wanted, saved, playlists);
 
   /// Every track something keeps on the device: a downloaded album or
-  /// playlist, or being a favourite, now or until lately.
+  /// playlist, or being a favorite, now or until lately.
   Set<String> get kept => {
     for (final tracks in wanted.values) ...tracks,
     for (final tracks in playlists.values) ...tracks,
-    ...favourites,
+    ...favorites,
     ...leaving.keys,
   };
 
   /// The tracks whose cover is noted in [covers]: those kept one by one,
-  /// for being a favourite or in a playlist, rather than with their album.
+  /// for being a favorite or in a playlist, rather than with their album.
   Set<String> get keptOneByOne => {
-    ...favourites,
+    ...favorites,
     ...leaving.keys,
     for (final tracks in playlists.values) ...tracks,
   };
@@ -228,9 +228,9 @@ class DownloadsState {
   AlbumDownload album(String albumId) =>
       _of(wanted[albumId] ?? const <String>[]);
 
-  /// How far along the favourites are, while the setting downloads them:
-  /// see [downloadFavouritesProvider].
-  AlbumDownload get favouritesDownload => _of([...favourites]);
+  /// How far along the favorites are, while the setting downloads them:
+  /// see [downloadFavoritesProvider].
+  AlbumDownload get favoritesDownload => _of([...favorites]);
 
   /// How far along a playlist asked to be kept is, as [album] says of an
   /// album.
@@ -255,7 +255,7 @@ class DownloadsState {
     Map<String, String>? renditions,
     Map<String, List<String>>? wanted,
     Map<String, List<String>>? playlists,
-    Set<String>? favourites,
+    Set<String>? favorites,
     Map<String, DateTime>? leaving,
     List<DownloadJob>? waiting,
     Map<String, String>? failed,
@@ -269,7 +269,7 @@ class DownloadsState {
     renditions: renditions ?? this.renditions,
     wanted: wanted ?? this.wanted,
     playlists: playlists ?? this.playlists,
-    favourites: favourites ?? this.favourites,
+    favorites: favorites ?? this.favorites,
     leaving: leaving ?? this.leaving,
     active: active,
     progress: progress,
@@ -288,7 +288,7 @@ class DownloadsState {
         renditions: renditions,
         wanted: wanted,
         playlists: playlists,
-        favourites: favourites,
+        favorites: favorites,
         leaving: leaving,
         active: active,
         progress: progress,
@@ -308,7 +308,7 @@ final downloadsProvider = NotifierProvider<Downloads, DownloadsState>(
 
 /// Saves albums' and playlists' audio to this device, one track at a time,
 /// and remembers which the person asked to keep. With the setting on, it
-/// keeps the person's favourite tracks too.
+/// keeps the person's favorite tracks too.
 ///
 /// Everything it is doing is saved as it goes, so a download interrupted by
 /// a lost connection or a closed app carries on, from where it stopped, as
@@ -361,8 +361,8 @@ class Downloads extends Notifier<DownloadsState> {
           for (final track in tracks as List<dynamic>)
             LibraryRepository.lyricsDocument(track as String),
         ],
-      if (document?['favourites'] case final List<dynamic> favourites)
-        for (final track in favourites)
+      if (document?['favourites'] case final List<dynamic> favorites)
+        for (final track in favorites)
           LibraryRepository.lyricsDocument(track as String),
       if (document?['leaving'] case final Json leaving)
         for (final track in leaving.keys)
@@ -390,7 +390,7 @@ class Downloads extends Notifier<DownloadsState> {
   Future<void> get ready => _ready;
 
   /// Tracks whose download should be abandoned.
-  final _cancelled = <String>{};
+  final _canceled = <String>{};
 
   /// Goes off when the first of [DownloadsState.leaving] is due to go.
   Timer? _leavingTimer;
@@ -459,8 +459,8 @@ class Downloads extends Notifier<DownloadsState> {
     ref.listen(downloadLimitBytesProvider, (_, _) => unawaited(_work()));
     _ready = _load(era);
     ref.listen(
-      favouritesToKeepProvider,
-      (_, wish) => unawaited(_keepFavourites(wish, era)),
+      favoritesToKeepProvider,
+      (_, wish) => unawaited(_keepFavorites(wish, era)),
       fireImmediately: true,
     );
     return DownloadsState(waitingForWiFi: wifi.read());
@@ -509,9 +509,9 @@ class Downloads extends Notifier<DownloadsState> {
               in playlists.entries)
             playlistId: [...(tracks as List<dynamic>).cast<String>()],
       },
-      favourites: {
-        if (document?['favourites'] case final List<dynamic> favourites)
-          ...favourites.cast<String>(),
+      favorites: {
+        if (document?['favourites'] case final List<dynamic> favorites)
+          ...favorites.cast<String>(),
       },
       leaving: {
         if (document?['leaving'] case final Json leaving)
@@ -586,7 +586,7 @@ class Downloads extends Notifier<DownloadsState> {
   Future<void> _save() => _store.writeDocument(_document, {
     'albums': state.wanted,
     'playlists': state.playlists,
-    'favourites': [...state.favourites],
+    'favourites': [...state.favorites],
     'leaving': {
       for (final MapEntry(:key, :value) in state.leaving.entries)
         key: value.millisecondsSinceEpoch,
@@ -618,7 +618,7 @@ class Downloads extends Notifier<DownloadsState> {
     if (_signIn == null) return;
 
     final tracks = [for (final job in jobs) job.trackId];
-    _cancelled.removeAll(tracks);
+    _canceled.removeAll(tracks);
     state = state.copyWith(
       wanted: {...state.wanted, album.album.id: tracks},
       waiting: [
@@ -690,7 +690,7 @@ class Downloads extends Notifier<DownloadsState> {
     if (before != null && added.isEmpty && gone.isEmpty && queue.isEmpty) {
       return;
     }
-    _cancelled.removeAll(now);
+    _canceled.removeAll(now);
     state = state.copyWith(
       playlists: {...state.playlists, id: now},
       covers: {
@@ -718,7 +718,7 @@ class Downloads extends Notifier<DownloadsState> {
 
   /// Removes a playlist's audio from this device. A track that something
   /// else keeps stays: a kept album or playlist that has it, or its being
-  /// a favourite.
+  /// a favorite.
   Future<void> removePlaylist(String playlistId) async {
     await _ready;
     if (_signIn == null) return;
@@ -787,7 +787,7 @@ class Downloads extends Notifier<DownloadsState> {
           best,
     ];
     if (arrived.isEmpty && newer.isEmpty) return;
-    _cancelled.removeAll(arrived.keys);
+    _canceled.removeAll(arrived.keys);
     state = state.copyWith(
       wanted: {
         ...state.wanted,
@@ -852,7 +852,7 @@ class Downloads extends Notifier<DownloadsState> {
   }
 
   /// Removes an album's audio from this device. A track that another kept
-  /// album also has stays, as does one kept for being a favourite.
+  /// album also has stays, as does one kept for being a favorite.
   Future<void> removeAlbum(String albumId) async {
     await _ready;
     if (_signIn == null) return;
@@ -868,7 +868,7 @@ class Downloads extends Notifier<DownloadsState> {
   /// How wide the covers kept with downloads are.
   static const _coverSize = 500;
 
-  /// The cover to keep with [listed], kept for being a favourite: its
+  /// The cover to keep with [listed], kept for being a favorite: its
   /// album's.
   static ArtSource? _coverOf(ListedTrack listed) => switch (listed) {
     ListedTrack(:final album?) => ArtSource.album(album.id),
@@ -913,7 +913,7 @@ class Downloads extends Notifier<DownloadsState> {
       return;
     }
 
-    _cancelled.addAll(unwanted);
+    _canceled.addAll(unwanted);
     final unwantedLevels = {
       for (final id in unwanted) ?state.renditions[id],
       for (final job in [?state.active, ...state.waiting])
@@ -957,33 +957,33 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
-  /// Removes all saved audio. Downloading favourites is turned off too, or
+  /// Removes all saved audio. Downloading favorites is turned off too, or
   /// they would come straight back.
   Future<void> removeAll() async {
     await _ready;
     if (_signIn == null) return;
-    await ref.read(downloadFavouritesProvider.notifier).set(false);
+    await ref.read(downloadFavoritesProvider.notifier).set(false);
     for (final albumId in state.wanted.keys.toList()) {
       await removeAlbum(albumId);
     }
     for (final playlistId in state.playlists.keys.toList()) {
       await removePlaylist(playlistId);
     }
-    await _letGoOfFavourites();
+    await _letGoOfFavorites();
   }
 
-  /// Brings what is kept for being a favourite in line with [wish]: the
-  /// favourites' audio downloaded, or the best audio of each once the
-  /// server has better, and tracks that are no longer favourites let go.
+  /// Brings what is kept for being a favorite in line with [wish]: the
+  /// favorites' audio downloaded, or the best audio of each once the
+  /// server has better, and tracks that are no longer favorites let go.
   ///
-  /// A favourite's audio already on the device stays for [favouriteGrace]
+  /// A favorite's audio already on the device stays for [favoriteGrace]
   /// once it is no longer one; one still to download is dropped at once.
   /// Turning the setting off removes them all at once. Either way, a track
   /// on an album that was downloaded stays.
-  Future<void> _keepFavourites(FavouritesToKeep wish, int era) async {
+  Future<void> _keepFavorites(FavoritesToKeep wish, int era) async {
     await _ready;
     if (!_current(era)) return;
-    if (!wish.on) return _letGoOfFavourites();
+    if (!wish.on) return _letGoOfFavorites();
     final tracks = wish.tracks;
     if (tracks == null) return _removeLeaving();
 
@@ -992,10 +992,10 @@ class Downloads extends Notifier<DownloadsState> {
         listed.track.id: DownloadJob.best(listed.track),
     };
     final now = best.keys.toSet();
-    final added = now.difference(state.favourites);
-    final gone = state.favourites.difference(now);
+    final added = now.difference(state.favorites);
+    final gone = state.favorites.difference(now);
     final goneSaved = gone.where(state.isSaved).toSet();
-    final due = _now().add(favouriteGrace);
+    final due = _now().add(favoriteGrace);
     final queue = <DownloadJob>[];
     for (final MapEntry(key: id, value: job) in best.entries) {
       if (job == null || state.isQueued(id)) continue;
@@ -1009,7 +1009,7 @@ class Downloads extends Notifier<DownloadsState> {
         queue.add(job);
       }
     }
-    // Those of tracks that are no longer favourites stay noted while they
+    // Those of tracks that are no longer favorites stay noted while they
     // are leaving, as do those of playlists' tracks; the rest are let go by
     // [_forget].
     final inPlaylists = {
@@ -1032,10 +1032,10 @@ class Downloads extends Notifier<DownloadsState> {
       }
       return _removeLeaving();
     }
-    _cancelled.removeAll(added);
+    _canceled.removeAll(added);
     state = state.copyWith(
       covers: covers,
-      favourites: now,
+      favorites: now,
       leaving: {
         for (final MapEntry(:key, :value) in state.leaving.entries)
           if (!now.contains(key)) key: value,
@@ -1077,11 +1077,11 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
-  /// Removes every track kept only for being a favourite, now or lately.
-  Future<void> _letGoOfFavourites() async {
-    final kept = {...state.favourites, ...state.leaving.keys};
+  /// Removes every track kept only for being a favorite, now or lately.
+  Future<void> _letGoOfFavorites() async {
+    final kept = {...state.favorites, ...state.leaving.keys};
     if (kept.isEmpty) return;
-    state = state.copyWith(favourites: const {}, leaving: const {});
+    state = state.copyWith(favorites: const {}, leaving: const {});
     _watchLeaving();
     await _forget(kept);
   }
@@ -1166,9 +1166,9 @@ class Downloads extends Notifier<DownloadsState> {
             onProgress: (progress) {
               if (era == _era) state = state.withActive(job, progress);
             },
-            isCancelled: () => era != _era || _cancelled.contains(job.trackId),
+            isCanceled: () => era != _era || _canceled.contains(job.trackId),
           );
-        } on DownloadCancelled {
+        } on DownloadCanceled {
           // Removed while it was downloading: neither saved nor failed.
         } on RenditionGoneException {
           (retry, problem) = await _bestNow(job);
@@ -1178,7 +1178,7 @@ class Downloads extends Notifier<DownloadsState> {
           problem = error.message;
         }
         if (era != _era) return;
-        if (_cancelled.contains(job.trackId)) {
+        if (_canceled.contains(job.trackId)) {
           // Whatever arrived for it is not wanted either.
           if (location != null) await _store.removeTrack(job.trackId);
           location = null;

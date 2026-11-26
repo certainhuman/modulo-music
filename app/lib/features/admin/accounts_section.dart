@@ -304,7 +304,7 @@ class _ResetPasswordDialogState extends ConsumerState<_ResetPasswordDialog> {
             Text(
               '$name is signed out everywhere. Whoever has the new password, '
               'you included, can sign in as them and see their private '
-              'library, favourites, playlists and plays.',
+              'library, favorites, playlists and plays.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: ModuloColors.of(context).textSecondary,
               ),

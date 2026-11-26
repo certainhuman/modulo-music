@@ -759,7 +759,7 @@ struct Slow {
     let_through: Semaphore,
     under_way: AtomicUsize,
     most_at_once: AtomicUsize,
-    cancelled: Mutex<Vec<String>>,
+    canceled: Mutex<Vec<String>>,
 }
 
 impl Slow {
@@ -769,7 +769,7 @@ impl Slow {
             let_through: Semaphore::new(0),
             under_way: AtomicUsize::new(0),
             most_at_once: AtomicUsize::new(0),
-            cancelled: Mutex::new(Vec::new()),
+            canceled: Mutex::new(Vec::new()),
         })
     }
 
@@ -844,7 +844,7 @@ impl Source for Slow {
         (self.batch)(&candidate.id)
     }
     fn cancel<'a>(&'a self, candidate: &'a Candidate) -> BoxFuture<'a, ()> {
-        Box::pin(async move { self.cancelled.lock().unwrap().push(candidate.id.clone()) })
+        Box::pin(async move { self.canceled.lock().unwrap().push(candidate.id.clone()) })
     }
     fn time_limit(&self) -> Option<Duration> {
         Some(Duration::from_secs(60 * 60))
@@ -1142,7 +1142,7 @@ async fn stopping_an_upgrade_under_way_cancels_it_at_its_source() {
     assert_eq!(body["error"], "Stopped.");
     assert_eq!(body["can_stop"], false);
     assert!(body["stage"].is_null());
-    assert_eq!(source.cancelled.lock().unwrap().len(), 1);
+    assert_eq!(source.canceled.lock().unwrap().len(), 1);
     assert_eq!(setup.renditions().await[0]["codec"], "opus");
     // Stopping is nobody's failure.
     let (_, failures) = get(&setup.app, "/api/v1/admin/failures").await;

@@ -9,9 +9,9 @@ import 'package:modulo/widgets/track_row.dart';
 
 /// A heart for a song found in a search, which the catalog may not have
 /// yet: hearting it first brings it in as [obtain] does. The server keeps a
-/// copy of it then, as of every favourite.
-class FoundFavouriteButton extends ConsumerStatefulWidget {
-  const FoundFavouriteButton({
+/// copy of it then, as of every favorite.
+class FoundFavoriteButton extends ConsumerStatefulWidget {
+  const FoundFavoriteButton({
     super.key,
     required this.trackId,
     required this.title,
@@ -28,25 +28,25 @@ class FoundFavouriteButton extends ConsumerStatefulWidget {
   final Future<ListedTrack> Function() obtain;
 
   @override
-  ConsumerState<FoundFavouriteButton> createState() =>
-      _FoundFavouriteButtonState();
+  ConsumerState<FoundFavoriteButton> createState() =>
+      _FoundFavoriteButtonState();
 }
 
-class _FoundFavouriteButtonState extends ConsumerState<FoundFavouriteButton> {
+class _FoundFavoriteButtonState extends ConsumerState<FoundFavoriteButton> {
   bool _busy = false;
 
   Future<void> _toggle() async {
     final messenger = ScaffoldMessenger.of(context);
-    final favourites = ref.read(favouritesProvider.notifier);
+    final favorites = ref.read(favoritesProvider.notifier);
     final id = widget.trackId;
     final listed = id == null
         ? null
-        : (ref.read(favouritesProvider).value ?? const <ListedTrack>[])
+        : (ref.read(favoritesProvider).value ?? const <ListedTrack>[])
               .where((listed) => listed.track.id == id)
               .firstOrNull;
     setState(() => _busy = true);
     try {
-      await favourites.toggle(listed ?? await widget.obtain());
+      await favorites.toggle(listed ?? await widget.obtain());
     } on ServerException catch (error) {
       messenger.showSnackBar(
         SnackBar(
@@ -61,9 +61,9 @@ class _FoundFavouriteButtonState extends ConsumerState<FoundFavouriteButton> {
   @override
   Widget build(BuildContext context) {
     final id = widget.trackId;
-    final isFavourite =
+    final isFavorite =
         id != null &&
-        ref.watch(favouriteIdsProvider.select((ids) => ids.contains(id)));
+        ref.watch(favoriteIdsProvider.select((ids) => ids.contains(id)));
     if (_busy) {
       return const Padding(
         padding: EdgeInsets.all(12),
@@ -71,11 +71,11 @@ class _FoundFavouriteButtonState extends ConsumerState<FoundFavouriteButton> {
       );
     }
     return RevealOnRowHover(
-      always: isFavourite,
+      always: isFavorite,
       child: IconButton(
-        tooltip: isFavourite ? 'Remove from favourites' : 'Add to favourites',
+        tooltip: isFavorite ? 'Remove from favorites' : 'Add to favorites',
         visualDensity: VisualDensity.compact,
-        isSelected: isFavourite,
+        isSelected: isFavorite,
         icon: const Icon(Icons.favorite_border),
         selectedIcon: Icon(
           Icons.favorite,
@@ -89,9 +89,9 @@ class _FoundFavouriteButtonState extends ConsumerState<FoundFavouriteButton> {
   }
 }
 
-/// A heart that makes a track a favourite, or no longer one.
-class FavouriteButton extends ConsumerWidget {
-  const FavouriteButton({
+/// A heart that makes a track a favorite, or no longer one.
+class FavoriteButton extends ConsumerWidget {
+  const FavoriteButton({
     super.key,
     required this.track,
     this.iconSize,
@@ -108,7 +108,7 @@ class FavouriteButton extends ConsumerWidget {
   Future<void> _toggle(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await ref.read(favouritesProvider.notifier).toggle(track);
+      await ref.read(favoritesProvider.notifier).toggle(track);
     } on ServerException catch (error) {
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
     }
@@ -116,19 +116,19 @@ class FavouriteButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isFavourite = ref.watch(
-      favouriteIdsProvider.select((ids) => ids.contains(track.track.id)),
+    final isFavorite = ref.watch(
+      favoriteIdsProvider.select((ids) => ids.contains(track.track.id)),
     );
     // In a row, a heart that is not filled in waits to be pointed at.
     return RevealOnRowHover(
-      always: isFavourite,
+      always: isFavorite,
       child: IconButton(
-        tooltip: isFavourite ? 'Remove from favourites' : 'Add to favourites',
+        tooltip: isFavorite ? 'Remove from favorites' : 'Add to favorites',
         iconSize: iconSize,
         visualDensity: forThumb
             ? VisualDensity.standard
             : VisualDensity.compact,
-        isSelected: isFavourite,
+        isSelected: isFavorite,
         icon: const Icon(Icons.favorite_border),
         selectedIcon: Icon(
           Icons.favorite,

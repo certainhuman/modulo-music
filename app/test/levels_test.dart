@@ -70,7 +70,7 @@ Future<void> _run(
   }
 }
 
-/// Plays Paranoid Android from favourites, on a phone, where the mini
+/// Plays Paranoid Android from favorites, on a phone, where the mini
 /// player is, and has the engine say it is [at] that far in.
 Future<TestApp> _play(
   WidgetTester tester, {
@@ -79,7 +79,7 @@ Future<TestApp> _play(
   bool levels = true,
   Duration at = const Duration(seconds: 30),
 }) async {
-  final server = FakeServer()..favourites.add(paranoidAndroidTrackId);
+  final server = FakeServer()..favorites.add(paranoidAndroidTrackId);
   if (levels) server.levelsOf[paranoidAndroidTrackId] = _song;
   final app = await pumpApp(
     tester,
@@ -92,7 +92,7 @@ Future<TestApp> _play(
   );
   await tester.tap(chip('Playlists'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Favourite songs'));
+  await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Paranoid Android'));
   await _run(tester, const Duration(milliseconds: 200));
@@ -212,7 +212,7 @@ void main() {
         ),
       );
 
-      // Frame 1 is centred at 150 ms, frame 2 at 250 ms.
+      // Frame 1 is centered at 150 ms, frame 2 at 250 ms.
       expect(
         LevelsFrame.at(levels, const Duration(milliseconds: 150)).values[0],
         closeTo(50 / 255, 1e-9),
@@ -439,7 +439,7 @@ void main() {
     ) async {
       final app = await _play(tester);
       final card = tester.getSize(find.byKey(miniPlayerCard));
-      final cardColour = tester
+      final cardColor = tester
           .widget<Material>(find.byKey(miniPlayerCard))
           .color!;
 
@@ -451,10 +451,10 @@ void main() {
         expect(bar.bottom, closeTo(card.height, 1));
         expect(bar.height, lessThanOrEqualTo(card.height * 0.7 + 0.01));
         expect(bar.width, LevelsBackdrop.barWidth);
-        // A deeper shade of the card's colour.
+        // A deeper shade of the card's color.
         expect(
           paint.color.computeLuminance(),
-          lessThan(cardColour.computeLuminance()),
+          lessThan(cardColor.computeLuminance()),
         );
       }
       // Bass on the left, treble on the right, across the card.

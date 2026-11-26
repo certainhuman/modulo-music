@@ -50,15 +50,15 @@ Future<void> _run(
   }
 }
 
-/// Plays Paranoid Android, then Night Drive, from favourites, and then
+/// Plays Paranoid Android, then Night Drive, from favorites, and then
 /// Karma Police if [three].
-Future<TestApp> _playFavourites(
+Future<TestApp> _playFavorites(
   WidgetTester tester, {
   bool motion = false,
   bool three = false,
 }) async {
   final server = FakeServer()
-    ..favourites.addAll([
+    ..favorites.addAll([
       paranoidAndroidTrackId,
       nightDriveTrackId,
       if (three) karmaPoliceTrackId,
@@ -68,7 +68,7 @@ Future<TestApp> _playFavourites(
   final app = await pumpApp(tester, phone, server: server, motion: motion);
   await tester.tap(chip('Playlists'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Favourite songs'));
+  await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Paranoid Android'));
   await _run(tester);
@@ -482,7 +482,7 @@ void main() {
 
   group('the player', () {
     testWidgets('comes up when the mini player is dragged up', (tester) async {
-      await _playFavourites(tester);
+      await _playFavorites(tester);
 
       await tester.drag(find.byType(NowPlayingBar), const Offset(0, -200));
       await tester.pumpAndSettle();
@@ -493,7 +493,7 @@ void main() {
     testWidgets('does not when it is dragged down, or by a mouse', (
       tester,
     ) async {
-      await _playFavourites(tester);
+      await _playFavorites(tester);
 
       await tester.drag(find.byType(NowPlayingBar), const Offset(0, 60));
       await tester.pumpAndSettle();
@@ -509,7 +509,7 @@ void main() {
     });
 
     testWidgets('goes back down when dragged down', (tester) async {
-      await _playFavourites(tester);
+      await _playFavorites(tester);
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();
 
@@ -520,7 +520,7 @@ void main() {
     });
 
     testWidgets('stays when what is up next is scrolled', (tester) async {
-      await _playFavourites(tester);
+      await _playFavorites(tester);
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();
       await tester.tap(orPlayerIcon('Up next', find.text('Up next').last));
@@ -534,7 +534,7 @@ void main() {
 
     testWidgets('moving: grows out of the mini player under the finger, and '
         'stays if let go high', (tester) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       final card = _card(tester);
       final smallCover = tester.getRect(
         find.descendant(
@@ -590,7 +590,7 @@ void main() {
         'going at its pace, and are under it once the controls show', (
       tester,
     ) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       final travel = _card(tester).top;
       final smallCover = tester.getRect(
         find.descendant(
@@ -682,7 +682,7 @@ void main() {
     });
 
     test('keeps its fade into the dark until it is nearly the mini player', () {
-      // All of it for most of the way, and the card's one colour only at
+      // All of it for most of the way, and the card's one color only at
       // the foot of the way.
       expect(MorphFrame.shadeAt(1), 1);
       expect(MorphFrame.shadeAt(0.5), 1);
@@ -694,7 +694,7 @@ void main() {
 
     testWidgets('moving: at the foot of its way it is the mini player, to the '
         'pixel', (tester) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       final smallCover = tester.getRect(
         find.descendant(
           of: find.byType(NowPlayingBar),
@@ -738,7 +738,7 @@ void main() {
     testWidgets('moving: goes back into the mini player if let go low', (
       tester,
     ) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
 
       final finger = await tester.startGesture(
         tester.getCenter(find.byType(NowPlayingBar)),
@@ -763,7 +763,7 @@ void main() {
     testWidgets('moving: a flick up opens it, and a flick down closes it', (
       tester,
     ) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
 
       // A short way, fast: nowhere near half way when let go.
       await tester.fling(find.byType(NowPlayingBar), const Offset(0, -80), 900);
@@ -788,7 +788,7 @@ void main() {
     testWidgets('moving: a flick carries on at the pace of the finger', (
       tester,
     ) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       final card = _card(tester);
 
       await tester.fling(
@@ -811,7 +811,7 @@ void main() {
     testWidgets('moving: goes down with the finger, or springs back', (
       tester,
     ) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       // How far the player has to go: under it, once it is up, the mini
       // player is out of sight.
       final travel = _card(tester).top;
@@ -859,7 +859,7 @@ void main() {
     testWidgets('moving: follows a finger that turns back, either way', (
       tester,
     ) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       final travel = _card(tester).top;
 
       // Up, back down, and up again, from the mini player.
@@ -918,7 +918,7 @@ void main() {
 
     testWidgets('moving: is caught by a finger on its way up, and on its way '
         'down', (tester) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
 
       // Flicked open, and caught before it is up.
       await tester.fling(find.byType(NowPlayingBar), const Offset(0, -80), 900);
@@ -988,7 +988,7 @@ void main() {
     testWidgets('moving: is not to be pressed until it is nearly up', (
       tester,
     ) async {
-      final app = await _playFavourites(tester, motion: true);
+      final app = await _playFavorites(tester, motion: true);
       final calls = app.engine.calls.length;
 
       final finger = await tester.startGesture(
@@ -1020,7 +1020,7 @@ void main() {
 
     testWidgets('moving: grows out of the mini player when tapped open, and '
         'goes back into it', (tester) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
 
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pump();
@@ -1046,7 +1046,7 @@ void main() {
     testWidgets('with nothing to move, fades in briefly where it is, and out', (
       tester,
     ) async {
-      await _playFavourites(tester);
+      await _playFavorites(tester);
 
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pump();
@@ -1079,7 +1079,7 @@ void main() {
 
     testWidgets('moving: is told to assistive technology once it is up, '
         'where it is', (tester) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       final close = find.semantics.byPredicate(
         (node) =>
             node.tooltip == 'Close the player' &&
@@ -1135,7 +1135,7 @@ void main() {
 
     testWidgets('moving: Android\'s back gesture shows it going back into the '
         'mini player', (tester) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       await tester.tap(find.byType(NowPlayingBar));
       await _run(tester);
 
@@ -1163,7 +1163,7 @@ void main() {
 
     testWidgets('moving: the system\'s back takes it back into the mini '
         'player, as its own button does', (tester) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       await tester.tap(find.byType(NowPlayingBar));
       await _run(tester);
       final cover = _cover(tester).width;
@@ -1176,14 +1176,14 @@ void main() {
       expect(find.byType(NowPlayingBar), findsOneWidget);
       await _run(tester);
       expect(find.byType(FullPlayer), findsNothing);
-      // Favourite songs is still open under where it was.
+      // Favorite songs is still open under where it was.
       expect(find.byTooltip('Back'), findsOneWidget);
     });
 
     testWidgets('Android\'s back gesture closes it before going back a page', (
       tester,
     ) async {
-      await _playFavourites(tester, motion: true);
+      await _playFavorites(tester, motion: true);
       await tester.tap(find.byType(NowPlayingBar));
       await _run(tester);
 
@@ -1193,14 +1193,14 @@ void main() {
       await _run(tester);
 
       expect(find.byType(FullPlayer), findsNothing);
-      // Favourite songs is still open under where it was.
+      // Favorite songs is still open under where it was.
       expect(find.byTooltip('Back'), findsOneWidget);
     });
   });
 
   group('the mini player', () {
     testWidgets('is swiped on to the next track, and back', (tester) async {
-      final app = await _playFavourites(tester);
+      final app = await _playFavorites(tester);
       final playing = find.descendant(
         of: find.byType(NowPlayingBar),
         matching: find.text('Paranoid Android'),
@@ -1232,7 +1232,7 @@ void main() {
     });
 
     testWidgets('follows the player on to the next track', (tester) async {
-      final app = await _playFavourites(tester);
+      final app = await _playFavorites(tester);
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();
 
@@ -1256,7 +1256,7 @@ void main() {
       // Under the full player nothing it shows can move, and on the second
       // track it had to catch up all at once, which it took for a swipe
       // back to the first and played that again.
-      final app = await _playFavourites(tester, motion: true, three: true);
+      final app = await _playFavorites(tester, motion: true, three: true);
       await tester.tap(find.byType(NowPlayingBar));
       await _run(tester);
 
@@ -1284,7 +1284,7 @@ void main() {
       // Under the full player it cannot slide to a new track. It used to do
       // that sliding as the player went back into it, the track before
       // still on it at first.
-      final app = await _playFavourites(tester, motion: true, three: true);
+      final app = await _playFavorites(tester, motion: true, three: true);
       final place = _inMiniPlayer(tester, 'Paranoid Android');
       await tester.tap(find.byType(NowPlayingBar));
       await _run(tester);
@@ -1314,7 +1314,7 @@ void main() {
     testWidgets('still says what is playing, as a button that opens it', (
       tester,
     ) async {
-      await _playFavourites(tester);
+      await _playFavorites(tester);
 
       final card = find.semantics.byPredicate(
         (node) =>

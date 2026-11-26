@@ -122,7 +122,7 @@ void main() {
     testWidgets('is where a device not used before starts: a little of each '
         'list, each leading to the rest', (tester) async {
       final server = FakeServer()
-        ..favourites.add(airbagTrackId)
+        ..favorites.add(airbagTrackId)
         ..addPlaylist('Mix', [nightDriveTrackId]);
       final app = await pumpApp(
         tester,
@@ -133,7 +133,7 @@ void main() {
 
       // The songs further down, built once scrolled to.
       expect(_parts(tester), ['Playlists', 'Albums', 'Artists']);
-      expect(_shelf(tester, 'Playlists'), ['Favourite songs', 'Mix']);
+      expect(_shelf(tester, 'Playlists'), ['Favorite songs', 'Mix']);
       expect(_shelf(tester, 'Albums'), ['Fixtures', 'OK Computer']);
       expect(_shelf(tester, 'Artists'), contains('Radiohead'));
       await scrollTo(tester, find.widgetWithText(SectionTitle, 'Top songs'));
@@ -882,7 +882,7 @@ void main() {
 
   group('playlists', () {
     FakeServer withPlaylists() => FakeServer()
-      ..favourites.add(paranoidAndroidTrackId)
+      ..favorites.add(paranoidAndroidTrackId)
       ..addPlaylist('Mix', [nightDriveTrackId])
       ..sharedWithAdmin('kim', "Kim's picks", trackIds: [airbagTrackId]);
 
@@ -896,7 +896,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(_shown(tester), [
-        'Favourite songs',
+        'Favorite songs',
         'New playlist',
         'Mix',
         "Kim's picks",
@@ -938,7 +938,7 @@ void main() {
       expect(app.engine.queue, hasLength(1));
     });
 
-    testWidgets('on the shelf, the favourite songs play from their cover', (
+    testWidgets('on the shelf, the favorite songs play from their cover', (
       tester,
     ) async {
       await pumpApp(
@@ -951,14 +951,14 @@ void main() {
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
 
-      await mouse.moveTo(tester.getCenter(find.text('Favourite songs')));
+      await mouse.moveTo(tester.getCenter(find.text('Favorite songs')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Play Favourite songs'));
+      await tester.tap(find.byTooltip('Play Favorite songs'));
       await tester.pumpAndSettle();
 
       final playback = _container(tester).read(playbackProvider);
       expect(playback.current?.track.title, 'Paranoid Android');
-      expect(isPlayedFrom(playback.current!, const FavouritesPlace()), isTrue);
+      expect(isPlayedFrom(playback.current!, const FavoritesPlace()), isTrue);
     });
 
     testWidgets('are filtered, as covers or as a list', (tester) async {
@@ -976,13 +976,13 @@ void main() {
     });
   });
 
-  testWidgets('favourite songs are first among the playlists', (tester) async {
-    final server = FakeServer()..favourites.add(airbagTrackId);
+  testWidgets('favorite songs are first among the playlists', (tester) async {
+    final server = FakeServer()..favorites.add(airbagTrackId);
     await pumpApp(tester, desktop, server: server);
     await _show(tester, 'Playlists');
     expect(find.text('1 track'), findsOneWidget);
 
-    await tester.tap(find.text('Favourite songs'));
+    await tester.tap(find.text('Favorite songs'));
     await tester.pumpAndSettle();
 
     expect(find.text('Airbag'), findsOneWidget);

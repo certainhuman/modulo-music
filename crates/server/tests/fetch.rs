@@ -23,7 +23,7 @@ use wiremock::MockServer;
 
 /// What a made-up source does when asked.
 #[derive(Clone, Copy, PartialEq)]
-enum Behaviour {
+enum Behavior {
     /// Has every track, at exactly the wanted length.
     HasEverything,
     /// Has only other versions, much longer than wanted.
@@ -39,21 +39,21 @@ enum Behaviour {
 struct FakeSource {
     key: &'static str,
     name: &'static str,
-    behaviour: Behaviour,
+    behavior: Behavior,
     /// The titles searched for, in order.
     searched: Mutex<Vec<String>>,
 }
 
 impl FakeSource {
-    fn new(behaviour: Behaviour) -> Arc<Self> {
-        Self::named("fake", "The Fake Source", behaviour)
+    fn new(behavior: Behavior) -> Arc<Self> {
+        Self::named("fake", "The Fake Source", behavior)
     }
 
-    fn named(key: &'static str, name: &'static str, behaviour: Behaviour) -> Arc<Self> {
+    fn named(key: &'static str, name: &'static str, behavior: Behavior) -> Arc<Self> {
         Arc::new(Self {
             key,
             name,
-            behaviour,
+            behavior,
             searched: Mutex::new(Vec::new()),
         })
     }
@@ -78,9 +78,9 @@ impl Source for FakeSource {
     ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
         Box::pin(async move {
             self.searched.lock().unwrap().push(wanted.title.clone());
-            let offset = match self.behaviour {
-                Behaviour::Broken => return Err(SourceError("it is closed today".to_owned())),
-                Behaviour::HasOnlyOtherVersions => 60_000,
+            let offset = match self.behavior {
+                Behavior::Broken => return Err(SourceError("it is closed today".to_owned())),
+                Behavior::HasOnlyOtherVersions => 60_000,
                 _ => 0,
             };
             Ok(vec![Candidate {
@@ -99,11 +99,11 @@ impl Source for FakeSource {
     ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
         Box::pin(async move {
             let file = into.join("audio.opus");
-            match self.behaviour {
-                Behaviour::CannotFetch => {
+            match self.behavior {
+                Behavior::CannotFetch => {
                     return Err(SourceError("the line dropped".to_owned()));
                 }
-                Behaviour::SendsRubbish => std::fs::write(&file, b"not audio at all").unwrap(),
+                Behavior::SendsRubbish => std::fs::write(&file, b"not audio at all").unwrap(),
                 _ => {
                     std::fs::copy(audio_fixture("opus.opus"), &file).unwrap();
                 }
@@ -224,7 +224,7 @@ fn states(status: &Value) -> Vec<&str> {
 
 #[tokio::test]
 async fn asking_for_an_album_queues_each_track_without_audio_once() {
-    let setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::HasEverything)]).await;
 
     // Nobody has asked yet.
     let before = setup.status().await;
@@ -251,7 +251,7 @@ async fn asking_for_an_album_queues_each_track_without_audio_once() {
 
 #[tokio::test]
 async fn a_fetched_track_gets_a_rendition_and_plays() {
-    let source = FakeSource::new(Behaviour::HasEverything);
+    let source = FakeSource::new(Behavior::HasEverything);
     let setup = setup(vec![source.clone()]).await;
     setup.request().await;
 
@@ -298,7 +298,7 @@ async fn a_fetched_track_gets_a_rendition_and_plays() {
 
 #[tokio::test]
 async fn fetched_audio_wakes_loudness_measuring() {
-    let setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::HasEverything)]).await;
     let waker = setup.state.loudness.waker();
     setup.fetcher.notify_fetched(Arc::clone(&waker));
     setup.request().await;
@@ -316,7 +316,7 @@ async fn fetched_audio_wakes_loudness_measuring() {
 
 #[tokio::test]
 async fn the_whole_queue_is_worked_through_in_album_order() {
-    let source = FakeSource::new(Behaviour::HasEverything);
+    let source = FakeSource::new(Behavior::HasEverything);
     let setup = setup(vec![source.clone()]).await;
     setup.request().await;
 
@@ -344,7 +344,7 @@ async fn the_whole_queue_is_worked_through_in_album_order() {
 
 #[tokio::test]
 async fn a_track_nothing_matches_fails_with_a_reason_and_can_be_asked_for_again() {
-    let setup = setup(vec![FakeSource::new(Behaviour::HasOnlyOtherVersions)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::HasOnlyOtherVersions)]).await;
     setup.request().await;
 
     setup.fetcher.run_next().await.unwrap();
@@ -367,7 +367,7 @@ async fn a_track_nothing_matches_fails_with_a_reason_and_can_be_asked_for_again(
 
 #[tokio::test]
 async fn a_source_that_cannot_be_reached_passes_on_its_reason() {
-    let setup = setup(vec![FakeSource::new(Behaviour::Broken)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::Broken)]).await;
     setup.request().await;
 
     setup.fetcher.run_next().await.unwrap();
@@ -380,7 +380,7 @@ async fn a_source_that_cannot_be_reached_passes_on_its_reason() {
 
 #[tokio::test]
 async fn a_fetch_that_breaks_off_leaves_nothing_behind() {
-    let setup = setup(vec![FakeSource::new(Behaviour::CannotFetch)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::CannotFetch)]).await;
     setup.request().await;
 
     setup.fetcher.run_next().await.unwrap();
@@ -394,7 +394,7 @@ async fn a_fetch_that_breaks_off_leaves_nothing_behind() {
 
 #[tokio::test]
 async fn a_file_that_is_not_audio_is_thrown_away() {
-    let setup = setup(vec![FakeSource::new(Behaviour::SendsRubbish)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::SendsRubbish)]).await;
     setup.request().await;
 
     setup.fetcher.run_next().await.unwrap();
@@ -412,8 +412,8 @@ async fn a_file_that_is_not_audio_is_thrown_away() {
 
 #[tokio::test]
 async fn the_next_source_is_tried_when_one_has_nothing() {
-    let first = FakeSource::named("first", "The First", Behaviour::HasOnlyOtherVersions);
-    let second = FakeSource::named("second", "The Second", Behaviour::HasEverything);
+    let first = FakeSource::named("first", "The First", Behavior::HasOnlyOtherVersions);
+    let second = FakeSource::named("second", "The Second", Behavior::HasEverything);
     let setup = setup(vec![first.clone(), second.clone()]).await;
     setup.request().await;
 
@@ -427,7 +427,7 @@ async fn the_next_source_is_tried_when_one_has_nothing() {
 
 #[tokio::test]
 async fn fetches_cut_short_by_a_restart_are_taken_up_again() {
-    let setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::HasEverything)]).await;
     setup.request().await;
     // The server stops while working on the first track.
     let interrupted = jobs::claim_next(&setup.state.db, Lane::Fill)
@@ -450,7 +450,7 @@ async fn fetches_cut_short_by_a_restart_are_taken_up_again() {
 
 #[tokio::test]
 async fn a_server_with_nowhere_to_fetch_from_says_so() {
-    let mut setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let mut setup = setup(vec![FakeSource::new(Behavior::HasEverything)]).await;
     setup.state.fetcher = None;
     setup.app = api::router(setup.state.clone());
 
@@ -464,7 +464,7 @@ async fn a_server_with_nowhere_to_fetch_from_says_so() {
 
 #[tokio::test]
 async fn an_unknown_album_is_not_found_and_strangers_are_turned_away() {
-    let setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::HasEverything)]).await;
     let unknown = "/api/v1/catalog/albums/00000000-0000-4000-8000-000000000000/fetch";
 
     let (status, body) = get(&setup.app, unknown).await;
@@ -485,7 +485,7 @@ async fn an_unknown_album_is_not_found_and_strangers_are_turned_away() {
 
 #[tokio::test]
 async fn saved_into_the_music_folder_a_track_is_filed_and_tagged_as_the_catalog_has_it() {
-    let (setup, music) = setup_saving(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let (setup, music) = setup_saving(vec![FakeSource::new(Behavior::HasEverything)]).await;
     setup.request().await;
 
     assert!(setup.fetcher.run_next().await.unwrap());
@@ -558,7 +558,7 @@ async fn saved_into_the_music_folder_a_track_is_filed_and_tagged_as_the_catalog_
 
 #[tokio::test]
 async fn a_file_already_in_the_saved_track_s_place_is_left_alone() {
-    let (setup, music) = setup_saving(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let (setup, music) = setup_saving(vec![FakeSource::new(Behavior::HasEverything)]).await;
     music.write("Radiohead/OK Computer/01 Airbag.opus", b"the owner's own");
     setup.request().await;
 
@@ -582,7 +582,7 @@ async fn a_file_already_in_the_saved_track_s_place_is_left_alone() {
 
 #[tokio::test]
 async fn audio_the_music_folder_cannot_take_is_kept_by_the_server() {
-    let (setup, music) = setup_saving(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let (setup, music) = setup_saving(vec![FakeSource::new(Behavior::HasEverything)]).await;
     // A file where the artist's folder would go.
     music.write("Radiohead", b"not a folder");
     setup.request().await;
@@ -596,7 +596,7 @@ async fn audio_the_music_folder_cannot_take_is_kept_by_the_server() {
 
 #[tokio::test]
 async fn audio_of_a_song_nobody_keeps_stays_out_of_the_music_folder() {
-    let (setup, music) = setup_saving(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let (setup, music) = setup_saving(vec![FakeSource::new(Behavior::HasEverything)]).await;
     setup.request().await;
     // Out of the library before its audio arrives: what comes is a cache,
     // which the server keeps where it can let it go (docs/persistence.md).
@@ -619,7 +619,7 @@ async fn audio_of_a_song_nobody_keeps_stays_out_of_the_music_folder() {
 
 #[tokio::test]
 async fn asking_for_a_playlist_queues_its_tracks_without_audio_for_those_who_may_see_it() {
-    let setup = setup(vec![FakeSource::new(Behaviour::HasEverything)]).await;
+    let setup = setup(vec![FakeSource::new(Behavior::HasEverything)]).await;
     let album = setup.album().await;
     let tracks: Vec<&str> = album["tracks"]
         .as_array()

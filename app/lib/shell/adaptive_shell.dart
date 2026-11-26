@@ -76,7 +76,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     // what they play.
     ref.watch(playbackSyncProvider);
     // Downloads go on whatever page is open: those waiting carry on once
-    // the server is back, and favourites are kept as they change.
+    // the server is back, and favorites are kept as they change.
     ref.listen(downloadsProvider, (_, _) {});
     // Copies of pages looked at a while ago are let go.
     ref.watch(oldPagesProvider);

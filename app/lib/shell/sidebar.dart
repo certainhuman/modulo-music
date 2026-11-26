@@ -163,7 +163,7 @@ class _Item {
   final SidebarShows kind;
   final DateTime? added;
 
-  /// Favourite songs, which stay at the top.
+  /// Favorite songs, which stay at the top.
   final bool pinned;
 }
 
@@ -230,7 +230,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
   }
 
   List<_Item> _items() {
-    final favourites = ref.watch(favouritesProvider).value;
+    final favorites = ref.watch(favoritesProvider).value;
     final playlists = ref.watch(playlistsProvider).value ?? const [];
     final albums = ref.watch(albumsProvider).value ?? const [];
     final artists = ref.watch(libraryArtistsProvider).value ?? const [];
@@ -247,12 +247,12 @@ class _SidebarState extends ConsumerState<Sidebar> {
     final items = <_Item>[
       if (showing(SidebarShows.playlists))
         _Item(
-          title: 'Favourite songs',
-          detail: favourites == null
+          title: 'Favorite songs',
+          detail: favorites == null
               ? 'Playlist'
-              : 'Playlist · ${trackCount(favourites.length)}',
-          art: const FavouritesArt(),
-          place: const FavouritesPlace(),
+              : 'Playlist · ${trackCount(favorites.length)}',
+          art: const FavoritesArt(),
+          place: const FavoritesPlace(),
           kind: SidebarShows.playlists,
           pinned: true,
         ),
@@ -436,7 +436,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   // From where the button went down, not where the drag
-                  // was recognised a pixel or two on.
+                  // was recognized a pixel or two on.
                   dragStartBehavior: DragStartBehavior.down,
                   onHorizontalDragStart: _startDrag,
                   onHorizontalDragUpdate: _drag,

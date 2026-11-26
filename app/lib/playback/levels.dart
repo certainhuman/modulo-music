@@ -17,7 +17,7 @@ import 'package:modulo/server/server_providers.dart';
 /// Each frame holds one value for each band, lowest band first (40 Hz up to
 /// 16 kHz, spaced evenly in pitch). 0 is the song's quiet floor in that
 /// band, 255 as loud as the band gets in the song's loud passages. Frame k
-/// is centred [frameMs] × (k + ½) into the song.
+/// is centered [frameMs] × (k + ½) into the song.
 @immutable
 class Levels {
   const Levels._({

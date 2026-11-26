@@ -3,7 +3,7 @@
 //!
 //! Administrators see which songs failed to fetch or upgrade, each by title
 //! and artist, with why. That can include a song someone streamed or
-//! favourited, as a copy is fetched of those, though it is never said who.
+//! favorited, as a copy is fetched of those, though it is never said who.
 //! Beyond that they do not get to see what people do with the server:
 //!
 //! - Who asked for a fetch or an upgrade is never given.

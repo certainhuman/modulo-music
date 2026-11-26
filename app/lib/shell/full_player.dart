@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
-import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
@@ -37,7 +37,7 @@ import 'package:modulo/playback/start_radio.dart';
 ///
 /// In a wide window it is the playing track large, over its cover blurred,
 /// with what is up next and the lyrics beside it. On a phone it is the
-/// mini player grown to fill the screen: the track in its cover's colour,
+/// mini player grown to fill the screen: the track in its cover's color,
 /// every control at the foot within reach of the thumb, and the lyrics,
 /// what is up next or the devices in the cover's place. A phone on its
 /// side, or any window as short, has the phone's, with the controls at the
@@ -511,7 +511,7 @@ class _CloseButton extends StatelessWidget {
 }
 
 /// Behind the player: the cover, blurred and darkened, in a wide window;
-/// its colour fading into the dark on a phone.
+/// its color fading into the dark on a phone.
 class _Backdrop extends StatelessWidget {
   const _Backdrop({required this.current, required this.blurred});
 
@@ -1095,7 +1095,7 @@ class _AddToPlaylist extends ConsumerWidget {
   final QueueItem current;
   final double size;
 
-  /// At the foot of a phone's player, in the colour of the buttons and
+  /// At the foot of a phone's player, in the color of the buttons and
   /// pills beside it there.
   final bool atFoot;
 
@@ -1346,7 +1346,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
                                 Expanded(
                                   child: _Titles(current: current, large: true),
                                 ),
-                                FavouriteButton(
+                                FavoriteButton(
                                   track: current.listed,
                                   iconSize: 30,
                                 ),
@@ -1362,7 +1362,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
                 const SizedBox(width: Space.xxl),
                 Expanded(
                   flex: 4,
-                  // Material rather than a plain colour: rows' ink shows
+                  // Material rather than a plain color: rows' ink shows
                   // on it.
                   child: Material(
                     color: const Color(0x40000000),
@@ -1919,11 +1919,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
             ),
           ),
           arrives(
-            FavouriteButton(
-              track: current.listed,
-              iconSize: 28,
-              forThumb: true,
-            ),
+            FavoriteButton(track: current.listed, iconSize: 28, forThumb: true),
             byNames: true,
           ),
         ],
@@ -2277,7 +2273,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
 }
 
 /// The phone's player as far out of the mini player as it is: the card's
-/// shape and colour growing to fill the screen behind [child], and, until
+/// shape and color growing to fill the screen behind [child], and, until
 /// it is all the way up, the mini player's likeness where the mini player
 /// is, for the player to grow out of and go back into.
 class _Rising extends StatefulWidget {

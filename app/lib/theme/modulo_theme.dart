@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/theme/typography.dart';
 
-/// What Modulo's screens need beyond Material's colour roles.
+/// What Modulo's screens need beyond Material's color roles.
 @immutable
 class ModuloColors extends ThemeExtension<ModuloColors> {
   const ModuloColors({
@@ -69,7 +69,7 @@ WidgetStateProperty<BorderSide?> focusRing([BorderSide? otherwise]) =>
           : otherwise,
     );
 
-/// For a button that deletes something for good: in the colour of danger.
+/// For a button that deletes something for good: in the color of danger.
 ButtonStyle dangerButton(BuildContext context) {
   final scheme = Theme.of(context).colorScheme;
   return FilledButton.styleFrom(
@@ -78,7 +78,7 @@ ButtonStyle dangerButton(BuildContext context) {
   );
 }
 
-/// Modulo's one theme: dark, quiet chrome, with colour from the music.
+/// Modulo's one theme: dark, quiet chrome, with color from the music.
 ThemeData moduloTheme() {
   final text = moduloTextTheme();
   const scheme = ColorScheme(
@@ -116,8 +116,8 @@ ThemeData moduloTheme() {
     inversePrimary: Color(0xFF7A5A12),
     shadow: Colors.black,
     scrim: Colors.black,
-    // Material tints raised surfaces with the primary colour; Modulo's
-    // surfaces stay neutral, so covers carry the colour.
+    // Material tints raised surfaces with the primary color; Modulo's
+    // surfaces stay neutral, so covers carry the color.
     surfaceTint: Colors.transparent,
   );
 
@@ -235,7 +235,7 @@ ThemeData moduloTheme() {
             ? const Color(0xFF333333)
             : Palette.selected,
       ),
-      // Chips look up the state of their label's colour, but not of its
+      // Chips look up the state of their label's color, but not of its
       // whole style.
       labelStyle: text.labelMedium!.copyWith(
         fontSize: 13,

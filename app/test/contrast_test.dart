@@ -1,4 +1,4 @@
-// Text is readable on everything it is set on, whatever colour a cover
+// Text is readable on everything it is set on, whatever color a cover
 // gives the page: at least 4.5 to 1, as WCAG asks of text at body size.
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +8,7 @@ import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/shell/levels_backdrop.dart';
 import 'package:modulo/theme/tokens.dart';
 
-/// How far apart two colours are in lightness, from 1 (the same) to 21
+/// How far apart two colors are in lightness, from 1 (the same) to 21
 /// (black on white).
 double contrast(Color a, Color b) {
   final (lighter, darker) = switch ((
@@ -46,7 +46,7 @@ void main() {
     expect(Palette.danger, readableOn(Palette.menu));
   });
 
-  test('text is readable on the colour of any cover', () {
+  test('text is readable on the color of any cover', () {
     final tints = <String, ArtColors>{
       for (var hue = 0; hue < 360; hue += 15)
         for (final chroma in [0, 16, 40, 90])
@@ -62,7 +62,7 @@ void main() {
     for (final MapEntry(key: cover, value: colors) in tints.entries) {
       expect(Palette.text, readableOn(colors.tint), reason: cover);
       expect(Palette.textSecondary, readableOn(colors.tint), reason: cover);
-      // The playing row's title, on the page and over the colour.
+      // The playing row's title, on the page and over the color.
       expect(colors.accent, readableOn(Palette.panel), reason: cover);
       expect(colors.accent, readableOn(colors.tint), reason: cover);
       // The play button's icon on the accent.
@@ -97,7 +97,7 @@ void main() {
     check(Palette.selected, 'no cover');
   });
 
-  test('and on the colours of pages without a cover', () {
+  test('and on the colors of pages without a cover', () {
     for (final tint in [const Color(0xFF2E2E2E), const Color(0xFF5A2A1C)]) {
       expect(Palette.text, readableOn(tint));
       expect(Palette.textSecondary, readableOn(tint));

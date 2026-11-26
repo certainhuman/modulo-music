@@ -304,14 +304,11 @@ void main() {
       );
     });
 
-    testWidgets('download favourites, once asked to', (tester) async {
-      final server = FakeServer()..favourites.add(_paranoidAndroid);
+    testWidgets('download favorites, once asked to', (tester) async {
+      final server = FakeServer()..favorites.add(_paranoidAndroid);
       final app = await pumpApp(tester, desktop, server: server);
       await openSettings(tester);
-      final setting = find.widgetWithText(
-        SwitchListTile,
-        'Download favourites',
-      );
+      final setting = find.widgetWithText(SwitchListTile, 'Download favorites');
       await scrollTo(tester, setting);
       expect(tester.widget<SwitchListTile>(setting).value, isFalse);
       expect(app.offline.audio, isEmpty);
@@ -328,16 +325,13 @@ void main() {
       expect(app.offline.audio, isEmpty);
     });
 
-    testWidgets('a favourite no longer one goes from the device a day later', (
+    testWidgets('a favorite no longer one goes from the device a day later', (
       tester,
     ) async {
-      final server = FakeServer()..favourites.add(_paranoidAndroid);
+      final server = FakeServer()..favorites.add(_paranoidAndroid);
       final app = await pumpApp(tester, desktop, server: server);
       await openSettings(tester);
-      final setting = find.widgetWithText(
-        SwitchListTile,
-        'Download favourites',
-      );
+      final setting = find.widgetWithText(SwitchListTile, 'Download favorites');
       await scrollTo(tester, setting);
       await tester.tap(setting);
       await tester.pumpAndSettle();
@@ -345,7 +339,7 @@ void main() {
       await tester.pumpAndSettle();
       await _open(tester, 'OK Computer');
 
-      await tester.tap(find.byTooltip('Remove from favourites'));
+      await tester.tap(find.byTooltip('Remove from favorites'));
       await tester.pumpAndSettle();
 
       // Still here for now, should the heart come back.
@@ -436,7 +430,7 @@ void main() {
     testWidgets('a computer is not asked to wait for Wi-Fi', (tester) async {
       await pumpApp(tester, desktop);
       await openSettings(tester);
-      await scrollTo(tester, find.text('Download favourites'));
+      await scrollTo(tester, find.text('Download favorites'));
 
       expect(find.text('Download only on Wi-Fi'), findsNothing);
     });

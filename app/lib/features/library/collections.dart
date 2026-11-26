@@ -10,32 +10,32 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 
-/// The signed-in person's favourite tracks, newest first.
+/// The signed-in person's favorite tracks, newest first.
 ///
 /// From the server when it can be reached, and otherwise from the copy saved
 /// on this device. Either way, changes the server has not heard of yet are
 /// shown as made.
-class Favourites extends AsyncNotifier<List<ListedTrack>> {
+class Favorites extends AsyncNotifier<List<ListedTrack>> {
   /// Changes sent to the server and not yet answered.
   int _pending = 0;
 
   @override
   Future<List<ListedTrack>> build() async {
-    final listed = await ref.watch(libraryRepositoryProvider).favourites();
+    final listed = await ref.watch(libraryRepositoryProvider).favorites();
     // Read, not watched: the outbox changes with every play, and that is no
-    // reason to ask the server for the favourites again.
+    // reason to ask the server for the favorites again.
     await ref.read(outboxProvider.future);
-    final waiting = ref.read(outboxProvider.notifier).favouriteChanges;
+    final waiting = ref.read(outboxProvider.notifier).favoriteChanges;
     if (waiting.isEmpty) return listed;
     return [
       for (final change in waiting.values.toList().reversed)
-        if (change.favourite) change.listed,
+        if (change.favorite) change.listed,
       for (final other in listed)
         if (!waiting.containsKey(other.track.id)) other,
     ];
   }
 
-  /// Makes [listed] a favourite if it is not one, and no longer one if it
+  /// Makes [listed] a favorite if it is not one, and no longer one if it
   /// is.
   ///
   /// It shows at once, without waiting for the server. If the server cannot
@@ -47,13 +47,13 @@ class Favourites extends AsyncNotifier<List<ListedTrack>> {
     final outbox = ref.read(outboxProvider.notifier);
     final id = listed.track.id;
     final before = state.value ?? const <ListedTrack>[];
-    final wasFavourite = before.any((other) => other.track.id == id);
+    final wasFavorite = before.any((other) => other.track.id == id);
     state = AsyncData([
-      if (!wasFavourite) listed,
+      if (!wasFavorite) listed,
       for (final other in before)
         if (other.track.id != id) other,
     ]);
-    final change = FavouriteChange(listed: listed, favourite: !wasFavourite);
+    final change = FavoriteChange(listed: listed, favorite: !wasFavorite);
 
     if (!ref.read(onlineProvider)) {
       await outbox.add(change);
@@ -61,9 +61,9 @@ class Favourites extends AsyncNotifier<List<ListedTrack>> {
     }
     _pending++;
     try {
-      wasFavourite ? await api.removeFavourite(id) : await api.addFavourite(id);
+      wasFavorite ? await api.removeFavorite(id) : await api.addFavorite(id);
       // Whatever was waiting for this track is out of date now.
-      await outbox.forgetFavourite(id);
+      await outbox.forgetFavorite(id);
     } on ServerUnreachableException {
       await outbox.add(change);
     } on ServerException {
@@ -71,7 +71,7 @@ class Favourites extends AsyncNotifier<List<ListedTrack>> {
         // Undo this one change, leaving any made since as they are.
         final now = state.value ?? const <ListedTrack>[];
         state = AsyncData([
-          if (wasFavourite) listed,
+          if (wasFavorite) listed,
           for (final other in now)
             if (other.track.id != id) other,
         ]);
@@ -88,14 +88,14 @@ class Favourites extends AsyncNotifier<List<ListedTrack>> {
   }
 }
 
-final favouritesProvider = AsyncNotifierProvider<Favourites, List<ListedTrack>>(
-  Favourites.new,
+final favoritesProvider = AsyncNotifierProvider<Favorites, List<ListedTrack>>(
+  Favorites.new,
 );
 
-/// The IDs of the favourite tracks, for showing which tracks are.
-final favouriteIdsProvider = Provider<Set<String>>(
+/// The IDs of the favorite tracks, for showing which tracks are.
+final favoriteIdsProvider = Provider<Set<String>>(
   (ref) => {
-    for (final listed in ref.watch(favouritesProvider).value ?? const [])
+    for (final listed in ref.watch(favoritesProvider).value ?? const [])
       listed.track.id,
   },
 );

@@ -147,7 +147,7 @@ class BackgroundTransport implements DownloadTransport {
   Future<Uri> fetch(
     DownloadJob job, {
     required void Function(double? progress) onProgress,
-    required bool Function() isCancelled,
+    required bool Function() isCanceled,
   }) async {
     await _start();
     final id = _id(job);
@@ -171,7 +171,7 @@ class BackgroundTransport implements DownloadTransport {
       return switch (update.status) {
         TaskStatus.complete => await _adopt(job, update.task),
         TaskStatus.notFound => throw const RenditionGoneException(),
-        TaskStatus.canceled => throw const DownloadCancelled(),
+        TaskStatus.canceled => throw const DownloadCanceled(),
         _ => throw _failure(update.exception),
       };
     } finally {

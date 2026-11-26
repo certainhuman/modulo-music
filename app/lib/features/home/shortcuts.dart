@@ -25,7 +25,7 @@ class Shortcut {
 }
 
 /// The places most likely wanted next, two to four across as the width
-/// allows: favourites, what was played lately, playlists, what was added.
+/// allows: favorites, what was played lately, playlists, what was added.
 class ShortcutGrid extends StatelessWidget {
   const ShortcutGrid({super.key, required this.shortcuts});
 

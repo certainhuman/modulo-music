@@ -8,7 +8,7 @@ edition = "2024"
 publish = false
 
 # Password hashing is deliberately expensive, and takes about a second per
-# password when compiled without optimisation. Optimise just that code, so
+# password when compiled without optimization. Optimize just that code, so
 # development builds and tests stay quick.
 [profile.dev.package.argon2]
 opt-level = 3
@@ -17,7 +17,7 @@ opt-level = 3
 opt-level = 3
 
 # Decoding and resizing pictures, likewise: making a cover 3000 pixels
-# across smaller takes about five seconds without optimisation, and half a
+# across smaller takes about five seconds without optimization, and half a
 # second with.
 [profile.dev.package.image]
 opt-level = 3

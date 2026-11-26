@@ -618,7 +618,7 @@ async fn a_disabled_account_is_signed_out_and_kept_until_enabled() {
         .await
         .unwrap();
     let liked = h.track("Airbag").await;
-    modulo_server::collections::add_favourite(&h.state.db, sam, liked)
+    modulo_server::collections::add_favorite(&h.state.db, sam, liked)
         .await
         .unwrap();
     let phone = Uuid::now_v7();
@@ -662,8 +662,8 @@ async fn a_disabled_account_is_signed_out_and_kept_until_enabled() {
     let (status, signed_in) = h.sign_in("sam", PASSWORD).await;
     assert_eq!(status, StatusCode::OK, "{signed_in}");
     let token = signed_in["token"].as_str().unwrap();
-    let (_, favourites) = h.get("/api/v1/favourites", token).await;
-    assert_eq!(favourites["items"].as_array().unwrap().len(), 1);
+    let (_, favorites) = h.get("/api/v1/favourites", token).await;
+    assert_eq!(favorites["items"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -851,7 +851,7 @@ async fn the_queues_are_counted_and_their_songs_not_named() {
     }
 }
 
-/// A source that can stream, so that a favourite is fetched, and fails
+/// A source that can stream, so that a favorite is fetched, and fails
 /// saying what it was given to say.
 struct Failing(&'static str);
 
@@ -898,9 +898,9 @@ async fn failures_name_their_songs_whatever_asked_for_them_and_never_who() {
     let (_, admin) = h.account("ann", true).await;
     let (person, person_token) = h.account("private-person", false).await;
 
-    // A favourite, as the app makes one, fetched and failing as they do.
-    let favourite = h.track("A favourite").await;
-    let uri = format!("/api/v1/favourites/{favourite}");
+    // A favorite, as the app makes one, fetched and failing as they do.
+    let favorite = h.track("A favorite").await;
+    let uri = format!("/api/v1/favourites/{favorite}");
     let (status, _) = h.call(Method::PUT, &uri, &person_token, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(fetcher.run_next().await.unwrap());
@@ -963,11 +963,11 @@ async fn failures_name_their_songs_whatever_asked_for_them_and_never_who() {
         })
     };
     let said = "[youtube] dQw4w9WgXcQ: Video unavailable";
-    let favourite_said = "YouTube Music: yt-dlp said: Video unavailable";
+    let favorite_said = "YouTube Music: yt-dlp said: Video unavailable";
     assert_eq!(
         body["items"],
         json!([
-            named("fill", "A favourite", favourite_said, 500),
+            named("fill", "A favorite", favorite_said, 500),
             named("fill", "A streamed song", said, 400),
             named("fill", "An album's song", said, 300),
             named("fill", "A song from a link", said, 200),

@@ -84,7 +84,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final problem = _problem;
-    InputDecoration labelled(String label, {String? helper}) =>
+    InputDecoration labeled(String label, {String? helper}) =>
         InputDecoration(labelText: label, helperText: helper);
     return AlertDialog(
       title: const Text('Change password'),
@@ -101,7 +101,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
                 obscureText: true,
                 autofillHints: const [AutofillHints.password],
                 textInputAction: TextInputAction.next,
-                decoration: labelled('Current password'),
+                decoration: labeled('Current password'),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -109,7 +109,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
                 obscureText: true,
                 autofillHints: const [AutofillHints.newPassword],
                 textInputAction: TextInputAction.next,
-                decoration: labelled(
+                decoration: labeled(
                   'New password',
                   helper: 'At least $_shortest characters.',
                 ),
@@ -119,7 +119,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
                 controller: _repeated,
                 obscureText: true,
                 autofillHints: const [AutofillHints.newPassword],
-                decoration: labelled('New password again'),
+                decoration: labeled('New password again'),
                 onSubmitted: (_) => _change(),
               ),
               const SizedBox(height: 12),

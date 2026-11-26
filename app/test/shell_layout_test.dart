@@ -46,14 +46,14 @@ Future<void> _play(WidgetTester tester) async {
 
 void main() {
   group('the sidebar', () {
-    testWidgets('lists the library, favourites first, and opens it', (
+    testWidgets('lists the library, favorites first, and opens it', (
       tester,
     ) async {
       final server = FakeServer()..addPlaylist('Mix');
       await pumpApp(tester, desktop, server: server, sidebarFolded: false);
 
       final listed = _listed(tester);
-      expect(listed.first, 'Favourite songs');
+      expect(listed.first, 'Favorite songs');
       expect(listed, containsAll(['Mix', 'OK Computer', 'Fixtures']));
 
       // An album opens in the library, wherever one is.
@@ -104,9 +104,9 @@ void main() {
     testWidgets('marks what a song is played from, and not its album', (
       tester,
     ) async {
-      final server = FakeServer()..favourites.add(paranoidAndroidTrackId);
+      final server = FakeServer()..favorites.add(paranoidAndroidTrackId);
       await pumpApp(tester, desktop, server: server, sidebarFolded: false);
-      await tester.tap(_inSidebar(find.text('Favourite songs')));
+      await tester.tap(_inSidebar(find.text('Favorite songs')));
       await tester.pumpAndSettle();
       await tester.tap(_inPage(find.text('Paranoid Android')));
       await tester.pumpAndSettle();
@@ -115,7 +115,7 @@ void main() {
       expect(mark, findsOneWidget);
       final row = find.ancestor(of: mark, matching: find.byType(InkWell)).first;
       expect(
-        find.descendant(of: row, matching: find.text('Favourite songs')),
+        find.descendant(of: row, matching: find.text('Favorite songs')),
         findsOneWidget,
       );
     });
@@ -166,19 +166,19 @@ void main() {
     testWidgets('folded, lines its icons up over the covers', (tester) async {
       await pumpApp(tester, desktop, start: Destination.home);
       final middle = tester.getCenter(find.byType(Sidebar)).dx;
-      double centre(Finder finder) => tester.getCenter(_inSidebar(finder)).dx;
+      double center(Finder finder) => tester.getCenter(_inSidebar(finder)).dx;
 
       expect(
-        centre(find.byIcon(Icons.library_music_outlined)),
+        center(find.byIcon(Icons.library_music_outlined)),
         moreOrLessEquals(middle),
       );
-      expect(centre(find.byIcon(Icons.home)), moreOrLessEquals(middle));
+      expect(center(find.byIcon(Icons.home)), moreOrLessEquals(middle));
       expect(
-        centre(find.byIcon(Icons.chevron_right)),
+        center(find.byIcon(Icons.chevron_right)),
         moreOrLessEquals(middle),
       );
       expect(
-        centre(find.byType(CollectionArtView).first),
+        center(find.byType(CollectionArtView).first),
         moreOrLessEquals(middle),
       );
     });
@@ -237,7 +237,7 @@ void main() {
       );
       final library = tile('Your library');
       final unfold = tile('Show your library');
-      final cover = tile('Favourite songs');
+      final cover = tile('Favorite songs');
 
       expect(library.left, cover.left);
       expect(library.right, cover.right);

@@ -1,7 +1,7 @@
 //! An album's own picture made to fit the size asked for, as the Cover Art
 //! Archive's thumbnails are: averaged down, so that thin lines survive as
-//! fainter ones rather than vanishing, and cropped to its centre square
-//! when the rest is bars of one plain colour, as the thumbnail of a video
+//! fainter ones rather than vanishing, and cropped to its center square
+//! when the rest is bars of one plain color, as the thumbnail of a video
 //! made from an album cover often is.
 
 use std::io::Cursor;
@@ -17,12 +17,12 @@ use image::{
 };
 
 /// How far into the bars lossy compression smears the picture beside
-/// them, in pixels: colour kept at half resolution, in blocks of 16, does
+/// them, in pixels: color kept at half resolution, in blocks of 16, does
 /// up to about this far. That much of each bar is not judged.
 const BAR_SMEAR: u32 = 16;
 /// How far apart two pixels of a plain bar can be, in any channel.
 const BAR_SPREAD: u8 = 8;
-/// High enough that thin lines stay crisp. Colour is kept at full
+/// High enough that thin lines stay crisp. Color is kept at full
 /// resolution too.
 const JPEG_QUALITY: u8 = 90;
 
@@ -65,7 +65,7 @@ pub(super) fn fit(data: &[u8], px: u32) -> Result<Option<Resized>, String> {
     let mut image = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
     image.apply_orientation(orientation);
 
-    let square = centre_square(&image);
+    let square = center_square(&image);
     if let Some((x, y, side)) = square {
         image = image.crop_imm(x, y, side, side);
     }
@@ -77,16 +77,16 @@ pub(super) fn fit(data: &[u8], px: u32) -> Result<Option<Resized>, String> {
     encode(&image, profile).map(Some)
 }
 
-/// How wide the bars beside a centred square would be, if wide enough to
+/// How wide the bars beside a centered square would be, if wide enough to
 /// tell whether they are plain.
 fn bar_width(width: u32, height: u32) -> Option<u32> {
     let bar = (width.max(height) - width.min(height)) / 2;
     (bar > BAR_SMEAR).then_some(bar)
 }
 
-/// Where the centre square of `image` is, as left, top and side, when what
+/// Where the center square of `image` is, as left, top and side, when what
 /// is beside it along its longer side is two plain bars.
-fn centre_square(image: &DynamicImage) -> Option<(u32, u32, u32)> {
+fn center_square(image: &DynamicImage) -> Option<(u32, u32, u32)> {
     let (width, height) = image.dimensions();
     let start = bar_width(width, height)?;
     let side = width.min(height);
@@ -108,7 +108,7 @@ fn centre_square(image: &DynamicImage) -> Option<(u32, u32, u32)> {
 }
 
 /// Whether the pixels of `image` in columns `xs` and rows `ys` are all
-/// about one colour.
+/// about one color.
 fn is_plain(image: &DynamicImage, xs: Range<u32>, ys: Range<u32>) -> bool {
     let mut lowest = [u8::MAX; 4];
     let mut highest = [u8::MIN; 4];
@@ -136,7 +136,7 @@ fn encode(image: &DynamicImage, profile: Option<Vec<u8>>) -> Result<Resized, Str
         let pixels = image.to_rgba8();
         let mut encoder = PngEncoder::new(&mut data);
         if let Some(profile) = profile {
-            // Without its profile, the colours are only a little off.
+            // Without its profile, the colors are only a little off.
             let _ = encoder.set_icc_profile(profile);
         }
         encoder
@@ -173,7 +173,7 @@ mod tests {
 
     use super::*;
 
-    const GREY: Rgb<u8> = Rgb([90, 90, 90]);
+    const GRAY: Rgb<u8> = Rgb([90, 90, 90]);
     const RED: Rgb<u8> = Rgb([200, 30, 40]);
 
     fn jpeg(image: &RgbImage) -> Vec<u8> {
@@ -206,13 +206,13 @@ mod tests {
         image::load_from_memory(&resized.data).unwrap()
     }
 
-    /// A video's thumbnail made of a square cover between grey bars: the
+    /// A video's thumbnail made of a square cover between gray bars: the
     /// cover red, crossed by a white line.
     fn pillarboxed(width: u32, height: u32) -> RgbImage {
         let left = (width - height) / 2;
         RgbImage::from_fn(width, height, |x, y| {
             if x < left || x >= left + height {
-                GREY
+                GRAY
             } else if y == height / 2 {
                 Rgb([255, 255, 255])
             } else {
@@ -244,11 +244,11 @@ mod tests {
         assert_eq!(resized.mime_type, "image/jpeg");
         let image = decoded(&resized).to_luma8();
         assert_eq!(image.dimensions(), (250, 250));
-        // Each line is a grey one now, where taking one pixel in four
+        // Each line is a gray one now, where taking one pixel in four
         // would have dropped three lines in four, and left the rest black.
         for line in 0..25 {
-            let centre = (line * 40 + 13) as f32 / 4.0;
-            let darkest = (centre as u32 - 2..centre as u32 + 3)
+            let center = (line * 40 + 13) as f32 / 4.0;
+            let darkest = (center as u32 - 2..center as u32 + 3)
                 .map(|x| image.get_pixel(x, 125).0[0])
                 .min()
                 .unwrap();
@@ -273,7 +273,7 @@ mod tests {
 
         let image = decoded(&resized).to_rgb8();
         assert_eq!(image.dimensions(), (500, 500));
-        // Red from edge to edge: no grey left at the sides.
+        // Red from edge to edge: no gray left at the sides.
         for x in [0, 499] {
             let [red, green, _] = image.get_pixel(x, 100).0;
             assert!(
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn sides_that_are_not_plain_are_kept() {
-        // The same, with a darker stripe down the grey on the left.
+        // The same, with a darker stripe down the gray on the left.
         let mut thumbnail = pillarboxed(1280, 720);
         for y in 0..720 {
             thumbnail.put_pixel(100, y, Rgb([60, 60, 60]));
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_picture_with_bars_too_narrow_to_judge_is_only_made_smaller() {
-        let nearly_square = jpeg(&RgbImage::from_pixel(1020, 1000, GREY));
+        let nearly_square = jpeg(&RgbImage::from_pixel(1020, 1000, GRAY));
 
         let image = decoded(&fit(&nearly_square, 500).unwrap().unwrap());
 

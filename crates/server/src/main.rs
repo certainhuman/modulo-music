@@ -13,7 +13,7 @@ use modulo_server::fetch::Fetcher;
 use modulo_server::listen::ListenCache;
 use modulo_server::listenbrainz::{ListenBrainz, ListenBrainzApi};
 use modulo_server::local::LocalLibrary;
-use modulo_server::loudness::{Analyser, LoudnessWorker};
+use modulo_server::loudness::{Analyzer, LoudnessWorker};
 use modulo_server::lyrics::Lyrics;
 use modulo_server::metadata_sources::{Clients, Defaults, MetadataSources};
 use modulo_server::musicbrainz::{MusicBrainz, Pacing};
@@ -107,7 +107,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db.clone(),
         local.clone(),
         Arc::clone(&audio),
-        Analyser::new(config.ffmpeg.clone()),
+        Analyzer::new(config.ffmpeg.clone()),
     ));
     if let Some(library) = &local {
         library.notify_changes(loudness.waker());

@@ -55,7 +55,7 @@ Finder _inPlayer(Finder matching) =>
 /// Another device, with a name as long as they come, playing a song with
 /// a title as long.
 FakeServer _withAnotherDevice() => FakeServer()
-  ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId])
+  ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId])
   ..devices.setDevice(
     'pc',
     name: "Somebody's Samsung Galaxy S24 Ultra",
@@ -91,10 +91,10 @@ Future<void> _choose(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
-/// Plays "Paranoid Android" here, from favourites.
+/// Plays "Paranoid Android" here, from favorites.
 Future<void> _playHere(WidgetTester tester) async {
   await _choose(tester, 'Playlists');
-  await tester.tap(find.text('Favourite songs'));
+  await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();
   // On its side, the page's header can take the screen's height.
   await scrollTo(tester, find.text('Paranoid Android'));
@@ -159,7 +159,7 @@ Future<void> _search(WidgetTester tester, String words) async {
   await tester.pumpAndSettle();
 }
 
-/// Starts the app with a favourite or two, so every list has something.
+/// Starts the app with a favorite or two, so every list has something.
 Future<TestApp> _start(
   WidgetTester tester,
   Size size, {
@@ -169,7 +169,7 @@ Future<TestApp> _start(
   size,
   start: start,
   server: FakeServer()
-    ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+    ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
 );
 
 void main() {
@@ -225,7 +225,7 @@ void main() {
           }
         });
 
-        testWidgets('an album, an artist and favourites fit', (tester) async {
+        testWidgets('an album, an artist and favorites fit', (tester) async {
           await _start(tester, size);
           await tester.tap(find.text('OK Computer'));
           await tester.pumpAndSettle();
@@ -244,7 +244,7 @@ void main() {
           await _tapSection(tester, 'Library');
           await tester.tap(chip('Playlists'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Favourite songs'));
+          await tester.tap(find.text('Favorite songs'));
           await tester.pumpAndSettle();
           await _scrollThrough(tester);
         });
@@ -301,7 +301,7 @@ void main() {
           await _start(tester, size);
           await tester.tap(chip('Playlists'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Favourite songs'));
+          await tester.tap(find.text('Favorite songs'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Paranoid Android'));
           await tester.pumpAndSettle();
@@ -527,7 +527,7 @@ void main() {
             tester,
             size,
             server: FakeServer()
-              ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+              ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
           );
           await _playHere(tester);
           expect(find.byType(NowPlayingBar), findsOneWidget);
@@ -569,11 +569,11 @@ void main() {
           await _scrollThrough(tester);
         });
 
-        testWidgets('an album, an artist and favourites fit at $at', (
+        testWidgets('an album, an artist and favorites fit at $at', (
           tester,
         ) async {
           await start(tester);
-          // Favourites, from playing.
+          // Favorites, from playing.
           await _scrollThrough(tester);
 
           await _tapSection(tester, 'Library');
@@ -610,7 +610,7 @@ void main() {
         tester,
         size,
         server: FakeServer()
-          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+          ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
       );
       await _playHere(tester);
       await _tapSection(tester, 'Library');
@@ -675,7 +675,7 @@ void main() {
           'heart',
           find.descendant(
             of: _miniPlayer,
-            matching: find.byTooltip('Remove from favourites'),
+            matching: find.byTooltip('Remove from favorites'),
           ),
         ),
         (
@@ -704,7 +704,7 @@ void main() {
         tester,
         const Size(640, 360),
         server: FakeServer()
-          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+          ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
       );
       Rect line() => tester.getRect(
         find.ancestor(
@@ -776,7 +776,7 @@ void main() {
         tester,
         const Size(780, 360),
         server: FakeServer()
-          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+          ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
       );
       await _choose(tester, 'Songs');
       await tester.enterText(find.byType(TextField), 'night');
@@ -808,12 +808,12 @@ void main() {
         'one line too, clear of the account button over its corner', (
       tester,
     ) async {
-      // Favourites too, so that Home has a shortcut in each column.
+      // Favorites too, so that Home has a shortcut in each column.
       await pumpApp(
         tester,
         const Size(1280, 480),
         server: FakeServer()
-          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+          ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
       );
       expect(_tabs, findsNothing);
       expect(find.text('Your library'), findsNothing);
@@ -853,7 +853,7 @@ void main() {
         tester,
         size,
         server: FakeServer()
-          ..favourites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
+          ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
       );
       await _playHere(tester);
       final home = tester.getRect(inNavigation('Home'));

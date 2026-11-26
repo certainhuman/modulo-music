@@ -374,10 +374,10 @@ void main() {
   });
 
   group('a track menu', () {
-    testWidgets('goes to the album and the artist of a favourite', (
+    testWidgets('goes to the album and the artist of a favorite', (
       tester,
     ) async {
-      final server = FakeServer()..favourites.add(karmaPoliceTrackId);
+      final server = FakeServer()..favorites.add(karmaPoliceTrackId);
       final app = await pumpApp(tester, desktop, server: server);
       await tester.tap(
         find.descendant(
@@ -386,7 +386,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Favourite songs'));
+      await tester.tap(find.text('Favorite songs'));
       await tester.pumpAndSettle();
 
       Future<void> choose(String item) async {

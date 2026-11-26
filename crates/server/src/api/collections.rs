@@ -1,4 +1,4 @@
-//! Each person's own favourites and playlists, and playlists shared with
+//! Each person's own favorites and playlists, and playlists shared with
 //! them.
 //!
 //! Every handler acts for whoever is signed in. A playlist that belongs to
@@ -46,21 +46,21 @@ impl From<PlaylistError> for ApiError {
     }
 }
 
-pub async fn favourites(
+pub async fn favorites(
     State(state): State<AppState>,
     Extension(session): Extension<CurrentSession>,
 ) -> Result<Json<Items<ListedTrack>>, ApiError> {
-    let items = collections::favourites(&state.db, session.user.id).await?;
+    let items = collections::favorites(&state.db, session.user.id).await?;
     Ok(Json(Items { items }))
 }
 
-/// Makes a track a favourite. Doing so twice is the same as doing so once.
-pub async fn add_favourite(
+/// Makes a track a favorite. Doing so twice is the same as doing so once.
+pub async fn add_favorite(
     State(state): State<AppState>,
     Extension(session): Extension<CurrentSession>,
     Path(track_id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if !collections::add_favourite(&state.db, session.user.id, track_id).await? {
+    if !collections::add_favorite(&state.db, session.user.id, track_id).await? {
         return Err(ApiError::NotFound("track"));
     }
     // A song heard on radio has no copy of its own: one is wanted now.
@@ -75,13 +75,13 @@ pub async fn add_favourite(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Makes a track no longer a favourite, whether or not it was one.
-pub async fn remove_favourite(
+/// Makes a track no longer a favorite, whether or not it was one.
+pub async fn remove_favorite(
     State(state): State<AppState>,
     Extension(session): Extension<CurrentSession>,
     Path(track_id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    collections::remove_favourite(&state.db, session.user.id, track_id).await?;
+    collections::remove_favorite(&state.db, session.user.id, track_id).await?;
     state.housekeeping.soon();
     Ok(StatusCode::NO_CONTENT)
 }

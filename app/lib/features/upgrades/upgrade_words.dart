@@ -5,7 +5,7 @@
 import 'package:modulo/features/admin/admin_format.dart';
 import 'package:modulo/server/models.dart';
 
-/// How what is said of an upgrade is coloured.
+/// How what is said of an upgrade is colored.
 enum UpgradeTone {
   /// Moving along: searching, downloading, checking.
   moving,
@@ -23,7 +23,7 @@ enum UpgradeTone {
   quiet,
 }
 
-/// What a row or the list says of an upgrade, and how it is coloured.
+/// What a row or the list says of an upgrade, and how it is colored.
 typedef UpgradeWords = ({String text, UpgradeTone tone});
 
 /// How long a row goes on marking that an upgrade got better audio. After
@@ -209,7 +209,7 @@ String? upgradeBrief(UpgradeStatus status, {String? audio}) {
     if (stage == null) return 'Upgrading';
     final transfer = stage.transfer;
     return switch (stage.step) {
-      UpgradeStep.waiting => _capitalised(placeInLine(stage.ahead ?? 0)),
+      UpgradeStep.waiting => _capitalized(placeInLine(stage.ahead ?? 0)),
       UpgradeStep.searching => 'Searching',
       UpgradeStep.found => switch (stage.ahead ?? 0) {
         0 => 'Downloads next',
@@ -253,7 +253,7 @@ String? audioChange(String? before, String? after) {
   return null;
 }
 
-String _capitalised(String words) =>
+String _capitalized(String words) =>
     words.isEmpty ? words : words[0].toUpperCase() + words.substring(1);
 
 /// How far along an upgrade is, for ordering what to show first: further

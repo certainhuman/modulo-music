@@ -441,7 +441,7 @@ impl MetadataSources {
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         )
         .bind(format!("{ROW_PREFIX}{key}"))
-        .bind(serde_json::to_string(&stored).expect("settings serialise"))
+        .bind(serde_json::to_string(&stored).expect("settings serialize"))
         .bind(caller)
         .execute(&mut *tx)
         .await?

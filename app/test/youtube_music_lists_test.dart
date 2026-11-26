@@ -24,9 +24,9 @@ const _soundtrack = {
   'picture': null,
 };
 
-const _favourites = {
+const _favorites = {
   'link': _playlistLink,
-  'title': 'Wind Rises favourites',
+  'title': 'Wind Rises favorites',
   'owner': 'Denver Pascua',
   'featured': false,
   'songs': null,
@@ -216,19 +216,19 @@ void main() {
     testWidgets('have a tab of their own, and are saved as a playlist of '
         'the person\'s', (tester) async {
       final server = FakeServer()
-        ..youtubeMusicPlaylists = [_favourites]
-        ..linkPreview = _page('Wind Rises favourites', 'Denver Pascua');
+        ..youtubeMusicPlaylists = [_favorites]
+        ..linkPreview = _page('Wind Rises favorites', 'Denver Pascua');
       await pumpApp(tester, desktop, server: server);
       await _searchFor(tester, 'the wind rises');
 
       await _show(tester, 'Playlists');
 
       expect(server.searches, contains('playlists: the wind rises'));
-      expect(find.text('Wind Rises favourites'), findsOneWidget);
+      expect(find.text('Wind Rises favorites'), findsOneWidget);
       expect(find.text('Denver Pascua · 36K plays'), findsOneWidget);
 
       await tester.tap(
-        find.byTooltip('Save "Wind Rises favourites" to your playlists'),
+        find.byTooltip('Save "Wind Rises favorites" to your playlists'),
       );
       await tester.pumpAndSettle();
 
@@ -236,13 +236,13 @@ void main() {
         {'url': _playlistLink, 'save': true},
       ]);
       expect(
-        find.text('Saved "Wind Rises favourites" to your playlists'),
+        find.text('Saved "Wind Rises favorites" to your playlists'),
         findsOneWidget,
       );
       // Once only: the row opens it now.
-      expect(find.byTooltip('Open "Wind Rises favourites"'), findsOneWidget);
+      expect(find.byTooltip('Open "Wind Rises favorites"'), findsOneWidget);
       final saved = server.playlists.single;
-      expect(saved.name, 'Wind Rises favourites');
+      expect(saved.name, 'Wind Rises favorites');
       expect(saved.trackIds, [airbagTrackId, paranoidAndroidTrackId]);
     });
 
@@ -251,13 +251,13 @@ void main() {
     ) async {
       final server = FakeServer()
         ..streamingAvailable = true
-        ..youtubeMusicPlaylists = [_favourites]
-        ..linkPreview = _page('Wind Rises favourites', 'Denver Pascua');
+        ..youtubeMusicPlaylists = [_favorites]
+        ..linkPreview = _page('Wind Rises favorites', 'Denver Pascua');
       await pumpApp(tester, desktop, server: server);
       await _searchFor(tester, 'the wind rises');
       await _show(tester, 'Playlists');
 
-      await tester.tap(find.text('Wind Rises favourites'));
+      await tester.tap(find.text('Wind Rises favorites'));
       await tester.pumpAndSettle();
 
       expect(find.text('Playlist · YouTube Music'), findsOneWidget);

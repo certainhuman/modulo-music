@@ -50,7 +50,7 @@ dependencies:
   # Whether a phone is on Wi-Fi, for downloads that wait for it. Already in
   # the build through background_downloader.
   connectivity_plus: ^7.3.1
-  # The colour of each cover, for tinting what shows it. Flutter itself
+  # The color of each cover, for tinting what shows it. Flutter itself
   # depends on this version.
   material_color_utilities: ^0.13.0
   # The browser's own APIs, for the web app: its media element's sound, and

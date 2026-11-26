@@ -1,4 +1,4 @@
-// Favourites and playlists against a real Modulo server.
+// Favorites and playlists against a real Modulo server.
 //
 // It needs a running test server (see `support/sign_in.dart`) whose first
 // album has at least two playable tracks, and it is skipped unless the
@@ -7,7 +7,7 @@
 //   flutter test integration_test/collections_test.dart -d windows \
 //     --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4650
 //
-// It makes a favourite and a playlist for the test account and removes both
+// It makes a favorite and a playlist for the test account and removes both
 // again, so it leaves the server as it found it.
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,7 +44,7 @@ List<String?> _titles(WidgetTester tester) => [
     (tile.title! as Text).data,
 ];
 
-/// Switches the library to one of its lists, or opens the favourites,
+/// Switches the library to one of its lists, or opens the favorites,
 /// which are first among the playlists.
 Future<void> _show(WidgetTester tester, String view) async {
   // Back to the lists from whatever is open on top of them.
@@ -55,17 +55,17 @@ Future<void> _show(WidgetTester tester, String view) async {
   await tester.tap(
     find.descendant(
       of: find.byType(ChoiceChip),
-      matching: find.text(view == 'Favourites' ? 'Playlists' : view),
+      matching: find.text(view == 'Favorites' ? 'Playlists' : view),
     ),
   );
   await tester.pump();
-  if (view == 'Favourites') {
+  if (view == 'Favorites') {
     await waitFor(
       tester,
-      'the favourites among the playlists',
-      () => shown(find.text('Favourite songs')),
+      'the favorites among the playlists',
+      () => shown(find.text('Favorite songs')),
     );
-    await tester.tap(find.text('Favourite songs'));
+    await tester.tap(find.text('Favorite songs'));
     await tester.pump();
   }
 }
@@ -87,7 +87,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'keeps favourites and a playlist on the server and plays from them',
+    'keeps favorites and a playlist on the server and plays from them',
     skip: _server.isEmpty,
     (tester) async {
       MediaKit.ensureInitialized();
@@ -122,12 +122,12 @@ void main() {
       );
       final [first!, second!, ...] = _titles(tester);
 
-      // Favourite the first from its row.
-      await tester.tap(_inRow(first, find.byTooltip('Add to favourites')));
+      // Favorite the first from its row.
+      await tester.tap(_inRow(first, find.byTooltip('Add to favorites')));
       await waitFor(
         tester,
         'the heart to fill',
-        () => shown(_inRow(first, find.byTooltip('Remove from favourites'))),
+        () => shown(_inRow(first, find.byTooltip('Remove from favorites'))),
       );
 
       // Put the second, then the first, into a playlist made on the spot.
@@ -162,13 +162,13 @@ void main() {
       );
       await saveScreenshot(tester, 'collections-1-album');
 
-      // The favourite is in the list of them.
+      // The favorite is in the list of them.
       await tester.tap(find.byTooltip('Back'));
       await waitFor(tester, 'the library', () => shown(find.text('Playlists')));
-      await _show(tester, 'Favourites');
-      await waitFor(tester, 'the favourite', () => shown(_row(first)));
+      await _show(tester, 'Favorites');
+      await waitFor(tester, 'the favorite', () => shown(_row(first)));
       expect(_titles(tester), [first]);
-      await saveScreenshot(tester, 'collections-2-favourites');
+      await saveScreenshot(tester, 'collections-2-favorites');
 
       // The playlist holds both, in the order they were added.
       await _show(tester, 'Playlists');
@@ -208,11 +208,11 @@ void main() {
       );
       expect(playback().queue.map((item) => item.track.title), [first, second]);
       expect(playback().current!.track.title, first);
-      // The player shows it as the favourite it is.
+      // The player shows it as the favorite it is.
       expect(
         find.descendant(
           of: find.byType(NowPlayingBar),
-          matching: find.byTooltip('Remove from favourites'),
+          matching: find.byTooltip('Remove from favorites'),
         ),
         findsOneWidget,
       );
@@ -220,7 +220,7 @@ void main() {
       await tester.tap(find.byTooltip('Pause'));
       await waitFor(tester, 'playback to pause', () => !playback().playing);
 
-      // Tidy up: empty and delete the playlist, and drop the favourite.
+      // Tidy up: empty and delete the playlist, and drop the favorite.
       await _chooseFromMenu(tester, second, 'Remove from this playlist');
       await waitFor(
         tester,
@@ -244,13 +244,13 @@ void main() {
         () => shown(find.text('New playlist')) && !shown(find.text(name)),
       );
 
-      await _show(tester, 'Favourites');
-      await waitFor(tester, 'the favourite', () => shown(_row(first)));
-      await tester.tap(_inRow(first, find.byTooltip('Remove from favourites')));
+      await _show(tester, 'Favorites');
+      await waitFor(tester, 'the favorite', () => shown(_row(first)));
+      await tester.tap(_inRow(first, find.byTooltip('Remove from favorites')));
       await waitFor(
         tester,
-        'the favourites to be empty',
-        () => shown(find.text('No favourites yet')),
+        'the favorites to be empty',
+        () => shown(find.text('No favorites yet')),
       );
     },
   );

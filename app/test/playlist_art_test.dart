@@ -127,10 +127,10 @@ void main() {
     await pumpApp(tester, desktop, server: server, sidebarFolded: false);
 
     _expectMosaics(tester, albums, _sidebarRow);
-    // Favourite songs keep their heart.
+    // Favorite songs keep their heart.
     expect(
       find.descendant(
-        of: _sidebarRow('Favourite songs'),
+        of: _sidebarRow('Favorite songs'),
         matching: find.byIcon(Icons.favorite),
       ),
       findsOneWidget,

@@ -139,7 +139,7 @@ impl Setup {
         .unwrap();
     }
 
-    async fn favourite(&self, track: Uuid) {
+    async fn favorite(&self, track: Uuid) {
         sqlx::query(
             "INSERT INTO favourite_track (account_id, track_id, created_at) VALUES (?, ?, 1)",
         )
@@ -225,10 +225,10 @@ async fn a_song_played_keeps_its_whole_album() {
 }
 
 #[tokio::test]
-async fn songs_favourited_or_in_a_playlist_keep_their_albums() {
+async fn songs_favorited_or_in_a_playlist_keep_their_albums() {
     let s = setup().await;
-    let (with_favourite, songs) = s.album("Favourite", 2, s.long_ago()).await;
-    s.favourite(songs[1]).await;
+    let (with_favorite, songs) = s.album("Favorite", 2, s.long_ago()).await;
+    s.favorite(songs[1]).await;
     let (in_playlist, listed) = s.album("Listed", 2, s.long_ago()).await;
     let playlist = Uuid::now_v7();
     sqlx::query("INSERT INTO playlist (id, account_id, name, created_at) VALUES (?, ?, 'Mix', 1)")
@@ -251,7 +251,7 @@ async fn songs_favourited_or_in_a_playlist_keep_their_albums() {
     let report = s.run().await;
 
     assert!(report.is_empty(), "{report:?}");
-    assert!(s.exists("album", with_favourite).await);
+    assert!(s.exists("album", with_favorite).await);
     assert!(s.exists("album", in_playlist).await);
 }
 

@@ -530,7 +530,7 @@ fn candidate(found: Found, track: &str) -> Option<(Rank, Candidate)> {
 
 /// What a release's title says about its audio, as torrents conventionally
 /// name themselves: "Artist - Album (1997) [FLAC 24-96]", "... [MP3 320]".
-/// `None` when it says nothing recognisable, which is taken to mean it is
+/// `None` when it says nothing recognizable, which is taken to mean it is
 /// not music.
 pub fn guess_quality(title: &str) -> Option<Quality> {
     let lower = title.to_lowercase();

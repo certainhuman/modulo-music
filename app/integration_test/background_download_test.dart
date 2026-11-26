@@ -65,7 +65,7 @@ void main() {
       final location = await transport.fetch(
         job,
         onProgress: progress.add,
-        isCancelled: () => false,
+        isCanceled: () => false,
       );
 
       final file = File.fromUri(location);

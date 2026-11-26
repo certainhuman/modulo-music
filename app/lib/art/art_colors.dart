@@ -10,7 +10,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/offline_store.dart';
 
-/// The colours a cover gives whatever shows it: the header above an album,
+/// The colors a cover gives whatever shows it: the header above an album,
 /// the player while it plays.
 @immutable
 class ArtColors {
@@ -22,12 +22,12 @@ class ArtColors {
   /// Light enough for dark text on it: the play button, what is playing.
   final Color accent;
 
-  /// The tones taken from a cover's main colour, [argb].
+  /// The tones taken from a cover's main color, [argb].
   factory ArtColors.from(int argb) {
     final hct = Hct.fromInt(argb);
     // Kept from shouting: a vivid cover still gives a calm backdrop.
     final tint = TonalPalette.of(hct.hue, hct.chroma.clamp(0, 40));
-    // A grey cover gives a grey accent; a little colour is kept, so it is
+    // A gray cover gives a gray accent; a little color is kept, so it is
     // not plain white unless the cover is.
     final accent = TonalPalette.of(hct.hue, hct.chroma.clamp(0, 56));
     return ArtColors(tint: Color(tint.get(26)), accent: Color(accent.get(80)));
@@ -51,7 +51,7 @@ class ArtColors {
   int get hashCode => Object.hash(tint, accent);
 }
 
-/// Works out covers' colours once and remembers them, in memory and on the
+/// Works out covers' colors once and remembers them, in memory and on the
 /// device, so a header is tinted at once the next time, and offline.
 ///
 /// Like [ArtCache], it lets go of what it holds whenever the sign-in
@@ -66,7 +66,7 @@ class ArtColorCache {
 
   final Ref _ref;
 
-  /// Bumped when the sign-in changes: colours worked out before then are
+  /// Bumped when the sign-in changes: colors worked out before then are
   /// not remembered after.
   int _era = 0;
 
@@ -89,10 +89,10 @@ class ArtColorCache {
   static const _onDevice = 2000;
   static const _document = 'art-colors';
 
-  /// The colours of [source], if known without waiting.
+  /// The colors of [source], if known without waiting.
   ArtColors? peek(ArtSource source) => _memory[source.key(size)];
 
-  /// The colours of [source], or `null` if it has no picture, or none that
+  /// The colors of [source], or `null` if it has no picture, or none that
   /// can be had now.
   Future<ArtColors?> colorsOf(ArtSource source) {
     final key = source.key(size);
@@ -109,7 +109,7 @@ class ArtColorCache {
       if (era == _era) _remember(key, known);
       return known;
     }
-    // Any size already in memory will do: a colour does not need many
+    // Any size already in memory will do: a color does not need many
     // pixels. Otherwise the smallest, which is quickest to come.
     final art = _ref.read(artCacheProvider);
     final bytes =
@@ -124,7 +124,7 @@ class ArtColorCache {
       colors = ArtColors.from(await mainColorOf(bytes));
     } on Object catch (error) {
       log(
-        'Could not tell the colour of a picture',
+        'Could not tell the color of a picture',
         name: 'modulo.art',
         error: error,
       );
@@ -182,17 +182,17 @@ class ArtColorCache {
 
 final artColorCacheProvider = Provider<ArtColorCache>(ArtColorCache.new);
 
-/// The colours of a cover or photo; `null` while they are worked out, or if
+/// The colors of a cover or photo; `null` while they are worked out, or if
 /// there is no picture.
 final artColorsProvider = FutureProvider.family<ArtColors?, ArtSource>(
   (ref, source) => ref.read(artColorCacheProvider).colorsOf(source),
 );
 
-/// The colour that stands for a picture, as `0xAARRGGBB`: the one a scheme
-/// would be built on, chosen from its most common colours by how much of
-/// the picture they cover and how colourful they are.
+/// The color that stands for a picture, as `0xAARRGGBB`: the one a scheme
+/// would be built on, chosen from its most common colors by how much of
+/// the picture they cover and how colorful they are.
 Future<int> mainColorOf(Uint8List encoded) async {
-  // Small: a colour does not need many pixels to be told.
+  // Small: a color does not need many pixels to be told.
   final codec = await ui.instantiateImageCodec(encoded, targetWidth: 64);
   final frame = await codec.getNextFrame();
   codec.dispose();
@@ -211,6 +211,6 @@ Future<int> _mainColor(Uint8List rgba) async {
   ];
   if (pixels.isEmpty) return 0xFF808080;
   final quantized = await QuantizerCelebi().quantize(pixels, 64);
-  // Unfiltered: a grey cover should give grey, not a stock blue.
+  // Unfiltered: a gray cover should give gray, not a stock blue.
   return Score.score(quantized.colorToCount, desired: 1, filter: false).first;
 }

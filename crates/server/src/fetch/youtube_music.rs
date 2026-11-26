@@ -1194,7 +1194,7 @@ mod tests {
 
     /// What YouTube Music answered to a search for songs matching "Nine
     /// Inch Nails Discipline", cut down to what is read, with one song
-    /// greyed out as YouTube does those it will not play.
+    /// grayed out as YouTube does those it will not play.
     const SEARCH: &str = include_str!("../../tests/fixtures/youtube_music/search_songs.json");
     /// What YouTube answered the visionOS client for "Discipline", cut
     /// down, with made-up addresses.
@@ -1259,7 +1259,7 @@ mod tests {
                     detail: Some("Nine Inch Nails".to_owned()),
                     ..Candidate::default()
                 },
-                // The greyed-out song between these is passed over.
+                // The grayed-out song between these is passed over.
                 Candidate {
                     id: "O7gRpIKfSCM".to_owned(),
                     title: "Closer".to_owned(),

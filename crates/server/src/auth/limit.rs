@@ -70,7 +70,7 @@ impl SignInLimiter {
         Ok(Attempt {
             limiter: self,
             address,
-            username: normalised(username),
+            username: normalized(username),
         })
     }
 
@@ -84,7 +84,7 @@ impl SignInLimiter {
     /// not buy more guesses at others.
     pub fn succeeded(&self, address: IpAddr, username: &str) {
         self.lock()
-            .remove(&Key::Account(address, normalised(username)));
+            .remove(&Key::Account(address, normalized(username)));
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Failures>> {
@@ -140,7 +140,7 @@ fn wait_in(
     let wait = [
         (Key::Address(address), FREE_PER_ADDRESS),
         (
-            Key::Account(address, normalised(username)),
+            Key::Account(address, normalized(username)),
             FREE_PER_ACCOUNT,
         ),
     ]
@@ -168,7 +168,7 @@ fn count_failure(
     }
     for key in [
         Key::Address(address),
-        Key::Account(address, normalised(username)),
+        Key::Account(address, normalized(username)),
     ] {
         let entry = failures.entry(key).or_insert(Failures {
             count: 0,
@@ -183,7 +183,7 @@ fn count_failure(
 }
 
 /// Usernames are matched without regard to case, as accounts are.
-fn normalised(username: &str) -> String {
+fn normalized(username: &str) -> String {
     username.trim().to_lowercase()
 }
 

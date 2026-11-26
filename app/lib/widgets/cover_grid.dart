@@ -13,7 +13,7 @@ import 'package:modulo/widgets/play_button.dart';
 typedef CoverMenu = List<PopupMenuEntry<VoidCallback>> Function(BuildContext);
 
 /// A mark in the corner of a cover, and what it means.
-/// A mark on a cover. A [muted] one is grey rather than in the accent.
+/// A mark on a cover. A [muted] one is gray rather than in the accent.
 typedef CoverBadge = ({IconData icon, String label, bool muted});
 
 /// Marks an album in the signed-in person's library.
@@ -141,7 +141,7 @@ class _CoverTileState extends State<CoverTile> {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final menu = widget.menu;
-    final centred = widget.circle && menu == null;
+    final centered = widget.circle && menu == null;
     final onPlay = widget.onPlay;
     final quick = Motion.reduced(context) ? Duration.zero : Motion.hover;
     return MouseRegion(
@@ -161,7 +161,7 @@ class _CoverTileState extends State<CoverTile> {
           },
           onLongPress: menu == null
               ? null
-              : () => showMenuAt(context, centreOf(context), menu),
+              : () => showMenuAt(context, centerOf(context), menu),
           onSecondaryTapUp: menu == null
               ? null
               : (details) => showMenuAt(context, details.globalPosition, menu),
@@ -242,7 +242,7 @@ class _CoverTileState extends State<CoverTile> {
                   children: [
                     Expanded(
                       child: Column(
-                        crossAxisAlignment: centred
+                        crossAxisAlignment: centered
                             ? CrossAxisAlignment.center
                             : CrossAxisAlignment.start,
                         children: [
@@ -253,7 +253,7 @@ class _CoverTileState extends State<CoverTile> {
                             ),
                             maxLines: widget.titleLines,
                             overflow: TextOverflow.ellipsis,
-                            textAlign: centred
+                            textAlign: centered
                                 ? TextAlign.center
                                 : TextAlign.start,
                           ),

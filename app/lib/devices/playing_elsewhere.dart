@@ -91,7 +91,7 @@ WhereLine? whereLine(
   );
 }
 
-/// The colour for what is said of where the music is: the accent, or that
+/// The color for what is said of where the music is: the accent, or that
 /// of something wrong once a device cannot be reached.
 Color whereColor(BuildContext context, WhereLine line) {
   final scheme = Theme.of(context).colorScheme;

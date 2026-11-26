@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use modulo_core::loudness::{Analysis, LoudnessError, Meters, analyse_file};
+use modulo_core::loudness::{Analysis, LoudnessError, Meters, analyze_file};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
@@ -52,11 +52,11 @@ pub enum Outcome {
 }
 
 /// Measures files.
-pub struct Analyser {
+pub struct Analyzer {
     ffmpeg: PathBuf,
 }
 
-impl Analyser {
+impl Analyzer {
     /// `ffmpeg` is the program used for files `modulo-core` cannot decode.
     pub fn new(ffmpeg: PathBuf) -> Self {
         Self { ffmpeg }
@@ -71,7 +71,7 @@ impl Analyser {
         channels: Option<u32>,
         sample_rate_hz: Option<u32>,
     ) -> Outcome {
-        let own = match analyse_file(path) {
+        let own = match analyze_file(path) {
             Ok(analysis) => return Outcome::Measured(analysis),
             // Not a single sample in it.
             Err(LoudnessError::Silent) => return Outcome::Failed("The audio is silent.".into()),
@@ -80,7 +80,7 @@ impl Analyser {
             }
             Err(error) => error,
         };
-        match analyse_with_ffmpeg(&self.ffmpeg, path, channels, sample_rate_hz) {
+        match analyze_with_ffmpeg(&self.ffmpeg, path, channels, sample_rate_hz) {
             Ok(analysis) => Outcome::Measured(analysis),
             Err(FfmpegError::Missing) => Outcome::Skipped(format!(
                 "{own}, and ffmpeg ({}) is not there to try",
@@ -130,7 +130,7 @@ impl F32Frames {
     }
 }
 
-fn analyse_with_ffmpeg(
+fn analyze_with_ffmpeg(
     program: &Path,
     path: &Path,
     channels: Option<u32>,
@@ -243,7 +243,7 @@ pub struct LoudnessWorker {
     db: SqlitePool,
     local: Option<Arc<LocalLibrary>>,
     audio: Arc<AudioStore>,
-    analyser: Arc<Analyser>,
+    analyzer: Arc<Analyzer>,
     wake: Arc<Notify>,
     running: AtomicBool,
 }
@@ -253,13 +253,13 @@ impl LoudnessWorker {
         db: SqlitePool,
         local: Option<Arc<LocalLibrary>>,
         audio: Arc<AudioStore>,
-        analyser: Analyser,
+        analyzer: Analyzer,
     ) -> Self {
         Self {
             db,
             local,
             audio,
-            analyser: Arc::new(analyser),
+            analyzer: Arc::new(analyzer),
             wake: Arc::new(Notify::new()),
             running: AtomicBool::new(false),
         }
@@ -361,9 +361,9 @@ impl LoudnessWorker {
         ) else {
             return Outcome::Skipped("the file is not where it can be read".into());
         };
-        let analyser = Arc::clone(&self.analyser);
+        let analyzer = Arc::clone(&self.analyzer);
         let (channels, rate) = (rendition.channels, rendition.sample_rate_hz);
-        tokio::task::spawn_blocking(move || analyser.measure(&path, channels, rate))
+        tokio::task::spawn_blocking(move || analyzer.measure(&path, channels, rate))
             .await
             .unwrap_or_else(|error| Outcome::Skipped(format!("measuring stopped: {error}")))
     }

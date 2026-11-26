@@ -72,7 +72,7 @@ void main() {
       expect(playback().duration, greaterThan(const Duration(seconds: 19)));
       expect(find.byTooltip('Pause'), findsOneWidget);
 
-      // Seeking forward needs the server to honour a range request.
+      // Seeking forward needs the server to honor a range request.
       await container
           .read(playbackProvider.notifier)
           .seek(const Duration(seconds: 12));

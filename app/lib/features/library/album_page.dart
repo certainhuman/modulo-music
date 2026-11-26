@@ -4,7 +4,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/features/artist/more_by.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/album_fetch.dart';
-import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
@@ -410,7 +410,7 @@ class _TrackTile extends ConsumerWidget {
             now: ref.read(clockProvider)(),
             audio: mine?.audio ?? best.description,
           );
-    // The track as favourites and playlists hold one: with its album.
+    // The track as favorites and playlists hold one: with its album.
     final listed = ListedTrack(
       track: track,
       album: AlbumRef(id: album.album.id, title: album.album.title),
@@ -442,7 +442,7 @@ class _TrackTile extends ConsumerWidget {
       mark: upgradeMark,
       progress: upgradeMark == null ? null : rowUpgradeProgress(upgrade!),
       duration: duration == null ? null : formatDuration(duration),
-      favourite: FavouriteButton(track: listed),
+      favorite: FavoriteButton(track: listed),
       menu: TrackMenu(track: listed, onAlbum: true),
       contextMenu: (context) =>
           TrackMenu.entries(context, ref, listed, onAlbum: true),

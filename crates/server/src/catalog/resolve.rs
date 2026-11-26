@@ -77,7 +77,7 @@ pub async fn resolve_track(
 ///
 /// A track that only that audio vouched for, with no MusicBrainz ID and no
 /// other rendition, is the same track with its tags corrected. It keeps its
-/// ID, and with it everyone's favourites, playlists and plays, and takes on
+/// ID, and with it everyone's favorites, playlists and plays, and takes on
 /// the description, unless the description is of another track the catalog
 /// has. Then what people kept of `previous` moves to that track, and the
 /// caller is to prune `previous`.

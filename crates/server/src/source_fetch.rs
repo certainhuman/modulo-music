@@ -38,7 +38,7 @@ use uuid::Uuid;
 
 use crate::fetch::upgrade::Offer;
 use crate::fetch::{BoxFuture, Streamed, StreamedCopy, Wanted};
-use crate::loudness::{Analyser, Outcome};
+use crate::loudness::{Analyzer, Outcome};
 use crate::source_levels::SourceLevels;
 use crate::stream::{Found, StreamKey, StreamResolver};
 
@@ -96,7 +96,7 @@ pub enum Answer {
 pub struct SourceFetches {
     folder: PathBuf,
     ffmpeg: PathBuf,
-    analyser: Arc<Analyser>,
+    analyzer: Arc<Analyzer>,
     levels: SourceLevels,
     fetches: Mutex<HashMap<String, Arc<SourceFetch>>>,
 }
@@ -118,7 +118,7 @@ impl SourceFetches {
     pub fn new(folder: PathBuf, ffmpeg: PathBuf) -> Self {
         Self {
             folder,
-            analyser: Arc::new(Analyser::new(ffmpeg.clone())),
+            analyzer: Arc::new(Analyzer::new(ffmpeg.clone())),
             ffmpeg,
             levels: SourceLevels::new(),
             fetches: Mutex::new(HashMap::new()),
@@ -658,9 +658,9 @@ async fn decode(fetches: Arc<SourceFetches>, fetch: Arc<SourceFetch>) {
     let decoded = match fetch.finished().await {
         Ok(()) => {
             let _holding = fetch.hold();
-            let analyser = Arc::clone(&fetches.analyser);
+            let analyzer = Arc::clone(&fetches.analyzer);
             let file = fetch.file.clone();
-            match tokio::task::spawn_blocking(move || analyser.measure(&file, None, None)).await {
+            match tokio::task::spawn_blocking(move || analyzer.measure(&file, None, None)).await {
                 Ok(Outcome::Measured(analysis)) => Ok(Arc::new(analysis)),
                 Ok(Outcome::Failed(reason) | Outcome::Skipped(reason)) => Err(reason),
                 Err(error) => Err(error.to_string()),

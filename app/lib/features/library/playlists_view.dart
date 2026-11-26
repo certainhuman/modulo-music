@@ -147,7 +147,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
               title: 'Nothing in this playlist yet',
               message:
                   'Add tracks from the menu at the end of a track, in an '
-                  'album or in your favourites.',
+                  'album or in your favorites.',
             ),
           ),
           final entries => SliverMainAxisGroup(

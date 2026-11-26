@@ -53,7 +53,7 @@ String whereItPlays(RemoteDevice remote) => switch (remote) {
 /// lit while another device plays it, and marked at its corner, so that it
 /// is plain what the mark is about, with waiting while the music moves or
 /// the device is reconnecting or slow to answer, and with a broken link, in
-/// the colour of something wrong, once it can't be reached. In words, it
+/// the color of something wrong, once it can't be reached. In words, it
 /// says so when pointed at, and to assistive technology.
 class DevicesButton extends ConsumerWidget {
   const DevicesButton({super.key, this.size = 20, this.forThumb = false});
@@ -96,7 +96,7 @@ class DevicesButton extends ConsumerWidget {
         : colors.textSecondary;
     final device = Icon(where == null ? Icons.devices_other : Icons.devices);
     // What is out of the ordinary, over the corner of the devices it is
-    // about, in a colour of its own: never the devices icon's.
+    // about, in a color of its own: never the devices icon's.
     final mark = switch (where) {
       null => null,
       _ when where.waits => WaitingMark(
@@ -135,7 +135,7 @@ class DevicesButton extends ConsumerWidget {
             ? device
             : Badge(
                 label: mark,
-                // Nothing behind it: its colour sets it apart.
+                // Nothing behind it: its color sets it apart.
                 backgroundColor: Colors.transparent,
                 padding: EdgeInsets.zero,
                 largeSize: size * 0.7,

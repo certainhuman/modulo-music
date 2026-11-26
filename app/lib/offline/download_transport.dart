@@ -75,8 +75,8 @@ class RenditionGoneException implements Exception {
 }
 
 /// The download was stopped because it is no longer wanted.
-class DownloadCancelled implements Exception {
-  const DownloadCancelled();
+class DownloadCanceled implements Exception {
+  const DownloadCanceled();
 }
 
 /// How audio gets from the server into the [OfflineStore].
@@ -86,12 +86,12 @@ abstract interface class DownloadTransport {
   ///
   /// Throws [ServerUnreachableException] when the server cannot be reached
   /// or the connection drops, keeping what arrived; [RenditionGoneException]
-  /// when the rendition is gone; [DownloadCancelled] once [isCancelled]
+  /// when the rendition is gone; [DownloadCanceled] once [isCanceled]
   /// says so; and [ServerException] for anything else the server refuses.
   Future<Uri> fetch(
     DownloadJob job, {
     required void Function(double? progress) onProgress,
-    required bool Function() isCancelled,
+    required bool Function() isCanceled,
   });
 
   /// Says what will be asked for after the current job, so a transport that
@@ -141,7 +141,7 @@ class HttpTransport implements DownloadTransport {
   Future<Uri> fetch(
     DownloadJob job, {
     required void Function(double? progress) onProgress,
-    required bool Function() isCancelled,
+    required bool Function() isCanceled,
   }) async {
     final api = _api();
     final store = _store();
@@ -199,7 +199,7 @@ class HttpTransport implements DownloadTransport {
     var received = append ? have : 0;
     var shownPercent = -1;
     final counted = response.stream.map((chunk) {
-      if (isCancelled()) throw const DownloadCancelled();
+      if (isCanceled()) throw const DownloadCanceled();
       received += chunk.length;
       if (total != null && total > 0) {
         // Only announce whole percentage points, or every chunk of a large

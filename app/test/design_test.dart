@@ -1,4 +1,4 @@
-// The look shared by every screen: the theme, covers' colours, track rows,
+// The look shared by every screen: the theme, covers' colors, track rows,
 // covers that play, and the pages of albums and playlists.
 
 import 'dart:typed_data';
@@ -53,7 +53,7 @@ double _heartOpacity(WidgetTester tester, String title) => tester
           .ancestor(
             of: find.descendant(
               of: _row(title),
-              matching: find.byTooltip('Add to favourites'),
+              matching: find.byTooltip('Add to favorites'),
             ),
             matching: find.byType(AnimatedOpacity),
           )
@@ -73,7 +73,7 @@ Future<void> _open(WidgetTester tester, String album) async {
   await tester.pumpAndSettle();
 }
 
-/// The grey a lone row is shown on by [_pumpLoneRow].
+/// The gray a lone row is shown on by [_pumpLoneRow].
 const _tile = Color(0xFF404040);
 
 /// A row for the track playing, or being readied if [busy], on its own:
@@ -134,7 +134,7 @@ Future<List<String>> _markMisses(WidgetTester tester) async {
       image.dispose();
     }
   }))!;
-  int greyAt(Offset at) {
+  int grayAt(Offset at) {
     final (rgba, width) = pixels;
     final i = ((at.dy * scale).floor() * width + (at.dx * scale).floor()) * 4;
     final (r, g, b) = (
@@ -145,7 +145,7 @@ Future<List<String>> _markMisses(WidgetTester tester) async {
     return (r + g + b) ~/ 3;
   }
 
-  final tile = greyAt(cover.centerLeft - const Offset(4, 0));
+  final tile = grayAt(cover.centerLeft - const Offset(4, 0));
   expect(tile, closeTo((_tile.r * 255).round(), 2), reason: 'the tile');
   final misses = <String>[];
   // The bars and the spinner are in the middle; the corners are clear.
@@ -161,14 +161,14 @@ Future<List<String>> _markMisses(WidgetTester tester) async {
         point + Offset(x * inward.dx, y * inward.dy);
     for (var y = step / 2; y < corner; y += step) {
       for (var x = step / 2; x < corner; x += step) {
-        final grey = greyAt(inside(x, y));
+        final gray = grayAt(inside(x, y));
         // White dimmed by the mark is 102; the tile, 64; their blend at
         // the cover's edge, between. Undimmed white is 255.
-        if (grey > 160) misses.add('$name: white at ($x, $y), $grey');
+        if (gray > 160) misses.add('$name: white at ($x, $y), $gray');
       }
     }
     // The very corner is outside the cover's rounding: the tile, as is.
-    final outside = greyAt(inside(step / 2, step / 2));
+    final outside = grayAt(inside(step / 2, step / 2));
     if ((outside - tile).abs() > 2) {
       misses.add('$name: the tile is $outside past the corner, not $tile');
     }
@@ -190,7 +190,7 @@ void main() {
     expect(theme.textTheme.displayLarge?.fontFamily, 'Figtree');
   });
 
-  group('cover colours', () {
+  group('cover colors', () {
     test('are those of most of the picture, dark and light', () async {
       const red = Color(0xFFC62828);
       final png = await _picture(red, const Color(0xFF1565C0));
@@ -321,15 +321,15 @@ void main() {
 
   group('track rows', () {
     testWidgets('keep a heart out of the way until pointed at', (tester) async {
-      final server = FakeServer()..favourites.add(airbagTrackId);
+      final server = FakeServer()..favorites.add(airbagTrackId);
       await pumpApp(tester, desktop, server: server);
       await _open(tester, 'OK Computer');
 
-      // A favourite's heart always shows; another's waits.
+      // A favorite's heart always shows; another's waits.
       expect(
         find.descendant(
           of: _row('Airbag'),
-          matching: find.byTooltip('Remove from favourites'),
+          matching: find.byTooltip('Remove from favorites'),
         ),
         findsOneWidget,
       );
@@ -435,19 +435,19 @@ void main() {
     },
   );
 
-  testWidgets('favourite songs have a page of their own, in warm colours', (
+  testWidgets('favorite songs have a page of their own, in warm colors', (
     tester,
   ) async {
-    final server = FakeServer()..favourites.add(karmaPoliceTrackId);
+    final server = FakeServer()..favorites.add(karmaPoliceTrackId);
     await pumpApp(tester, desktop, server: server);
     await tester.tap(chip('Playlists'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Favourite songs'));
+    await tester.tap(find.text('Favorite songs'));
     await tester.pumpAndSettle();
 
     expect(find.byType(CollectionHeader), findsOneWidget);
     expect(inHeader('1 track'), findsOneWidget);
-    expect(find.byTooltip('Play favourite songs'), findsOneWidget);
+    expect(find.byTooltip('Play favorite songs'), findsOneWidget);
     expect(find.text('Karma Police'), findsOneWidget);
   });
 }

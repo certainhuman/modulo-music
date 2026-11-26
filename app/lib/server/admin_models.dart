@@ -442,7 +442,7 @@ class FetchFailure {
   final bool isUpgrade;
 
   /// The song's, whatever asked for it: it can be one someone streamed or
-  /// favourited, though the server never says who.
+  /// favorited, though the server never says who.
   final String title;
 
   /// `null` for a song that credits nobody.

@@ -111,7 +111,7 @@ pub async fn fill_in_lone_albums(
 /// Official releases come before bootlegs and promos. Then a plain studio
 /// album is preferred to an EP, an EP to a single, and all of those to
 /// anything with a secondary type (compilation, live, soundtrack). Among
-/// equals the earliest wins, which favours the original album over reissues.
+/// equals the earliest wins, which favors the original album over reissues.
 pub(crate) fn best_album(releases: &[RecordingRelease]) -> Option<(Uuid, String)> {
     releases
         .iter()

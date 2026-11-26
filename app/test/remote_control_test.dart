@@ -17,7 +17,7 @@ import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/devices/queue_window.dart';
-import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
@@ -737,7 +737,7 @@ void main() {
 
       await tester.pump(const Duration(seconds: 31));
       await tester.pumpAndSettle();
-      // Its devices button breaks off, in the colour of something wrong.
+      // Its devices button breaks off, in the color of something wrong.
       expect(devicesSaying("Can't reach studio-pc"), findsWidgets);
       expect(
         find.descendant(
@@ -1222,7 +1222,7 @@ void main() {
       expect(playbackOf(tester).remote?.id, 'tablet');
     });
 
-    testWidgets('can be cancelled on its way', (tester) async {
+    testWidgets('can be canceled on its way', (tester) async {
       final server = FakeServer();
       final hub = server.devices..setDevice('pc');
       final app = await pumpApp(tester, desktop, server: server);
@@ -1490,7 +1490,7 @@ void main() {
       await tester.pumpAndSettle();
       final heart = find.descendant(
         of: find.byType(NowPlayingBar),
-        matching: find.byType(FavouriteButton),
+        matching: find.byType(FavoriteButton),
       );
       expect(heart, findsOneWidget);
       await control(tester);

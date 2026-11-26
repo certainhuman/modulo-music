@@ -44,7 +44,7 @@ pub struct LocalLibrary {
     /// scan leaves to it.
     arriving: Mutex<HashSet<String>>,
     last: Mutex<LastScan>,
-    /// Signalled after each scan that recorded something.
+    /// Signaled after each scan that recorded something.
     changed: OnceLock<Arc<Notify>>,
 }
 
@@ -126,7 +126,7 @@ impl LocalLibrary {
         }
     }
 
-    /// Has `notify` signalled after each scan that added or changed a
+    /// Has `notify` signaled after each scan that added or changed a
     /// rendition. Only the first call counts.
     pub fn notify_changes(&self, notify: Arc<Notify>) {
         let _ = self.changed.set(notify);
@@ -393,7 +393,7 @@ impl LocalLibrary {
         let format = &audio.format;
         let mut tx = self.db.begin().await?;
         // A changed file is matched again. A track only this file vouched
-        // for is corrected rather than replaced, so that the favourites,
+        // for is corrected rather than replaced, so that the favorites,
         // playlists and plays it has stay with it.
         let track_id = match store::delete_rendition(&mut tx, PROVIDER, &file.provider_ref).await? {
             Some(previous) => {
@@ -687,7 +687,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn audio_files_are_recognised_by_extension_in_any_case() {
+    fn audio_files_are_recognized_by_extension_in_any_case() {
         assert!(has_audio_extension(Path::new("a/b/song.flac")));
         assert!(has_audio_extension(Path::new("SONG.MP3")));
         assert!(!has_audio_extension(Path::new("cover.jpg")));

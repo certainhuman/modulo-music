@@ -8,7 +8,7 @@
 //!   asked of ListenBrainz too, in one request, so starting one asks
 //!   MusicBrainz nothing. Only artists' and recordings' MusicBrainz IDs are
 //!   sent.
-//! - The person's own library: songs on albums in it, and favourites, by
+//! - The person's own library: songs on albums in it, and favorites, by
 //!   the same artists and artists like them.
 //!
 //! Nothing radio plays is added to anyone's library. A song not in the
@@ -1036,7 +1036,7 @@ async fn playable_tracks(
 }
 
 /// The account's own songs by `artists` (catalog IDs): on albums in their
-/// library, or among their favourites, and playable. Only the account's
+/// library, or among their favorites, and playable. Only the account's
 /// own, so a station never shows what someone else listens to.
 async fn library_songs(
     db: &SqlitePool,
@@ -1122,7 +1122,7 @@ impl Shuffler {
         }
     }
 
-    /// Swaps some neighbours: mostly in order, never the same order.
+    /// Swaps some neighbors: mostly in order, never the same order.
     fn nudge<T>(&mut self, items: &mut [T]) {
         for at in 1..items.len() {
             if self.below(3) == 0 {

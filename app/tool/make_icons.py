@@ -11,7 +11,7 @@ It writes, under the app folder:
   the runner's resources build into modulo.exe.
 - Android: the adaptive launcher icon's layers (foreground, and the
   monochrome one Android 13 tints for themed icons) and its background
-  colour, the plain icon older Androids show, and the white silhouette
+  color, the plain icon older Androids show, and the white silhouette
   the playback notification puts in the status bar.
 - macOS: Runner/Assets.xcassets/AppIcon.appiconset, 16 to 1024 px, on
   Apple's grid, with its shadow.
@@ -24,7 +24,7 @@ It writes, under the app folder:
 
 The drawing has two parts the script finds by id: "tile", the square
 behind, and "mark", the % on it. The script draws paths and basic shapes
-in flat colours, and nothing else: no gradients, clips, masks, text or
+in flat colors, and nothing else: no gradients, clips, masks, text or
 filters.
 """
 import copy
@@ -79,7 +79,7 @@ class Drawing:
     def svg(self, *, tile=True, fill=None, span=1.0, around=None):
         """The drawing, with or without its tile, the mark in `fill` if
         given. Its box (the tile's square) takes up `span` of the picture
-        across, centred, or, given `around`, the mark itself does."""
+        across, centered, or, given `around`, the mark itself does."""
         root = copy.deepcopy(self.root)
         for parent in root.iter():
             for child in list(parent):
@@ -243,7 +243,7 @@ def android(drawing):
     # Android 7 shows the icon as it is: the tile, with a little room.
     legacy = drawing.svg(span=44 / 48)
     foreground = drawing.svg(tile=False, span=ADAPTIVE_TILE_DP / 108)
-    # Only its alpha counts: the system colours it to suit the wallpaper.
+    # Only its alpha counts: the system colors it to suit the wallpaper.
     monochrome = drawing.svg(tile=False, fill='#FFFFFF',
                              span=ADAPTIVE_TILE_DP / 108)
     # Status bar icons are white on clear, and fill 20 of their 24 dp.
@@ -299,7 +299,7 @@ def linux(drawing):
 
 
 def on_tile(drawing, mark, size):
-    """`mark`, an SVG, drawn over a square of the tile's colour `size`
+    """`mark`, an SVG, drawn over a square of the tile's color `size`
     pixels across, for platforms that cut the icon to a shape of their own
     and show no transparency."""
     image = Image.new('RGBA', (size, size), drawing.tile_color)
@@ -315,7 +315,7 @@ def web(drawing):
     save_png(render(text, 32), folder / 'favicon.png')
     # A maskable icon is cut to a shape of the browser's or the system's
     # choosing, from its middle 80%: the mark sits as on Android's
-    # adaptive icon, on the tile's colour.
+    # adaptive icon, on the tile's color.
     maskable = drawing.svg(tile=False, span=ADAPTIVE_TILE_DP / 108)
     for size in (192, 512):
         save_png(render(text, size), folder / 'icons' / f'Icon-{size}.png')

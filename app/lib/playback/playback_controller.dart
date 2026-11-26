@@ -123,7 +123,7 @@ class QueueItem {
 
   /// The list it was played from, as `kind:id`, for that list's page to
   /// tell that its songs are playing: `playlist:…`, `artist:…`,
-  /// `favourites`, or [playedFromAlbum] for its own album. `null` for one
+  /// `favorites`, or [playedFromAlbum] for its own album. `null` for one
   /// put in the queue by itself.
   final String? playedFrom;
 
@@ -150,7 +150,7 @@ class QueueItem {
       recording != null ||
       (songSource != null && track.id == 'link:$songSource');
 
-  /// The track as favourites and playlists hold one.
+  /// The track as favorites and playlists hold one.
   ListedTrack get listed => ListedTrack(
     track: track,
     album: switch (albumId) {
@@ -1187,7 +1187,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   /// When a song not yet added starts, the server adds it as it streams.
-  /// The real track is swapped in, so it can be made a favourite, put in
+  /// The real track is swapped in, so it can be made a favorite, put in
   /// a playlist and counted as played.
   Future<void> _settleUpcoming(int index) async {
     final item = _local.queue.elementAtOrNull(index);

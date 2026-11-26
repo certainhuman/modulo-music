@@ -11,7 +11,7 @@ import 'package:modulo/widgets/wordmark.dart';
 
 /// The system's navigation bar, where a phone has one with buttons, is
 /// whatever the app has at the foot of its screen, with the system's
-/// buttons light on it, rather than a strip of the system's own colour.
+/// buttons light on it, rather than a strip of the system's own color.
 /// The app is drawn behind it (see [drawBehindSystemBars]), and every
 /// screen keeps what can be pressed clear of it.
 const _systemBars = SystemUiOverlayStyle(
@@ -45,7 +45,7 @@ class _ModuloAppState extends State<ModuloApp> {
     return MaterialApp(
       title: 'Modulo',
       debugShowCheckedModeBanner: false,
-      // Dark only, whatever the system prefers: covers carry the colour.
+      // Dark only, whatever the system prefers: covers carry the color.
       theme: _theme,
       darkTheme: _theme,
       themeMode: ThemeMode.dark,

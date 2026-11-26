@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
-import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
@@ -173,7 +173,7 @@ class TrackMenu extends ConsumerWidget {
   }
 }
 
-/// A row for a track shown away from its album: in favourites or in a
+/// A row for a track shown away from its album: in favorites or in a
 /// playlist.
 class ListedTrackTile extends ConsumerWidget {
   const ListedTrackTile({
@@ -228,7 +228,7 @@ class ListedTrackTile extends ConsumerWidget {
       false when streaming => Availability.streams,
       false => Availability.none,
     };
-    // Why a row that cannot be played is greyed out.
+    // Why a row that cannot be played is grayed out.
     final status = availability == Availability.none ? 'No audio' : null;
 
     return TrackRow(
@@ -259,7 +259,7 @@ class ListedTrackTile extends ConsumerWidget {
       mark: upgradeMark,
       progress: upgradeMark == null ? null : rowUpgradeProgress(mine!.status),
       duration: duration == null ? null : formatDuration(duration),
-      favourite: FavouriteButton(track: listed),
+      favorite: FavoriteButton(track: listed),
       menu: TrackMenu(track: listed, more: more),
       contextMenu: (context) =>
           TrackMenu.entries(context, ref, listed, more: more),

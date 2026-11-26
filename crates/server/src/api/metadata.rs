@@ -125,7 +125,7 @@ pub struct TrackResult {
     /// one.
     album: Option<TrackResultAlbum>,
     /// The catalog's track for the recording, if it has been played or added
-    /// before: what a favourite is of.
+    /// before: what a favorite is of.
     track_id: Option<Uuid>,
 }
 
@@ -146,7 +146,7 @@ struct Standing<'a> {
     /// MusicBrainz's relevance, 0 to 100.
     score: Option<u8>,
     /// How many releases the thing has or appears on. A rough stand-in for
-    /// how well known it is: famous music is reissued and anthologised far
+    /// how well known it is: famous music is reissued and anthologized far
     /// more than obscure music.
     popularity: usize,
 }
@@ -168,7 +168,7 @@ struct Standing<'a> {
 ///   of the album "Thriller", and half of one of "Thriller (remix)";
 ///   searching "radiohead" makes a full match of everything by Radiohead.
 ///   MusicBrainz's score is no use here: it counts a word twice when it is in
-///   both title and artist, which favours a band called Thriller over the
+///   both title and artist, which favors a band called Thriller over the
 ///   album.
 /// - When MusicBrainz matched loosely, its score is the only measure there
 ///   is.

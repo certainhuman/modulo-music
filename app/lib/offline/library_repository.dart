@@ -51,7 +51,7 @@ class LibraryRepository {
   static const songsKeptFor = Duration(days: 1);
   static const _artists = 'me-artists';
   static String _album(String id) => albumDocument(id);
-  static const _favourites = 'favourites';
+  static const _favorites = 'favourites';
   static const _recommendations = 'recommendations';
   static const _capabilities = 'capabilities';
   static const _playlists = 'playlists';
@@ -194,9 +194,9 @@ class LibraryRepository {
     await _document(_album(id), () => _api.albumDocument(id)),
   );
 
-  /// The signed-in person's favourite tracks, newest first.
-  Future<List<ListedTrack>> favourites() async => ServerApi.parseFavourites(
-    await _document(_favourites, _api.favouritesDocument),
+  /// The signed-in person's favorite tracks, newest first.
+  Future<List<ListedTrack>> favorites() async => ServerApi.parseFavorites(
+    await _document(_favorites, _api.favoritesDocument),
   );
 
   /// What the server can do. Without the server, what it last said, or

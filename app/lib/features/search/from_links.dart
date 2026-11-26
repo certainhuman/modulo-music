@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
-import 'package:modulo/features/library/favourite_button.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/found_tracks.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -110,7 +110,7 @@ class YoutubeMusicSection extends StatelessWidget {
 /// A song from YouTube Music: tapped, it plays, and the rest of its album
 /// after it, as a song MusicBrainz found does; its "+" adds its album to
 /// the library, the audio fetched from YouTube itself; its heart makes it
-/// a favourite.
+/// a favorite.
 class YoutubeMusicTile extends ConsumerStatefulWidget {
   const YoutubeMusicTile({super.key, required this.song});
 
@@ -215,7 +215,7 @@ class _YoutubeMusicTileState extends ConsumerState<YoutubeMusicTile> {
     }
   }
 
-  Future<ListedTrack> _forFavourite() async {
+  Future<ListedTrack> _forFavorite() async {
     final (added, index) = await _bringIn(library: false);
     return added.tracks[index];
   }
@@ -265,10 +265,10 @@ class _YoutubeMusicTileState extends ConsumerState<YoutubeMusicTile> {
         final duration? => formatDuration(duration),
         null => null,
       },
-      favourite: FoundFavouriteButton(
+      favorite: FoundFavoriteButton(
         trackId: trackId,
         title: song.title,
-        obtain: _forFavourite,
+        obtain: _forFavorite,
       ),
       menu: _adding
           ? const Padding(

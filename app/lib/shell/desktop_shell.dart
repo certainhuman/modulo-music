@@ -40,7 +40,7 @@ class DesktopShell extends ConsumerWidget {
     final panel = width >= DesktopPanels.from
         ? ref.watch(rightPanelProvider)
         : null;
-    // Material rather than a plain colour: rows' ink shows on it.
+    // Material rather than a plain color: rows' ink shows on it.
     Widget rounded(Widget child) => Material(
       color: colors.panel,
       borderRadius: BorderRadius.circular(Radii.panel),

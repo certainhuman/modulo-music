@@ -747,7 +747,7 @@ pub async fn delete_rendition(
 
 /// What makes a track worth keeping without audio of its own, as a
 /// condition on `track` that holds when nothing does: a MusicBrainz ID, a
-/// source it streams from (a link, YouTube Music), or someone's favourite,
+/// source it streams from (a link, YouTube Music), or someone's favorite,
 /// playlist entry or play. Such a track stays whatever a scan finds; see
 /// docs/persistence.md. A macro, so that the statements using it are still
 /// fixed text.
@@ -1328,7 +1328,7 @@ pub async fn tracks_by_source(
         .collect())
 }
 
-/// Whether anyone has the track among their favourites, or on an album in
+/// Whether anyone has the track among their favorites, or on an album in
 /// their library.
 pub async fn wanted_by_anyone(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
@@ -1343,7 +1343,7 @@ pub async fn wanted_by_anyone(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool
 }
 
 /// Whether someone keeps a track: it is on an album in a library, a
-/// favourite, or in a playlist. Its audio is then theirs, not a cache (see
+/// favorite, or in a playlist. Its audio is then theirs, not a cache (see
 /// docs/persistence.md).
 pub async fn is_saved(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
@@ -1461,7 +1461,7 @@ pub struct Pruned {
 /// Entries with a MusicBrainz ID are kept: they are real catalog items for
 /// which audio can be found again. So are songs that stream from a link or
 /// YouTube Music, whose audio is fetched when they play, and songs someone
-/// made a favourite, put in a playlist or played.
+/// made a favorite, put in a playlist or played.
 pub async fn prune_unanchored(conn: &mut SqliteConnection) -> sqlx::Result<Pruned> {
     sqlx::query(concat!(
         "DELETE FROM album_track WHERE track_id IN (SELECT id FROM track WHERE ",

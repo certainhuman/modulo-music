@@ -82,7 +82,7 @@ account.
 - **A reset password** is for someone who has forgotten theirs: the account
   is signed out everywhere. **An administrator who resets someone's password
   can then sign in as that person and see their private library,
-  favourites, playlists and plays**, so make administrators only of people
+  favorites, playlists and plays**, so make administrators only of people
   you would trust with that. Your own password is changed only with the
   current one.
 - **What is stored.** Passwords are stored only as Argon2id hashes, and
@@ -91,19 +91,19 @@ account.
   server. Each account has its own library over it: the albums saved and
   the artists followed. The music folder's albums are in everyone's, new
   accounts included; anyone can take them out of their own. Libraries,
-  favourites, playlists and what you have played belong to one
+  favorites, playlists and what you have played belong to one
   account: nobody else can see or change them unless you share a
   playlist with them, with two exceptions for administrators. One who
   resets your password can sign in as you and see all of them, and
   administrators see which songs failed to fetch, which can include one you
-  streamed or favourited (see below). They go when the account is
+  streamed or favorited (see below). They go when the account is
   deleted. A playlist's name is unique within its
   account, whatever its case.
 - **What administrators see of people:** each account's name, role, when it
   was made, how many devices are signed in to it and when one was last
   heard from. **They also see which songs failed to fetch or upgrade, by
   title and artist, with why and when. That can include something someone
-  streamed or favourited**, as the server fetches a copy of those, **though
+  streamed or favorited**, as the server fetches a copy of those, **though
   never who.** Songs waiting to be fetched are only counted, since one is
   queued as soon as it streams, and the server's log is not shown.
 - **Sharing playlists.** A playlist's owner can share it with others on the
@@ -211,11 +211,11 @@ ends the session and has the browser forget the cookie.
 
 **What it leaves out.** Nothing is kept in the browser: there are no
 downloads, the library is fetched again when the page is opened again, and
-favourites and plays made while the server cannot be reached are lost if
+favorites and plays made while the server cannot be reached are lost if
 the page is closed first. A track the server streams from a source is
 fetched when it is reached, not before. Media keys and the system's media
 controls work through the browser's Media Session. The volume and loudness
-levelling go through the Web Audio API, which can make a track louder as
+leveling go through the Web Audio API, which can make a track louder as
 well as quieter. Letters the app's font lacks, such as Chinese or emoji,
 come from Google Fonts, so they need the internet.
 
@@ -242,7 +242,7 @@ under `/api/v1`:
 | `GET /admin/status` | How the server is, cheap enough to ask every few seconds: `server_version`, `core_version`, `uptime_seconds`; `library` (`albums`, `tracks`, `tracks_with_audio`); `scan`, as `GET /library/scan` gives it, or null without a music folder; `loudness`, as `GET /library/loudness` gives it; `queues`, `fill` and `upgrade`, each only `waiting` and `running` counts; and `youtube_music`: whether it is `enabled`, and how asking it directly goes for `streams` and for `searches`, which rest separately, each `{"state", "resting_seconds"}` with a state of `untried`, `answering`, `unreachable`, `refusing` or `resting`, or null where it is not asked directly. Administrators only. |
 | `GET /admin/tools` | Whether `ytdlp` and `ffmpeg` run, each `{"state", "version"}` with a state of `ready`, `not_set`, `not_found` or `failed`, and `checked_at`. Found by running them, at most every five minutes; `?refresh=true` runs them now. Administrators only. |
 | `GET /admin/storage` | Bytes taken: `database_bytes`, `fetched_bytes` (of which `cached_audio_bytes` is the audio of songs nobody saved), `pictures_bytes`, `streaming_bytes`, and `music_bytes` as last scanned (null without a music folder). And `disks`, the data folder's and the music folder's, each `{"holds", "free_bytes", "total_bytes", "low"}`, low being under 5 GiB free. Counted at most once a minute; `?refresh=true` counts now. Administrators only. |
-| `GET /admin/failures` | The last 20 fetches and upgrades that failed and have not worked since, as `{"items": [{"kind", "title", "artist", "error", "failed_at"}]}`. Every one names its song, copies of what streamed and favourites' fetches included, and never who asked. `artist` is null only for a song that credits nobody. `error` has secrets taken out: the sources' secret settings as they now are, whatever follows a name such as key, token or password given with `:` or `=`, and all of an address after its scheme. Administrators only. |
+| `GET /admin/failures` | The last 20 fetches and upgrades that failed and have not worked since, as `{"items": [{"kind", "title", "artist", "error", "failed_at"}]}`. Every one names its song, copies of what streamed and favorites' fetches included, and never who asked. `artist` is null only for a song that credits nobody. `error` has secrets taken out: the sources' secret settings as they now are, whatever follows a name such as key, token or password given with `:` or `=`, and all of an address after its scheme. Administrators only. |
 | `GET /admin/limits` | How much room what the server caches may take, and for how long: `{"stream_keep_hours", "popular_keep_days", "stream_budget_gb", "picture_budget_gb"}`, by default 6, 30, 20 and 2. See docs/persistence.md. Administrators only. |
 | `PUT /admin/limits` | Set all four, as `GET` gives them: hours 1 to 168, days 1 to 365, gigabytes 1 to 2000. Kept in the database, and held to from the next housekeeping, which this brings forward. Answers as `GET` does. Administrators only. |
 | `GET /admin/contact` | Who outside services are told to contact about the server, in the User-Agent of every request to MusicBrainz, the Cover Art Archive, Wikimedia, ListenBrainz and LRCLIB: `{"value", "environment", "in_use", "from", "user_agent"}`. `value` is what Administration set and `environment` what `MODULO_CONTACT` says, each null if not set; `in_use` is `value` when it is set and `environment` otherwise, and `from` says which (`administration`, `environment` or null). Administrators only. |
@@ -270,7 +270,7 @@ under `/api/v1`:
 | `POST /catalog/albums` | Import an album with its artists and tracks, and put it in your library. Body: `{"musicbrainz_id": "<release group>"}`. |
 | `GET /me/albums` | The albums in your library, most recently added first, each with when it was (`added_at`, Unix seconds). |
 | `PUT /me/albums/{id}`, `DELETE /me/albums/{id}` | Put a catalog album in your library, or take it out. The catalog keeps it, and its audio. |
-| `GET /me/songs` | The tracks of the albums in your library, albums most recently added first and each in its order, as favourites list them, with `added_at`. All of them at once, for keeping to list them without the server, with the library's `version` as pages give it. |
+| `GET /me/songs` | The tracks of the albums in your library, albums most recently added first and each in its order, as favorites list them, with `added_at`. All of them at once, for keeping to list them without the server, with the library's `version` as pages give it. |
 | `GET /me/songs/page?q=&order=&offset=&limit=` | A page of those songs, found and ordered on the server: those with every word of `q` in their title, artist or album, in any case, ordered by `added` (the default, as `GET /me/songs` lists them), `title`, `artist` or `album`, any "The " in front left out, or `plays`: the account's most played first, then the one played last, then those never played, as added. `limit` is 100 unless said, at most 500. Answers `{"items", "offset", "total", "library_total", "version"}`: how many songs match and how many the library has, and a `version` that changes when songs come into the library or leave it, after which a page may have its songs elsewhere. |
 | `GET /me/artists` | The artists credited on your albums and those you follow, by name, each with how many of your `albums` are theirs and whether you are `following` them. |
 | `PUT /me/artists/{id}`, `DELETE /me/artists/{id}` | Follow a catalog artist, or stop. |
@@ -285,13 +285,13 @@ under `/api/v1`:
 | `GET /catalog/artists/{id}/youtube-music` | A catalog artist's page from their page on YouTube Music, for an artist some of whose songs came from there, which the app shows when MusicBrainz does not know them or lists nothing of theirs: `catalog_id`, `name`, `page` (their page there), `picture` (the wide one at its top), whether you are `following` them, `releases` (their albums, then their singles and EPs, as album search offers YouTube Music's: `link`, `title`, `artist`, `kind`, `year`, `picture`, and `catalog_id` if it was added already) and `popular`, as on `GET /metadata/artists/{id}`. The artist is found through their songs that came from YouTube, which say which artist on YouTube Music they are; for an artist with none, `page` is `null` and `releases` empty. What YouTube Music says is kept for an hour. 503 `youtube_music_unavailable` when YouTube Music cannot be asked directly. |
 | `GET /catalog/tracks/{id}` | One track, with its renditions. |
 | `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 503 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
-| `GET /catalog/tracks/{id}/levels` | How loud the track is from moment to moment, in 16 bands from 40 Hz to 16 kHz, for drawing bars that move with the music: its best rendition's, or with `?rendition=<id>` that one's, or for a track streamed from a source, the stream's. Binary (`application/octet-stream`), little-endian: `MLVL`, a format version (1), the number of bands, the frame length in ms (u16) and the number of frames (u32), then each frame's bands, lowest first, a byte each, from 0 for the band's quiet floor to 255 for its loudest. Frame *k* is centred at (*k* + ½) × the frame length. `X-Modulo-Rendition` names the rendition, or `X-Modulo-Levels-Source` the stream; an `ETag` lets a client ask again cheaply (304). 404 `levels_pending` while they are being worked out, `no_levels` when they cannot be. A rendition's `levels` says whether its are ready. See Loudness. |
+| `GET /catalog/tracks/{id}/levels` | How loud the track is from moment to moment, in 16 bands from 40 Hz to 16 kHz, for drawing bars that move with the music: its best rendition's, or with `?rendition=<id>` that one's, or for a track streamed from a source, the stream's. Binary (`application/octet-stream`), little-endian: `MLVL`, a format version (1), the number of bands, the frame length in ms (u16) and the number of frames (u32), then each frame's bands, lowest first, a byte each, from 0 for the band's quiet floor to 255 for its loudest. Frame *k* is centered at (*k* + ½) × the frame length. `X-Modulo-Rendition` names the rendition, or `X-Modulo-Levels-Source` the stream; an `ETag` lets a client ask again cheaply (304). 404 `levels_pending` while they are being worked out, `no_levels` when they cannot be. A rendition's `levels` says whether its are ready. See Loudness. |
 | `POST /catalog/tracks/{id}/upgrade` | Look for better audio for the track, in the background. 409 `upgrades_disabled` without an upgrade source. |
 | `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done`, `failed` or `stopped`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. An offer's `id` is opaque: the source's own can hold secrets, such as Prowlarr's API key in a download link, and is never sent. Also where it has got to (`stage`, below), the copies given up on (`tried`: each copy's `source`, `source_name`, `title`, `quality`, `size_bytes`, `detail`, and the `reason`), once done the `quality` of the audio it `replaced`, `requested_at` and `finished_at` (Unix seconds), and `can_stop`: whether the one asking may stop it. |
 | `POST /catalog/tracks/{id}/upgrade/choose` | Fetch one of the offers and keep it whatever the server thinks of it. Body: `{"source", "id"}`, as the offer gave them. 409 `upgrade_in_progress` while the server is still busy with the track. |
-| `POST /catalog/tracks/{id}/upgrade/stop` | Stop the track's upgrade: one still waiting is dropped, and a download under way is cancelled at its source (slskd drops it; qBittorrent stops fetching the track's file and keeps the torrent). Waits up to five seconds for it to end, then answers as `GET` does. Only whoever asked for it, or an administrator: 403 `not_allowed` otherwise. Stopping what is not waiting or under way changes nothing. A stopped upgrade is no failure in `GET /admin/failures`. |
+| `POST /catalog/tracks/{id}/upgrade/stop` | Stop the track's upgrade: one still waiting is dropped, and a download under way is canceled at its source (slskd drops it; qBittorrent stops fetching the track's file and keeps the torrent). Waits up to five seconds for it to end, then answers as `GET` does. Only whoever asked for it, or an administrator: 403 `not_allowed` otherwise. Stopping what is not waiting or under way changes nothing. A stopped upgrade is no failure in `GET /admin/failures`. |
 | `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting, failed to get or stopped getting better audio, each with its `state`, `error`, `stage` and `finished_at`; ask for every track of it. |
-| `GET /upgrades` | The upgrades the one asking asked for that wait or are under way, and those that ended in the last week: the latest for each track, newest first, at most 100. Each item is the track as favourites list it, with `upgrade`: its `state`, `error`, `stage`, `tried`, `replaced`, `requested_at`, `finished_at` and `can_stop`, as above. Also `available`, as in `GET /capabilities`. |
+| `GET /upgrades` | The upgrades the one asking asked for that wait or are under way, and those that ended in the last week: the latest for each track, newest first, at most 100. Each item is the track as favorites list it, with `upgrade`: its `state`, `error`, `stage`, `tried`, `replaced`, `requested_at`, `finished_at` and `can_stop`, as above. Also `available`, as in `GET /capabilities`. |
 | `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 503 `stream_failed` if that fails. |
 | `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages", "top_songs"}`, the last two for `GET /me/songs/page` and its `order=plays`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
@@ -318,8 +318,8 @@ from the music folder has no `musicbrainz_id`.
 | `GET /recommendations` | What the app's Home shows, in `sections`, each with a `kind` (`jump_back_in`, `new_releases`, `your_artists`, `others_playing`, `similar_artists`, `artists_to_try`), a `title`, `albums`, and for `artists_to_try`, `artists` (`{"musicbrainz_id", "name", "catalog_id"}`). An album has a `catalog_id` if the catalog has it, a `musicbrainz_id` to add it by, and for a new release the day it came out (`released`). Sections with nothing in them are left out. |
 | `POST /plays` | Record plays. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}]}`, with `played_at` in Unix milliseconds, at most 500 at a time. Plays of tracks that are gone are left out, and sending the same play twice records it once. Answers `{"recorded"}`. |
 | `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
-| `GET /favourites` | Your favourite tracks, newest first, each with the album it is from. |
-| `PUT /favourites/{track_id}`, `DELETE /favourites/{track_id}` | Make a track a favourite, or no longer one. Doing either twice changes nothing more. |
+| `GET /favourites` | Your favorite tracks, newest first, each with the album it is from. |
+| `PUT /favourites/{track_id}`, `DELETE /favourites/{track_id}` | Make a track a favorite, or no longer one. Doing either twice changes nothing more. |
 | `GET /playlists`, `POST /playlists` | Your playlists by name, then those shared with you; make one. Body: `{"name"}`. Each says its `owner`, whether it `is_owner` and whether you `can_edit` it, and has the `covers` it is pictured by: those of its first four albums, each once, in playing order, as `{"album"}` (a catalog album's ID) or, for a song on no album of the catalog, `{"release_group"}` (MusicBrainz's). Every answer that gives a playlist gives its covers. |
 | `GET /playlists/{id}` | One playlist with its tracks in order. Each has an `entry_id` for its place in the playlist. |
 | `PATCH /playlists/{id}`, `DELETE /playlists/{id}` | Rename a playlist (`{"name"}`); delete it. |
@@ -456,7 +456,7 @@ Matching is deliberately cautious: when unsure it creates a separate entry
 rather than merging two tracks that might differ. Scanning does not contact
 MusicBrainz. Unchanged files are skipped on later scans, and when a file
 disappears, so do its rendition and any entries that only its tags vouched for.
-A song stays, without audio, if it is someone's favourite, in a playlist or
+A song stays, without audio, if it is someone's favorite, in a playlist or
 played; a scan never touches songs that stream from a link or YouTube Music.
 Hidden files and folders are ignored. What is kept, and for how long, is set
 out in docs/persistence.md.
@@ -591,7 +591,7 @@ left out when it has nothing:
 
 "Your artists" are the ones you listen to most: your plays over the last 90
 days, recent ones counting for more (a play a month ago counts half as much
-as one today), and your favourites, each counting as three plays.
+as one today), and your favorites, each counting as three plays.
 
 Some sections need things the server fetches in the background, when the
 server starts and then every ten minutes, at most 20 MusicBrainz lookups a
@@ -623,7 +623,7 @@ what the person played in the last three hours. The songs come from:
   old, serves while ListenBrainz cannot be reached. Once a station has
   queued a few dozen songs it reaches further: to artists less like the
   seed's, and to their less known songs.
-- The person's own library: songs on albums in it, and favourites, by the
+- The person's own library: songs on albums in it, and favorites, by the
   same artists and artists like them, about one song in three. Never
   anyone else's.
 
@@ -638,7 +638,7 @@ that finds nothing.
 
 The server keeps its own copy of a song it streams, except one radio
 plays (`?radio=true` on the stream), which it keeps only if someone has it
-among their favourites or on an album in their library. Hearting a song
+among their favorites or on an album in their library. Hearting a song
 that has no copy has the server fetch one.
 
 ### Fetching audio
@@ -757,7 +757,7 @@ of these:
 
 Its cover is looked for afresh too, wherever it came from. Refreshing adds
 and updates; from MusicBrainz and links it takes nothing away that people
-have made of the album: plays, favourites, playlists and kept audio stay. It answers what the album
+have made of the album: plays, favorites, playlists and kept audio stay. It answers what the album
 is now, where it was read from again (`refreshed`), what could not be and
 why (`problems`), and how many songs it gained (`added`); 503
 `refresh_failed` when nothing it came from could be read, and 409
@@ -981,7 +981,7 @@ kept in the data folder's `art/` folder, and sent from there:
   freely licensed picture leading the artist's Wikipedia article, as
   MusicBrainz or Wikidata links it. Many artists have an article with a
   photo and an entry without one. Photos are fetched 250, 500 or 960 pixels
-  wide. Their licences ask for their authors to be named,
+  wide. Their licenses ask for their authors to be named,
   so each comes with a credit, such as "Photo: Raph_PH, CC BY 4.0, via
   Wikimedia Commons", which the app shows beside it. Requests carry the
   server's contact in the User-Agent, as Wikimedia asks (see
@@ -1120,7 +1120,7 @@ column on a phone, in two in a wide window.
   read, **Scan now**, and how far loudness and levels have got.
 - **Fetches and upgrades:** how many wait and are under way in each queue,
   and the songs that failed lately, by title and artist, with why.
-  **A failed song can be one someone streamed or favourited**: it is named
+  **A failed song can be one someone streamed or favorited**: it is named
   all the same, though never who. Keys and passwords are taken out of the
   reasons.
 - **Storage:** what the music, fetched audio, pictures, songs being
@@ -1169,16 +1169,16 @@ or opens the account menu.
 
 ### How it looks
 
-The app is dark, always, so that covers carry the colour. An album's,
-artist's or playlist's page takes its colour from the cover or photo,
+The app is dark, always, so that covers carry the color. An album's,
+artist's or playlist's page takes its color from the cover or photo,
 fading down from behind it; so do the player and, on a phone, the mini
-player. The colour is worked out once from a small copy of the picture and
+player. The color is worked out once from a small copy of the picture and
 kept on the device, so it shows at once next time, offline too. Text is
 set in Figtree, bundled with the app (under the SIL Open Font License, in
-`app/assets/fonts/`), and is readable, at 4.5 to 1 or more, on every colour
+`app/assets/fonts/`), and is readable, at 4.5 to 1 or more, on every color
 a cover can give.
 
-While something loads, grey shapes stand where it will be, shaped like
+While something loads, gray shapes stand where it will be, shaped like
 rows, covers or lines of lyrics. A page with nothing on it says what would
 be there and, where it can, offers the way to it: an empty library has a
 **Find music** button, and a filter that matches nothing a button that
@@ -1216,7 +1216,7 @@ be made no smaller than 360 by 560.
 ### Covers
 
 Albums show their covers wherever they appear: the library, search
-results, Home, the album's own page (large), favourites and playlists,
+results, Home, the album's own page (large), favorites and playlists,
 and the player. The app keeps the pictures it has shown on the device, up
 to about 300 MB (50 MB in a web browser, which holds them in memory),
 dropping those not shown for longest, so they show offline too.
@@ -1263,7 +1263,7 @@ it goes on to where it was heading, or the way it was flicked. Swiped
 sideways, it goes on to the next track or back to the one before.
 
 Behind the mini player, soft bars rise and fall with the music, bass at
-the left, in a deeper shade of the cover's colour, so the names over them
+the left, in a deeper shade of the cover's color, so the names over them
 stay as readable as anywhere. They move only while something plays, settle
 when it pauses, and go with the card as it grows into the player. The
 levels they follow come from the server (see Loudness): for a song played
@@ -1280,7 +1280,7 @@ artist and album (each opening its page, the player making way), the heart
 and "Add to playlist"; Up next, Lyrics, Devices and Party as tabs at the
 right;
 and the seek bar and controls along the foot. Esc closes it. On a phone, it
-takes the cover's colour; the cover is swiped sideways to go on a track or
+takes the cover's color; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek
 bar and controls are under it; and the **Listen party**, **Devices**,
 **Lyrics** and **Up next** buttons at the foot, by the thumb, each show
@@ -1498,7 +1498,7 @@ to reduce motion, pages change without moving. In a window, pages fade,
 and a mouse drags nothing.
 
 An album's, artist's or playlist's page starts with its picture, what it
-is, its name as large as fits and who made it, over its colour; then a
+is, its name as large as fits and who made it, over its color; then a
 round play button and what else can be done with it. While the player is
 on a song played from that page (on an album's, any of its songs), the
 button pauses it, and paused, it plays on from there rather than from the
@@ -1507,12 +1507,12 @@ start. As the page scrolls, the name moves into the bar at the top.
 Wherever a song or an album shows, the names in it lead somewhere: each
 credited artist opens their page, and an album's title opens the album, on
 top of the section you are in. That goes for album pages, search results,
-favourites and playlists, and the player; on a phone, the full player gets
+favorites and playlists, and the player; on a phone, the full player gets
 out of the way first. The menu at the end of a track's row also has "Go to
 album" and "Go to artist" (or one entry per artist, by name, when there are
 several), which work offline too.
 
-An artist's page has their photo, with the credit its licence asks for;
+An artist's page has their photo, with the credit its license asks for;
 what they are, where from and since when; their songs most played on the
 server, under "Popular here", five at first; and everything they have
 released, from MusicBrainz, as a shelf of covers with chips for albums,
@@ -1556,7 +1556,7 @@ The Library has five lists:
   their photos, by name or by how many albums.
 - **Songs**: every track of your albums, most recently added first, or by
   title, artist or album. Tapping one plays the list as it is shown.
-- **Playlists**, as a list or as covers (remembered), with your favourite
+- **Playlists**, as a list or as covers (remembered), with your favorite
   songs first.
 
 Pointed at, an album's or a playlist's cover shows a button that plays it
@@ -1586,9 +1586,9 @@ saying what it gained and what could not be read again, and removes it; a
 playlist's renames, shares or deletes it, or, shared with you, saves a
 copy or stops showing it. None of it needs the album added first; what
 keeps audio (downloading, keeping on the server, finding better audio)
-adds it, so the server keeps it too. Favourite songs have the row too,
+adds it, so the server keeps it too. Favorite songs have the row too,
 without the plus; their Download is the setting that downloads every
-favourite. A refreshed album's cover changes where it is shown at once,
+favorite. A refreshed album's cover changes where it is shown at once,
 on the device too for an album downloaded. An artist's page has Follow,
 and the ticks on their releases mark what is in your library.
 
@@ -1646,7 +1646,7 @@ the songs MusicBrainz found do:
 
 Every song a search finds, from MusicBrainz or YouTube Music, has a heart.
 Hearting one the catalog has not got adds it first, as playing it would,
-and the server keeps a copy, as of every favourite.
+and the server keeps a copy, as of every favorite.
 
 Under the albums MusicBrainz found, the Albums chip lists those it did not,
 from YouTube Music. Tapping one opens it as YouTube Music has it, its songs
@@ -1696,16 +1696,16 @@ the same in every list. The words are the same everywhere too:
 |---|---|---|
 | Waves | Streams | Neither the server nor this device has a copy. It plays by streaming, where the server can. |
 | Cloud with a tick | On your server | The server has its audio, fetched or from the music folder; its format follows, as "FLAC" (on a phone, only in what the mark says when held). |
-| Tick over a line, in colour | Downloaded | This device has its audio too, and plays it without the server. |
+| Tick over a line, in color | Downloaded | This device has its audio too, and plays it without the server. |
 
 While audio is on its way, a track is marked as the server getting it, or
 upgrading it, or as downloading. Offline, a track that is not downloaded is
-marked so and greyed out. A track nothing can play says "No audio".
+marked so and grayed out. A track nothing can play says "No audio".
 
 An album's page sums its tracks up beside the year: "On your server", "10 of
 12 on your server" or "Streams", then "Downloaded" or "Partly downloaded".
 In the library, a cover is marked only where it differs from the usual, on
-the server and not downloaded: downloaded (in colour), partly downloaded,
+the server and not downloaded: downloaded (in color), partly downloaded,
 or only streaming. The server lists with each album how many of its tracks
 it has audio for (`track_count`, `tracks_with_audio` in
 `GET /api/v1/me/albums`).
@@ -1713,7 +1713,7 @@ it has audio for (`track_count`, `tracks_with_audio` in
 ### Home
 
 The app opens on **Home**, with a greeting for the time of day and up to
-eight shortcuts, two to four across: your favourite songs, the albums you
+eight shortcuts, two to four across: your favorite songs, the albums you
 played and added lately, and your playlists, each once. In a window, an
 album's shortcut has a play button that comes up when pointed at. Then
 rows of covers, each scrolling sideways: **New from artists you follow**,
@@ -1745,7 +1745,7 @@ less motion. Pointed at, or to a screen reader, the mark says it in words:
 download also says how fast it comes in place of the audio's format. For an hour after better audio arrives, the mark is a sparkle; an
 upgrade that found nothing better leaves the row as it was, as the track
 plays as before. On an album's page that is anyone's upgrade; elsewhere
-(favourites, playlists), the ones you asked for.
+(favorites, playlists), the ones you asked for.
 
 **Upgrades**, a page like Settings, lists the upgrades you asked for: those
 under way and waiting, in the order they will be dealt with, then those that
@@ -1757,7 +1757,7 @@ unfolded. A row is the track, its artist and the same mark; where there is
 room, a word or two beside it ("Searching", "3rd in line", "MP3 → FLAC",
 "Not upgraded"), or how far along a download is and how fast ("42% · 1.2 MB/s").
 Pressed, it unfolds where it is, one at a time: its three steps as icons
-(search, download, check), coloured by how each stands, then in a line the
+(search, download, check), colored by how each stands, then in a line the
 copy on its way, as "FLAC · 24-bit, 96 kHz · 42 MB · Soulseek", or once
 done what it replaced and when.
 On a phone it also says where it has got to in words. An upgrade that found
@@ -1779,13 +1779,13 @@ The app asks the server every three seconds while any is under way, and
 every minute otherwise. A copy saved on the device is replaced too, the
 next time the album is opened.
 
-### Favourites and playlists
+### Favorites and playlists
 
-- **Favourites.** Every track has a heart: on its row in an album, a
-  playlist or the favourites (in a window, it shows when the row is pointed
-  at, or when the track is a favourite), and beside whatever is playing. On
+- **Favorites.** Every track has a heart: on its row in an album, a
+  playlist or the favorites (in a window, it shows when the row is pointed
+  at, or when the track is a favorite), and beside whatever is playing. On
   a phone the heart is on the mini player and beside the title in the full
-  player, within reach of the thumb. "Favourite songs", first among the playlists, lists
+  player, within reach of the thumb. "Favorite songs", first among the playlists, lists
   them newest first, and tapping one plays them all from there.
 - **Playlists.** The menu at the end of a track's row adds it to a playlist,
   or to a new one made on the spot; the full player has the same button. A playlist plays from the track tapped, can hold a track more than
@@ -1803,7 +1803,7 @@ next time the album is opened.
   changed; its menu can save a copy of your own, or stop showing it.
 
 Both are kept on the server, so they are the same on every device you sign
-in on. Tracks without audio can be favourites and in playlists; they are
+in on. Tracks without audio can be favorites and in playlists; they are
 skipped when playing.
 
 ### Working without the server
@@ -1847,7 +1847,7 @@ library instead.
   limit set, an Android phone hands the system one track at a time, so
   downloads no longer carry on while the app is closed.
 - Removing a download removes its lyrics and its kept cover too, unless
-  another download still needs them, as a downloaded favourite on the same
+  another download still needs them, as a downloaded favorite on the same
   album does.
 - Pages looked at but not saved (albums outside the library, playlists not
   listed, lyrics) are kept a week for use offline, then removed: at start-up
@@ -1861,7 +1861,7 @@ library instead.
   are told what this one plays. It goes when the account signs out.
 - The first sign-in on a device needs the server. After that the app
   remembers who was signed in and trusts that while offline.
-- Favourites and the playlists you have opened are shown from the saved
+- Favorites and the playlists you have opened are shown from the saved
   copy, and play as far as their audio is saved. Hearts still work: a
   change is shown at once, kept on the device, and sent when the server is
   back. Changing playlists needs the server, so their menus are switched
@@ -1876,7 +1876,7 @@ library instead.
   heard, not counting what was skipped by seeking; tracks under 30 seconds
   never count. Plays are sent to the server for recommendations, and wait
   on the device while it is out of reach.
-- Plays and favourite changes still waiting belong to the account that made
+- Plays and favorite changes still waiting belong to the account that made
   them. Signing out gives them a last try of up to three seconds; whatever
   is left stays on the device and is sent when the same account signs in
   there again. Another account signing in drops them unsent.
@@ -1956,7 +1956,7 @@ Without a file named, the log goes in the app's data folder:
 `%APPDATA%\com.modulomusic\modulo\modulo.log` on Windows. Each run is added
 to the end, and a log past 10 MB starts over. Each line is written to the
 file as it happens, so the lines before a crash are there even when the
-crash takes the app down. Sign-in tokens, passwords and keys it recognises
+crash takes the app down. Sign-in tokens, passwords and keys it recognizes
 are hidden, so the file can be shared.
 
 A crash inside a native library, such as libmpv or the keyring, ends the log
@@ -2037,7 +2037,7 @@ flutter test integration_test -d windows
 Four more tests in that folder are skipped unless they are given a running
 server. One plays, seeks and skips through the first album. One downloads
 that album, starts the app again with the network cut off, and plays it from
-the device. One favourites a track, builds and reorders a playlist, plays
+the device. One favorites a track, builds and reorders a playlist, plays
 from it, and removes both again. The fourth, on Windows only, asks Windows
 what it believes is playing and sends the app its pause, play, seek and next
 commands. All need the first album to have at least two playable tracks of
@@ -2069,7 +2069,7 @@ platform by hand, and what has been checked so far.
 Another has the server fetch an album from YouTube Music and plays the first
 track to arrive. It needs a server started with `MODULO_YTDLP`, and it adds
 Nine Inch Nails' "The Slip", which was released under a Creative Commons
-licence, and starts the server fetching all ten of its tracks:
+license, and starts the server fetching all ten of its tracks:
 
 ```bash
 flutter test integration_test/fetch_test.dart -d windows --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4650 --dart-define=MODULO_TEST_FETCH=live

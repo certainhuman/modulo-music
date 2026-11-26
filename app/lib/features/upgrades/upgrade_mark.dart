@@ -293,7 +293,7 @@ class _Ring extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final centre = size.center(Offset.zero);
+    final center = size.center(Offset.zero);
     final radius = (size.shortestSide - _stroke) / 2;
     final start = -math.pi / 2 + turned * 2 * math.pi;
     if (dotted) {
@@ -301,7 +301,7 @@ class _Ring extends CustomPainter {
       for (var i = 0; i < _dots; i++) {
         final angle = start + i * 2 * math.pi / _dots;
         canvas.drawCircle(
-          centre + Offset(math.cos(angle), math.sin(angle)) * radius,
+          center + Offset(math.cos(angle), math.sin(angle)) * radius,
           _stroke / 2,
           dot,
         );
@@ -312,11 +312,11 @@ class _Ring extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = _stroke;
     if (track case final track?) {
-      canvas.drawCircle(centre, radius, line..color = track);
+      canvas.drawCircle(center, radius, line..color = track);
     }
     if (sweep <= 0) return;
     canvas.drawArc(
-      Rect.fromCircle(center: centre, radius: radius),
+      Rect.fromCircle(center: center, radius: radius),
       start,
       sweep.clamp(0, 1) * 2 * math.pi,
       false,

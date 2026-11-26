@@ -61,7 +61,7 @@ RUN curl -fsSL -o /tmp/buildkit.tar.gz \
  && rm /tmp/buildkit.tar.gz
 
 # Everything below belongs to the runner's user, who updates it as it goes:
-# Rust's crates, Flutter's own cache, the Android SDK's licences and parts.
+# Rust's crates, Flutter's own cache, the Android SDK's licenses and parts.
 RUN install -d -o runner -g runner /opt/rust /opt/flutter /opt/android-sdk /state /work
 USER runner
 ENV RUSTUP_HOME=/opt/rust/rustup \

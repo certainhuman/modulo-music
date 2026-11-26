@@ -25,6 +25,29 @@ List<LinkPart> creditParts(List<ArtistCredit> credits, {String? printed}) {
   ];
 }
 
+/// Who else is credited beside those [theirs] picks out, as on their own
+/// page: "ft. B", "ft. B & C" or "ft. B, C & D", each who has a page linking
+/// to it. Empty when nobody else is.
+List<LinkPart> featuredParts(
+  List<ArtistCredit> credits,
+  bool Function(ArtistCredit credit) theirs,
+) {
+  final others = <ArtistCredit>[];
+  for (final credit in credits) {
+    if (theirs(credit) || others.any((other) => other.name == credit.name)) {
+      continue;
+    }
+    others.add(credit);
+  }
+  return [
+    if (others.isNotEmpty) const LinkPart('ft. '),
+    for (final (index, credit) in others.indexed) ...[
+      if (index > 0) LinkPart(index == others.length - 1 ? ' & ' : ', '),
+      LinkPart(credit.name, ArtistPlace.of(credit)),
+    ],
+  ];
+}
+
 /// [parts] joined by [separator], leaving out empty groups.
 List<LinkPart> joinParts(
   Iterable<List<LinkPart>> groups, {

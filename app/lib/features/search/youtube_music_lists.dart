@@ -255,8 +255,40 @@ class YoutubeMusicAlbumTile extends ConsumerWidget {
   }
 }
 
+/// Plays an album from YouTube Music from its start: as the catalog has it,
+/// if it has it as [albumId], or else as its page does, each song streamed.
+/// Says why not if it cannot.
+Future<void> playYoutubeMusicAlbum(
+  Acting acting,
+  YoutubeMusicAlbum album, {
+  String? albumId,
+}) async {
+  if (albumId != null) {
+    return playCatalogAlbum(acting, albumId, title: album.title);
+  }
+  final container = acting.container;
+  void say(String message) => acting.messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+  try {
+    final preview = await container
+        .read(serverApiProvider)
+        .previewLink(album.link);
+    if (preview.tracks.isEmpty) {
+      say('Nothing on "${album.title}" can be played now.');
+    } else {
+      await container
+          .read(playbackProvider.notifier)
+          .playList(linkItems(albumPlace(album), preview), startAt: 0);
+    }
+  } on ServerException catch (error) {
+    say('Could not play "${album.title}". ${error.message}');
+  }
+}
+
 /// An album from YouTube Music, as a cover on a shelf. One the catalog has
-/// already opens as the catalog has it.
+/// already opens as the catalog has it. On an artist's page its play button
+/// plays it, as their releases from MusicBrainz do.
 class YoutubeMusicAlbumCover extends ConsumerWidget {
   const YoutubeMusicAlbumCover({
     super.key,
@@ -277,10 +309,20 @@ class YoutubeMusicAlbumCover extends ConsumerWidget {
     final picture = album.picture;
     final catalogId = album.catalogId;
     final added = ref.watch(
-      linkAddsProvider.select((adds) => adds[album.link] is AlbumAdded),
+      linkAddsProvider.select(
+        (adds) => switch (adds[album.link]) {
+          AlbumAdded(:final albumId) => albumId,
+          _ => null,
+        },
+      ),
     );
     final inLibrary =
         catalogId != null && ref.watch(inLibraryProvider).contains(catalogId);
+    final albumId = added ?? catalogId;
+    final canPlay =
+        onArtistsPage &&
+        (albumId != null ||
+            (ref.watch(onlineProvider) && ref.watch(canStreamProvider)));
     return CoverTile(
       art: picture == null ? null : ArtSource.remote(picture),
       title: album.title,
@@ -292,7 +334,14 @@ class YoutubeMusicAlbumCover extends ConsumerWidget {
         else if (album.kind != 'Album')
           album.kind,
       ].join(' · '),
-      badge: added || inLibrary ? inLibraryBadge : null,
+      badge: added != null || inLibrary ? inLibraryBadge : null,
+      onPlay: canPlay
+          ? () => playYoutubeMusicAlbum(
+              actingOf(context),
+              album,
+              albumId: albumId,
+            )
+          : null,
       onTap: () => openPlace(
         ref,
         catalogId == null

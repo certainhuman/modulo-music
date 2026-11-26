@@ -173,8 +173,8 @@ class TrackMenu extends ConsumerWidget {
   }
 }
 
-/// A row for a track shown away from its album: in favorites or in a
-/// playlist.
+/// A row for a track shown away from its album: in favorites, in a
+/// playlist, or among an artist's popular songs.
 class ListedTrackTile extends ConsumerWidget {
   const ListedTrackTile({
     super.key,
@@ -182,6 +182,7 @@ class ListedTrackTile extends ConsumerWidget {
     required this.onPlay,
     this.more = const [],
     this.handle,
+    this.theirs,
   });
 
   final ListedTrack listed;
@@ -194,6 +195,11 @@ class ListedTrackTile extends ConsumerWidget {
 
   /// A drag handle, where rows can be reordered.
   final Widget? handle;
+
+  /// On an artist's page, which of a track's credits are theirs. Its second
+  /// line then names only who else is on it, as "ft. B & C", and it has
+  /// none if nobody is; the album keeps its column on a wide screen.
+  final bool Function(ArtistCredit credit)? theirs;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -230,6 +236,14 @@ class ListedTrackTile extends ConsumerWidget {
     };
     // Why a row that cannot be played is grayed out.
     final status = availability == Availability.none ? 'No audio' : null;
+    // Where the artist cannot be told among its credits, they all stand.
+    final featured = switch (theirs) {
+      final theirs? when track.artists.any(theirs) => featuredParts(
+        track.artists,
+        theirs,
+      ),
+      _ => null,
+    };
 
     return TrackRow(
       enabled: saved || (online && (track.isPlayable || streaming)),
@@ -237,17 +251,21 @@ class ListedTrackTile extends ConsumerWidget {
       playing: isCurrent && playing,
       leading: TrackCover(listed.art),
       title: track.title,
-      subtitle: LinkedText(
-        joinParts([
-          creditParts(track.artists, printed: track.artist),
-          if (listed.albumLink case (final title, final place)?)
-            [LinkPart(title, place)],
-        ]),
-      ),
+      subtitle: switch (featured) {
+        null => LinkedText(
+          joinParts([
+            creditParts(track.artists, printed: track.artist),
+            if (listed.albumLink case (final title, final place)?)
+              [LinkPart(title, place)],
+          ]),
+        ),
+        [] => null,
+        _ => LinkedText(featured),
+      },
       // On a wide screen, the album has a column of its own.
-      wideSubtitle: LinkedText(
-        creditParts(track.artists, printed: track.artist),
-      ),
+      wideSubtitle: featured == null
+          ? LinkedText(creditParts(track.artists, printed: track.artist))
+          : null,
       album: switch (listed.albumLink) {
         (final title, final place)? => LinkedText([
           LinkPart(title, place),

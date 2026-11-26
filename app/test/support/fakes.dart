@@ -1193,6 +1193,22 @@ class FakeServer {
     return page;
   }
 
+  /// The songs credited to the catalog artist [artistId], played most
+  /// first, as the "Popular here" of their page from YouTube Music.
+  List<Map<String, dynamic>> _popularOf(String artistId) {
+    final played = playCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return [
+      for (final MapEntry(:key) in played)
+        if (_listed(key) case final listed?)
+          if ((listed['artists'] as List<dynamic>).any(
+            (credit) =>
+                (credit as Map<String, dynamic>)['artist_id'] == artistId,
+          ))
+            listed,
+    ];
+  }
+
   /// The recordings the server was asked to make sure can play, in order.
   final readyChecks = <String>[];
 
@@ -2645,7 +2661,7 @@ class FakeServer {
           'picture': found['picture'],
           'following': followingOf(me.username).contains(artistId),
           'releases': found['releases'] ?? <dynamic>[],
-          'popular': <dynamic>[],
+          'popular': _popularOf(artistId),
         });
       case ('GET', ['api', 'v1', 'metadata', 'artists', final musicbrainzId]):
         artistPages.add(musicbrainzId);

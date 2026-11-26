@@ -131,21 +131,34 @@ Future<void> playAlbum(
   WidgetRef ref,
   Album album, {
   bool shuffle = false,
+}) => playCatalogAlbum(
+  actingOf(context),
+  album.id,
+  title: album.title,
+  shuffle: shuffle,
+);
+
+/// [playAlbum] for an album of the catalog known by its ID and [title], as
+/// one of an artist's releases is.
+Future<void> playCatalogAlbum(
+  Acting acting,
+  String albumId, {
+  required String title,
+  bool shuffle = false,
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
   final AlbumDetail detail;
   try {
-    detail = await ref.read(albumProvider(album.id).future);
+    detail = await acting.container.read(albumProvider(albumId).future);
   } on ServerException catch (error) {
-    messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    acting.messenger.showSnackBar(SnackBar(content: Text(error.message)));
     return;
   }
-  final played = await ref
+  final played = await acting.container
       .read(playbackProvider.notifier)
       .playWholeAlbum(detail, shuffle: shuffle);
   if (!played) {
-    messenger.showSnackBar(
-      SnackBar(content: Text('Nothing on "${album.title}" can be played now.')),
+    acting.messenger.showSnackBar(
+      SnackBar(content: Text('Nothing on "$title" can be played now.')),
     );
   }
 }

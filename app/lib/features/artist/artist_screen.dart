@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/library_editor.dart';
+import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/features/search/album_preview_page.dart';
 import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/offline/connection.dart';
@@ -185,6 +188,21 @@ class _Artist {
 
   /// Where [releases] come from, for saying there are none.
   final String releasesFrom;
+
+  /// Whether [credit], on one of their songs, is theirs rather than someone
+  /// else's on it: by ID, or by name where no ID tells.
+  bool isTheirs(ArtistCredit credit) {
+    if ((credit.artistId, catalogId) case (final theirs?, final ours?)) {
+      return theirs == ours;
+    }
+    if ((credit.musicbrainzId, musicbrainzId) case (
+      final theirs?,
+      final ours?,
+    )) {
+      return theirs == ours;
+    }
+    return credit.name == name;
+  }
 
   /// "1991–2003", "Born 1970", "Since 1991".
   static String? _years(String? kind, String? begin, String? end) {
@@ -420,6 +438,7 @@ class _DiscographyState extends ConsumerState<_Discography> {
             itemBuilder: (context, index) => ListedTrackTile(
               listed: popular[index],
               onPlay: () => playPopular(index),
+              theirs: artist.isTheirs,
             ),
           ),
           if (artist.popular.length > 5)
@@ -654,8 +673,41 @@ class _SectionTitle extends StatelessWidget {
       SliverToBoxAdapter(child: SectionTitle(title));
 }
 
+/// Plays one of an artist's releases from its start: as the catalog has it,
+/// or else streamed as adding it would bring it in, as its page plays it.
+/// Says why not if it cannot.
+Future<void> playRelease(
+  Acting acting,
+  ArtistRelease release, {
+  String? catalogId,
+}) async {
+  if (catalogId != null) {
+    return playCatalogAlbum(acting, catalogId, title: release.title);
+  }
+  final container = acting.container;
+  void say(String message) => acting.messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+  try {
+    final album = await container.read(
+      albumPreviewProvider(release.musicbrainzId).future,
+    );
+    if (album.catalogId case final id?) {
+      await playCatalogAlbum(acting, id, title: release.title);
+    } else if (album.tracks.isEmpty) {
+      say('Nothing on "${release.title}" can be played now.');
+    } else {
+      await container.read(playbackProvider.notifier).playPreview(album);
+    }
+  } on ServerException catch (error) {
+    say('Could not play "${release.title}". ${error.message}');
+  }
+}
+
 /// One of an artist's releases, marked if it is in the library, opening as
-/// the library has it or as adding it would bring it in.
+/// the library has it or as adding it would bring it in. Its play button
+/// plays it either way: one not in the catalog streams, so only while it
+/// can.
 class ReleaseTile extends ConsumerWidget {
   const ReleaseTile({super.key, required this.release, this.titleLines = 2});
 
@@ -670,6 +722,9 @@ class ReleaseTile extends ConsumerWidget {
       release.musicbrainzId,
       release.catalogId,
     );
+    final canPlay =
+        catalogId != null ||
+        (ref.watch(onlineProvider) && ref.watch(canStreamProvider));
     return CoverTile(
       art: ArtSource.releaseGroup(release.musicbrainzId),
       title: release.title,
@@ -681,6 +736,9 @@ class ReleaseTile extends ConsumerWidget {
       badge:
           catalogId != null && ref.watch(inLibraryProvider).contains(catalogId)
           ? inLibraryBadge
+          : null,
+      onPlay: canPlay
+          ? () => playRelease(actingOf(context), release, catalogId: catalogId)
           : null,
       onTap: () => openPlace(
         ref,
@@ -758,6 +816,7 @@ class _AlbumTile extends ConsumerWidget {
       art: ArtSource.album(album.id),
       title: album.title,
       detail: [?album.year, ?album.kind].join(' · '),
+      onPlay: () => playAlbum(context, ref, album),
       onTap: () => openPlace(
         ref,
         AlbumPlace(catalogId: album.id, musicbrainzId: album.musicbrainzId),

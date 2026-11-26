@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
+import 'package:modulo/features/search/album_cover.dart';
 import 'package:modulo/features/search/found_tracks.dart';
 import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/features/search/search.dart';
@@ -918,7 +919,15 @@ class _AllResults extends ConsumerWidget {
               child: const Text('Show all'),
             ),
             count: foundAlbums.length,
-            tile: (index) => _AlbumCover(album: foundAlbums[index]),
+            tile: (index) {
+              final album = foundAlbums[index];
+              return AlbumCover(
+                title: album.title,
+                detail: [?album.year, album.artist].join(' · '),
+                musicbrainzId: album.musicbrainzId,
+                catalogId: album.catalogId,
+              );
+            },
           ),
         // Apart, as MusicBrainz may have the same album by another name.
         if (albumsFromYoutubeMusic.isNotEmpty)
@@ -1071,32 +1080,6 @@ class _TopCard extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// An album found, as a cover on the albums shelf.
-class _AlbumCover extends ConsumerWidget {
-  const _AlbumCover({required this.album});
-
-  final AlbumSearchResult album;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
-    return CoverTile(
-      art: ArtSource.releaseGroup(album.musicbrainzId),
-      title: album.title,
-      titleLines: 1,
-      detail: [?album.year, album.artist].join(' · '),
-      badge:
-          catalogId != null && ref.watch(inLibraryProvider).contains(catalogId)
-          ? inLibraryBadge
-          : null,
-      onTap: () => openPlace(
-        ref,
-        AlbumPlace(catalogId: catalogId, musicbrainzId: album.musicbrainzId),
       ),
     );
   }

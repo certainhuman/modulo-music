@@ -3,10 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/library_editor.dart';
-import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
-import 'package:modulo/features/search/album_preview_page.dart';
-import 'package:modulo/features/search/search_page.dart';
+import 'package:modulo/features/search/album_cover.dart';
 import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -673,79 +671,25 @@ class _SectionTitle extends StatelessWidget {
       SliverToBoxAdapter(child: SectionTitle(title));
 }
 
-/// Plays one of an artist's releases from its start: as the catalog has it,
-/// or else streamed as adding it would bring it in, as its page plays it.
-/// Says why not if it cannot.
-Future<void> playRelease(
-  Acting acting,
-  ArtistRelease release, {
-  String? catalogId,
-}) async {
-  if (catalogId != null) {
-    return playCatalogAlbum(acting, catalogId, title: release.title);
-  }
-  final container = acting.container;
-  void say(String message) => acting.messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
-  try {
-    final album = await container.read(
-      albumPreviewProvider(release.musicbrainzId).future,
-    );
-    if (album.catalogId case final id?) {
-      await playCatalogAlbum(acting, id, title: release.title);
-    } else if (album.tracks.isEmpty) {
-      say('Nothing on "${release.title}" can be played now.');
-    } else {
-      await container.read(playbackProvider.notifier).playPreview(album);
-    }
-  } on ServerException catch (error) {
-    say('Could not play "${release.title}". ${error.message}');
-  }
-}
-
-/// One of an artist's releases, marked if it is in the library, opening as
-/// the library has it or as adding it would bring it in. Its play button
-/// plays it either way: one not in the catalog streams, so only while it
-/// can.
-class ReleaseTile extends ConsumerWidget {
+/// One of an artist's releases, as the cover albums have wherever they may
+/// not be in the catalog.
+class ReleaseTile extends StatelessWidget {
   const ReleaseTile({super.key, required this.release, this.titleLines = 2});
 
   final ArtistRelease release;
   final int titleLines;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Added since the page was made, perhaps from here.
-    final catalogId = catalogIdOf(
-      ref,
-      release.musicbrainzId,
-      release.catalogId,
-    );
-    final canPlay =
-        catalogId != null ||
-        (ref.watch(onlineProvider) && ref.watch(canStreamProvider));
-    return CoverTile(
-      art: ArtSource.releaseGroup(release.musicbrainzId),
-      title: release.title,
-      titleLines: titleLines,
-      detail: [
-        ?release.year,
-        if (ReleaseSection.of(release) == ReleaseSection.singles) ?release.kind,
-      ].join(' · '),
-      badge:
-          catalogId != null && ref.watch(inLibraryProvider).contains(catalogId)
-          ? inLibraryBadge
-          : null,
-      onPlay: canPlay
-          ? () => playRelease(actingOf(context), release, catalogId: catalogId)
-          : null,
-      onTap: () => openPlace(
-        ref,
-        AlbumPlace(catalogId: catalogId, musicbrainzId: release.musicbrainzId),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AlbumCover(
+    title: release.title,
+    titleLines: titleLines,
+    detail: [
+      ?release.year,
+      if (ReleaseSection.of(release) == ReleaseSection.singles) ?release.kind,
+    ].join(' · '),
+    musicbrainzId: release.musicbrainzId,
+    catalogId: release.catalogId,
+  );
 }
 
 /// What else can be done with an artist: a radio of them, where MusicBrainz

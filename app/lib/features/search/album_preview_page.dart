@@ -34,6 +34,35 @@ final albumPreviewProvider = FutureProvider.family<AlbumPreview, String>(
       ref.watch(serverApiProvider).albumPreview(musicbrainzId),
 );
 
+/// Plays the album with the MusicBrainz release group [musicbrainzId] from
+/// its start, without opening it: as the catalog has it, if it has it by
+/// now, or else streamed as adding it would bring it in, as its page plays
+/// it. [title] is what it is called, to say why not if it cannot be played.
+Future<void> playReleaseGroup(
+  Acting acting,
+  String musicbrainzId, {
+  required String title,
+}) async {
+  final container = acting.container;
+  void say(String message) => acting.messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+  try {
+    final album = await container.read(
+      albumPreviewProvider(musicbrainzId).future,
+    );
+    if (album.catalogId case final id?) {
+      await playCatalogAlbum(acting, id, title: title);
+    } else if (album.tracks.isEmpty) {
+      say('Nothing on "$title" can be played now.');
+    } else {
+      await container.read(playbackProvider.notifier).playPreview(album);
+    }
+  } on ServerException catch (error) {
+    say('Could not play "$title". ${error.message}');
+  }
+}
+
 /// An album not in the library: its tracks, which play by streaming where
 /// the server can, and a button to add it.
 class AlbumPreviewPage extends ConsumerWidget {

@@ -1,10 +1,15 @@
 // Home: where the app opens, with rows of covers to start from.
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/home/shortcuts.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/widgets/shelf.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -87,6 +92,95 @@ Future<void> _scrollTo(WidgetTester tester, Finder finder) async {
 
 Finder _cover(String title) =>
     find.ancestor(of: find.text(title), matching: find.byType(CoverTile));
+
+/// Suggestions to play from: an album played lately that is in the catalog
+/// but not the library ([notInLibrary], "Long Player"), and a row of albums
+/// like an artist's, one in the catalog and one not.
+Map<String, dynamic> _toPlay(String notInLibrary) => {
+  'sections': [
+    {
+      'kind': 'jump_back_in',
+      'title': 'Jump back in',
+      'albums': [
+        _album(
+          title: 'Long Player',
+          artist: 'The Long Band',
+          catalogId: notInLibrary,
+        ),
+      ],
+    },
+    {
+      'kind': 'similar_artists',
+      'title': 'Artists like Radiohead',
+      'albums': [
+        _album(
+          title: 'OK Computer',
+          artist: 'Radiohead',
+          catalogId: okComputerAlbumId,
+        ),
+        _album(
+          title: 'Pablo Honey',
+          artist: 'Radiohead',
+          musicbrainzId: pabloHoneyMusicbrainzId,
+        ),
+      ],
+    },
+  ],
+};
+
+/// A server suggesting [_toPlay], with a playlist, streaming if [streaming].
+FakeServer _serverToPlay({bool streaming = false}) {
+  final server = FakeServer()..streamingAvailable = streaming;
+  final longPlayer = server.addLongAlbum(count: 3);
+  server.libraryOf('admin').removeWhere((entry) => entry.$1 == longPlayer);
+  server
+    ..addPlaylist('Road Trip', [paranoidAndroidTrackId])
+    ..recommendations = _toPlay(longPlayer);
+  return server;
+}
+
+/// The cover titled [title] in the row titled [row].
+Finder _coverIn(String row, String title) => find.descendant(
+  of: find.byWidgetPredicate(
+    (widget) => widget is Shelf && widget.title == row,
+  ),
+  matching: _cover(title),
+);
+
+/// The shortcut titled [title] at the top of Home.
+Finder _shortcut(String title) => find.ancestor(
+  of: find.descendant(
+    of: find.byType(ShortcutGrid),
+    matching: find.text(title),
+  ),
+  matching: find.byType(InkWell),
+);
+
+/// A mouse, out of the way until it is moved.
+Future<TestGesture> _mouse(WidgetTester tester) async {
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: Offset.zero);
+  addTearDown(mouse.removePointer);
+  return mouse;
+}
+
+/// Points [mouse] at [target], to bring up its play button, and returns
+/// the button for [title] there, if it has one.
+Future<Finder> _pointAt(
+  WidgetTester tester,
+  TestGesture mouse,
+  Finder target,
+  String title,
+) async {
+  await _scrollTo(tester, target);
+  await mouse.moveTo(tester.getCenter(target));
+  await tester.pumpAndSettle();
+  return find.descendant(of: target, matching: find.byTooltip('Play $title'));
+}
+
+PlaybackState _playback(WidgetTester tester) => ProviderScope.containerOf(
+  tester.element(find.byType(AdaptiveShell, skipOffstage: false)),
+).read(playbackProvider);
 
 void main() {
   testWidgets('the app opens on Home', (tester) async {
@@ -221,5 +315,94 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  group('covers play from the button over them, as albums do elsewhere', () {
+    testWidgets('one suggested from the catalog plays as it has it', (
+      tester,
+    ) async {
+      final app = await pumpApp(
+        tester,
+        desktop,
+        server: _serverToPlay(),
+        start: Destination.home,
+      );
+      final mouse = await _mouse(tester);
+
+      final play = await _pointAt(
+        tester,
+        mouse,
+        _coverIn('Artists like Radiohead', 'OK Computer'),
+        'OK Computer',
+      );
+      expect(play, findsOneWidget);
+      await tester.tap(play);
+      await tester.pumpAndSettle();
+
+      expect(app.engine.queue, isNotEmpty);
+      // From the first that has audio, without leaving Home.
+      expect(_playback(tester).current?.track.id, paranoidAndroidTrackId);
+      expect(find.text('Artists like Radiohead'), findsOneWidget);
+      // One not in the catalog only streams, which this server cannot do.
+      expect(
+        await _pointAt(
+          tester,
+          mouse,
+          _coverIn('Artists like Radiohead', 'Pablo Honey'),
+          'Pablo Honey',
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('one not in the catalog streams as its page plays it', (
+      tester,
+    ) async {
+      final server = _serverToPlay(streaming: true);
+      await pumpApp(tester, desktop, server: server, start: Destination.home);
+      final mouse = await _mouse(tester);
+
+      await tester.tap(
+        await _pointAt(
+          tester,
+          mouse,
+          _coverIn('Artists like Radiohead', 'Pablo Honey'),
+          'Pablo Honey',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(server.previews, [pabloHoneyMusicbrainzId]);
+      expect(server.readyChecks, hasLength(1));
+      final playback = _playback(tester);
+      expect(playback.current?.track.title, 'You');
+      expect(playback.queue.map((item) => item.track.title), contains('Creep'));
+      expect(find.text('Artists like Radiohead'), findsOneWidget);
+    });
+
+    testWidgets('a shortcut to an album not in the library, or a playlist', (
+      tester,
+    ) async {
+      await pumpApp(
+        tester,
+        desktop,
+        server: _serverToPlay(),
+        start: Destination.home,
+      );
+      final mouse = await _mouse(tester);
+
+      await tester.tap(
+        await _pointAt(tester, mouse, _shortcut('Long Player'), 'Long Player'),
+      );
+      await tester.pumpAndSettle();
+      expect(_playback(tester).current?.track.title, 'Song 001');
+
+      await tester.tap(
+        await _pointAt(tester, mouse, _shortcut('Road Trip'), 'Road Trip'),
+      );
+      await tester.pumpAndSettle();
+      expect(_playback(tester).current?.track.id, paranoidAndroidTrackId);
+      expect(find.byType(ShortcutGrid), findsOneWidget);
+    });
   });
 }

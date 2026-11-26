@@ -2,12 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/album_actions.dart';
+import 'package:modulo/features/library/list_actions.dart';
+import 'package:modulo/features/library/playlist_actions.dart';
+import 'package:modulo/features/search/album_cover.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/home/shortcuts.dart';
-import 'package:modulo/features/library/library_editor.dart';
-import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
@@ -146,7 +147,6 @@ List<Shortcut> _shortcuts(
   List<RecommendationSection> sections,
   List<Album> added,
 ) {
-  final library = {for (final album in added) album.id: album};
   final favorites = ref.watch(favoritesProvider).value ?? const [];
   final playlists = ref.watch(playlistsProvider).value ?? const [];
   final shortcuts = <Shortcut>[];
@@ -160,15 +160,12 @@ List<Shortcut> _shortcuts(
     }
   }
 
-  Shortcut album(String id, String title, String? musicbrainzId) {
-    final inLibrary = library[id];
-    return Shortcut(
-      title: title,
-      art: CoverArt(ArtSource.album(id)),
-      place: AlbumPlace(catalogId: id, musicbrainzId: musicbrainzId),
-      play: inLibrary == null ? null : () => playAlbum(context, ref, inLibrary),
-    );
-  }
+  Shortcut album(String id, String title, String? musicbrainzId) => Shortcut(
+    title: title,
+    art: CoverArt(ArtSource.album(id)),
+    place: AlbumPlace(catalogId: id, musicbrainzId: musicbrainzId),
+    play: () => playCatalogAlbum(actingOf(context), id, title: title),
+  );
 
   if (favorites.isNotEmpty) {
     add(
@@ -195,6 +192,12 @@ List<Shortcut> _shortcuts(
         title: playlist.name,
         art: playlist.art,
         place: PlaylistPlace(playlist.id),
+        play: () => playPlaylist(
+          context,
+          ref,
+          PlaylistPlace(playlist.id),
+          name: playlist.name,
+        ),
       ),
     );
   }
@@ -205,49 +208,27 @@ List<Shortcut> _shortcuts(
 }
 
 /// A section of suggested albums: from the catalog, or to be added.
-class _SuggestionRow extends ConsumerWidget {
+class _SuggestionRow extends StatelessWidget {
   const _SuggestionRow({required this.section});
 
   final RecommendationSection section;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final inLibrary = ref.watch(inLibraryProvider);
+  Widget build(BuildContext context) {
     final albums = section.albums;
     return Shelf(
       title: section.title,
       count: albums.length,
       tile: (index) {
         final album = albums[index];
-        final musicbrainzId = album.musicbrainzId;
-        // Added since the suggestions were made, perhaps from here.
-        final catalogId = musicbrainzId == null
-            ? album.catalogId
-            : catalogIdOf(ref, musicbrainzId, album.catalogId);
-        return CoverTile(
-          art: switch ((catalogId, musicbrainzId)) {
-            (final id?, _) => ArtSource.album(id),
-            (null, final id?) => ArtSource.releaseGroup(id),
-            _ => null,
-          },
+        return AlbumCover(
           title: album.title,
           detail: switch (album.released) {
             final released? => '${album.artist} · $released',
             null => album.artist,
           },
-          titleLines: 1,
-          badge: catalogId != null && inLibrary.contains(catalogId)
-              ? inLibraryBadge
-              : null,
-          onTap: catalogId == null && musicbrainzId == null
-              ? () {}
-              : () => openPlace(
-                  ref,
-                  AlbumPlace(
-                    catalogId: catalogId,
-                    musicbrainzId: musicbrainzId,
-                  ),
-                ),
+          musicbrainzId: album.musicbrainzId,
+          catalogId: album.catalogId,
         );
       },
     );

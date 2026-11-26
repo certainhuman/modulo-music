@@ -3,10 +3,15 @@
 // column.
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/home/shortcuts.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/widgets/shelf.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -87,6 +92,52 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Top result'), findsNothing);
       expect(app.server.searches, hasLength(3));
+    });
+
+    testWidgets('an album found plays from the button over its cover', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop);
+      await tester.tap(inNavigation('Search'));
+      await tester.pumpAndSettle();
+      await _search(tester, 'radiohead');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      /// Points at the album titled [title] on the albums shelf, and gives
+      /// the button that comes up over it, if one does.
+      Future<Finder> pointAt(String title) async {
+        final cover = find.descendant(
+          of: find.byWidgetPredicate(
+            (widget) => widget is Shelf && widget.title == 'Albums',
+          ),
+          matching: find.ancestor(
+            of: find.text(title),
+            matching: find.byType(CoverTile),
+          ),
+        );
+        await scrollTo(tester, cover);
+        await mouse.moveTo(tester.getCenter(cover));
+        await tester.pumpAndSettle();
+        return find.descendant(
+          of: cover,
+          matching: find.byTooltip('Play $title'),
+        );
+      }
+
+      await tester.tap(await pointAt('OK Computer'));
+      await tester.pumpAndSettle();
+
+      expect(app.engine.queue, isNotEmpty);
+      // As the catalog has it, from the first that has audio, still here.
+      final playback = ProviderScope.containerOf(
+        tester.element(find.byType(AdaptiveShell, skipOffstage: false)),
+      ).read(playbackProvider);
+      expect(playback.current?.track.id, paranoidAndroidTrackId);
+      expect(find.text('Top result'), findsOneWidget);
+      // One not in the catalog only streams, which this server cannot do.
+      expect(await pointAt('Pablo Honey'), findsNothing);
     });
 
     testWidgets('remembers what was searched for, to search for again', (

@@ -135,11 +135,15 @@ class NowPlayingPanel extends ConsumerWidget {
                   child: Semantics(
                     header: true,
                     child: IgnorePointer(
-                      child: Text(
-                        title.isEmpty ? panel.title : title,
-                        style: theme.textTheme.titleMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: _Crossfade(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          title.isEmpty ? panel.title : title,
+                          key: ValueKey(title.isEmpty ? panel.title : title),
+                          style: theme.textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),
@@ -155,23 +159,72 @@ class NowPlayingPanel extends ConsumerWidget {
           ),
         ),
         Expanded(
-          child: switch (panel) {
-            // Whatever plays, and with nothing playing: what another
-            // device has can be brought here. The volume of the one
-            // controlled is in the player bar under it.
-            RightPanel.devices => const DevicesList(volume: false),
-            RightPanel.party => const PartyList(),
-            _ when current == null => Center(
-              child: Text('Nothing playing', style: theme.textTheme.bodySmall),
+          child: _Crossfade(
+            child: KeyedSubtree(
+              key: ValueKey(panel),
+              child: switch (panel) {
+                // Whatever plays, and with nothing playing: what another
+                // device has can be brought here. The volume of the one
+                // controlled is in the player bar under it.
+                RightPanel.devices => const DevicesList(volume: false),
+                RightPanel.party => const PartyList(),
+                _ when current == null => Center(
+                  child: Text(
+                    'Nothing playing',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+                RightPanel.queue => const QueueView(),
+                RightPanel.lyrics => const LyricsView(),
+                RightPanel.nowPlaying => _NowPlaying(current: current),
+              },
             ),
-            RightPanel.queue => const QueueView(),
-            RightPanel.lyrics => const LyricsView(),
-            RightPanel.nowPlaying => _NowPlaying(current: current),
-          },
+          ),
         ),
       ],
     );
   }
+}
+
+/// [child], faded across from what it was when its key changes, as when
+/// the panel goes from one thing to another; at once with as little motion
+/// as can be.
+class _Crossfade extends StatelessWidget {
+  const _Crossfade({
+    required this.child,
+    this.alignment = AlignmentDirectional.topStart,
+  });
+
+  final Widget child;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: Motion.reduced(context) ? Duration.zero : Motion.page,
+    // What goes is only seen going: not pressed, nor told of.
+    transitionBuilder: (child, shown) => FadeTransition(
+      opacity: shown,
+      child: ListenableBuilder(
+        listenable: shown,
+        builder: (context, child) {
+          final going = shown.status == AnimationStatus.reverse;
+          return IgnorePointer(
+            ignoring: going,
+            child: ExcludeSemantics(excluding: going, child: child),
+          );
+        },
+        child: child,
+      ),
+    ),
+    layoutBuilder: (current, previous) => Stack(
+      alignment: alignment,
+      fit: alignment == AlignmentDirectional.topStart
+          ? StackFit.expand
+          : StackFit.loose,
+      children: [...previous, ?current],
+    ),
+    child: child,
+  );
 }
 
 class _NowPlaying extends ConsumerWidget {

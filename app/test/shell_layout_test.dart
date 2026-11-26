@@ -5,8 +5,10 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
@@ -14,6 +16,8 @@ import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/social/party_list.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -791,6 +795,173 @@ void main() {
       resize(tester, desktop);
       await tester.pumpAndSettle();
       expect(find.byType(NowPlayingPanel), findsOneWidget);
+    });
+
+    /// Opens [panel] at the right, as its button in the player bar does.
+    void show(WidgetTester tester, RightPanel panel) =>
+        ProviderScope.containerOf(tester.element(find.byType(Sidebar)))
+            .read(rightPanelProvider.notifier)
+            .show(panel);
+
+    testWidgets('the panel opens and closes in one movement, what is in it '
+        'staying in its place and fading, and the page follows its edge', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, motion: true);
+      Future<void> wait() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      await wait();
+      final page = find.byType(CurrentPage);
+      final panel = find.byType(NowPlayingPanel);
+      final pageAlone = tester.getSize(page).width;
+      final pageStart = tester.getRect(page).left;
+      final pageEnd = tester.getRect(page).right;
+      // Open, the panel and the gap before it.
+      const taken = 340 + Space.sm;
+      // In how many frames what is in it is part faded.
+      var fading = 0;
+
+      /// Where the page ends in each frame on the way, until it is at rest.
+      Future<List<double>> go() async {
+        fading = 0;
+        final ends = [tester.getRect(page).right];
+        // The first frame only starts the clock.
+        await tester.pump(const Duration(milliseconds: 16));
+        for (var frame = 0; frame < 30; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          final end = tester.getRect(page).right;
+          ends.add(end);
+          // The page's start stays, and its end is the panel's edge.
+          expect(tester.getRect(page).left, pageStart);
+          if (panel.evaluate().isEmpty) continue;
+          // Laid out as wide as it is open all the way, in its place at the
+          // window's edge, rather than moved or laid out again.
+          expect(
+            tester.getRect(panel),
+            rectMoreOrLessEquals(
+              Rect.fromLTRB(
+                desktop.width - Space.sm - 340,
+                Space.sm,
+                desktop.width - Space.sm,
+                tester.getRect(panel).bottom,
+              ),
+            ),
+          );
+          final shown = tester
+              .widgetList<Opacity>(
+                find.ancestor(of: panel, matching: find.byType(Opacity)),
+              )
+              .fold(1.0, (shown, opacity) => shown * opacity.opacity);
+          // Nothing of it shows while only a sliver of it is open.
+          if ((pageEnd - end) / taken < 0.3) expect(shown, 0);
+          if (shown > 0.02 && shown < 0.98) fading++;
+        }
+        return ends;
+      }
+
+      show(tester, RightPanel.queue);
+      final opening = await go();
+      var onTheWay = 0;
+      for (var frame = 1; frame < opening.length; frame++) {
+        expect(opening[frame], lessThanOrEqualTo(opening[frame - 1]));
+        // No more than a sixth of the way in a frame.
+        expect(opening[frame - 1] - opening[frame], lessThan(taken / 6));
+        if (opening[frame] < opening.first && opening[frame] > opening.last) {
+          onTheWay++;
+        }
+      }
+      expect(onTheWay, greaterThanOrEqualTo(10));
+      expect(fading, greaterThanOrEqualTo(6));
+      expect(opening.first - opening.last, taken);
+      expect(tester.getSize(page).width, pageAlone - taken);
+      expect(tester.getSize(panel).width, 340);
+
+      await tester.tap(find.byTooltip('Close the panel'));
+      final closing = await go();
+      onTheWay = 0;
+      for (var frame = 1; frame < closing.length; frame++) {
+        expect(closing[frame], greaterThanOrEqualTo(closing[frame - 1]));
+        expect(closing[frame] - closing[frame - 1], lessThan(taken / 6));
+        if (closing[frame] > closing.first && closing[frame] < closing.last) {
+          onTheWay++;
+        }
+      }
+      expect(onTheWay, greaterThanOrEqualTo(10));
+      expect(fading, greaterThanOrEqualTo(6));
+      expect(panel, findsNothing);
+      expect(tester.getSize(page).width, pageAlone);
+    });
+
+    testWidgets('from one panel to another, what is in it fades across', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, motion: true);
+      Future<void> wait() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      show(tester, RightPanel.devices);
+      await wait();
+      final panelAt = tester.getRect(find.byType(NowPlayingPanel));
+      double shownOf(Finder finder) => tester
+          .widgetList<FadeTransition>(
+            find.ancestor(of: finder, matching: find.byType(FadeTransition)),
+          )
+          .fold(1.0, (shown, fade) => shown * fade.opacity.value);
+
+      show(tester, RightPanel.party);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // Both, the one going and the one coming, part faded, in the panel
+      // where it was.
+      final going = find.byType(DevicesList);
+      final coming = find.byType(PartyList);
+      expect(going, findsOneWidget);
+      expect(coming, findsOneWidget);
+      expect(shownOf(going), inExclusiveRange(0, 1));
+      expect(shownOf(coming), inExclusiveRange(0, 1));
+      expect(tester.getRect(find.byType(NowPlayingPanel)), panelAt);
+      // What goes is not pressed.
+      expect(
+        tester
+            .widgetList<IgnorePointer>(
+              find.ancestor(of: going, matching: find.byType(IgnorePointer)),
+            )
+            .any((ignore) => ignore.ignoring),
+        isTrue,
+      );
+
+      await wait();
+      expect(going, findsNothing);
+      expect(shownOf(coming), 1);
+    });
+
+    testWidgets('with as little motion as can be, the panel opens and closes '
+        'at once', (tester) async {
+      await pumpApp(tester, desktop);
+      final page = find.byType(CurrentPage);
+      final pageAlone = tester.getSize(page).width;
+
+      show(tester, RightPanel.queue);
+      await tester.pump();
+      expect(tester.getSize(find.byType(NowPlayingPanel)).width, 340);
+      expect(tester.getSize(page).width, pageAlone - 340 - Space.sm);
+
+      show(tester, RightPanel.devices);
+      await tester.pump();
+      expect(find.byType(QueueView), findsNothing);
+      expect(find.byType(DevicesList), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close the panel'));
+      await tester.pump();
+      expect(find.byType(NowPlayingPanel), findsNothing);
+      expect(tester.getSize(page).width, pageAlone);
     });
   });
 

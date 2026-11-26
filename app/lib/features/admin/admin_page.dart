@@ -22,6 +22,7 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
+import 'package:modulo/widgets/settling_width.dart';
 
 /// Administration: how the server is, who can use it, and where its audio
 /// comes from. For administrators, and nobody else is shown any of it.
@@ -200,7 +201,9 @@ class _DashboardState extends ConsumerState<_Dashboard> {
     final status = ref.watch(adminStatusProvider);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final two = constraints.maxWidth >= _Dashboard.twoColumnsFrom;
+        final two =
+            settledWidth(context, constraints.maxWidth) >=
+            _Dashboard.twoColumnsFrom;
         const server = [
           ServerCard(),
           LibraryCard(),

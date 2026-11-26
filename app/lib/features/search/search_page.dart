@@ -35,6 +35,7 @@ import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/widgets/settling_width.dart';
 
 /// The least the search field is given beside the chips, in a window on its
 /// side, at the text's usual size: room for a few words.
@@ -878,7 +879,7 @@ class _AllResults extends ConsumerWidget {
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 840;
+            final wide = settledWidth(context, constraints.maxWidth) >= 840;
             final topResult = top == null
                 ? null
                 : Column(

@@ -2,9 +2,12 @@
 // as a page, the player bar's volume and panels, and a phone's tabs and
 // mini player.
 
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -13,6 +16,7 @@ import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -406,7 +410,7 @@ void main() {
     });
 
     testWidgets('folds and unfolds in one smooth movement: its words go '
-        'first, its icons stay, and nothing is laid out again on the way', (
+        'first, its icons stay, and the page beside it follows its edge', (
       tester,
     ) async {
       await pumpApp(tester, desktop, sidebarFolded: false, motion: true);
@@ -420,16 +424,18 @@ void main() {
       await wait();
       final sidebar = find.byType(Sidebar);
       double width() => tester.getSize(sidebar).width;
-      // How much of a word in the sidebar shows, through what fades it.
-      double shown(String text) {
-        final word = _inSidebar(find.text(text));
-        if (word.evaluate().isEmpty) return 0;
+      // How much of something in the sidebar shows, through what fades it.
+      double shownOf(Finder finder) {
+        if (finder.evaluate().isEmpty) return 0;
         return tester
             .widgetList<Opacity>(
-              find.ancestor(of: word, matching: find.byType(Opacity)),
+              find.ancestor(of: finder.first, matching: find.byType(Opacity)),
             )
             .fold(1.0, (shown, opacity) => shown * opacity.opacity);
       }
+
+      double shown(String text) => shownOf(_inSidebar(find.text(text)));
+      final chevron = find.byTooltip('Show your library');
 
       // Where the icons and the first cover are across.
       List<double> icons() => [
@@ -444,9 +450,16 @@ void main() {
       final unfolded = width();
       final iconsAt = icons();
       final pageBeside = tester.getSize(page).width;
+      final pageEnd = tester.getRect(page).right;
+
+      // In how many frames the words, and the chevron, are part faded.
+      var wordsFading = 0;
+      var chevronFading = 0;
 
       /// Its width in each frame on the way, until it is at rest.
       Future<List<double>> go() async {
+        wordsFading = 0;
+        chevronFading = 0;
         final widths = [width()];
         // The first frame only starts the clock.
         await tester.pump(const Duration(milliseconds: 16));
@@ -454,22 +467,28 @@ void main() {
           await tester.pump(const Duration(milliseconds: 16));
           final now = width();
           widths.add(now);
-          // Its words show only while it is unfolded, or as good as.
-          if (unfolded - now > 4) {
-            expect(shown('Search'), lessThan(0.05), reason: 'at $now');
-            expect(shown('Favorite songs'), lessThan(0.05), reason: 'at $now');
+          // Its words are as good as gone by the time its edge reaches
+          // any of them.
+          if (unfolded - now > 8) {
+            expect(shown('Search'), lessThan(0.2), reason: 'at $now');
           }
+          if (unfolded - now > 30) {
+            expect(shown('Search'), lessThan(0.02), reason: 'at $now');
+            expect(shown('Favorite songs'), lessThan(0.02), reason: 'at $now');
+          }
+          bool fading(double shown) => shown > 0.02 && shown < 0.98;
+          if (fading(shown('Search'))) wordsFading++;
+          if (fading(shownOf(chevron))) chevronFading++;
           for (final (index, at) in icons().indexed) {
             expect(at, moreOrLessEquals(iconsAt[index], epsilon: 4.5));
           }
-          // The page is laid out as it is beside the folded sidebar all
-          // the way, and moves with the sidebar's edge.
-          if (now != unfolded) {
-            expect(
-              tester.getSize(page).width,
-              pageBeside + unfolded - SidebarLayout.collapsedWidth,
-            );
-          }
+          // The page's left moves with the sidebar's edge, and what is at
+          // its right stays there.
+          expect(
+            tester.getSize(page).width,
+            moreOrLessEquals(pageBeside + unfolded - now),
+          );
+          expect(tester.getRect(page).right, pageEnd);
         }
         return widths;
       }
@@ -481,6 +500,10 @@ void main() {
         expect(folding[frame], lessThanOrEqualTo(folding[frame - 1]));
         expect(folding[frame - 1] - folding[frame], lessThan(32));
       }
+      // What goes, and what comes, fades over frames, rather than going at
+      // once.
+      expect(wordsFading, greaterThanOrEqualTo(6));
+      expect(chevronFading, greaterThanOrEqualTo(6));
       // At rest, only the folded layout is there.
       expect(_inSidebar(find.text('Your library')), findsNothing);
       expect(_inSidebar(find.text('Search')), findsNothing);
@@ -497,10 +520,92 @@ void main() {
         expect(unfolding[frame], greaterThanOrEqualTo(unfolding[frame - 1]));
         expect(unfolding[frame] - unfolding[frame - 1], lessThan(32));
       }
+      expect(wordsFading, greaterThanOrEqualTo(6));
+      expect(chevronFading, greaterThanOrEqualTo(6));
       expect(shown('Search'), 1);
       expect(shown('Favorite songs'), 1);
       expect(find.byTooltip('Show your library'), findsNothing);
       expect(tester.getSize(page).width, pageBeside);
+    });
+
+    testWidgets('the covers beside it go from the rows they had to those '
+        'they will have, without a jump', (tester) async {
+      final server = FakeServer();
+      for (var count = 0; count < 14; count++) {
+        server.addPlaylist('Mix $count');
+      }
+      await pumpApp(
+        tester,
+        desktop,
+        server: server,
+        sidebarFolded: false,
+        motion: true,
+        libraryView: LibraryView.playlists,
+      );
+      Future<void> wait() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      await wait();
+      await tester.tap(find.byTooltip('Show as covers'));
+      await wait();
+      final covers = _inPage(find.byType(CoverTile));
+      final page = find.byType(CurrentPage);
+      // Each cover on screen: where it is on the page, and how much of it
+      // shows.
+      Map<String, (Rect, double)> placed() => {
+        for (final element in covers.evaluate())
+          (element.widget as CoverTile).title: (
+            tester
+                .getRect(find.byWidget(element.widget))
+                .translate(-tester.getTopLeft(page).dx, 0),
+            tester
+                .widget<Opacity>(
+                  find
+                      .ancestor(
+                        of: find.byWidget(element.widget),
+                        matching: find.byType(Opacity),
+                      )
+                      .first,
+                )
+                .opacity,
+          ),
+      };
+      int across() {
+        final places = placed().values.map((place) => place.$1);
+        final top = places.map((rect) => rect.top).reduce(math.min);
+        return places.where((rect) => rect.top == top).length;
+      }
+
+      Future<void> go() async {
+        var before = placed();
+        await tester.pump(const Duration(milliseconds: 16));
+        for (var frame = 0; frame < 40; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          final now = placed();
+          for (final MapEntry(key: title, value: (rect, shown))
+              in now.entries) {
+            final (was, wasShown) = before[title] ?? (rect, shown);
+            // Never a different size from one frame to the next.
+            expect(rect.width - was.width, lessThan(1), reason: title);
+            // One that moves far on the page is one faded out to move.
+            if ((rect.center - was.center).distance > 40) {
+              expect(math.min(shown, wasShown), lessThan(0.05), reason: title);
+            }
+          }
+          before = now;
+        }
+      }
+
+      expect(across(), 5);
+      await tester.tap(find.byTooltip('Fold your library away'));
+      await go();
+      expect(across(), 6);
+      await tester.tap(find.byTooltip('Show your library'));
+      await go();
+      expect(across(), 5);
     });
 
     testWidgets('let go just as a drag folds it, it folds on from where it '

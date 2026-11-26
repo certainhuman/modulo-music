@@ -15,6 +15,7 @@ import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/collection_page.dart';
+import 'package:modulo/widgets/settling_width.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
 /// Which upgrade is unfolded on the Upgrades page, by its track: one at a
@@ -373,7 +374,9 @@ class _UpgradeRowState extends ConsumerState<_UpgradeRow> {
 
     final header = LayoutBuilder(
       builder: (context, constraints) {
-        final aside = constraints.maxWidth >= _indentFrom ? brief() : null;
+        final aside = settledWidth(context, constraints.maxWidth) >= _indentFrom
+            ? brief()
+            : null;
         return InkWell(
           onTap: () =>
               ref.read(unfoldedUpgradeProvider.notifier).toggle(_trackId),
@@ -439,7 +442,7 @@ class _UpgradeRowState extends ConsumerState<_UpgradeRow> {
         : LayoutBuilder(
             builder: (context, constraints) => Padding(
               padding: EdgeInsets.fromLTRB(
-                constraints.maxWidth >= _indentFrom
+                settledWidth(context, constraints.maxWidth) >= _indentFrom
                     ? Space.sm + _cover + Space.md
                     : Space.sm,
                 0,

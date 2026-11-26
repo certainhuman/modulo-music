@@ -5,6 +5,7 @@ import 'package:modulo/theme/typography.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/settling_width.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
 /// What starts a track's row: its number on the album, or its cover.
@@ -268,7 +269,8 @@ class _TrackRowState extends State<TrackRow> {
               // part has the same width in every row.
               final columns =
                   widget.album != null &&
-                  constraints.maxWidth >= TrackRow.columnsFrom;
+                  settledWidth(context, constraints.maxWidth) >=
+                      TrackRow.columnsFrom;
               final phone = isPhone(context);
               final status = widget.status ?? (phone ? null : widget.format);
               final progress = phone ? null : widget.progress;
@@ -456,7 +458,7 @@ class TrackListHeader extends StatelessWidget {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
+        final width = settledWidth(context, constraints.maxWidth);
         if (width < (album ? TrackRow.columnsFrom : 600)) {
           return const SizedBox.shrink();
         }

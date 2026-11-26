@@ -9,6 +9,7 @@ import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/settling_width.dart';
 
 /// Desktop-first chrome: the sidebar with the library, the page in a panel
 /// beside it, what is playing in a panel at the right when open, and the
@@ -79,7 +80,8 @@ class DesktopShell extends ConsumerWidget {
                     Stack(
                       children: [
                         Positioned.fill(
-                          child: BesideSidebar(
+                          child: SettlingWidth(
+                            notifier: ref.watch(sidebarFoldingProvider),
                             child: CornerRoom(room: pageRoom, child: child),
                           ),
                         ),

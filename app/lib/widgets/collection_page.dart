@@ -14,6 +14,7 @@ import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/settling_width.dart';
 
 /// What stands for a collection at the top of its page.
 sealed class CollectionArt {
@@ -264,7 +265,7 @@ class CollectionHeader extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;
-          final wide = width >= 600;
+          final wide = settledWidth(context, width) >= 600;
           final artSize = wide
               ? (width * 0.22).clamp(160.0, 232.0)
               : math.min(width * 0.56, 240.0);
@@ -412,7 +413,7 @@ class _FittedTitle extends StatelessWidget {
             textDirection: TextDirection.ltr,
             textScaler: scaler,
             maxLines: 2,
-          )..layout(maxWidth: constraints.maxWidth);
+          )..layout(maxWidth: settledWidth(context, constraints.maxWidth));
           final fits = !painter.didExceedMaxLines;
           painter.dispose();
           return fits;

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -6,6 +8,7 @@ import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/settling_width.dart';
 
 /// Something to go straight back to, at the top of Home.
 class Shortcut {
@@ -26,30 +29,66 @@ class Shortcut {
 
 /// The places most likely wanted next, two to four across as the width
 /// allows: favorites, what was played lately, playlists, what was added.
+/// While the page's width changes in one movement ([SettlingWidth]), they
+/// go from the rows at the start to those at the end, as [cellOnTheWay]
+/// has them.
 class ShortcutGrid extends StatelessWidget {
   const ShortcutGrid({super.key, required this.shortcuts});
 
   final List<Shortcut> shortcuts;
+
+  static const _gap = Space.sm;
+
+  static int _across(double width) =>
+      width >= 1000 ? 4 : (width >= 600 ? 3 : 2);
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, 0),
     child: LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final across = width >= 1000 ? 4 : (width >= 600 ? 3 : 2);
-        const gap = Space.sm;
-        final tile = (width - gap * (across - 1)) / across;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (final shortcut in shortcuts)
-              SizedBox(
-                width: tile,
-                child: _ShortcutTile(shortcut: shortcut),
-              ),
-          ],
+        final height = _ShortcutTile.heightIn(context);
+        final change = SettlingWidth.of(context);
+        final ends = constraints.maxWidth + change.toCome;
+        final starts = ends - change.all;
+        final fromAcross = _across(starts);
+        final toAcross = _across(ends);
+        double tileIn(double width, int across) =>
+            (width - _gap * (across - 1)) / across;
+        final from = tileIn(starts, fromAcross);
+        final tile = from + (tileIn(ends, toAcross) - from) * change.done;
+        final cells = [
+          for (var index = 0; index < shortcuts.length; index++)
+            cellOnTheWay(
+              index,
+              fromAcross: fromAcross,
+              toAcross: toAcross,
+              done: change.done,
+            ),
+        ];
+        double rowsOf(int across) =>
+            ((shortcuts.length - 1) ~/ across + 1).toDouble();
+        final rows = shortcuts.isEmpty
+            ? 0.0
+            : rowsOf(fromAcross) +
+                  (rowsOf(toAcross) - rowsOf(fromAcross)) * change.done;
+        return SizedBox(
+          height: math.max(0, rows * (height + _gap) - _gap),
+          child: Stack(
+            children: [
+              for (final (index, cell) in cells.indexed)
+                Positioned(
+                  left: cell.column * (tile + _gap),
+                  top: cell.row * (height + _gap),
+                  width: tile,
+                  height: height,
+                  child: Opacity(
+                    opacity: cell.shown,
+                    child: _ShortcutTile(shortcut: shortcuts[index]),
+                  ),
+                ),
+            ],
+          ),
         );
       },
     ),
@@ -58,6 +97,12 @@ class ShortcutGrid extends StatelessWidget {
 
 class _ShortcutTile extends ConsumerStatefulWidget {
   const _ShortcutTile({required this.shortcut});
+
+  static bool narrowIn(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 840;
+
+  /// Lower in a narrow window.
+  static double heightIn(BuildContext context) => narrowIn(context) ? 56 : 64;
 
   final Shortcut shortcut;
 
@@ -74,8 +119,8 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
     final colors = ModuloColors.of(context);
     final shortcut = widget.shortcut;
     final play = shortcut.play;
-    final narrow = MediaQuery.sizeOf(context).width < 840;
-    final height = narrow ? 56.0 : 64.0;
+    final narrow = _ShortcutTile.narrowIn(context);
+    final height = _ShortcutTile.heightIn(context);
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),

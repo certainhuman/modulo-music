@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart'
-    show OverflowBoxFit, PipelineOwner, RenderProxyBox;
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +28,7 @@ import 'package:modulo/widgets/wordmark.dart';
 import 'package:modulo/widgets/art_image.dart' show artCorner;
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
+import 'package:modulo/widgets/settling_width.dart';
 import 'package:modulo/widgets/track_row.dart' show CoverMark;
 
 /// Which of the library the sidebar lists; everything when none is chosen.
@@ -148,89 +148,13 @@ final sidebarLayoutProvider =
       SidebarLayoutNotifier.new,
     );
 
-/// While the sidebar folds or unfolds, how much wider it is than folded;
-/// at rest, nothing. The page beside it is laid out that much wider than
-/// its panel meanwhile: see [BesideSidebar].
-final sidebarFoldingProvider = Provider<ValueNotifier<double>>((ref) {
-  final folding = ValueNotifier(0.0);
+/// While the sidebar folds or unfolds, how the width of the page beside it
+/// is changing: see [SettlingWidth].
+final sidebarFoldingProvider = Provider<ValueNotifier<WidthChange>>((ref) {
+  final folding = ValueNotifier(WidthChange.none);
   ref.onDispose(folding.dispose);
   return folding;
 });
-
-/// The page beside the sidebar. While the sidebar folds or unfolds, the
-/// page is laid out as wide as it is beside the folded sidebar, from its
-/// left, so that it slides with the sidebar's edge rather than being laid
-/// out again at each step on the way; what is past its right edge
-/// meanwhile is for its panel to cut off. It is laid out at its own width
-/// as the sidebar sets off to fold, and as it ends unfolding.
-class BesideSidebar extends ConsumerWidget {
-  const BesideSidebar({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      _BesideSidebar(folding: ref.watch(sidebarFoldingProvider), child: child);
-}
-
-class _BesideSidebar extends SingleChildRenderObjectWidget {
-  const _BesideSidebar({required this.folding, required super.child});
-
-  final ValueListenable<double> folding;
-
-  @override
-  _RenderBesideSidebar createRenderObject(BuildContext context) =>
-      _RenderBesideSidebar(folding);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderBesideSidebar renderObject,
-  ) => renderObject.folding = folding;
-}
-
-class _RenderBesideSidebar extends RenderProxyBox {
-  _RenderBesideSidebar(this._folding);
-
-  ValueListenable<double> _folding;
-  set folding(ValueListenable<double> value) {
-    if (identical(value, _folding)) return;
-    if (attached) {
-      _folding.removeListener(markNeedsLayout);
-      value.addListener(markNeedsLayout);
-    }
-    _folding = value;
-    markNeedsLayout();
-  }
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _folding.addListener(markNeedsLayout);
-  }
-
-  @override
-  void detach() {
-    _folding.removeListener(markNeedsLayout);
-    super.detach();
-  }
-
-  @override
-  void performLayout() {
-    final child = this.child;
-    final extra = _folding.value;
-    if (child == null || extra <= 0 || !constraints.hasBoundedWidth) {
-      super.performLayout();
-      return;
-    }
-    final width = constraints.maxWidth + extra;
-    child.layout(
-      constraints.copyWith(minWidth: width, maxWidth: width),
-      parentUsesSize: true,
-    );
-    size = constraints.constrain(Size(constraints.maxWidth, child.size.height));
-  }
-}
 
 /// One thing in the library, as the sidebar lists it.
 class _Item {
@@ -437,12 +361,12 @@ class _SidebarState extends ConsumerState<Sidebar> {
     if (!collapsed) _unfolded = layout.width;
     final unfolded = _unfolded;
     final items = _items();
-    final folding = ref.read(sidebarFoldingProvider);
     return _Folding(
       folded: collapsed,
+      unfolded: unfolded,
+      page: ref.read(sidebarFoldingProvider),
       builder: (context, fold) {
         final width = fold.lerp(unfolded, SidebarLayout.collapsedWidth);
-        folding.value = fold.atRest ? 0 : width - SidebarLayout.collapsedWidth;
         // As wide as it is unfolded until it is folded, and cut off at its
         // edge on the way: nothing in it is laid out again as it narrows
         // or widens.
@@ -589,13 +513,25 @@ const _accountFolded = 32.0;
 /// [builder] lays it out at each point on the way. With as little as can
 /// be to move, it is at once.
 class _Folding extends StatefulWidget {
-  const _Folding({required this.folded, required this.builder});
+  const _Folding({
+    required this.folded,
+    required this.unfolded,
+    required this.page,
+    required this.builder,
+  });
 
   final bool folded;
+
+  /// How wide the sidebar is unfolded.
+  final double unfolded;
+
+  /// Told, frame by frame, how the width of the page beside the sidebar is
+  /// changing: see [SettlingWidth].
+  final ValueNotifier<WidthChange> page;
   final Widget Function(BuildContext context, _Fold fold) builder;
 
   /// How long the whole of it takes.
-  static const duration = Duration(milliseconds: 450);
+  static const duration = Duration(milliseconds: 400);
 
   @override
   State<_Folding> createState() => _FoldingState();
@@ -607,12 +543,50 @@ class _FoldingState extends State<_Folding>
     vsync: this,
     duration: _Folding.duration,
     value: widget.folded ? 1 : 0,
-  );
+  )..addListener(_tellPage);
+
+  @override
+  void initState() {
+    super.initState();
+    // Over what a sidebar gone mid-way, as the window narrowed to a
+    // phone's, last told it.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _tellPage();
+    });
+  }
+
+  /// How wide the sidebar was as it set off.
+  late double _from = _width(widget);
+
+  double _width(_Folding widget) => _Fold(
+    _fold.value,
+    folded: widget.folded,
+  ).lerp(widget.unfolded, SidebarLayout.collapsedWidth);
+
+  /// The page grows as much as the sidebar shrinks.
+  void _tellPage() {
+    final ends = widget.folded ? SidebarLayout.collapsedWidth : widget.unfolded;
+    final change = _Fold(_fold.value, folded: widget.folded).atRest
+        ? WidthChange.none
+        : WidthChange(toCome: _width(widget) - ends, all: _from - ends);
+    if (widget.page.value == change) return;
+    // Not while the screen is being built, when the page cannot be built
+    // again: just after.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _tellPage();
+      });
+      return;
+    }
+    widget.page.value = change;
+  }
 
   @override
   void didUpdateWidget(covariant _Folding old) {
     super.didUpdateWidget(old);
     if (old.folded == widget.folded) return;
+    _from = _width(old);
     final to = widget.folded ? 1.0 : 0.0;
     if (Motion.reduced(context)) {
       _fold.value = to;
@@ -657,13 +631,14 @@ class _Fold {
   final bool folded;
 
   /// It sets off gently as the words go, and settles gently.
-  static const _moves = Interval(0.12, 1, curve: Curves.easeInOutCubic);
+  static const _moves = Interval(0.15, 1, curve: Curves.easeInOutCubic);
 
-  /// The unfolded sidebar's words are gone before it has moved a few
-  /// pixels, and the folded one's chevron comes as it settles; the other
-  /// way about as it unfolds.
-  static const _unfoldedGoes = Interval(0, 0.22, curve: Curves.easeInOut);
-  static const _foldedComes = Interval(0.8, 1, curve: Curves.easeInOut);
+  /// The unfolded sidebar's words fade, slowly enough to be seen to, and
+  /// are as good as gone by the time its edge reaches any of them; the
+  /// folded one's chevron fades in as it settles. The other way about as
+  /// it unfolds.
+  static const _unfoldedGoes = Interval(0, 0.4, curve: Curves.easeInOut);
+  static const _foldedComes = Interval(0.6, 1, curve: Curves.easeInOut);
 
   bool get atRest => at == 0 || at == 1;
   bool get restsFolded => at == 1;

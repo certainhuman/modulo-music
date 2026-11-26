@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart'
+    show SliverConstraints, SliverGridGeometry, SliverGridLayout;
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
@@ -8,6 +10,7 @@ import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/settling_width.dart';
 
 /// What a cover's menu offers: each entry's value is what choosing it does.
 typedef CoverMenu = List<PopupMenuEntry<VoidCallback>> Function(BuildContext);
@@ -24,7 +27,9 @@ const inLibraryBadge = (
 );
 
 /// Covers in rows, as many across as fit at about 180 wide, for a
-/// [CustomScrollView].
+/// [CustomScrollView]. While the page's width changes in one movement
+/// ([SettlingWidth]), the covers go from the rows the page had at the start
+/// to those it will have at the end, as [cellOnTheWay] has them.
 class CoverGrid extends StatelessWidget {
   const CoverGrid({
     super.key,
@@ -46,30 +51,134 @@ class CoverGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = MediaQuery.textScalerOf(context);
+    _Rows rows(double width) {
+      final across = math.max(2, (width + _gap) ~/ (_tileWidth + _gap));
+      final tileWidth = (width - _gap * (across - 1)) / across;
+      return _Rows(
+        across: across,
+        width: tileWidth,
+        height: CoverTile.heightFor(tileWidth, text, titleLines: titleLines),
+      );
+    }
+
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: _padding),
       sliver: SliverLayoutBuilder(
         builder: (context, constraints) {
-          final width = constraints.crossAxisExtent;
-          final across = math.max(2, (width + _gap) ~/ (_tileWidth + _gap));
-          final tileWidth = (width - _gap * (across - 1)) / across;
+          final change = SettlingWidth.of(context);
+          final ends = constraints.crossAxisExtent + change.toCome;
+          final layout = _Easing(
+            from: rows(ends - change.all),
+            to: rows(ends),
+            done: change.done,
+          );
           return SliverGrid.builder(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: across,
-              crossAxisSpacing: _gap,
-              mainAxisSpacing: _gap,
-              mainAxisExtent: CoverTile.heightFor(
-                tileWidth,
-                text,
-                titleLines: titleLines,
-              ),
-            ),
+            gridDelegate: layout,
             itemCount: count,
-            itemBuilder: (context, index) => tile(index),
+            // The same widgets at rest as on the way.
+            itemBuilder: (context, index) =>
+                Opacity(opacity: layout.cell(index).shown, child: tile(index)),
           );
         },
       ),
     );
+  }
+}
+
+/// Rows of covers [across] across, each [width] wide and [height] high.
+@immutable
+class _Rows {
+  const _Rows({
+    required this.across,
+    required this.width,
+    required this.height,
+  });
+
+  final int across;
+  final double width;
+  final double height;
+}
+
+/// Lays covers out [done] of the way from rows as [from] has them to rows
+/// as [to] does.
+class _Easing extends SliverGridDelegate {
+  const _Easing({required this.from, required this.to, required this.done});
+
+  final _Rows from;
+  final _Rows to;
+  final double done;
+
+  static const _gap = CoverGrid._gap;
+
+  double _between(double a, double b) => a + (b - a) * done;
+
+  ({double row, double column, double shown}) cell(int index) => cellOnTheWay(
+    index,
+    fromAcross: from.across,
+    toAcross: to.across,
+    done: done,
+  );
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) => _EasingLayout(
+    this,
+    width: _between(from.width, to.width),
+    height: _between(from.height, to.height),
+  );
+
+  @override
+  bool shouldRelayout(_Easing oldDelegate) =>
+      oldDelegate.done != done ||
+      oldDelegate.from.across != from.across ||
+      oldDelegate.from.width != from.width ||
+      oldDelegate.from.height != from.height ||
+      oldDelegate.to.across != to.across ||
+      oldDelegate.to.width != to.width ||
+      oldDelegate.to.height != to.height;
+}
+
+class _EasingLayout extends SliverGridLayout {
+  const _EasingLayout(this.easing, {required this.width, required this.height});
+
+  final _Easing easing;
+  final double width;
+  final double height;
+
+  static const _gap = _Easing._gap;
+
+  int get _fewest => math.min(easing.from.across, easing.to.across);
+  int get _most => math.max(easing.from.across, easing.to.across);
+
+  // A cover is in its row in the one rows or the other, so every cover in
+  // a row on screen is among these.
+  @override
+  int getMinChildIndexForScrollOffset(double scrollOffset) =>
+      math.max(0, scrollOffset ~/ (height + _gap)) * _fewest;
+
+  @override
+  int getMaxChildIndexForScrollOffset(double scrollOffset) =>
+      (scrollOffset ~/ (height + _gap) + 1) * _most - 1;
+
+  @override
+  SliverGridGeometry getGeometryForChildIndex(int index) {
+    final cell = easing.cell(index);
+    return SliverGridGeometry(
+      scrollOffset: cell.row * (height + _gap),
+      crossAxisOffset: cell.column * (width + _gap),
+      mainAxisExtent: height,
+      crossAxisExtent: width,
+    );
+  }
+
+  @override
+  double computeMaxScrollOffset(int childCount) {
+    if (childCount == 0) return 0;
+    double rowsOf(int across) => ((childCount - 1) ~/ across + 1).toDouble();
+    final rows = easing._between(
+      rowsOf(easing.from.across),
+      rowsOf(easing.to.across),
+    );
+    return rows * (height + _gap) - _gap;
   }
 }
 

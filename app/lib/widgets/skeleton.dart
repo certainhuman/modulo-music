@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/settling_width.dart';
 
 /// Gray shapes where something will be once it has loaded, with a light
 /// passing over them, still where the system asks for little movement.
@@ -231,9 +232,10 @@ class SkeletonGrid extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, constraints) {
         const gap = Space.lg;
-        final across = ((constraints.maxWidth - gap) / (180 + gap))
-            .ceil()
-            .clamp(2, 8);
+        final across =
+            ((settledWidth(context, constraints.maxWidth) - gap) / (180 + gap))
+                .ceil()
+                .clamp(2, 8);
         final width = (constraints.maxWidth - gap * (across + 1)) / across;
         return Padding(
           padding: const EdgeInsets.all(gap),

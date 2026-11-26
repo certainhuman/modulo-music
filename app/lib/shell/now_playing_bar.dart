@@ -115,7 +115,9 @@ class _TrackSummary extends ConsumerWidget {
         else
           art,
         const SizedBox(width: Space.md),
-        Expanded(
+        // Only as wide as the title and who made it, so the heart sits
+        // after them; a long title is cut off before the heart.
+        Flexible(
           child: current == null
               ? Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -158,9 +160,12 @@ class _TrackSummary extends ConsumerWidget {
                   ],
                 ),
         ),
-        // Always in the same place whatever is on screen, so favoriting
-        // what is playing is one press away.
-        if (current != null) FavoriteButton(track: current.listed),
+        // Next to what it favorites, and on every page, so favoriting what
+        // is playing is one press away.
+        if (current != null) ...[
+          const SizedBox(width: Space.xs),
+          FavoriteButton(track: current.listed),
+        ],
       ],
     );
   }

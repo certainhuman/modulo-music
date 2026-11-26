@@ -2,14 +2,18 @@
 // up next to reorder, take out, jump to and clear; and "Play next" and "Add
 // to queue" in the menus of tracks and albums.
 
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/linked_text.dart';
 
@@ -107,6 +111,23 @@ void main() {
     expect(find.text('Playing "Fixtures" next.'), findsOneWidget);
     expect(_queued(tester), ['Paranoid Android', 'Night Drive']);
     expect(app.engine.calls, contains('insert 1'));
+  });
+
+  testWidgets('in the bar, the heart is right after what is playing', (
+    tester,
+  ) async {
+    await pumpApp(tester, const Size(2400, 900));
+    await _playOkComputer(tester);
+
+    Finder inBar(Finder finder) =>
+        find.descendant(of: find.byType(NowPlayingBar), matching: finder);
+    final title = tester.getRect(inBar(find.text('Paranoid Android')));
+    final byline = tester.getRect(inBar(find.byType(LinkedText)).first);
+    final heart = tester.getRect(inBar(find.byType(FavoriteButton)));
+    expect(
+      heart.left - math.max(title.right, byline.right),
+      inInclusiveRange(0, Space.lg),
+    );
   });
 
   testWidgets('offline, what is not on the device is not queued', (

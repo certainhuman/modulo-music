@@ -17,7 +17,7 @@ services:
     # version, as in Cargo.toml. It is never pulled from a registry: it is
     # built from this checkout (build: below), or loaded with `docker load`.
     # Without the build: section, this file runs a loaded image as it is.
-    image: ${MODULO_IMAGE:-modulo-server:0.6.0}
+    image: ${MODULO_IMAGE:-modulo-server:0.7.0}
     pull_policy: never
     build:
       context: .

@@ -7,8 +7,10 @@
 //! nothing of whose link it is.
 
 use std::fmt::Write as _;
+use std::sync::LazyLock;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::art::Colors;
@@ -18,6 +20,20 @@ use super::{Kind, Shared, SharedTrack};
 /// `/s/_/`.
 pub const STYLESHEET: &str = include_str!("assets/share.css");
 pub const SCRIPT: &str = include_str!("assets/share.js");
+/// A listen party's page's script: it follows what the host plays.
+pub const PARTY_SCRIPT: &str = include_str!("assets/party.js");
+
+/// The stylesheet and scripts, as a few hex digits of their hash, asked
+/// for with them: they are kept for an hour, and a browser holding older
+/// ones fetches them again once the server has new ones.
+static ASSETS: LazyLock<String> = LazyLock::new(|| {
+    let hash = Sha256::new()
+        .chain_update(STYLESHEET)
+        .chain_update(SCRIPT)
+        .chain_update(PARTY_SCRIPT)
+        .finalize();
+    hash[..6].iter().map(|byte| format!("{byte:02x}")).collect()
+});
 /// The app's own typeface, so a page looks like the app.
 pub const TYPEFACE: &[u8] = include_bytes!("../../../../app/assets/fonts/Figtree-Variable.ttf");
 /// A clear picture as wide as a card should be: see [`card`].
@@ -29,6 +45,8 @@ const MOST_CARD_BYTES: usize = 3000;
 const MOST_CARD_ROWS: usize = 8;
 
 const PLAY: &str = "M8 5v14l11-7z";
+/// A party's Listen.
+const HEADPHONES: &str = "M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z";
 const DOWNLOAD: &str = "M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z";
 const VOLUME: &str = "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z";
 
@@ -321,6 +339,7 @@ fn percent_encode(text: &str) -> String {
 }
 
 fn head(ctx: &Context<'_>, extra_style: &str) -> String {
+    let assets = &*ASSETS;
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -328,7 +347,7 @@ fn head(ctx: &Context<'_>, extra_style: &str) -> String {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{title}</title>
-{tags}<link rel="stylesheet" href="/s/_/share.css">
+{tags}<link rel="stylesheet" href="/s/_/share.css?v={assets}">
 <style nonce="{nonce}">:root{{--tint:{tint};--accent:{accent}}}{extra_style}</style>
 </head>
 "#,
@@ -348,9 +367,10 @@ fn top_row(ctx: &Context<'_>, class: &str) -> String {
 }
 
 fn script(ctx: &Context<'_>) -> String {
+    let assets = &*ASSETS;
     format!(
         r#"<script type="application/json" id="share-data">{}</script>
-<script src="/s/_/share.js"></script>
+<script src="/s/_/share.js?v={assets}"></script>
 </body>
 </html>
 "#,
@@ -532,6 +552,7 @@ fn list_page(ctx: &Context<'_>) -> String {
 /// The small player other sites frame: 152 pixels tall for a song, 352
 /// for a list.
 pub fn embed(ctx: &Context<'_>) -> String {
+    let assets = &*ASSETS;
     let shared = ctx.shared;
     let sub = match (shared.kind, &shared.artist) {
         (Kind::Song, Some(artist)) => artist.clone(),
@@ -557,7 +578,7 @@ pub fn embed(ctx: &Context<'_>) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>{title}</title>
-<link rel="stylesheet" href="/s/_/share.css">
+<link rel="stylesheet" href="/s/_/share.css?v={assets}">
 <style nonce="{nonce}">.embed{{--etint:{tint};--eaccent:{accent}}}</style>
 </head>
 <body class="embed-page">
@@ -598,18 +619,24 @@ pub fn embed(ctx: &Context<'_>) -> String {
 
 /// What every link that does not work shows, whatever the reason.
 pub fn ended() -> &'static str {
-    r#"<!doctype html>
+    static PAGE: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Link ended</title>
-<link rel="stylesheet" href="/s/_/share.css">
+<link rel="stylesheet" href="/s/_/share.css?v={}">
 </head>
 <body><div class="ended"><div><div class="wordmark">modulo</div><h1>This link has ended.</h1><p>Ask whoever sent it for a new one.</p></div></div></body>
 </html>
-"#
+"#,
+            *ASSETS
+        )
+    });
+    &PAGE
 }
 
 /// Discord's card for the link, as the JSON its page carries.
@@ -764,6 +791,257 @@ pub fn oembed(
     answer
 }
 
+/// A song a listen party plays now or next, as someone with its link is
+/// told of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartySong {
+    /// Its track ID in the host's queue: what its audio and cover are asked
+    /// for by.
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: Option<i64>,
+}
+
+/// What a listen party's page needs.
+pub struct PartyContext<'a> {
+    pub base: &'a str,
+    pub token: &'a str,
+    pub colors: &'a Colors,
+    /// Whether the song playing has a picture.
+    pub cover: bool,
+    /// The song playing, then the next few.
+    pub songs: &'a [PartySong],
+    pub nonce: &'a str,
+}
+
+impl PartyContext<'_> {
+    fn page(&self) -> String {
+        format!("{}/s/{}", self.base, self.token)
+    }
+
+    fn under(&self, rest: &str) -> String {
+        format!("/s/{}/{rest}", self.token)
+    }
+}
+
+/// A listen party's oEmbed answer: a link, with the cover of what plays,
+/// soon stale; who hosts it is not said.
+pub fn party_oembed(ctx: &PartyContext<'_>) -> Value {
+    let mut answer = json!({
+        "version": "1.0",
+        "type": "link",
+        "provider_name": "modulo",
+        "provider_url": format!("{}/", ctx.base),
+        "title": "Listen party",
+        "cache_age": 60,
+    });
+    if ctx.cover {
+        answer["thumbnail_url"] = json!(format!("{}/cover.jpg", ctx.page()));
+        answer["thumbnail_width"] = json!(1200);
+        answer["thumbnail_height"] = json!(1200);
+    }
+    answer
+}
+
+/// "Title · Artist" of what plays, or that nothing does yet.
+fn now_line(songs: &[PartySong]) -> String {
+    let line = songs.first().map_or_else(Vec::new, |song| {
+        [song.title.as_str(), song.artist.as_str()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect()
+    });
+    if line.is_empty() {
+        "Nothing playing yet".to_owned()
+    } else {
+        line.join(" · ")
+    }
+}
+
+/// A listen party's page: what plays now, large, then what plays next.
+/// Its script listens along once Join is pressed, and keeps it all up to
+/// date; nothing on it says who is in the party.
+pub fn party_page(ctx: &PartyContext<'_>) -> String {
+    let now = ctx.songs.first();
+    let line = now_line(ctx.songs);
+    let mut tags = String::new();
+    let mut tag = |text: String| {
+        tags.push_str(&text);
+        tags.push('\n');
+    };
+    tag(format!(
+        r#"<meta name="description" content="{}">"#,
+        escape(&line)
+    ));
+    tag(r#"<meta name="robots" content="noindex, nofollow">"#.to_owned());
+    tag(r#"<meta property="og:site_name" content="modulo">"#.to_owned());
+    tag(r#"<meta property="og:type" content="website">"#.to_owned());
+    tag(r#"<meta property="og:title" content="Listen party">"#.to_owned());
+    tag(format!(
+        r#"<meta property="og:description" content="{}">"#,
+        escape(&line)
+    ));
+    tag(format!(
+        r#"<meta property="og:url" content="{}">"#,
+        escape(&ctx.page())
+    ));
+    if ctx.cover {
+        tag(format!(
+            r#"<meta property="og:image" content="{}/s/{}/cover.jpg">"#,
+            ctx.base, ctx.token
+        ));
+        tag(r#"<meta property="og:image:width" content="1200">"#.to_owned());
+        tag(r#"<meta property="og:image:height" content="1200">"#.to_owned());
+    }
+    tag(r#"<meta name="twitter:card" content="summary">"#.to_owned());
+    tag(format!(
+        r#"<meta name="theme-color" content="{}">"#,
+        ctx.colors.card
+    ));
+    tag(format!(
+        r#"<link rel="alternate" type="application/json+oembed" href="{}" title="Listen party">"#,
+        escape(&format!(
+            "{}/oembed?url={}&format=json",
+            ctx.base,
+            percent_encode(&ctx.page())
+        ))
+    ));
+    tag(format!(
+        r#"<script id="discord:component-embed" type="application/json">{}</script>"#,
+        party_card(ctx)
+    ));
+    let cover = if ctx.cover {
+        let query = now.map_or_else(String::new, |song| {
+            format!("?id={}", percent_encode(&song.id))
+        });
+        format!(
+            r#"<img class="cover" id="party-cover" src="{}" width="320" height="320" alt="">"#,
+            ctx.under(&format!("now/cover.jpg{query}"))
+        )
+    } else {
+        r#"<img class="cover" id="party-cover" width="320" height="320" alt="" hidden><div class="cover placeholder" id="party-placeholder"></div>"#.to_owned()
+    };
+    let next: String = ctx
+        .songs
+        .iter()
+        .skip(1)
+        .map(|song| party_row(ctx, song))
+        .collect();
+    let ids = ctx
+        .songs
+        .iter()
+        .skip(1)
+        .map(|song| song.id.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    let backdrop = if ctx.cover {
+        format!(
+            r#".solo .backdrop{{background-image:url("{}")}}"#,
+            ctx.under("cover.jpg")
+        )
+    } else {
+        String::new()
+    };
+    let data = json!({
+        "live": ctx.under("live"),
+        "audio": ctx.under("now/audio"),
+        "cover": ctx.under("now/cover.jpg"),
+        "high_kbps": crate::transcode::HIGH_KBPS,
+    })
+    .to_string()
+    .replace('<', "\\u003c");
+    let assets = &*ASSETS;
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Listen party</title>
+{tags}<link rel="stylesheet" href="/s/_/share.css?v={assets}">
+<style nonce="{nonce}">:root{{--tint:{tint};--accent:{accent}}}{backdrop}</style>
+</head>
+<body>
+<div class="solo party">
+<div class="backdrop"></div>
+<div class="top-mark"><span class="wordmark">modulo</span><span>Listen party</span></div>
+<main class="card">
+{cover}
+<div class="side">
+<h1 class="title" id="party-title">{title}</h1>
+<div class="byline"><b id="party-artist">{artist}</b><span class="from" id="party-album">{album}</span></div>
+<div class="seek"><span class="time now">0:00</span><div class="progress" role="progressbar" aria-label="Position"><div class="fill"></div></div><span class="time all">{length}</span></div>
+<div class="actions"><button class="listen" id="join" disabled>{listen}<span class="label">Listen</span></button><span class="status" id="party-status">Connecting…</span></div>
+</div>
+</main>
+<section class="upnext"{hide_next}><div class="label">Up next</div><ol class="tracks" id="upnext" data-ids="{ids}">{next}</ol></section>
+</div>
+<audio id="audio" preload="none"></audio>
+<script type="application/json" id="party-data">{data}</script>
+<script src="/s/_/party.js?v={assets}"></script>
+</body>
+</html>
+"#,
+        nonce = ctx.nonce,
+        tint = ctx.colors.tint,
+        accent = ctx.colors.accent,
+        title = escape(now.map_or("Nothing playing yet", |song| song.title.as_str())),
+        artist = escape(now.map_or("", |song| song.artist.as_str())),
+        album = escape(now.map_or("", |song| song.album.as_str())),
+        length = minutes(now.and_then(|song| song.duration_ms)),
+        listen = icon(HEADPHONES),
+        hide_next = if ctx.songs.len() > 1 { "" } else { " hidden" },
+        ids = escape(&ids),
+    )
+}
+
+fn party_row(ctx: &PartyContext<'_>, song: &PartySong) -> String {
+    let who = if song.artist.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<div class="a">{}</div>"#, escape(&song.artist))
+    };
+    format!(
+        r#"<li class="row"><img class="thumb" src="{}" width="44" height="44" alt=""><span class="name"><div class="t">{}</div>{who}</span><span class="dur">{}</span></li>"#,
+        escape(&ctx.under(&format!(
+            "now/cover.jpg?size=small&id={}",
+            percent_encode(&song.id)
+        ))),
+        escape(&song.title),
+        minutes(song.duration_ms)
+    )
+}
+
+/// Discord's card for a listen party's link: that it is one and live, what
+/// played when Discord read the page, its cover, and Join. Discord keeps a
+/// card a while, so it says no more of what plays than that.
+pub fn party_card(ctx: &PartyContext<'_>) -> String {
+    let page = ctx.page();
+    let header = json!({
+        "type": 10,
+        "content": format!("### [Listen party]({page})\n{}", markdown(&clip(&now_line(ctx.songs), 60))),
+    });
+    let mut parts = vec![if ctx.cover {
+        json!({ "type": 9, "components": [header], "accessory": {
+            "type": 11,
+            "media": { "url": format!("{}/s/{}/cover.jpg", ctx.base, ctx.token) },
+        }})
+    } else {
+        header
+    }];
+    parts.push(json!({ "type": 10, "content": "-# modulo" }));
+    parts.push(json!({ "type": 12, "items": [{ "media": { "url": format!("{}/s/_/spacer.png", ctx.base) } }] }));
+    json!({ "component": {
+        "type": 17,
+        "accent_color": ctx.colors.card_number(),
+        "components": parts,
+    }})
+    .to_string()
+    .replace('<', "\\u003c")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -803,6 +1081,72 @@ mod tests {
             video: None,
             nonce: "abc",
         }
+    }
+
+    #[test]
+    fn a_party_page_says_what_plays_and_nothing_of_who_is_there() {
+        let colors = Colors::plain();
+        let songs = vec![
+            PartySong {
+                id: "01a1e33e-1a88-7148-9dac-88ec77e87e56".to_owned(),
+                title: "Halflight <live>".to_owned(),
+                artist: "Mara Vell".to_owned(),
+                album: "Low Orbit".to_owned(),
+                duration_ms: Some(94_000),
+            },
+            PartySong {
+                id: "link:abc".to_owned(),
+                title: "Undertow".to_owned(),
+                artist: "Ines Okafor".to_owned(),
+                album: String::new(),
+                duration_ms: None,
+            },
+        ];
+        let ctx = PartyContext {
+            base: "https://music.example.org",
+            token: "q3XbV9fLk2RmT8wZpA4sNe7J",
+            colors: &colors,
+            cover: true,
+            songs: &songs,
+            nonce: "abc",
+        };
+        let html = party_page(&ctx);
+        assert!(html.contains("Halflight &lt;live&gt;"));
+        assert!(html.contains(
+            r#"<div class="top-mark"><span class="wordmark">modulo</span><span>Listen party</span></div>"#
+        ));
+        assert!(!html.contains("Live"));
+        assert!(html.contains(r#"<span class="label">Listen</span></button>"#));
+        assert!(html.contains("<div class=\"t\">Undertow</div>"));
+        assert!(html.contains(
+            r#"<img class="thumb" src="/s/q3XbV9fLk2RmT8wZpA4sNe7J/now/cover.jpg?size=small&amp;id=link%3Aabc""#
+        ));
+        assert!(html.contains(r#"data-ids="link:abc""#));
+        assert!(html.contains(
+            r#"<b id="party-artist">Mara Vell</b><span class="from" id="party-album">Low Orbit</span>"#
+        ));
+        assert!(html.contains("/s/q3XbV9fLk2RmT8wZpA4sNe7J/now/cover.jpg?id=01a1e33e"));
+        let card: Value = serde_json::from_str(&party_card(&ctx)).unwrap();
+        let header = card["component"]["components"][0]["components"][0]["content"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            header,
+            "### [Listen party](https://music.example.org/s/q3XbV9fLk2RmT8wZpA4sNe7J)\nHalflight \\<live\\> · Mara Vell"
+        );
+        // The header, its footer and the spacer: no buttons, no end.
+        let parts = card["component"]["components"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[1]["content"], "-# modulo");
+        assert!(!html.contains("Ends with the party"));
+        assert!(html.contains(&format!("/s/_/party.js?v={}", *ASSETS)));
+    }
+
+    #[test]
+    fn pages_ask_for_the_style_and_scripts_they_were_made_with() {
+        assert_eq!(ASSETS.len(), 12);
+        assert!(ASSETS.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert!(ended().contains(&format!("/s/_/share.css?v={}", *ASSETS)));
     }
 
     #[test]

@@ -27,7 +27,7 @@ use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-pub use party::{MAX_LISTENING, PartyMode, Refused};
+pub use party::{GUEST_SONGS, GuestRefused, MAX_GUESTS, MAX_LISTENING, PartyMode, Refused};
 
 /// The most entries a queue may have.
 pub const MAX_QUEUE: usize = 2000;
@@ -251,6 +251,17 @@ pub struct Devices {
     /// How long a party waits for its host's device to come back, in
     /// milliseconds.
     party_grace_ms: AtomicU64,
+}
+
+/// A party as someone with its link sees it.
+#[derive(Debug, Clone)]
+pub struct SharedParty {
+    pub id: Uuid,
+    /// What the host's device last said it plays.
+    pub state: Option<PlayerState>,
+    pub host_online: bool,
+    /// The frame those listening by the link are sent, as of now.
+    pub frame: String,
 }
 
 /// Why a command could not be passed on.
@@ -537,6 +548,120 @@ impl Devices {
         self.lock().join(account, session, username, code)
     }
 
+    /// Gives the party `session` hosts a link anyone may listen in by, made
+    /// with `base`, the address the world reaches the server at; one it
+    /// has already stays as it is. The host's device is told of it.
+    pub fn party_share(&self, session: Uuid, base: &str) -> Result<(), Refused> {
+        let mut hub = self.lock();
+        let id = hub.hosted_here(session)?;
+        if let Some(party) = hub.parties.get_mut(&id)
+            && party.link.is_none()
+        {
+            // Without the system's randomness there is no link to give.
+            let Ok((token, hash)) = crate::share::new_token() else {
+                return Err(Refused::Ended);
+            };
+            party.link = Some(party::PartyLink {
+                hash,
+                url: format!("{base}/s/{token}"),
+                guests: HashMap::new(),
+            });
+        }
+        hub.tell_party(id);
+        Ok(())
+    }
+
+    /// Stops the link of the party `session` hosts: it opens nothing from
+    /// now on, and those listening by it are let go.
+    pub fn party_unshare(&self, session: Uuid) -> Result<(), Refused> {
+        let mut hub = self.lock();
+        let id = hub.hosted_here(session)?;
+        hub.end_link(id);
+        hub.tell_party(id);
+        Ok(())
+    }
+
+    /// The party a link opens, if it is the link of one under way, and
+    /// what someone listening by it is told of it now.
+    pub fn shared_party(&self, token: &str) -> Option<SharedParty> {
+        if !crate::share::looks_like_token(token) {
+            return None;
+        }
+        let hub = self.lock();
+        let id = hub.shared_by_link(&crate::share::token_hash(token))?;
+        let party = hub.parties.get(&id)?;
+        let state = hub
+            .accounts
+            .get(&party.host_account)
+            .and_then(|found| found.devices.get(&party.host_device))
+            .and_then(|device| device.state.clone());
+        Some(SharedParty {
+            id,
+            state,
+            host_online: party.host_gone_since.is_none(),
+            frame: hub.guest_frame(id).unwrap_or_default(),
+        })
+    }
+
+    /// Lets someone listen by a party's link: gives the key their audio is
+    /// asked for with, and what to receive what plays from.
+    pub fn guest_join(
+        &self,
+        token: &str,
+    ) -> Result<(String, mpsc::Receiver<Outgoing>), GuestRefused> {
+        if !crate::share::looks_like_token(token) {
+            return Err(GuestRefused::Ended);
+        }
+        let mut key = [0u8; 16];
+        getrandom::fill(&mut key).map_err(|_| GuestRefused::Ended)?;
+        let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        let (sender, receiver) = mpsc::channel(OUTBOX);
+        let mut hub = self.lock();
+        let id = hub
+            .shared_by_link(&crate::share::token_hash(token))
+            .ok_or(GuestRefused::Ended)?;
+        let link = hub
+            .parties
+            .get_mut(&id)
+            .and_then(|party| party.link.as_mut())
+            .ok_or(GuestRefused::Ended)?;
+        if link.guests.len() >= MAX_GUESTS {
+            return Err(GuestRefused::Full);
+        }
+        link.guests.insert(key.clone(), sender);
+        hub.tell_host_of_guests(id);
+        hub.tell_guests(id);
+        Ok((key, receiver))
+    }
+
+    /// Lets go of whoever listened by a party's link with `key`.
+    pub fn guest_leave(&self, token: &str, key: &str) {
+        let mut hub = self.lock();
+        let Some(id) = hub.shared_by_link(&crate::share::token_hash(token)) else {
+            return;
+        };
+        let left = hub
+            .parties
+            .get_mut(&id)
+            .and_then(|party| party.link.as_mut())
+            .is_some_and(|link| link.guests.remove(key).is_some());
+        if left {
+            hub.tell_host_of_guests(id);
+        }
+    }
+
+    /// Whether `key` is of someone listening by the party link `token` now.
+    pub fn is_guest(&self, token: &str, key: &str) -> bool {
+        if !crate::share::looks_like_token(token) {
+            return false;
+        }
+        let hub = self.lock();
+        hub.shared_by_link(&crate::share::token_hash(token))
+            .and_then(|id| hub.parties.get(&id))
+            .and_then(|party| party.link.as_ref())
+            .is_some_and(|link| link.guests.contains_key(key))
+    }
+
     /// Has `account` stop listening to its party, if it listens on
     /// `session`.
     pub fn party_leave(&self, account: Uuid, session: Uuid) {
@@ -606,6 +731,7 @@ impl Devices {
                 for (member, on) in members {
                     hub.send_to(member, on, &frame);
                 }
+                hub.tell_guests(id);
             }
             (saved, platform)
         };

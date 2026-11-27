@@ -62,7 +62,7 @@ impl From<AddressError> for ApiError {
 /// told: the public address where one is set, else the address this
 /// request was made to. A browser says it in `Origin`; anyone else's host
 /// is taken from `Host`, behind a proxy that says it served HTTPS as such.
-fn base_url(state: &AppState, headers: &HeaderMap) -> String {
+pub(super) fn base_url(state: &AppState, headers: &HeaderMap) -> String {
     if let Some(address) = state.shares.address.get() {
         return address;
     }
@@ -213,7 +213,7 @@ pub async fn update_address(
 // --- For anyone with a link ------------------------------------------------
 
 /// Why a shared thing was not given.
-enum Refused {
+pub(super) enum Refused {
     /// Too many requests from here: how long to wait.
     Busy(Duration),
     /// The link does not work, or what it asks for is not part of it.
@@ -267,7 +267,7 @@ impl IntoResponse for Refused {
 }
 
 /// Takes a request from `address`'s allowance.
-fn allow(state: &AppState, address: IpAddr) -> Result<(), Refused> {
+pub(super) fn allow(state: &AppState, address: IpAddr) -> Result<(), Refused> {
     state.shares.limiter.request(address).map_err(Refused::Busy)
 }
 
@@ -315,6 +315,10 @@ pub fn public_routes() -> Router<AppState> {
         .route("/s/_/{file}", get(asset))
         .route("/s/{token}", get(page_of))
         .route("/s/{token}/embed", get(embed_of))
+        // A listen party's link: what plays, live, and its audio.
+        .route("/s/{token}/live", get(super::share_party::live))
+        .route("/s/{token}/now/audio", get(super::share_party::audio))
+        .route("/s/{token}/now/cover.jpg", get(super::share_party::cover))
         .route("/s/{token}/cover.jpg", get(cover))
         .route("/s/{token}/tracks/{track}/cover.jpg", get(track_cover))
         .route("/s/{token}/tracks/{track}/audio", get(audio))
@@ -330,6 +334,10 @@ async fn asset(Path(file): Path<String>) -> Response {
         "share.js" => (page::SCRIPT.as_bytes(), "text/javascript; charset=utf-8"),
         "figtree.ttf" => (page::TYPEFACE, "font/ttf"),
         "spacer.png" => (page::SPACER, "image/png"),
+        "party.js" => (
+            page::PARTY_SCRIPT.as_bytes(),
+            "text/javascript; charset=utf-8",
+        ),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (
@@ -347,13 +355,13 @@ async fn asset(Path(file): Path<String>) -> Response {
 }
 
 /// A per-answer value for the page's `<style>`, which its policy lets run.
-fn nonce() -> String {
+pub(super) fn nonce() -> String {
     let mut bytes = [0u8; 16];
     let _ = getrandom::fill(&mut bytes);
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn policy(nonce: &str, framed_by_anyone: bool) -> HeaderValue {
+pub(super) fn policy(nonce: &str, framed_by_anyone: bool) -> HeaderValue {
     let ancestors = if framed_by_anyone { "*" } else { "'none'" };
     HeaderValue::from_str(&format!(
         "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; \
@@ -437,6 +445,11 @@ async fn page_of(
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Refused> {
+    // A listen party's link, while it is shared.
+    if let Some(party) = state.devices.shared_party(&token) {
+        allow(&state, address)?;
+        return super::share_party::page_of(&state, &token, party, &headers).await;
+    }
     let (link, shared) = open(&state, address, &token).await?;
     if by_a_person(&headers) {
         share::opened(&state.db, link.id, unix_now()).await?;
@@ -507,7 +520,7 @@ async fn embed_of(
 
 #[derive(Debug, Deserialize)]
 pub struct CoverQuery {
-    size: Option<String>,
+    pub(super) size: Option<String>,
 }
 
 async fn picture(state: &AppState, cover: &Cover, query: &CoverQuery) -> Result<Response, Refused> {
@@ -535,6 +548,12 @@ async fn cover(
     Path(token): Path<String>,
     Query(query): Query<CoverQuery>,
 ) -> Result<Response, Refused> {
+    // A listen party's: what it plays now.
+    if let Some(party) = state.devices.shared_party(&token) {
+        allow(&state, address)?;
+        let small = query.size.as_deref() == Some("small");
+        return super::share_party::current_cover(&state, &party, None, small).await;
+    }
     let (_, shared) = open(&state, address, &token).await?;
     picture(&state, &shared.cover, &query).await
 }
@@ -708,6 +727,9 @@ async fn oembed(
     let Some(token) = token else {
         return Ok((StatusCode::NOT_FOUND, "not a link of this server").into_response());
     };
+    if let Some(party) = state.devices.shared_party(token) {
+        return Ok(super::share_party::oembed_of(&state, token, party, &base).await);
+    }
     let (link, shared) = match open(&state, address, token).await {
         Ok(found) => found,
         Err(Refused::Ended) => return Ok((StatusCode::NOT_FOUND, "no such link").into_response()),

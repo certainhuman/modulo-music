@@ -236,7 +236,7 @@ under `/api/v1`:
 | `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing`, `error` while it could not play, and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
 | `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
 | `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. It also carries listen parties (see Listen parties). |
-| Listen party frames | On the same WebSocket. `clock {t}` is answered `clock {t, now}`, to compare clocks. A device starts a party with `party_start {mode}` (`host`, `add` or `everyone`: who besides the host may change the music), and as its host sends `party_mode {mode}` and `party_end`; any device on the server joins one with `party_join {code}` (its six letters and digits, in either case, spaces and dashes left out) and leaves with `party_leave`. The server sends `party` (the party: its `code`, host, mode, those listening as `people`, and what the host plays) to the host and those listening whenever it changes, `party_state` to those listening whenever the host says what it plays (its `position_at` is when, by the server's clock), `party_ended {reason}` and `party_refused {reason}` (`no_party` for a code no party has). A listener's commands reach the host's device as far as the mode allows (`command_failed` `not_allowed` otherwise); the host's answers reach them back. The welcome carries the device's `party`. Parties are kept in memory only. |
+| Listen party frames | On the same WebSocket. `clock {t}` is answered `clock {t, now}`, to compare clocks. A device starts a party with `party_start {mode}` (`host`, `add` or `everyone`: who besides the host may change the music), and as its host sends `party_mode {mode}` and `party_end`; any device on the server joins one with `party_join {code}` (its six letters and digits, in either case, spaces and dashes left out) and leaves with `party_leave`. The server sends `party` (the party: its `code`, host, mode, those listening as `people`, and what the host plays) to the host and those listening whenever it changes, `party_state` to those listening whenever the host says what it plays (its `position_at` is when, by the server's clock), `party_ended {reason}` and `party_refused {reason}` (`no_party` for a code no party has). The host sends `party_share` to give the party a link and `party_unshare` to take it back (`not_host` from anyone else); the party the host is sent then has `link` (`{url, guests}`, `guests` being how many listen by it), and what those listening are sent never has. A listener's commands reach the host's device as far as the mode allows (`command_failed` `not_allowed` otherwise); the host's answers reach them back. The welcome carries the device's `party`. Parties are kept in memory only. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Each listed is `{"id", "username", "is_admin", "disabled", "created_at", "last_seen_at", "devices"}`: when a signed-in device of it was last heard from, to within five minutes, and how many there are. Your own cannot be deleted (409 `cannot_delete_self`). Administrators only. |
 | `PATCH /users/{id}` | Make an account an administrator or no longer one, and disable or enable it. Body: `{"is_admin", "disabled"}`, either or both; what is left out stays. Disabling signs it out everywhere. Answers the account as `GET /users` lists it. Not your own (409 `cannot_change_self`). Administrators only. |
 | `PUT /users/{id}/username` | Rename an account, your own included. Body: `{"username"}`, trimmed, as for a new account. It stays signed in everywhere and keeps everything it has. Answers the account as `GET /users` lists it. A name another account has, in any case, is refused (409 `username_taken`). Administrators only. |
@@ -987,7 +987,7 @@ opened.
 | `GET /s/{token}/cover.jpg`, `/s/{token}/tracks/{track}/cover.jpg` | The cover, 1200 pixels, or 300 with `?size=small`; a playlist's is its first four albums' covers. |
 | `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it, `?max_kbps=` included, which the page's player asks for at 192 where the browser plays Opus; `?download=1` sends it as it is and names it "Artist - Title". |
 | `GET /s/{token}/tracks/{track}/video.mp4` | A shared song as a video: its cover, still, with the song as sound, for Discord to play in the chat. |
-| `GET /oembed?url=...` | oEmbed for a link of this server, as JSON only (anything else 501): a `rich` answer whose `html` frames the small player. `maxwidth` and `maxheight` are kept to. |
+| `GET /oembed?url=...` | oEmbed for a link of this server, as JSON only (anything else 501): a `rich` answer whose `html` frames the small player. `maxwidth` and `maxheight` are kept to. A party's link has a `link` answer: "Listen party" and the cover of what plays. |
 
 What other sites show comes from the page itself: Open Graph and Twitter's
 tags, the cover's color as `theme-color`, and oEmbed. Discord draws a card
@@ -1003,6 +1003,22 @@ image's ffmpeg, with ffmpeg's own codecs only, then puts in an MP4 with the
 song as AAC. It is made when the link is, for a song whose audio is on the
 server, and kept in `share-video/` under the data folder while the link
 lasts.
+
+A listen party's link (see Listen parties) is a link like these, kept only
+in memory with its party, and under the same allowance. Its page says
+"Listen party" and what plays, and its card in Discord the same; neither
+says whose party it is. The page keeps a live connection, which gives it
+a key, and only with that key is any audio sent, once **Listen** is
+pressed: the song playing, the one before it and the next two, nothing else
+of the host's queue. Up to 20 listen by one link at once; the 21st is told
+it is full.
+
+| Route | |
+|---|---|
+| `GET /s/{token}` | The party's page: what plays, large, and up next. |
+| `GET /s/{token}/live` | A WebSocket. First `hello {key}`; then `live` whenever the host plays something else, pauses, seeks or goes away: `now` (the server's clock), `host_online`, `playing`, `position_ms` as of `position_at`, and up to six `tracks` from the one playing, each `n` (its place in the queue), `id`, `title`, `artist`, `album`, `duration_ms`. `ended` when the party or its link does, then it closes; `full` when 20 already listen. Anything sent to it is ignored. |
+| `GET /s/{token}/now/audio?id={track}&g={key}` | A song of the party's as `GET /catalog/tracks/{id}/stream` sends it, with `Range`: 403 without a key, 404 for a song not playing now or next. |
+| `GET /s/{token}/cover.jpg`, `/s/{token}/now/cover.jpg?id={track}` | The cover of what plays, or of a song playing or up next; `?size=small` as above. |
 
 ### Upgrades
 
@@ -1554,6 +1570,12 @@ besides them may change the music (**Only me**, **Add songs** or
 **Everyone**), and sees who listens, and whose device is away. **End**
 ends it for everyone, and while anyone listens it asks to be pressed
 again ("End for 2?").
+
+The host can also **Share** a link to the party, which is copied as it
+is made: whoever opens it listens along in a browser, without an account,
+and sees what plays and what plays next, but can change nothing (see Share
+links). The party's panel says how many listen by it, copies it again,
+and **Stop** takes it back. It ends with the party.
 
 Joined, this device plays what the host plays: the same queue and track,
 as far in, playing or paused as the host is, and it seeks back into step

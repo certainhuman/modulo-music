@@ -11,12 +11,20 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::{Hub, Outgoing, ago, now_ms};
 
 /// The most accounts that may listen to one party.
 pub const MAX_LISTENING: usize = 50;
+
+/// The most people who may listen to one party by its link, without an
+/// account, at once: each streams from the server.
+pub const MAX_GUESTS: usize = 20;
+
+/// Songs a guest is told of: the one playing and those after it.
+pub const GUEST_SONGS: usize = 6;
 
 /// What a party's code is made of: letters and digits that can't be taken
 /// for one another when read out or copied by hand.
@@ -103,6 +111,27 @@ pub(super) struct Party {
     pub(super) members: HashMap<Uuid, Uuid>,
     /// Since when the host's device has been offline, while it is.
     pub(super) host_gone_since: Option<i64>,
+    /// The link anyone may listen in by, while the host shares one.
+    pub(super) link: Option<PartyLink>,
+}
+
+/// A party's link: like a share link (see `crate::share`), but kept in
+/// memory with its party and ending with it.
+pub(super) struct PartyLink {
+    pub(super) hash: [u8; 32],
+    /// The whole link, for the host to copy again.
+    pub(super) url: String,
+    /// Those listening by it, each by the key its audio is asked for with.
+    pub(super) guests: HashMap<String, mpsc::Sender<Outgoing>>,
+}
+
+/// Why someone with a party's link cannot listen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuestRefused {
+    /// No party shares that link, or no longer.
+    Ended,
+    /// As many listen by the link as may.
+    Full,
 }
 
 impl Hub {
@@ -218,22 +247,130 @@ impl Hub {
         view
     }
 
-    /// Tells the host's device and each member's what the party is now.
+    /// Tells the host's device and each member's what the party is now,
+    /// and anyone listening by its link what plays. Only the host is told
+    /// of the link.
     pub(super) fn tell_party(&mut self, id: Uuid) {
         let Some(party) = self.parties.get(&id) else {
             return;
         };
         let host = (party.host_account, party.host_device);
         let members: Vec<(Uuid, Uuid)> = party.members.iter().map(|(a, s)| (*a, *s)).collect();
-        let frame = json!({ "type": "party", "party": self.party_view(id, true) }).to_string();
-        self.send_to(host.0, host.1, &frame);
+        let link = link_view(party);
+        let view = self.party_view(id, true);
+        let frame = json!({ "type": "party", "party": view }).to_string();
+        let mut hosts = view;
+        hosts["link"] = link;
+        let host_frame = json!({ "type": "party", "party": hosts }).to_string();
+        self.send_to(host.0, host.1, &host_frame);
         for (account, session) in members {
             self.send_to(account, session, &frame);
         }
+        self.tell_guests(id);
     }
 
-    /// Ends a party, telling its host's device and each member's.
+    /// What someone listening by a party's link is told: what plays now and
+    /// next, and where it is, as the host's device last said; nothing of
+    /// who is in the party.
+    pub(super) fn guest_frame(&self, id: Uuid) -> Option<String> {
+        let party = self.parties.get(&id)?;
+        let host = self
+            .accounts
+            .get(&party.host_account)
+            .and_then(|found| found.devices.get(&party.host_device));
+        let state = host.and_then(|device| device.state.as_ref());
+        let now = now_ms();
+        let index = usize::try_from(state.map_or(0, |state| state.index)).unwrap_or(0);
+        let tracks: Vec<Value> = state
+            .and_then(|state| state.queue.as_ref())
+            .map(|queue| {
+                queue
+                    .iter()
+                    .enumerate()
+                    .skip(index)
+                    .take(GUEST_SONGS)
+                    .map(|(n, entry)| guest_song(n, entry))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let here = party.host_gone_since.is_none();
+        Some(
+            json!({
+                "type": "live",
+                "now": now,
+                "host_online": here,
+                "playing": here && state.is_some_and(|state| state.playing),
+                "index": index,
+                "position_ms": state.map_or(0, |state| state.position_ms),
+                "position_at": state.and_then(|state| state.position_at),
+                "updated_ms_ago": host.and_then(|device| device.updated_at).map(|at| ago(now, at)),
+                "tracks": tracks,
+            })
+            .to_string(),
+        )
+    }
+
+    /// Tells everyone listening by party `id`'s link what plays.
+    pub(super) fn tell_guests(&mut self, id: Uuid) {
+        let Some(frame) = self.guest_frame(id) else {
+            return;
+        };
+        let Some(link) = self
+            .parties
+            .get_mut(&id)
+            .and_then(|party| party.link.as_mut())
+        else {
+            return;
+        };
+        let before = link.guests.len();
+        // One too far behind to take it is let go: it connects again.
+        link.guests
+            .retain(|_, sender| sender.try_send(Outgoing::Text(frame.clone())).is_ok());
+        if link.guests.len() != before {
+            self.tell_host_of_guests(id);
+        }
+    }
+
+    /// Tells the host's device how many listen by the link, as it changes.
+    pub(super) fn tell_host_of_guests(&mut self, id: Uuid) {
+        let Some(party) = self.parties.get(&id) else {
+            return;
+        };
+        let host = (party.host_account, party.host_device);
+        let link = link_view(party);
+        let mut view = self.party_view(id, true);
+        view["link"] = link;
+        let frame = json!({ "type": "party", "party": view }).to_string();
+        self.send_to(host.0, host.1, &frame);
+    }
+
+    /// Lets everyone listening by party `id`'s link go, telling them why.
+    pub(super) fn end_link(&mut self, id: Uuid) {
+        let Some(link) = self
+            .parties
+            .get_mut(&id)
+            .and_then(|party| party.link.take())
+        else {
+            return;
+        };
+        let frame = json!({ "type": "ended" }).to_string();
+        for sender in link.guests.values() {
+            let _ = sender.try_send(Outgoing::Text(frame.clone()));
+        }
+    }
+
+    /// The party whose link hashes to `hash`, if any shares one.
+    pub(super) fn shared_by_link(&self, hash: &[u8; 32]) -> Option<Uuid> {
+        self.parties
+            .iter()
+            .find(|(_, party)| party.link.as_ref().is_some_and(|link| &link.hash == hash))
+            .map(|(id, _)| *id)
+    }
+
+    /// Ends a party, telling its host's device, each member's, and anyone
+    /// listening by its link.
     pub(super) fn end_party(&mut self, id: Uuid, reason: &str) {
+        self.end_link(id);
         let Some(party) = self.parties.remove(&id) else {
             return;
         };
@@ -295,6 +432,7 @@ impl Hub {
                 names: HashMap::from([(account, username.to_owned())]),
                 members: HashMap::new(),
                 host_gone_since: None,
+                link: None,
             },
         );
         self.tell_party(id);
@@ -388,6 +526,45 @@ impl Hub {
         }
         Err(super::Undelivered::UnknownDevice)
     }
+}
+
+/// The link as its host is told of it: the link itself, and how many
+/// listen by it.
+fn link_view(party: &Party) -> Value {
+    party.link.as_ref().map_or(
+        Value::Null,
+        |link| json!({ "url": link.url, "guests": link.guests.len() }),
+    )
+}
+
+/// A song as someone listening by a party's link is told of it: its place
+/// in the queue, its ID there, what it is called, by whom, from what, and
+/// how long, from the entry the host's device gave.
+fn guest_song(n: usize, entry: &Value) -> Value {
+    let track = &entry["track"];
+    let artist: String = track["artists"]
+        .as_array()
+        .map(|credits| {
+            credits
+                .iter()
+                .map(|credit| {
+                    format!(
+                        "{}{}",
+                        credit["name"].as_str().unwrap_or_default(),
+                        credit["join_phrase"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "n": n,
+        "id": track["id"].as_str().unwrap_or_default(),
+        "title": track["title"].as_str().unwrap_or_default(),
+        "artist": artist.trim(),
+        "album": entry["album_title"].as_str().unwrap_or_default(),
+        "duration_ms": track["duration_ms"].as_u64(),
+    })
 }
 
 #[cfg(test)]

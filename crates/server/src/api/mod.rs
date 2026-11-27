@@ -21,6 +21,7 @@ mod radio;
 mod recommend;
 mod refresh;
 mod share;
+mod share_party;
 mod sources;
 mod upgrade;
 

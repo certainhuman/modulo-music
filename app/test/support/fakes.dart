@@ -3451,6 +3451,27 @@ class FakeSyncChannel implements SyncChannel {
         if (_hub.party case final party?) {
           _hub.endParty(party['id'] as String, 'ended');
         }
+      case 'party_share':
+        // Only the host's device, which this is when it hosts.
+        if (_hub.party case final party?
+            when (party['host'] as Map)['device_id'] ==
+                FakeDeviceHub.thisDevice) {
+          _hub.tellParty({
+            ...party,
+            'link':
+                party['link'] ??
+                {
+                  'url': 'https://music.example.org/s/partylinktoken0000000',
+                  'guests': 0,
+                },
+          });
+        } else {
+          receive({'type': 'party_refused', 'reason': 'not_host'});
+        }
+      case 'party_unshare':
+        if (_hub.party case final party?) {
+          _hub.tellParty({...party, 'link': null});
+        }
       case 'party_join':
         final code = '${decoded['code']}'
             .replaceAll(RegExp('[^A-Za-z0-9]'), '')

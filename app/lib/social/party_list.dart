@@ -190,6 +190,25 @@ class _PartyListState extends ConsumerState<PartyList> {
   bool _ending = false;
   Timer? _endingFor;
 
+  /// Whether Share was pressed, so the link is copied once it comes.
+  bool _copyWhenShared = false;
+
+  void _share(PlaybackSync sync) {
+    _copyWhenShared = true;
+    sync.shareParty();
+  }
+
+  /// Copies the party's link, and says so.
+  Future<void> _copyLink(String url) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: url));
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('Link copied · ends with the party')),
+      );
+  }
+
   void _end(PlaybackSync sync, int listening) {
     if (listening == 0 || _ending) {
       _endingFor?.cancel();
@@ -220,6 +239,16 @@ class _PartyListState extends ConsumerState<PartyList> {
     final state = ref.watch(partyProvider);
     final sync = ref.read(playbackSyncProvider);
     final party = state.party;
+    // The link asked for has come: copied, as Share promised.
+    ref.listen(partyProvider.select((state) => state.party?.link?.url), (
+      before,
+      url,
+    ) {
+      if (url != null && before == null && _copyWhenShared) {
+        _copyWhenShared = false;
+        _copyLink(url);
+      }
+    });
     Widget note(String text) => Padding(
       padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
       child: Text(
@@ -286,6 +315,7 @@ class _PartyListState extends ConsumerState<PartyList> {
                 ),
         ),
         _Code(party: party),
+        _linkRow(party, sync),
         Padding(
           padding: const EdgeInsets.fromLTRB(_inset, 0, Space.sm, Space.xs),
           child: Semantics(
@@ -363,6 +393,50 @@ class _PartyListState extends ConsumerState<PartyList> {
             children: rows,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The host's party's link: a way to share one, or the one shared, how
+/// many listen by it, and taking it back.
+extension on _PartyListState {
+  Widget _linkRow(Party party, PlaybackSync sync) {
+    final link = party.link;
+    if (link == null) {
+      return _Row(
+        icon: Icons.link,
+        title: 'Link',
+        subtitle: 'Anyone with it can listen',
+        trailing: FilledButton.tonal(
+          style: _compact,
+          onPressed: () => _share(sync),
+          child: const Text('Share', semanticsLabel: 'Share a link'),
+        ),
+      );
+    }
+    return _Row(
+      icon: Icons.link,
+      title: 'Link shared',
+      subtitle: switch (link.guests) {
+        0 => 'Ends with the party',
+        1 => '1 listening by link',
+        final n => '$n listening by link',
+      },
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: 'Copy the link',
+            icon: const Icon(Icons.copy, size: 20),
+            onPressed: () => _copyLink(link.url),
+          ),
+          OutlinedButton(
+            style: _compact,
+            onPressed: sync.unshareParty,
+            child: const Text('Stop', semanticsLabel: 'Stop sharing the link'),
+          ),
+        ],
       ),
     );
   }

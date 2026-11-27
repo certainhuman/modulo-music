@@ -851,6 +851,13 @@ class PlaybackSync {
   /// Ends this device's party.
   void endParty() => _sendFrame({'type': 'party_end'});
 
+  /// Gives this device's party a link anyone may listen in by, without an
+  /// account; the party then says what it is.
+  void shareParty() => _sendFrame({'type': 'party_share'});
+
+  /// Takes this device's party's link back: it opens nothing from now on.
+  void unshareParty() => _sendFrame({'type': 'party_unshare'});
+
   /// Listens on this device to the party whose code is [code], as typed.
   void joinParty(String code) =>
       _sendFrame({'type': 'party_join', 'code': code});

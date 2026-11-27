@@ -114,10 +114,12 @@ pub async fn connect(
             "a browser may only connect from a page of this server",
         ));
     }
+    // What a party's link is made with, should its host share one.
+    let base = super::share::base_url(&state, &headers);
     Ok(upgrade
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
-        .on_upgrade(move |socket| run(state, session, socket))
+        .on_upgrade(move |socket| run(state, session, socket, base))
         .into_response())
 }
 
@@ -152,7 +154,7 @@ struct StateFrame {
 }
 
 /// Serves one device's connection until it ends.
-async fn run(state: AppState, session: CurrentSession, mut socket: WebSocket) {
+async fn run(state: AppState, session: CurrentSession, mut socket: WebSocket, base: String) {
     let account = session.user.id;
     let device = session.id;
 
@@ -192,7 +194,15 @@ async fn run(state: AppState, session: CurrentSession, mut socket: WebSocket) {
     };
     tracing::debug!(%device, "device connected");
 
-    let ended = serve(&state, &session, connection, &mut socket, &mut outbox).await;
+    let ended = serve(
+        &state,
+        &session,
+        connection,
+        &base,
+        &mut socket,
+        &mut outbox,
+    )
+    .await;
     if let Some((party, since)) = state.devices.disconnect(account, device, connection) {
         // A party whose host has gone waits a while for it to come back.
         let hub = state.devices.clone();
@@ -219,6 +229,7 @@ async fn serve(
     state: &AppState,
     session: &CurrentSession,
     connection: ConnectionId,
+    base: &str,
     socket: &mut WebSocket,
     outbox: &mut tokio::sync::mpsc::Receiver<Outgoing>,
 ) -> Ended {
@@ -252,7 +263,7 @@ async fn serve(
                 heard = Instant::now();
                 match message {
                     Message::Text(text) => {
-                        let reply = handle(state, session, connection, &text).await;
+                        let reply = handle(state, session, connection, base, &text).await;
                         if let Some(reply) = reply
                             && socket.send(Message::Text(reply.into())).await.is_err()
                         {
@@ -300,6 +311,7 @@ async fn handle(
     state: &AppState,
     session: &CurrentSession,
     connection: ConnectionId,
+    base: &str,
     text: &str,
 ) -> Option<String> {
     let account = session.user.id;
@@ -336,6 +348,9 @@ async fn handle(
             Err(message) => Some(error_frame(&message)),
         },
         Some("party_end") => refused(state.devices.party_end(device)),
+        // A link anyone may listen in by, and taking it back: the host's.
+        Some("party_share") => refused(state.devices.party_share(device, base)),
+        Some("party_unshare") => refused(state.devices.party_unshare(device)),
         Some("party_join") => match frame.get("code").and_then(Value::as_str) {
             Some(code) => refused(state.devices.party_join(
                 account,

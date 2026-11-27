@@ -403,3 +403,91 @@ button svg, a svg { pointer-events: none; }
 .cover.placeholder { display: block; background: linear-gradient(135deg, #2c2c2c, #161616); }
 .solo .cover.placeholder { aspect-ratio: 1; }
 .embed .top .cover.placeholder { width: 120px; height: 120px; border-radius: 6px; flex: none; }
+
+/* ---------- a listen party: the song playing, then what is next ---------- */
+.party .progress { flex: 1; height: 5px; border-radius: 3px; background: #4d4d4d; overflow: hidden; }
+.party .progress .fill { height: 100%; width: 0; background: var(--text); }
+.party .status { color: var(--text2); font-size: 13px; margin-left: 4px; }
+/* Listen, and once listening, Stop listening: not a player's play. */
+.listen {
+  height: 48px; padding: 0 22px 0 16px; border-radius: 999px; flex: none;
+  display: inline-flex; align-items: center; gap: 8px;
+  background: var(--accent); color: var(--on-accent);
+  font-weight: 700; font-size: 16px; white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0,0,0,.35);
+  transition: transform .12s, filter .12s, background-color .12s;
+}
+.listen .icon { width: 22px; height: 22px; }
+.listen:hover:not(:disabled) { filter: brightness(1.06); }
+.listen:active:not(:disabled) { transform: scale(.97); }
+.listen:disabled { opacity: .55; cursor: default; }
+.listen.on { background: rgba(255,255,255,.04); color: var(--text); box-shadow: inset 0 0 0 1px #6a6a6a; }
+.listen.on:hover { background: rgba(255,255,255,.09); filter: none; }
+.listen.on .icon { width: 18px; height: 18px; }
+.party .upnext { width: 100%; max-width: 760px; margin-top: 28px; }
+.party .upnext .label { font-size: 12px; font-weight: 600; color: var(--text2); padding: 0 8px 4px; }
+.party .upnext .tracks { margin: 0; }
+.party .upnext .row { cursor: default; grid-template-columns: 44px minmax(0,1fr) auto; gap: 12px; height: 60px; }
+.party .upnext .thumb { display: block; width: 44px; height: 44px; border-radius: 4px; object-fit: cover; background: var(--raised); }
+/* The album at the right of the artist's line. */
+.party .byline { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.party .byline b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.party .byline .from { flex: none; max-width: 50%; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.party .upnext .row:hover { background: none; }
+@media (min-width: 1100px) { .party .upnext { max-width: 1120px; } }
+/* A phone: the song and Join fill the first screen, low under the thumb;
+   what is next is below it. */
+@media (max-width: 720px) {
+  .solo.party { justify-content: flex-start; }
+  .party .card { min-height: calc(100dvh - 72px); justify-content: flex-end; }
+  .party .upnext { margin-top: 18px; }
+  .party .actions { flex-direction: row-reverse; justify-content: space-between; }
+}
+/* Wider: one column, as on a phone: the cover, the song and Join under
+   it, then what is next. */
+@media (min-width: 721px) {
+  .solo.party { --now: min(360px, 50vh); padding-top: 88px; }
+  .solo.party .card { flex-direction: column; align-items: stretch; gap: 22px; width: var(--now); max-width: none; }
+  .solo.party .cover { width: 100%; height: auto; aspect-ratio: 1; }
+  .solo.party .title { font-size: clamp(28px, 3vw, 40px); margin: 4px 0 6px; overflow-wrap: anywhere; }
+  .solo.party .seek { margin-top: 20px; }
+  .solo.party .actions { margin-top: 12px; }
+  .party .upnext { width: var(--now); max-width: none; margin-top: 32px; }
+  .solo.party .top-mark { width: var(--now); }
+}
+/* A desktop: what is next as a strip of covers under it, so that all of it
+   fits on one screen; the cover gives way to the window's height. */
+@media (min-width: 900px) {
+  .solo.party {
+    --tile: clamp(120px, 9vw, 170px);
+    --strip: calc(5 * var(--tile) + 80px);
+    --now: max(200px, min(clamp(340px, 28vw, 460px), calc(100vh - 640px)));
+    padding-top: 80px;
+  }
+  .solo.party .top-mark { width: min(var(--strip), calc(100% - 48px)); }
+  .party .upnext { width: min(var(--strip), 100%); margin-top: 36px; }
+  .party .upnext .label { padding: 0 0 10px; }
+  .party .upnext .tracks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; }
+  .party .upnext .row { display: block; height: auto; padding: 0; border-radius: 0; }
+  .party .upnext .thumb {
+    width: 100%; height: auto; aspect-ratio: 1; border-radius: 6px; margin-bottom: 10px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.35);
+  }
+  .party .upnext .dur { display: none; }
+}
+@media (min-width: 900px) and (max-height: 800px) { .solo.party { padding-top: 64px; } }
+@media (min-width: 1100px) {
+  .solo.party .title { font-size: clamp(34px, 2.8vw, 48px); }
+  .party .listen { height: 52px; font-size: 17px; }
+  .solo.party .seek { margin-top: 24px; }
+  .party .upnext { max-width: none; }
+}
+@media (min-width: 2200px) {
+  .solo.party { --tile: 230px; --now: max(400px, min(600px, calc(100vh - 780px))); }
+  .solo.party .title { font-size: 60px; }
+  .party .listen { height: 64px; padding: 0 28px 0 22px; font-size: 20px; }
+  .party .listen .icon { width: 26px; height: 26px; }
+  .party .upnext .label { font-size: 15px; }
+  .party .upnext .name .t { font-size: 18px; }
+  .party .upnext .name .a { font-size: 15px; }
+}

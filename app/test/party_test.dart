@@ -611,4 +611,57 @@ void main() {
       expect(colorOf('Next'), isNot(colors.textMuted));
     });
   });
+
+  group('a link to the party', () {
+    testWidgets('the host shares one in place, copied as it comes, sees who '
+        'listens by it, and takes it back', (tester) async {
+      final server = FakeServer();
+      await pumpApp(tester, desktop, server: server);
+      final copied = clipboardOf(tester);
+      await openParty(tester);
+      await tester.tap(inList(find.bySemanticsLabel('Start a listen party')));
+      await tester.pumpAndSettle();
+
+      expect(inList(find.text('Anyone with it can listen')), findsOneWidget);
+      await tester.tap(inList(find.bySemanticsLabel('Share a link')));
+      await tester.pumpAndSettle();
+      expect(sentOf(server, 'party_share'), hasLength(1));
+      expect(find.byType(Dialog), findsNothing);
+      expect(copied, ['https://music.example.org/s/partylinktoken0000000']);
+      expect(find.text('Link copied · ends with the party'), findsOneWidget);
+      expect(inList(find.text('Link shared')), findsOneWidget);
+      expect(inList(find.text('Ends with the party')), findsOneWidget);
+
+      // Those listening by it are counted, and nobody is named.
+      server.devices.tellParty({
+        ...server.devices.party!,
+        'link': {
+          'url': 'https://music.example.org/s/partylinktoken0000000',
+          'guests': 3,
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(inList(find.text('3 listening by link')), findsOneWidget);
+
+      // Copied again, and taken back.
+      await tester.tap(inList(find.byTooltip('Copy the link')));
+      await tester.pumpAndSettle();
+      expect(copied, hasLength(2));
+      await tester.tap(inList(find.bySemanticsLabel('Stop sharing the link')));
+      await tester.pumpAndSettle();
+      expect(sentOf(server, 'party_unshare'), hasLength(1));
+      expect(inList(find.text('Anyone with it can listen')), findsOneWidget);
+      // Shared again later, it is copied again.
+      await tester.tap(inList(find.bySemanticsLabel('Share a link')));
+      await tester.pumpAndSettle();
+      expect(copied, hasLength(3));
+    });
+
+    testWidgets('someone listening along is offered no link', (tester) async {
+      await listening(tester);
+      await openParty(tester);
+      expect(inList(find.text('Anyone with it can listen')), findsNothing);
+      expect(inList(find.bySemanticsLabel('Share a link')), findsNothing);
+    });
+  });
 }

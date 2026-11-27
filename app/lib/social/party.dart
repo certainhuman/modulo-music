@@ -56,6 +56,25 @@ class PartyPerson {
 
 /// A listen party: one device's music, heard by others on the server in
 /// step.
+/// A party's link, as its host is told of it: anyone with it may listen,
+/// without an account.
+class PartyLink {
+  const PartyLink({required this.url, this.guests = 0});
+
+  static PartyLink? fromJson(Object? json) =>
+      json is Json && json['url'] is String
+      ? PartyLink(
+          url: json['url'] as String,
+          guests: (json['guests'] as num?)?.toInt() ?? 0,
+        )
+      : null;
+
+  final String url;
+
+  /// How many listen by it now.
+  final int guests;
+}
+
 class Party {
   const Party({
     required this.id,
@@ -64,6 +83,7 @@ class Party {
     required this.mode,
     this.code = '',
     this.people = const [],
+    this.link,
   });
 
   /// Read from what the server says of it. [previous] is what was known of
@@ -109,6 +129,7 @@ class Party {
         for (final person in json['people'] as List<dynamic>? ?? const [])
           if (person case final Json person) PartyPerson.fromJson(person),
       ],
+      link: PartyLink.fromJson(json['link']),
     );
   }
 
@@ -148,6 +169,10 @@ class Party {
   /// Those listening, by name.
   final List<PartyPerson> people;
 
+  /// The link anyone may listen in by, while the host shares one. Only
+  /// its host is told of it.
+  final PartyLink? link;
+
   Party copyWith({RemoteDevice? host}) => Party(
     id: id,
     hostAccount: hostAccount,
@@ -155,6 +180,7 @@ class Party {
     mode: mode,
     code: code,
     people: people,
+    link: link,
   );
 }
 

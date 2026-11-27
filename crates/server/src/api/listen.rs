@@ -79,6 +79,37 @@ pub struct LinkSong {
 
 /// The catalog's song for a song of a page, added on its own as it starts
 /// to play if the catalog has none from where it streams.
+/// The catalog's song for an entry of a device's queue, as the app plays
+/// it: a MusicBrainz recording's, the track it names, or a link song's,
+/// each added on its own as it starts to play if the catalog lacks it.
+pub(super) async fn track_of_entry(
+    state: &AppState,
+    entry: &serde_json::Value,
+) -> Result<Uuid, ApiError> {
+    if let Some(recording) = entry["recording"]
+        .as_str()
+        .and_then(|text| Uuid::parse_str(text).ok())
+    {
+        return track_for(state, recording).await;
+    }
+    let track = entry["track"]["id"]
+        .as_str()
+        .and_then(|text| Uuid::parse_str(text).ok());
+    if let Some(id) = track
+        && store::track_exists(&state.db, id).await?
+    {
+        return Ok(id);
+    }
+    if let (Some(page), Some(source)) = (entry["page"].as_str(), entry["song_source"].as_str()) {
+        let song = LinkSong {
+            page: page.to_owned(),
+            source: source.to_owned(),
+        };
+        return track_for_link(state, &song).await;
+    }
+    Err(ApiError::NotFound("track"))
+}
+
 async fn track_for_link(state: &AppState, song: &LinkSong) -> Result<Uuid, ApiError> {
     let known = {
         let mut conn = state.db.acquire().await?;

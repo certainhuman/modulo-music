@@ -19,15 +19,37 @@ pub enum CreateUserError {
 
 impl From<sqlx::Error> for CreateUserError {
     fn from(error: sqlx::Error) -> Self {
-        let duplicate = error
-            .as_database_error()
-            .is_some_and(|database| database.is_unique_violation());
-        if duplicate {
+        if is_duplicate(&error) {
             Self::UsernameTaken
         } else {
             Self::Database(error)
         }
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenameError {
+    #[error("that username is already taken")]
+    UsernameTaken,
+    #[error(transparent)]
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for RenameError {
+    fn from(error: sqlx::Error) -> Self {
+        if is_duplicate(&error) {
+            Self::UsernameTaken
+        } else {
+            Self::Database(error)
+        }
+    }
+}
+
+/// Whether `error` is another account having the username already.
+fn is_duplicate(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .is_some_and(|database| database.is_unique_violation())
 }
 
 pub async fn has_users(db: &SqlitePool) -> sqlx::Result<bool> {
@@ -337,6 +359,33 @@ pub async fn change_account(
         // Its share links stop for good, as its sessions do: enabling it
         // again does not bring them back.
         crate::share::forget_account(&mut tx, target).await?;
+    }
+    tx.commit().await?;
+    Ok(Outcome::Done)
+}
+
+/// Gives `target` another username, as `caller` asks, who may be `target`.
+/// It stays signed in everywhere and keeps all it has, which follow its ID.
+pub async fn rename_account(
+    db: &SqlitePool,
+    caller: Uuid,
+    target: Uuid,
+    username: &str,
+) -> Result<Outcome, RenameError> {
+    let mut tx = db.begin().await?;
+    let changed = sqlx::query(
+        "UPDATE account SET username = ?3
+         WHERE id = ?1
+           AND EXISTS (SELECT 1 FROM account WHERE id = ?2 AND is_admin AND NOT disabled)",
+    )
+    .bind(target)
+    .bind(caller)
+    .bind(username)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(why_not(&mut tx, caller).await?);
     }
     tx.commit().await?;
     Ok(Outcome::Done)

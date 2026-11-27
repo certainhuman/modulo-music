@@ -104,6 +104,12 @@ impl Harness {
         self.call(Method::PATCH, &uri, token, Some(body)).await
     }
 
+    async fn rename(&self, target: Uuid, token: &str, username: &str) -> (StatusCode, Value) {
+        let uri = format!("/api/v1/users/{target}/username");
+        let body = json!({ "username": username });
+        self.call(Method::PUT, &uri, token, Some(body)).await
+    }
+
     async fn reset(&self, target: Uuid, token: &str, password: &str) -> (StatusCode, Value) {
         let uri = format!("/api/v1/users/{target}/password");
         let body = json!({ "new_password": password });
@@ -404,12 +410,48 @@ async fn someone_no_longer_an_administrator_changes_nobody() {
 }
 
 #[tokio::test]
+async fn an_account_is_renamed_and_stays_signed_in() {
+    let h = Harness::new().await;
+    let (ann, admin) = h.account("ann", true).await;
+    let (sam, sam_token) = h.account("sam", false).await;
+    h.account("kim", false).await;
+
+    let (status, body) = h.rename(sam, &admin, "  samuel ").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], sam.to_string());
+    assert_eq!(body["username"], "samuel");
+    let (status, me) = h.get("/api/v1/auth/me", &sam_token).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["username"], "samuel");
+
+    // An administrator's own, if only its case.
+    let (status, body) = h.rename(ann, &admin, "Ann").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, me) = h.get("/api/v1/auth/me", &admin).await;
+    assert_eq!(me["username"], "Ann");
+
+    // Not to another's, whatever its case, nor to nothing, nor nobody's.
+    let (status, body) = h.rename(sam, &admin, "KIM").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "username_taken");
+    let (status, _) = h.rename(sam, &admin, "   ").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = h.rename(Uuid::now_v7(), &admin, "nobody").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let names = h
+        .count("SELECT COUNT(*) FROM account WHERE username IN ('Ann', 'samuel', 'kim')")
+        .await;
+    assert_eq!(names, 3);
+}
+
+#[tokio::test]
 async fn every_administration_route_refuses_everyone_else() {
     let h = Harness::new().await;
     let (_, admin) = h.account("ann", true).await;
     let (sam, sam_token) = h.account("sam", false).await;
     let user = format!("/api/v1/users/{sam}");
     let password = format!("{user}/password");
+    let username = format!("{user}/username");
     let routes = [
         (Method::GET, "/api/v1/admin/status", None),
         (Method::GET, "/api/v1/admin/tools", None),
@@ -443,6 +485,8 @@ async fn every_administration_route_refuses_everyone_else() {
             &password,
             Some(json!({ "new_password": "long enough" })),
         ),
+        // Not even one's own.
+        (Method::PUT, &username, Some(json!({ "username": "eve" }))),
         (Method::DELETE, &user, None),
         // Refused before what is asked is even read.
         (Method::PATCH, &user, None),

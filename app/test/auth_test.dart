@@ -356,7 +356,10 @@ void main() {
       expect(app.server.accounts, isNot(contains('sam')));
 
       // Nobody can delete the account they are signed in with.
-      expect(find.byTooltip('Change admin'), findsNothing);
+      await tester.tap(find.byTooltip('Change admin'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Delete'), findsNothing);
     });
 
     testWidgets('hide account management from everyone else', (tester) async {

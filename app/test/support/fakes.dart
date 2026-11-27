@@ -259,7 +259,7 @@ class FakeAccount {
   });
 
   final String id;
-  final String username;
+  String username;
   String password;
   bool isAdmin;
   bool disabled = false;
@@ -2398,6 +2398,28 @@ class FakeServer {
           }
         }
         return _json(user.toManagedJson(devices: _devicesOf(user.username)));
+      case ('PUT', ['api', 'v1', 'users', final id, 'username']):
+        if (!me.isAdmin) return forbidden;
+        final username = (body['username'] as String).trim();
+        if (username.isEmpty) {
+          return _error(400, 'bad_request', 'the username must not be empty');
+        }
+        final old = accounts.keys
+            .where((name) => accounts[name]!.id == id)
+            .firstOrNull;
+        if (old == null) return _error(404, 'not_found', 'no such user');
+        final key = username.toLowerCase();
+        if (key != old && accounts.containsKey(key)) {
+          return _error(
+            409,
+            'username_taken',
+            'that username is already taken',
+          );
+        }
+        final user = accounts.remove(old)!..username = username;
+        accounts[key] = user;
+        sessions.updateAll((_, owner) => owner == old ? key : owner);
+        return _json(user.toManagedJson(devices: _devicesOf(username)));
       case ('POST', ['api', 'v1', 'users', final id, 'password']):
         if (!me.isAdmin) return forbidden;
         if (id == me.id) {

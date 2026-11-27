@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
@@ -10,8 +13,8 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 
-/// The accounts on the server: adding to them, and changing, disabling and
-/// deleting any but one's own.
+/// The accounts on the server: adding to them, renaming any, and changing,
+/// disabling and deleting any but one's own.
 class AccountsSection extends ConsumerWidget {
   const AccountsSection({super.key});
 
@@ -46,13 +49,94 @@ class AccountsSection extends ConsumerWidget {
   }
 }
 
-enum _Action { role, disabled, password, delete }
+enum _Action { rename, role, disabled, password, delete }
 
-class _AccountTile extends ConsumerWidget {
+class _AccountTile extends ConsumerStatefulWidget {
   const _AccountTile({super.key, required this.account, required this.isMe});
 
   final ManagedAccount account;
   final bool isMe;
+
+  @override
+  ConsumerState<_AccountTile> createState() => _AccountTileState();
+}
+
+class _AccountTileState extends ConsumerState<_AccountTile> {
+  /// While renaming, the name as typed, in the name's place.
+  TextEditingController? _name;
+
+  /// The name just given, shown until the list of accounts has it.
+  String? _given;
+
+  bool _saving = false;
+  String? _problem;
+
+  @override
+  void didUpdateWidget(_AccountTile old) {
+    super.didUpdateWidget(old);
+    if (widget.account.user.username == _given) _given = null;
+  }
+
+  @override
+  void dispose() {
+    _name?.dispose();
+    super.dispose();
+  }
+
+  void _startRenaming() {
+    final name = widget.account.user.username;
+    setState(() {
+      _name = TextEditingController(text: name)
+        ..selection = TextSelection(baseOffset: 0, extentOffset: name.length);
+      _problem = null;
+    });
+  }
+
+  void _stopRenaming() {
+    final name = _name;
+    setState(() {
+      _name = null;
+      _problem = null;
+      _saving = false;
+    });
+    // Not while the field it belongs to is still on screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) => name?.dispose());
+  }
+
+  Future<void> _rename() async {
+    final field = _name;
+    if (field == null || _saving) return;
+    final name = field.text.trim();
+    if (name == widget.account.user.username) {
+      _stopRenaming();
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _problem = null;
+    });
+    try {
+      await ref
+          .read(serverApiProvider)
+          .renameAccount(widget.account.user.id, name);
+    } on ServerException catch (error) {
+      if (mounted) {
+        setState(() {
+          _problem = error.message;
+          _saving = false;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    _given = name;
+    _stopRenaming();
+    // What the app calls whoever is signed in here.
+    if (widget.isMe) {
+      unawaited(ref.read(sessionProvider.notifier).refreshUser());
+    }
+    ref.invalidate(adminAccountsProvider);
+  }
 
   /// Asks, and answers whether the answer was yes.
   Future<bool> _confirm(
@@ -84,14 +168,18 @@ class _AccountTile extends ConsumerWidget {
     return confirmed ?? false;
   }
 
-  Future<void> _act(BuildContext context, WidgetRef ref, _Action action) async {
+  Future<void> _act(BuildContext context, _Action action) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final api = ref.read(serverApiProvider);
+    final account = widget.account;
     final user = account.user;
     final name = user.username;
 
     final Future<void> Function() change;
     switch (action) {
+      case _Action.rename:
+        _startRenaming();
+        return;
       case _Action.role:
         final confirmed = user.isAdmin
             ? await _confirm(
@@ -163,9 +251,14 @@ class _AccountTile extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final account = widget.account;
+    final isMe = widget.isMe;
     final user = account.user;
+    final name = _given ?? user.username;
+    final field = _name;
+    final problem = _problem;
     final roles = [
       if (user.isAdmin) 'Administrator',
       if (isMe) 'You',
@@ -183,8 +276,35 @@ class _AccountTile extends ConsumerWidget {
       leading: Icon(
         account.disabled ? Icons.person_off_outlined : Icons.person_outline,
       ),
-      title: Text(user.username),
-      subtitle: roles.isEmpty && use.isEmpty
+      title: field == null
+          ? Text(name)
+          : CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): _stopRenaming,
+              },
+              child: TextField(
+                controller: field,
+                autofocus: true,
+                autocorrect: false,
+                // Not disabled while saving, which would take the focus
+                // away from it, to type again after a refusal.
+                readOnly: _saving,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  hintText: 'Username',
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                ),
+                // Keeps the focus, which Enter would otherwise take away,
+                // for a name that is refused.
+                onEditingComplete: _rename,
+              ),
+            ),
+      subtitle: field != null && problem != null
+          ? Text(problem, style: TextStyle(color: theme.colorScheme.error))
+          : roles.isEmpty && use.isEmpty
           ? null
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,34 +319,53 @@ class _AccountTile extends ConsumerWidget {
                 if (use.isNotEmpty) Text(use.join(' · ')),
               ],
             ),
-      // The server refuses to change the account making the request, so
-      // none of it is offered for it.
-      trailing: isMe
-          ? null
+      trailing: field != null
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Save',
+                  icon: const Icon(Icons.check),
+                  onPressed: _saving ? null : _rename,
+                ),
+                IconButton(
+                  tooltip: 'Cancel',
+                  icon: const Icon(Icons.close),
+                  onPressed: _stopRenaming,
+                ),
+              ],
+            )
           : PopupMenuButton<_Action>(
-              tooltip: 'Change ${user.username}',
-              onSelected: (action) => _act(context, ref, action),
+              tooltip: 'Change $name',
+              onSelected: (action) => _act(context, action),
               itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: _Action.role,
-                  child: Text(
-                    user.isAdmin
-                        ? 'Remove as administrator'
-                        : 'Make administrator',
+                const PopupMenuItem(
+                  value: _Action.rename,
+                  child: Text('Rename'),
+                ),
+                // The server refuses the rest for the account asking.
+                if (!isMe) ...[
+                  PopupMenuItem(
+                    value: _Action.role,
+                    child: Text(
+                      user.isAdmin
+                          ? 'Remove as administrator'
+                          : 'Make administrator',
+                    ),
                   ),
-                ),
-                PopupMenuItem(
-                  value: _Action.disabled,
-                  child: Text(account.disabled ? 'Enable' : 'Disable'),
-                ),
-                const PopupMenuItem(
-                  value: _Action.password,
-                  child: Text('Reset password'),
-                ),
-                const PopupMenuItem(
-                  value: _Action.delete,
-                  child: Text('Delete'),
-                ),
+                  PopupMenuItem(
+                    value: _Action.disabled,
+                    child: Text(account.disabled ? 'Enable' : 'Disable'),
+                  ),
+                  const PopupMenuItem(
+                    value: _Action.password,
+                    child: Text('Reset password'),
+                  ),
+                  const PopupMenuItem(
+                    value: _Action.delete,
+                    child: Text('Delete'),
+                  ),
+                ],
               ],
             ),
     );

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::Items;
 use super::error::ApiError;
 use crate::AppState;
-use crate::auth::store::{self, Account, CreateUserError, Outcome};
+use crate::auth::store::{self, Account, CreateUserError, Outcome, RenameError};
 use crate::auth::{self, CurrentSession, User, password};
 use crate::library;
 
@@ -213,6 +213,11 @@ pub struct NewUser {
 pub struct AccountChange {
     is_admin: Option<bool>,
     disabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewUsername {
+    username: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -520,6 +525,31 @@ pub async fn change_user(
     done(store::change_account(&state.db, session.user.id, id, is_admin, disabled).await?)?;
     if disabled == Some(true) {
         state.devices.signed_out_everywhere(id, None);
+    }
+    store::find_account(&state.db, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound("user"))
+}
+
+/// Gives an account another username, one's own among them. It stays
+/// signed in everywhere, and keeps its library, playlists and links.
+pub async fn rename_user(
+    State(state): State<AppState>,
+    Admin(session): Admin,
+    Path(id): Path<Uuid>,
+    Json(request): Json<NewUsername>,
+) -> Result<Json<Account>, ApiError> {
+    let username = auth::validate_username(&request.username).map_err(ApiError::BadRequest)?;
+    match store::rename_account(&state.db, session.user.id, id, username).await {
+        Ok(outcome) => done(outcome)?,
+        Err(RenameError::UsernameTaken) => {
+            return Err(ApiError::Conflict {
+                code: "username_taken",
+                message: "that username is already taken",
+            });
+        }
+        Err(RenameError::Database(error)) => return Err(error.into()),
     }
     store::find_account(&state.db, id)
         .await?

@@ -2,9 +2,11 @@
 // keeps up to date, and what it lets administrators change.
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/admin/accounts_section.dart';
 import 'package:modulo/features/admin/admin_format.dart';
 import 'package:modulo/features/admin/admin_page.dart';
@@ -668,21 +670,107 @@ void main() {
       expect(find.text('Version 2026.11.20'), findsOneWidget);
     });
 
-    testWidgets('see who is who, and change nothing of their own', (
+    testWidgets(
+      'see who is who, and change nothing of their own but its name',
+      (tester) async {
+        final server = FakeServer()..addAccount('sam', 'long enough');
+        server.startSession('sam');
+        await pumpApp(tester, desktop, server: server);
+        await openAdministration(tester);
+
+        expect(find.text('Administrator · You'), findsOneWidget);
+        expect(
+          find.textContaining('1 device · Seen 5 min ago · Created '),
+          findsNWidgets(2),
+        );
+        expect(find.byTooltip('Change sam'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Change admin'));
+        await tester.pumpAndSettle();
+        expect(find.text('Rename'), findsOneWidget);
+        for (final other in ['Remove as administrator', 'Disable', 'Delete']) {
+          expect(find.text(other), findsNothing, reason: other);
+        }
+      },
+    );
+
+    testWidgets('rename an account in place, and it stays signed in', (
       tester,
     ) async {
-      final server = FakeServer()..addAccount('sam', 'long enough');
+      final server = FakeServer()
+        ..addAccount('sam', 'long enough')
+        ..addAccount('kim', 'long enough');
       server.startSession('sam');
       await pumpApp(tester, desktop, server: server);
       await openAdministration(tester);
-
-      expect(find.text('Administrator · You'), findsOneWidget);
-      expect(
-        find.textContaining('1 device · Seen 5 min ago · Created '),
-        findsNWidgets(2),
+      final name = find.descendant(
+        of: find.byType(AccountsSection),
+        matching: find.byType(TextField),
       );
-      expect(find.byTooltip('Change sam'), findsOneWidget);
-      expect(find.byTooltip('Change admin'), findsNothing);
+
+      await changeAccount(tester, 'sam', 'Rename');
+      expect(tester.widget<TextField>(name).controller!.text, 'sam');
+
+      // Another's, whatever its case: said in place.
+      await tester.enterText(name, 'KIM');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('That username is already taken.'), findsOneWidget);
+      expect(server.accounts, contains('sam'));
+      // Still there to type into.
+      final typing = find.descendant(
+        of: find.byType(AccountsSection),
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(typing).focusNode.hasFocus, isTrue);
+
+      await tester.enterText(name, ' samuel ');
+      await tester.tap(find.byTooltip('Save'));
+      await tester.pumpAndSettle();
+      expect(name, findsNothing);
+      expect(find.text('samuel'), findsOneWidget);
+      expect(find.text('sam'), findsNothing);
+      expect(server.accounts['samuel']?.username, 'samuel');
+      expect(server.sessions.values, contains('samuel'));
+
+      // Escape leaves it as it was.
+      await changeAccount(tester, 'samuel', 'Rename');
+      await tester.enterText(name, 'someone');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(name, findsNothing);
+      expect(find.text('samuel'), findsOneWidget);
+      expect(server.accounts, isNot(contains('someone')));
+    });
+
+    testWidgets('rename oneself, and be called it at once', (tester) async {
+      final server = FakeServer();
+      await pumpApp(tester, desktop, server: server);
+      await openAdministration(tester);
+
+      await changeAccount(tester, 'admin', 'Rename');
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AccountsSection),
+          matching: find.byType(TextField),
+        ),
+        'boss',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byType(AccountsSection),
+          matching: find.text('boss'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Administrator · You'), findsOneWidget);
+      final session = ProviderScope.containerOf(
+        tester.element(find.byType(AccountsSection)),
+      ).read(sessionProvider);
+      expect(session.value!.user.username, 'boss');
     });
 
     testWidgets('make and unmake an administrator, asking first', (
@@ -815,6 +903,32 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(sam.disabled, isFalse);
+
+      // Renaming, by way of its buttons' tooltips, and not after all.
+      Future<void> click(Finder target) async {
+        await mouse.moveTo(tester.getCenter(target));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        await mouse.down(tester.getCenter(target));
+        await mouse.up();
+        await tester.pumpAndSettle();
+      }
+
+      await click(menu);
+      await click(find.text('Rename'));
+      await mouse.moveTo(tester.getCenter(find.byTooltip('Save')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      await click(find.byTooltip('Cancel'));
+
+      expect(find.text('sam'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AccountsSection),
+          matching: find.byType(TextField),
+        ),
+        findsNothing,
+      );
     });
   });
 

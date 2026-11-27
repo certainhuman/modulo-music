@@ -76,6 +76,7 @@ pub fn router(state: AppState) -> Router {
             patch(auth::change_user).delete(auth::delete_user),
         )
         .route("/users/{id}/password", post(auth::reset_password))
+        .route("/users/{id}/username", put(auth::rename_user))
         .route("/devices", get(devices::list))
         .route("/devices/this", put(devices::rename))
         .route("/devices/connect", get(devices::connect))

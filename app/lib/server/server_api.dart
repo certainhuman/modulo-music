@@ -237,6 +237,17 @@ class ServerApi {
     ),
   );
 
+  /// Gives an account another username, one's own among them. It stays
+  /// signed in everywhere.
+  Future<ManagedAccount> renameAccount(String id, String username) async =>
+      ManagedAccount.fromJson(
+        await _send(
+          'PUT',
+          ['api', 'v1', 'users', id, 'username'],
+          body: {'username': username},
+        ),
+      );
+
   /// Gives someone else's account a new password. The server signs it out
   /// everywhere.
   Future<void> resetPassword(String id, String password) =>

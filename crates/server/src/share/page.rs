@@ -231,7 +231,8 @@ fn track_data(ctx: &Context<'_>) -> String {
         })
         .collect();
     // Inside a <script>, no "<" may start a tag.
-    json!({ "tracks": tracks })
+    // The page's player plays songs at High where the browser plays Opus.
+    json!({ "tracks": tracks, "high_kbps": crate::transcode::HIGH_KBPS })
         .to_string()
         .replace('<', "\\u003c")
 }
@@ -841,7 +842,9 @@ mod tests {
         let data = html.split(r#"id="share-data">"#).nth(1).unwrap();
         let data = data.split("</script>").next().unwrap();
         assert!(!data.contains('<'));
-        assert!(serde_json::from_str::<Value>(data).is_ok());
+        let data: Value = serde_json::from_str(data).unwrap();
+        // Played at High where the browser can.
+        assert_eq!(data["high_kbps"], crate::transcode::HIGH_KBPS);
     }
 
     #[test]

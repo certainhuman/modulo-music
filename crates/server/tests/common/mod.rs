@@ -213,6 +213,10 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         limits,
         housekeeping,
         shares,
+        transcodes: Arc::new(modulo_server::transcode::Transcodes::new(
+            std::env::temp_dir().join(format!("modulo-test-transcodes-{}", uuid::Uuid::now_v7())),
+            "ffmpeg".into(),
+        )),
     };
     remeasure_with(&mut state, "ffmpeg");
     state

@@ -714,6 +714,80 @@ async fn a_particular_rendition_can_be_streamed_and_each_stream_says_which() {
 }
 
 #[tokio::test]
+async fn a_ceiling_sends_lossless_audio_converted_to_opus_in_ranges() {
+    let h = Harness::new().await;
+    if !h.state.transcodes.usable().await {
+        eprintln!("no ffmpeg with libopus on PATH, so this test checks nothing");
+        return;
+    }
+    // Three seconds of noise, which FLAC cannot make small.
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "anoisesrc=d=3:c=pink:r=44100:a=0.3"])
+        .args(["-ac", "2", "-c:a", "flac"])
+        .args([
+            "-metadata",
+            "title=Night Drive",
+            "-metadata",
+            "artist=The Placeholders",
+        ])
+        .args(["-metadata", "album=Fixtures", "-metadata", "track=3"])
+        .arg(h.folder.path("night drive.flac"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    h.scan().await;
+    let album = h.only_album().await;
+    let track_id = album["tracks"][0]["id"].as_str().unwrap();
+    let rendition = album["tracks"][0]["renditions"][0]["id"].as_str().unwrap();
+    let ask = |query: &str, range: Option<&str>| {
+        let mut request = Request::get(format!("/api/v1/catalog/tracks/{track_id}/stream{query}"));
+        if let Some(range) = range {
+            request = request.header(header::RANGE, range);
+        }
+        send_raw(&h.app, request.body(Body::empty()).unwrap())
+    };
+
+    let (status, headers, original) = ask("", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("x-modulo-kbps"));
+
+    let (status, headers, body) = ask("?max_kbps=192", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-modulo-rendition"], rendition);
+    assert_eq!(headers[header::CONTENT_TYPE], "audio/webm");
+    assert_eq!(headers["x-modulo-kbps"], "192");
+    // A WebM file, far smaller than the FLAC.
+    assert_eq!(body[..4], [0x1a, 0x45, 0xdf, 0xa3]);
+    assert!(
+        body.len() * 4 < original.len(),
+        "{} of {}",
+        body.len(),
+        original.len()
+    );
+
+    // In parts, as a player seeking asks.
+    let (status, headers, part) = ask("?max_kbps=192", Some("bytes=100-199")).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        headers[header::CONTENT_RANGE],
+        format!("bytes 100-199/{}", body.len()).as_str()
+    );
+    assert_eq!(part, body[100..200]);
+
+    // Low, for a slower connection, is another file; and the rendition
+    // asked for by a player reading on is converted the same.
+    let (_, headers, low) = ask(&format!("?max_kbps=100&rendition={rendition}"), None).await;
+    assert_eq!(headers["x-modulo-kbps"], "96");
+    assert_ne!(low, body);
+
+    // A ceiling the FLAC is under sends it as it is.
+    let (_, headers, same) = ask("?max_kbps=100000", None).await;
+    assert!(!headers.contains_key("x-modulo-kbps"));
+    assert_eq!(same, original);
+}
+
+#[tokio::test]
 async fn tracks_without_audio_cannot_be_streamed() {
     let h = Harness::new().await;
     let imported = h.import_ok_computer().await;

@@ -5,6 +5,9 @@ abstract interface class Mpv {
   /// The property's value, or an empty string if libmpv has no such
   /// property.
   Future<String> getProperty(String name);
+
+  /// Runs one of libmpv's commands, as `playlist-play-index current`.
+  Future<void> command(List<String> words);
 }
 
 /// How loud a web browser's media element plays. The element itself can

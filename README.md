@@ -35,12 +35,12 @@ Configuration is by environment variable:
 | Variable | Default | Purpose |
 |---|---|---|
 | `MODULO_BIND` | `127.0.0.1:4650` | Address the server listens on. |
-| `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`), fetched audio (`audio/`), pictures (`art/`) and songs being streamed (`streaming/`). |
+| `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`), fetched audio (`audio/`), pictures (`art/`), songs being streamed (`streaming/`) and songs converted to lower bitrates (`transcodes/`). |
 | `MODULO_MUSIC_DIR` | none | Folder of audio files to serve. Without it, no local files are served. |
 | `MODULO_SAVE_TO_MUSIC_DIR` | `off` | `on` saves fetched audio into the music folder, filed and tagged, instead of into `audio/` under the data folder. Needs `MODULO_MUSIC_DIR`, and the server needs write access to it. See Saving into the music folder. |
 | `MODULO_WEB_DIR` | none | The web app, as `flutter build web` leaves it (`app/build/web`), to serve at `/`. Without it, only the API is served. See Web app. |
 | `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See Fetching audio and Streaming. |
-| `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness. See Loudness. |
+| `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness, and, where it has libopus, to convert songs to lower bitrates. See Loudness and Lower bitrates. |
 | `MODULO_CONTACT` | none | A URL or email address sent, in the User-Agent, to MusicBrainz and the other services the server asks for metadata, pictures and lyrics. They ask every client for one, and MusicBrainz may throttle clients without it. A contact set in Administration is sent instead; this is sent where none is, so it can be left unset. |
 | `MODULO_PUBLIC_URL` | none | The address people outside reach the server at, such as `https://music.example.org`: share links, and what other sites are told of them, are made with it. Only a scheme and a host (and port). An address set in Administration is used instead; where neither is set, a link is made with the address it was asked at, which behind a tunnel or proxy is usually what it should be. See Share links. |
 | `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. Administration can point it elsewhere and say how often it is asked (see Administration); this is used where it has not. |
@@ -295,7 +295,7 @@ under `/api/v1`:
 | `POST /catalog/tracks/{id}/upgrade/stop` | Stop the track's upgrade: one still waiting is dropped, and a download under way is canceled at its source (slskd drops it; qBittorrent stops fetching the track's file and keeps the torrent). Waits up to five seconds for it to end, then answers as `GET` does. Only whoever asked for it, or an administrator: 403 `not_allowed` otherwise. Stopping what is not waiting or under way changes nothing. A stopped upgrade is no failure in `GET /admin/failures`. |
 | `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting, failed to get or stopped getting better audio, each with its `state`, `error`, `stage` and `finished_at`; ask for every track of it. |
 | `GET /upgrades` | The upgrades the one asking asked for that wait or are under way, and those that ended in the last week: the latest for each track, newest first, at most 100. Each item is the track as favorites list it, with `upgrade`: its `state`, `error`, `stage`, `tried`, `replaced`, `requested_at`, `finished_at` and `can_stop`, as above. Also `available`, as in `GET /capabilities`. |
-| `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 503 `stream_failed` if that fails. |
+| `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 503 `stream_failed` if that fails. `?max_kbps=<n>` sends a rendition well over `n` kbps converted to Opus in WebM (`audio/webm`), at 192 kbps, or 96 where `n` is under 192, saying so in `X-Modulo-Kbps`; see Lower bitrates. The listen streams below take it too. |
 | `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages", "top_songs"}`, the last two for `GET /me/songs/page` and its `order=plays`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
@@ -909,6 +909,50 @@ Without yt-dlp, or with YouTube Music turned off, nothing streams, and
 `GET /capabilities` says so. Soulseek and torrents take too long to start to
 stream from.
 
+### Lower bitrates
+
+A lossless file is 1.4 to 1.9 Mbit/s, more for high-resolution audio: more
+than a connection through a slow upload, or a weak phone signal, carries
+as it plays. Asked with `?max_kbps=` (see the API), the server sends such a
+song converted to Opus, which sounds the same as lossless to nearly anyone
+at 192 kbps and holds up at 96:
+
+- Of the two bitrates it converts to, 192 and 96 kbps, a song gets the
+  highest under the ceiling asked for, or 96 under that. A file no more
+  than a quarter over the ceiling, or over what it would be converted to,
+  is sent as it is: converting lossy audio again for so little would only
+  make it worse. So YouTube Music's Opus, about 130 kbps, is converted only
+  for 96.
+- A song is converted whole, once, into `transcodes/` in the data folder,
+  and sent from there like any file, `Range` requests and all. A song of a
+  few minutes takes a second or two, and a player that opens the next song
+  early finds it ready. Whoever asks for a song being converted waits for
+  that conversion, up to 20 seconds; past that, or if it fails, the song is
+  sent as it is, and goes on being sent so until nobody has asked for it
+  for two minutes, as a player part way through one file must not be sent
+  parts of another. Two songs are converted at once.
+- The conversion leaves out the cover, tags and chapters a file carries: a
+  cover of several megabytes comes before the sound, and the app shows the
+  server's own.
+- Songs streamed from a source as they come are sent as they are. Songs
+  saved for offline are always as they are.
+- Conversions go a week after they were last sent, or once the audio they
+  were made from has, and the least lately sent past 5 GB in all.
+- It needs ffmpeg with libopus, as the Docker image's has; ffmpeg's own
+  Opus encoder is too poor at these bitrates. Without it, songs are sent as
+  they are whatever is asked, and the server says so once in its log.
+
+In the app, **Streaming quality** in Settings chooses: **Auto** (the
+default), **Original**, **High** (at most 192 kbps) or **Low** (at most 96).
+Auto asks, song by song as each starts, for at most a third of how fast the
+server's audio has been arriving, which the app measures as it fetches;
+until it has measured, it asks for High. A song that waits six seconds for
+more of it, once it has begun to arrive, is opened again a step lower, to
+High and then Low, from where it had got to; what was arriving of it stops,
+and the lower step lasts until ten minutes after the last stall. A song is
+never switched part way through otherwise. In a browser Auto is High, and a
+browser that cannot play Opus is sent songs as they are.
+
 ### Share links
 
 Anyone signed in can make a link to a song, an album or a playlist from its
@@ -940,7 +984,7 @@ opened.
 | `GET /s/{token}` | The page: a song's is its player; an album's or playlist's lists its songs above a player bar, with lock-screen controls. `?play=3` opens it with the third song ready. |
 | `GET /s/{token}/embed` | A small player for other sites to frame, 152 pixels tall for a song and 352 for a list. Only this may be framed. |
 | `GET /s/{token}/cover.jpg`, `/s/{token}/tracks/{track}/cover.jpg` | The cover, 1200 pixels, or 300 with `?size=small`; a playlist's is its first four albums' covers. |
-| `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it; `?download=1` names it "Artist - Title". |
+| `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it, `?max_kbps=` included, which the page's player asks for at 192 where the browser plays Opus; `?download=1` sends it as it is and names it "Artist - Title". |
 | `GET /s/{token}/tracks/{track}/video.mp4` | A shared song as a video: its cover, still, with the song as sound, for Discord to play in the chat. |
 | `GET /oembed?url=...` | oEmbed for a link of this server, as JSON only (anything else 501): a `rich` answer whose `html` frames the small player. `maxwidth` and `maxheight` are kept to. |
 

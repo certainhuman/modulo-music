@@ -35,6 +35,7 @@ use crate::storage::rendition_file;
 
 const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 const RENDITION_HEADER: HeaderName = HeaderName::from_static("x-modulo-rendition");
+const KBPS_HEADER: HeaderName = HeaderName::from_static("x-modulo-kbps");
 
 impl From<ShareError> for ApiError {
     fn from(error: ShareError) -> Self {
@@ -303,6 +304,7 @@ async fn shared_headers(request: Request, next: middleware::Next) -> Response {
     headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.remove(RENDITION_HEADER);
+    headers.remove(KBPS_HEADER);
     response
 }
 
@@ -552,6 +554,9 @@ async fn track_cover(
 pub struct AudioQuery {
     #[serde(default)]
     download: Option<String>,
+    /// What the page's player asks for where the browser plays Opus: see
+    /// [`stream_by_id`]. A download is always of the song as it is.
+    max_kbps: Option<u32>,
 }
 
 /// What a download is called: "Artist - Title.flac".
@@ -616,7 +621,8 @@ fn disposition(name: &str) -> HeaderValue {
     .unwrap_or_else(|_| HeaderValue::from_static("attachment"))
 }
 
-/// A shared song's audio, in parts as asked; `?download` to save it.
+/// A shared song's audio, in parts as asked; `?download` to save it as it
+/// is, and `?max_kbps=` to play it converted, as the page's player does.
 async fn audio(
     State(state): State<AppState>,
     ClientAddress(address): ClientAddress,
@@ -626,7 +632,9 @@ async fn audio(
 ) -> Result<Response, Refused> {
     let (_, shared) = open(&state, address, &token).await?;
     let track = shared.track(track).ok_or(Refused::Ended)?.clone();
-    let mut response = stream_by_id(&state, track.id, None, Keeping::IfWanted, request).await?;
+    let ceiling = query.max_kbps.filter(|_| query.download.is_none());
+    let mut response =
+        stream_by_id(&state, track.id, None, Keeping::IfWanted, ceiling, request).await?;
     if query.download.is_some() && response.status().is_success() {
         let kind = response
             .headers()

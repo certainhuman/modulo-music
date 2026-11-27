@@ -16,6 +16,7 @@ import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/stream_quality.dart';
 
 export 'package:modulo/playback/playback_engine.dart' show Repeat;
 import 'package:modulo/server/models.dart';
@@ -546,6 +547,11 @@ class PlaybackController extends Notifier<PlaybackState> {
     ];
     listenSelf((_, _) => _publish());
     ref.listen(levelingProvider, (_, _) => unawaited(_level()));
+    ref.listen(
+      streamQualityProvider,
+      (_, quality) => unawaited(_engine.setQuality(quality)),
+      fireImmediately: true,
+    );
     ref.onDispose(() {
       _guessing?.cancel();
       for (final subscription in subscriptions) {

@@ -35,19 +35,30 @@ import 'dart:typed_data';
 /// file is opened afresh; and no answer to libmpv ever carries parts of two
 /// files, whatever the server sends.
 ///
+/// A file can be asked for at fewer kbps than it has, as [ceiling] says:
+/// `?max_kbps=`, which the server answers with the song converted. That is
+/// settled when the file is first fetched, and again only when it is
+/// opened to play from the start ([prefetch]) or [requality] asks, never
+/// part way through: the converted file is another file. How fast the
+/// server's parts arrive goes to [onThroughput], to choose by.
+///
 /// It listens on the loopback only, at a random path, and fetches only the
 /// addresses it was given: other apps on the device must not be able to use
 /// it to fetch through the person's sign-in.
 class StreamProxy {
-  StreamProxy({HttpClient? client, this.freshFor = const Duration(seconds: 10)})
-    : _client =
-          client ??
-          (HttpClient()
-            // Long enough that the next song, or a seek a minute later,
-            // still finds a connection open.
-            ..idleTimeout = const Duration(seconds: 90)
-            ..connectionTimeout = const Duration(seconds: 30)
-            ..autoUncompress = false);
+  StreamProxy({
+    HttpClient? client,
+    this.freshFor = const Duration(seconds: 10),
+    this.ceiling,
+    this.onThroughput,
+  }) : _client =
+           client ??
+           (HttpClient()
+             // Long enough that the next song, or a seek a minute later,
+             // still finds a connection open.
+             ..idleTimeout = const Duration(seconds: 90)
+             ..connectionTimeout = const Duration(seconds: 30)
+             ..autoUncompress = false);
 
   final HttpClient _client;
 
@@ -55,6 +66,18 @@ class StreamProxy {
   /// one. Opening a file again later fetches its start afresh, and if the
   /// server's answer shows the file has changed, the rest kept of it goes.
   final Duration freshFor;
+
+  /// The most kbps a file is to be asked for at as it is first fetched, or
+  /// `null` for as it is.
+  final int? Function()? ceiling;
+
+  /// Told how many bytes of a part of a stored file arrived and how long
+  /// they took, from the first, for parts of at least [measuredFrom].
+  final void Function(int bytes, Duration took)? onThroughput;
+
+  /// The least of a part whose arrival is timed: less says more about how
+  /// long the server takes to answer than about how fast it sends.
+  static const measuredFrom = 256 * 1024;
 
   /// The first part of a file asked for, and the most asked for in one go
   /// after it doubles with each part read in a row.
@@ -118,12 +141,29 @@ class StreamProxy {
   void prefetch(Uri local) {
     final resource = _resourceAt(local);
     if (resource == null || !resource.ranged) return;
+    // About to play from its start, whatever libmpv still reads of it: at
+    // what it would be asked for at now.
+    _settleCeiling(resource, ceiling?.call());
     resource
       ..touch()
       ..reopen(freshFor);
     if (resource.pieceAt(0) == null) _startPiece(resource, 0, firstPart);
     if (resource.stored) _fetchEnd(resource).ignore();
   }
+
+  /// Has the file at [local], an address this proxy gave out, asked for at
+  /// what [ceiling] says now, letting go of what was kept of it at any
+  /// other, as when it is to be opened again after it stalled. Says whether
+  /// that changed what it is asked for at.
+  bool requality(Uri local) {
+    final resource = _resourceAt(local);
+    if (resource == null) return false;
+    return _settleCeiling(resource, ceiling?.call());
+  }
+
+  /// Whether the server has begun answering for the file at [local]: until
+  /// then, waiting says nothing of how fast it sends.
+  bool begun(Uri local) => _resourceAt(local)?.identity != null;
 
   /// The server's own address for [local], if it is an address this proxy
   /// gave out.
@@ -246,6 +286,7 @@ class StreamProxy {
     // What the server said of the file whose length this answer gives: every
     // part sent in it must be of that file.
     final identity = resource.identity;
+    final forgotten = resource.forgotten;
 
     final start = asked.start ?? math.max(0, length - asked.suffix!);
     final end = math.min(asked.end ?? length - 1, length - 1);
@@ -275,6 +316,11 @@ class StreamProxy {
     var size = firstPart;
     var sent = 0;
     while (position <= end) {
+      if (resource.forgotten != forgotten) {
+        // Let go of to be asked for at another bitrate: what is asked for
+        // now is another file.
+        throw HttpException('The file was let go of while it was sent');
+      }
       var kept = resource.pieceAt(position);
       if (kept != null &&
           await kept.answered is! _Refused &&
@@ -303,6 +349,7 @@ class StreamProxy {
           // Once libmpv is reading on rather than looking about the file,
           // the next part is asked for while this one is sent.
           if (sent >= readingOn &&
+              resource.forgotten == forgotten &&
               after <= end &&
               after < length &&
               resource.pieceAt(after) == null) {
@@ -333,7 +380,8 @@ class StreamProxy {
   /// Passes libmpv's request on as it is, and the server's answer back, for
   /// a server that does not send parts of files.
   Future<void> _pass(_Resource resource, HttpRequest request) async {
-    final upstream = await _client.getUrl(resource.upstream);
+    _firstFetch(resource);
+    final upstream = await _client.getUrl(resource.asked);
     _ask(upstream, resource, request.headers.value(HttpHeaders.rangeHeader));
     final answer = await upstream.close();
     final response = request.response..statusCode = answer.statusCode;
@@ -354,6 +402,22 @@ class StreamProxy {
   }
 
   // --- Asking the server ------------------------------------------------------
+
+  /// Settles the most kbps [resource] is asked for at, if not yet.
+  void _firstFetch(_Resource resource) {
+    if (!resource.decided) _settleCeiling(resource, ceiling?.call());
+  }
+
+  /// Has [resource] asked for at [kbps] from now on, and says whether that
+  /// changed it.
+  bool _settleCeiling(_Resource resource, int? kbps) {
+    final changed = resource.decided && resource.maxKbps != kbps;
+    resource
+      ..decided = true
+      ..maxKbps = kbps;
+    if (changed) resource.forget();
+    return changed;
+  }
 
   void _ask(HttpClientRequest upstream, _Resource resource, String? range) {
     upstream.followRedirects = true;
@@ -439,6 +503,9 @@ class StreamProxy {
         piece.fail(error);
         resource.pieces.remove(piece);
         return;
+      } on _Abandoned catch (error) {
+        piece.fail(error);
+        return;
       } on Object catch (error) {
         if (attempt >= 2 || piece.isAnswered && piece.outcome is _Refused) {
           piece.fail(error);
@@ -454,10 +521,17 @@ class StreamProxy {
   }
 
   Future<void> _fillOnce(_Resource resource, _Piece piece, String range) async {
+    _firstFetch(resource);
     final pinned = resource.rendition;
     final upstream = await _client.getUrl(resource.asked);
     _ask(upstream, resource, range);
     final answer = await upstream.close();
+    if (piece.abandoned) {
+      // Of a file let go of while it was asked for: nothing it says is of
+      // the file now.
+      await answer.listen(null).cancel();
+      throw const _Abandoned();
+    }
     final sent = answer.statusCode == HttpStatus.partialContent
         ? _ContentRange.parse(
             answer.headers.value(HttpHeaders.contentRangeHeader),
@@ -530,13 +604,26 @@ class StreamProxy {
       throw const _NotRanged();
     }
 
+    final arriving = Stopwatch();
+    final before = piece.received;
     await for (final bytes in answer) {
+      // Leaving the answer closes its connection, so that what is asked
+      // for instead has it all. libmpv, if it still reads this, is about to
+      // open the file again.
+      if (piece.abandoned) throw const _Abandoned();
+      arriving.start();
       piece.add(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
     }
     if (piece.received != piece.end - piece.start) {
       throw HttpException('The server sent less of a part than it said');
     }
     piece.finish();
+    final arrived = piece.received - before;
+    // Only of files the server keeps: one it relays from a source comes as
+    // fast as the source sends it.
+    if (resource.stored && arrived >= measuredFrom) {
+      onThroughput?.call(arrived, arriving.elapsed);
+    }
   }
 
   /// Lets go of kept parts beyond [kept], those of the files touched
@@ -595,13 +682,40 @@ class _Resource {
   /// can change part way through, as when better audio replaces it.
   String? rendition;
 
+  /// Whether the most kbps it is asked for at is settled, and what that is:
+  /// `null` for the file as it is.
+  bool decided = false;
+  int? maxKbps;
+
+  /// How many times it was let go of: see [forget].
+  int forgotten = 0;
+
   /// Where parts of it are asked for.
-  Uri get asked => switch (rendition) {
-    null => upstream,
-    final rendition => upstream.replace(
-      queryParameters: {...upstream.queryParameters, 'rendition': rendition},
-    ),
-  };
+  Uri get asked {
+    final query = {
+      ...upstream.queryParameters,
+      'max_kbps': ?maxKbps?.toString(),
+      'rendition': ?rendition,
+    };
+    return query.length == upstream.queryParameters.length
+        ? upstream
+        : upstream.replace(queryParameters: query);
+  }
+
+  /// Lets go of all that is kept and known of it, so that it is asked for
+  /// afresh: it is to be another file. Parts still arriving stop.
+  void forget() {
+    forgotten++;
+    for (final piece in pieces) {
+      piece.abandoned = true;
+    }
+    pieces.clear();
+    endPiece = null;
+    identity = null;
+    length = null;
+    rendition = null;
+    opening++;
+  }
 
   int touched = 0;
   static int _clock = 0;
@@ -741,6 +855,11 @@ class _NotRanged implements Exception {
   const _NotRanged();
 }
 
+/// A part of a file let go of: see [_Resource.forget].
+class _Abandoned implements Exception {
+  const _Abandoned();
+}
+
 /// Bytes `[start, end)` of a file, as they arrive.
 class _Piece {
   _Piece(this.start, this.end, {required this.opening}) : _placed = true;
@@ -769,6 +888,9 @@ class _Piece {
   final _chunks = <Uint8List>[];
   int received = 0;
   int readers = 0;
+
+  /// Whether its file was let go of: it stops arriving.
+  bool abandoned = false;
 
   /// What the server's answer said of the file this is part of: see
   /// [_Resource.identity].

@@ -16,6 +16,7 @@ import 'package:modulo/offline/offline_owner.dart';
 import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/loudness.dart';
+import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -75,6 +76,7 @@ class SettingsPage extends ConsumerWidget {
                         title: 'Playback',
                         children: [
                           _LevelingTile(),
+                          _StreamQualityTile(),
                           _AutoplayTile(),
                           _VisualizerTile(),
                         ],
@@ -350,6 +352,53 @@ class _LevelingTile extends ConsumerWidget {
               ],
             ),
           ),
+      ],
+    );
+  }
+}
+
+/// How good the audio streamed from the server is: chosen by the
+/// connection, as it is, or at fewer kbps.
+class _StreamQualityTile extends ConsumerWidget {
+  const _StreamQualityTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final quality = ref.watch(streamQualityProvider);
+    final setting = ref.read(streamQualityProvider.notifier);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.network_check),
+          title: const Text('Streaming quality'),
+          subtitle: Text(switch (quality) {
+            StreamQuality.auto => 'Lowered when the connection is slow.',
+            StreamQuality.original => 'Always as the server has it.',
+            StreamQuality.high => 'At most 192 kbps.',
+            StreamQuality.low => 'At most 96 kbps.',
+          }),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(56, 0, Space.lg, Space.md),
+          child: Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              for (final (value, label) in const [
+                (StreamQuality.auto, 'Auto'),
+                (StreamQuality.original, 'Original'),
+                (StreamQuality.high, 'High'),
+                (StreamQuality.low, 'Low'),
+              ])
+                ChoiceChip(
+                  label: Text(label),
+                  selected: quality == value,
+                  onSelected: (_) => setting.set(value),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

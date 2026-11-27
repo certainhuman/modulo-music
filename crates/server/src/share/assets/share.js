@@ -14,10 +14,14 @@
   const audio = $("audio");
   const tracks = data.tracks;
   let index = -1;
+  // Converted to Opus, smaller than a lossless file, where the browser
+  // plays it; the server sends a song as it is when it is small already.
+  const opus = data.high_kbps && audio.canPlayType('audio/webm; codecs="opus"') !== "";
+  const srcOf = t => opus ? t.src + "?max_kbps=" + data.high_kbps : t.src;
 
   function playAt(i) {
     if (i < 0 || i >= tracks.length) return;
-    if (index !== i) { index = i; audio.src = tracks[i].src; }
+    if (index !== i) { index = i; audio.src = srcOf(tracks[i]); }
     audio.play();
     session(tracks[i]);
     update();
@@ -103,7 +107,7 @@
   const asked = Number(new URLSearchParams(location.search).get("play"));
   if (Number.isInteger(asked) && asked >= 1 && asked <= tracks.length) {
     index = asked - 1;
-    audio.src = tracks[index].src;
+    audio.src = srcOf(tracks[index]);
     rows[index]?.scrollIntoView({ block: "center" });
   }
   update();

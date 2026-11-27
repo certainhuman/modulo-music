@@ -14,7 +14,9 @@ The image holds:
   to turn what YouTube sends into an audio file, and the server decodes with
   ffmpeg what it cannot measure the loudness and levels of by itself, such as
   Opus, the songs it streams from YouTube among them, and takes the copy it
-  keeps of a streamed song out of its video wrapping;
+  keeps of a streamed song out of its video wrapping. libopus is added, with
+  which the server converts songs for connections too slow to carry them as
+  they are (`?max_kbps=` on the stream routes);
 - the system's CA certificates, against which MusicBrainz, ListenBrainz,
   LRCLIB, the Cover Art Archive and YouTube are checked;
 - [tini](https://github.com/krallin/tini) as process 1, which passes signals

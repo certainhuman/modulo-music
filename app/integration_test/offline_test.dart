@@ -24,6 +24,7 @@ import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
+import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -114,6 +115,8 @@ class _WatchedEngine implements PlaybackEngine {
 
   @override
   Future<void> setVolume(double level) => _real.setVolume(level);
+  @override
+  Future<void> setQuality(StreamQuality quality) => _real.setQuality(quality);
   @override
   Future<void> stop() => _real.stop();
   @override

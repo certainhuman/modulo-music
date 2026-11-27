@@ -231,6 +231,12 @@ impl Config {
     pub fn share_video_dir(&self) -> PathBuf {
         self.data_dir.join("share-video")
     }
+
+    /// Where songs converted to lower bitrates are kept while they are
+    /// played.
+    pub fn transcode_dir(&self) -> PathBuf {
+        self.data_dir.join("transcodes")
+    }
 }
 
 #[cfg(test)]

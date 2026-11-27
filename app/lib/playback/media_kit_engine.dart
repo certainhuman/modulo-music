@@ -6,6 +6,7 @@ import 'package:modulo/logging/launch_log.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/player_backend.dart';
 import 'package:modulo/playback/stream_addresses.dart';
+import 'package:modulo/playback/stream_quality.dart';
 
 /// Plays audio through media_kit, which wraps libmpv on every platform but
 /// the web, where it plays through the browser's own media element.
@@ -24,6 +25,9 @@ class MediaKitEngine implements PlaybackEngine {
         mpv.setProperty('network-timeout', '${networkTimeout.inSeconds}'),
       );
     }
+    // A song that stops to wait for more of it, once it has begun to
+    // arrive, may be more than the connection carries.
+    _buffering = _player.stream.buffering.listen(_onBuffering);
     // What libmpv says goes into the log, when the app keeps one.
     if (LaunchLog.current case final log?) {
       _logged = _player.stream.log
@@ -41,6 +45,23 @@ class MediaKitEngine implements PlaybackEngine {
 
   /// What libmpv says, while it goes into the log.
   StreamSubscription<PlayerLog>? _logged;
+
+  late final StreamSubscription<bool> _buffering;
+
+  /// Goes off when a song has waited for more of it for [stallAfter].
+  Timer? _stalling;
+
+  /// How long a song may wait for more of it before it is taken to have
+  /// stalled.
+  static const stallAfter = Duration(seconds: 6);
+
+  /// The most kbps songs are asked for at, as the person's streaming
+  /// quality and the connection say.
+  final quality = QualityPolicy();
+
+  /// The addresses given to libmpv of files the server keeps: only those
+  /// can be sent at fewer kbps.
+  final _storedAddresses = <String>{};
 
   /// libmpv, on a computer or phone; `null` in a web browser.
   late final Mpv? _mpv = mpvOf(_player);
@@ -78,7 +99,7 @@ class MediaKitEngine implements PlaybackEngine {
   /// device that keeps its connections to the server open, because libmpv
   /// opens a new one for every jump within a file, and opening a file
   /// takes several.
-  final _addresses = StreamAddresses();
+  late final _addresses = StreamAddresses(quality);
 
   /// What libmpv is to open for [url].
   Future<Media> _media(
@@ -91,6 +112,7 @@ class MediaKitEngine implements PlaybackEngine {
       headers: headers,
       stored: stored,
     );
+    if (stored) _storedAddresses.add(address);
     return Media(address, httpHeaders: own);
   }
 
@@ -236,6 +258,58 @@ class MediaKitEngine implements PlaybackEngine {
   }
 
   @override
+  Future<void> setQuality(StreamQuality quality) async {
+    this.quality.quality = quality;
+  }
+
+  void _onBuffering(bool buffering) {
+    _stalling?.cancel();
+    _stalling = buffering
+        ? Timer(stallAfter, () => unawaited(_stalled()))
+        : null;
+  }
+
+  /// The song playing has waited [stallAfter] for more of it: if it is
+  /// a file the server keeps, and arriving, and there is a step down to
+  /// take, it is opened again a step down, where it had got to.
+  Future<void> _stalled() async {
+    final mpv = _mpv;
+    if (_paused || mpv == null) return;
+    final playlist = _player.state.playlist;
+    final index = playlist.index;
+    final address = playlist.medias.elementAtOrNull(index)?.uri;
+    if (address == null ||
+        !_storedAddresses.contains(address) ||
+        !_addresses.begun(address) ||
+        !quality.stalled() ||
+        !_addresses.requality(address)) {
+      return;
+    }
+    LaunchLog.current?.write(
+      'A song stalled: opened again at ${quality.ceiling} kbps at most',
+      name: 'playback',
+      level: 800,
+    );
+    final at = _player.state.position;
+    final opening = _opening;
+    final jumps = ++_jumps;
+    // Unloaded and played again from its start, which asks for it afresh.
+    // Setting the place in the playlist to where it is does nothing.
+    await mpv.command(['playlist-play-index', 'current']);
+    if (at <= Duration.zero) return;
+    try {
+      await _player.stream.duration
+          .firstWhere((duration) => duration > Duration.zero)
+          .timeout(networkTimeout);
+    } on Object {
+      // Not opened in time, or the player has gone.
+      return;
+    }
+    if (opening != _opening || jumps != _jumps) return;
+    await _player.seek(at);
+  }
+
+  @override
   Future<void> setRepeat(Repeat mode) => _player.setPlaylistMode(switch (mode) {
     Repeat.off => PlaylistMode.none,
     Repeat.all => PlaylistMode.loop,
@@ -358,6 +432,8 @@ class MediaKitEngine implements PlaybackEngine {
 
   @override
   Future<void> dispose() async {
+    _stalling?.cancel();
+    await _buffering.cancel();
     await _logged?.cancel();
     await _player.dispose();
     await _addresses.close();

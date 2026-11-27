@@ -46,6 +46,8 @@ pub struct ListenStreamQuery {
     /// Played by radio, so kept only if wanted: see [`Keeping`].
     #[serde(default)]
     radio: bool,
+    /// The most kbps the connection carries: see [`stream_by_id`].
+    max_kbps: Option<u32>,
 }
 
 /// Streams a recording, adding it as a song as it starts to play.
@@ -61,6 +63,7 @@ pub async fn stream(
         id,
         query.rendition,
         Keeping::for_radio(query.radio),
+        query.max_kbps,
         request,
     )
     .await
@@ -111,6 +114,7 @@ pub struct LinkStreamQuery {
     rendition: Option<Uuid>,
     #[serde(default)]
     radio: bool,
+    max_kbps: Option<u32>,
 }
 
 /// Streams a song of a page at a link, adding it as a song as it starts to
@@ -131,6 +135,7 @@ pub async fn stream_link(
         id,
         query.rendition,
         Keeping::for_radio(query.radio),
+        query.max_kbps,
         request,
     )
     .await

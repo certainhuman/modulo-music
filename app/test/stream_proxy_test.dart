@@ -51,6 +51,9 @@ class _Upstream {
   /// The renditions that can be asked for by name, by path and then name.
   final renditions = <String, Map<String, Uint8List>>{};
 
+  /// What a file is converted to for `?max_kbps=`, by path and then kbps.
+  final converted = <String, Map<int, Uint8List>>{};
+
   Uri url(String path) => Uri.parse('http://127.0.0.1:${_server.port}/$path');
 
   Future<void> close() => _server.close(force: true);
@@ -59,8 +62,10 @@ class _Upstream {
     final range = request.headers.value(HttpHeaders.rangeHeader);
     final path = request.uri.path.substring(1);
     final rendition = request.uri.queryParameters['rendition'];
+    final maxKbps = int.tryParse(request.uri.queryParameters['max_kbps'] ?? '');
     asked.add(
-      '$path${rendition == null ? '' : '?rendition=$rendition'} '
+      '$path${maxKbps == null ? '' : '?max_kbps=$maxKbps'}'
+      '${rendition == null ? '' : '?rendition=$rendition'} '
       '${range ?? 'all'}',
     );
     connections.add(request.connectionInfo!.remotePort);
@@ -86,9 +91,9 @@ class _Upstream {
       await response.close();
       return;
     }
-    final file = rendition == null
-        ? files[path]!
-        : renditions[path]![rendition]!;
+    final file =
+        converted[path]?[maxKbps] ??
+        (rendition == null ? files[path]! : renditions[path]![rendition]!);
     var start = 0;
     var end = file.length - 1;
     final match = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(range ?? '');
@@ -103,7 +108,11 @@ class _Upstream {
         }
       }
     }
-    final said = {...?says[path], 'x-modulo-rendition': ?rendition};
+    final said = {
+      ...?says[path],
+      'x-modulo-rendition': ?rendition,
+      if (converted[path]?[maxKbps] != null) 'x-modulo-kbps': '$maxKbps',
+    };
     final head = [
       if (partial) 'HTTP/1.1 206 Partial Content' else 'HTTP/1.1 200 OK',
       'Content-Type: audio/ogg',
@@ -573,5 +582,88 @@ void main() {
     expect(proxy.restore('Failed to open $local.'), 'Failed to open $song.');
     expect(proxy.upstreamOf(local), song);
     expect(proxy.restore('Nothing to see'), 'Nothing to see');
+  });
+
+  group('at fewer kbps', () {
+    int? ceiling = 192;
+    final arrivals = <int>[];
+    late StreamProxy lowering;
+    late Uint8List original, high, low;
+
+    setUp(() {
+      ceiling = 192;
+      arrivals.clear();
+      lowering = StreamProxy(
+        ceiling: () => ceiling,
+        onThroughput: (bytes, took) => arrivals.add(bytes),
+      );
+      addTearDown(lowering.close);
+      original = _file(3000000);
+      high = Uint8List.fromList(_file(900000).reversed.toList());
+      low = Uint8List.fromList([for (final b in _file(500000)) b ^ 0x55]);
+      upstream.files['song.flac'] = original;
+      upstream.converted['song.flac'] = {192: high, 96: low};
+    });
+
+    test('a file is asked for at the ceiling as it is first fetched, and '
+        'kept at it to its end however the ceiling changes', () async {
+      final local = await lowering.address(
+        upstream.url('song.flac'),
+        headers: signedIn,
+        stored: true,
+      );
+      expect(lowering.begun(local), isFalse);
+
+      final reads = await openLikeLibmpv(local, high.length);
+      expect(reads[0].bytes, high.sublist(0, 32768));
+      expect(reads[3].bytes, high.sublist(8294));
+      expect(lowering.begun(local), isTrue);
+      expect(upstream.asked, everyElement(contains('?max_kbps=192 ')));
+
+      // Part way through, it is still the file it began as.
+      ceiling = 96;
+      final later = await _read(local, range: 'bytes=600000-600999');
+      expect(later.bytes, high.sublist(600000, 601000));
+      expect(upstream.asked, everyElement(contains('?max_kbps=192 ')));
+    });
+
+    test('played from its start again, it is asked for at the ceiling now, '
+        'and none of what was kept at the old one is sent', () async {
+      final local = await lowering.address(
+        upstream.url('song.flac'),
+        headers: signedIn,
+        stored: true,
+      );
+      lowering.prefetch(local);
+      await openLikeLibmpv(local, high.length);
+
+      ceiling = 96;
+      lowering.prefetch(local);
+      final again = await openLikeLibmpv(local, low.length);
+      expect(again[0].bytes, low.sublist(0, 32768));
+      expect(again[1].bytes, low.sublist(low.length - 65307));
+      expect(again[3].bytes, low.sublist(8294));
+
+      // As it is, once no ceiling is asked for.
+      ceiling = null;
+      expect(lowering.requality(local), isTrue);
+      expect(lowering.requality(local), isFalse);
+      final whole = await _read(local, range: 'bytes=0-99999');
+      expect(whole.bytes, original.sublist(0, 100000));
+      expect(upstream.asked.last, startsWith('song.flac bytes='));
+    });
+
+    test('how fast large parts arrive is told', () async {
+      final local = await lowering.address(
+        upstream.url('song.flac'),
+        headers: signedIn,
+        stored: true,
+      );
+      lowering.prefetch(local);
+      await _read(local, range: 'bytes=0-');
+
+      expect(arrivals, isNotEmpty);
+      expect(arrivals, everyElement(greaterThanOrEqualTo(256 * 1024)));
+    });
   });
 }

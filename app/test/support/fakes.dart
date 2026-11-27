@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/playback/playback_engine.dart';
+import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/system/system_media_session.dart';
 
 /// A response the real server gave, saved under `test/fixtures`.
@@ -3056,6 +3057,14 @@ class FakeEngine implements PlaybackEngine {
   @override
   Future<void> setVolume(double level) async {
     volume = level;
+  }
+
+  /// The streaming quality set last.
+  StreamQuality? quality;
+
+  @override
+  Future<void> setQuality(StreamQuality quality) async {
+    this.quality = quality;
   }
 
   @override

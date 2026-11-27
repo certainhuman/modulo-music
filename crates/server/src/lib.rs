@@ -37,6 +37,7 @@ pub mod source_levels;
 pub mod sources;
 pub mod storage;
 pub mod stream;
+pub mod transcode;
 pub mod web;
 
 use std::sync::Arc;
@@ -115,4 +116,7 @@ pub struct AppState {
     /// Share links: who may ask how often, the address links are made
     /// with, and what their pages need.
     pub shares: Arc<share::Shares>,
+    /// Songs converted to lower bitrates, for connections that cannot
+    /// carry them as they are.
+    pub transcodes: Arc<transcode::Transcodes>,
 }

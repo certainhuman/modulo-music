@@ -34,6 +34,7 @@ Four rules follow from that:
 | Audio of anything in a library, favorites or a playlist; the music folder's files | Kept | Until removed there |
 | Share links, and what each shares: its song, or its album whole, and their audio | Kept | Until the link ends, is taken back, or its owner's account is disabled or deleted. Ended links are removed at the next hourly cleanup, and what only they held goes with them |
 | A shared song's video for Discord (`share-video/`) | Cached | While its link lasts; removed at the next cleanup after |
+| Songs converted to lower bitrates (`transcodes/`) | Cached | A week after last sent, or once their audio goes; within 5 GB, the least lately sent going first |
 | Audio streamed but not saved | Cached | 6 hours after it was last played; 30 days after its last play for a song played 3 times or more in 30 days; within a size limit, 20 GB by default. All three are set in Administration. |
 | Catalog entries (songs, albums, artists) of what was neither saved nor played | Not made | A song comes into the catalog as it starts to play, whether from MusicBrainz, YouTube Music or a link; an album or playlist comes in whole only when added or saved |
 | Catalog entries of what was saved, and is not any more, and was never played | Cached | Removed soon after it is no longer saved (out of every library, favorites and playlist), whole albums at a time |

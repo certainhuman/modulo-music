@@ -1,9 +1,18 @@
 import 'package:modulo/playback/stream_proxy.dart';
+import 'package:modulo/playback/stream_quality.dart';
 
 /// On a computer or phone, libmpv fetches what the server sends through a
-/// [StreamProxy], which keeps its connections to the server open.
+/// [StreamProxy], which keeps its connections to the server open, and asks
+/// for each song at the most kbps [quality] says as it starts.
 class StreamAddresses {
-  final _proxy = StreamProxy();
+  StreamAddresses(this.quality)
+    : _proxy = StreamProxy(
+        ceiling: () => quality.ceiling,
+        onThroughput: quality.measured,
+      );
+
+  final QualityPolicy quality;
+  final StreamProxy _proxy;
 
   /// What libmpv is to open for [url], and the headers it is to send
   /// itself: none for the server's addresses, whose headers the proxy adds.
@@ -25,6 +34,13 @@ class StreamAddresses {
   /// Starts fetching what libmpv reads first of the file at [address], one
   /// [of] gave out, before it asks.
   void prefetch(String address) => _proxy.prefetch(Uri.parse(address));
+
+  /// Has the file at [address] asked for at what [quality] says now, ready
+  /// to be opened again. Says whether that changed what it is asked for.
+  bool requality(String address) => _proxy.requality(Uri.parse(address));
+
+  /// Whether the server has begun sending the file at [address].
+  bool begun(String address) => _proxy.begun(Uri.parse(address));
 
   /// [text] with the proxy's addresses put back as the server's own.
   String restore(String text) => _proxy.restore(text);

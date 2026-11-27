@@ -58,6 +58,8 @@ pub async fn loudness_status(
 /// Names the rendition a stream is of, so a client that saves it knows
 /// which it has.
 const RENDITION_HEADER: HeaderName = HeaderName::from_static("x-modulo-rendition");
+/// The bitrate a stream was converted to, when it was.
+const KBPS_HEADER: HeaderName = HeaderName::from_static("x-modulo-kbps");
 
 #[derive(Debug, Deserialize)]
 pub struct StreamQuery {
@@ -66,6 +68,8 @@ pub struct StreamQuery {
     /// Played by radio: see [`Keeping`].
     #[serde(default)]
     radio: bool,
+    /// The most kbps the connection carries: see [`stream_by_id`].
+    max_kbps: Option<u32>,
 }
 
 /// Whether the server keeps its own copy of a track it streams from a
@@ -91,6 +95,9 @@ impl Keeping {
 /// A download that resumes should ask for the rendition it began with: the
 /// best one can change in between, and a rendition can go, which then
 /// answers 404 with the message "no such rendition".
+///
+/// `?max_kbps=` sends a rendition well over that many kbps converted to
+/// Opus: see [`stream_by_id`].
 pub async fn stream_track(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -102,6 +109,7 @@ pub async fn stream_track(
         id,
         query.rendition,
         Keeping::for_radio(query.radio),
+        query.max_kbps,
         request,
     )
     .await
@@ -111,11 +119,17 @@ pub async fn stream_track(
 /// none at all, from a source that can stream it. The best, where it is
 /// the copy kept of a song that streamed lately, is sent from the download
 /// that streamed while that lasts.
+///
+/// With a `ceiling`, in kbps, a rendition of the server's own well over it
+/// is sent converted to Opus at 192 or 96 kbps, the highest under the
+/// ceiling, as [`crate::transcode`] says; its answer then says so in
+/// `X-Modulo-Kbps`. What streams from a source is sent as it comes.
 pub async fn stream_by_id(
     state: &AppState,
     id: Uuid,
     asked: Option<Uuid>,
     keeping: Keeping,
+    ceiling: Option<u32>,
     request: Request,
 ) -> Result<Response, ApiError> {
     let chosen = match asked {
@@ -169,7 +183,24 @@ pub async fn stream_by_id(
     )
     .ok_or(ApiError::NoAudio)?;
 
-    let content_type = content_type(&path);
+    let converted = match ceiling.and_then(|ceiling| crate::transcode::target(&rendition, ceiling))
+    {
+        Some(kbps) => state
+            .transcodes
+            .get(rendition.id, kbps, &path)
+            .await
+            .map(|file| (file, kbps)),
+        None => None,
+    };
+    let (path, content_type) = match &converted {
+        Some((file, _)) => (
+            file.clone(),
+            "audio/webm"
+                .parse()
+                .unwrap_or(mime::APPLICATION_OCTET_STREAM),
+        ),
+        None => (path.clone(), content_type(&path)),
+    };
     let response = match ServeFile::new_with_mime(&path, &content_type)
         .oneshot(request)
         .await
@@ -186,6 +217,11 @@ pub async fn stream_by_id(
     let mut response = response.map(Body::new);
     if let Ok(value) = HeaderValue::from_str(&rendition.id.to_string()) {
         response.headers_mut().insert(RENDITION_HEADER, value);
+    }
+    if let Some((_, kbps)) = converted {
+        response
+            .headers_mut()
+            .insert(KBPS_HEADER, HeaderValue::from(kbps));
     }
     Ok(response)
 }

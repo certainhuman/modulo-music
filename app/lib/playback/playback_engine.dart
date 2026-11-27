@@ -1,3 +1,5 @@
+import 'package:modulo/playback/stream_quality.dart';
+
 /// What happens at the end of a track.
 enum Repeat {
   /// Go on to the next, and stop after the last.
@@ -91,6 +93,10 @@ abstract interface class PlaybackEngine {
 
   /// What happens at the end of a track, until changed.
   Future<void> setRepeat(Repeat mode);
+
+  /// How good the audio streamed from the server is to be, from the next
+  /// song that starts.
+  Future<void> setQuality(StreamQuality quality);
 
   Future<void> play();
 

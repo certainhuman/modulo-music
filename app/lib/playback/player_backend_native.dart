@@ -26,4 +26,7 @@ class _NativeMpv implements Mpv {
 
   @override
   Future<String> getProperty(String name) => _player.getProperty(name);
+
+  @override
+  Future<void> command(List<String> words) => _player.command(words);
 }

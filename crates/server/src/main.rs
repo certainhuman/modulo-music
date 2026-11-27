@@ -198,6 +198,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?,
         modulo_server::share::video::Videos::new(config.share_video_dir(), config.ffmpeg.clone()),
     ));
+    let transcodes = Arc::new(modulo_server::transcode::Transcodes::new(
+        config.transcode_dir(),
+        config.ffmpeg.clone(),
+    ));
     let housekeeping = Arc::new(
         modulo_server::housekeeping::Housekeeping::new(
             db.clone(),
@@ -205,7 +209,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Arc::clone(&art),
             Arc::clone(&limits),
         )
-        .with_share_videos(Arc::clone(&shares.videos)),
+        .with_share_videos(Arc::clone(&shares.videos))
+        .with_transcodes(Arc::clone(&transcodes)),
     );
     housekeeping.start();
 
@@ -250,6 +255,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         limits,
         housekeeping,
         shares,
+        transcodes,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;

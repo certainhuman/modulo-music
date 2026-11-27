@@ -8,9 +8,6 @@
   // Further from the host than this, and the song is moved to where the
   // host is.
   const DRIFT_MS = 1500;
-  // Songs come converted at High where the browser plays Opus, as on a
-  // song's page.
-  const OPUS = Boolean(data.high_kbps) && document.createElement("audio").canPlayType('audio/webm; codecs="opus"') !== "";
   const $ = id => document.getElementById(id);
   const audio = $("audio");
   const join = $("join");
@@ -123,8 +120,7 @@
     if (playingId !== song.id) {
       playingId = song.id;
       ours = Date.now() + 1000;
-      audio.src = data.audio + "?id=" + encodeURIComponent(song.id) + "&g=" + encodeURIComponent(key) +
-        (OPUS ? "&max_kbps=" + data.high_kbps : "");
+      audio.src = data.audio + "?id=" + encodeURIComponent(song.id) + "&g=" + encodeURIComponent(key);
       audio.addEventListener("loadedmetadata", () => { audio.currentTime = hostPosition() / 1000; }, { once: true });
       audio.play().catch(() => {});
       return;

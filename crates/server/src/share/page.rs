@@ -948,7 +948,6 @@ pub fn party_page(ctx: &PartyContext<'_>) -> String {
         "live": ctx.under("live"),
         "audio": ctx.under("now/audio"),
         "cover": ctx.under("now/cover.jpg"),
-        "high_kbps": crate::transcode::HIGH_KBPS,
     })
     .to_string()
     .replace('<', "\\u003c");

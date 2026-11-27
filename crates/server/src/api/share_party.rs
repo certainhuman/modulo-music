@@ -268,8 +268,6 @@ pub(super) struct NowQuery {
     /// The key the live connection gave.
     g: Option<String>,
     size: Option<String>,
-    /// To play it converted, as the page does where the browser can.
-    max_kbps: Option<u32>,
 }
 
 /// The audio of a song the party plays now or next, for someone listening
@@ -297,7 +295,9 @@ pub(super) async fn audio(
         return Ok((StatusCode::NOT_FOUND, "not playing now").into_response());
     };
     let id = super::listen::track_of_entry(&state, entry).await?;
-    Ok(stream_by_id(&state, id, None, Keeping::IfWanted, query.max_kbps, request).await?)
+    // At most High, whatever is asked, as every shared song is played.
+    let ceiling = Some(crate::transcode::HIGH_KBPS);
+    Ok(stream_by_id(&state, id, None, Keeping::IfWanted, ceiling, request).await?)
 }
 
 /// The cover of a song the party plays now or next.

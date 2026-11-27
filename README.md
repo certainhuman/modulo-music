@@ -1017,7 +1017,7 @@ it is full.
 |---|---|
 | `GET /s/{token}` | The party's page: what plays, large, and up next. |
 | `GET /s/{token}/live` | A WebSocket. First `hello {key}`; then `live` whenever the host plays something else, pauses, seeks or goes away: `now` (the server's clock), `host_online`, `playing`, `position_ms` as of `position_at`, and up to six `tracks` from the one playing, each `n` (its place in the queue), `id`, `title`, `artist`, `album`, `duration_ms`. `ended` when the party or its link does, then it closes; `full` when 20 already listen. Anything sent to it is ignored. |
-| `GET /s/{token}/now/audio?id={track}&g={key}` | A song of the party's as `GET /catalog/tracks/{id}/stream` sends it, with `Range`: 403 without a key, 404 for a song not playing now or next. |
+| `GET /s/{token}/now/audio?id={track}&g={key}` | A song of the party's as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked, with `Range`: 403 without a key, 404 for a song not playing now or next. |
 | `GET /s/{token}/cover.jpg`, `/s/{token}/now/cover.jpg?id={track}` | The cover of what plays, or of a song playing or up next; `?size=small` as above. |
 
 ### Upgrades

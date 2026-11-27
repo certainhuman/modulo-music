@@ -723,6 +723,11 @@ class PlaybackSync {
           'The server refused a frame: ${frame['message']}',
           name: 'modulo.devices',
         );
+        // It may have been what this device plays, queue and all: the next
+        // word brings all of it, rather than leave the others with a queue
+        // from before.
+        _queueToSend = true;
+        _told = null;
     }
   }
 

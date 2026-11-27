@@ -3162,6 +3162,25 @@ class FakeDeviceHub {
       if (frame['type'] == 'state') frame['state'] as Map<String, dynamic>,
   ];
 
+  /// Whether the server refuses [state], answering with an error and
+  /// telling no other device. By default, what servers refused before they
+  /// read a time below zero as zero: a negative count of any kind.
+  bool Function(Map<String, dynamic> state) refuseState = (state) => [
+    'index',
+    'position_ms',
+    'duration_ms',
+    'queue_version',
+  ].any((key) => (state[key] as num? ?? 0) < 0);
+
+  /// The states the server refused.
+  final refused = <Map<String, dynamic>>[];
+
+  /// The states the server took, which the others heard of, latest last.
+  List<Map<String, dynamic>> get taken => [
+    for (final state in states)
+      if (!refused.any((refused) => identical(refused, state))) state,
+  ];
+
   /// The commands the app sent other devices.
   List<Map<String, dynamic>> get commands => [
     for (final frame in sent)
@@ -3412,6 +3431,12 @@ class FakeSyncChannel implements SyncChannel {
           ],
           'party': _hub.party,
         });
+      case 'state':
+        final state = decoded['state'] as Map<String, dynamic>;
+        if (_hub.refuseState(state)) {
+          _hub.refused.add(state);
+          receive({'type': 'error', 'message': 'bad state'});
+        }
       case 'command':
         final party = _hub.party;
         final host = (party?['host'] as Map<String, dynamic>?)?['device_id'];

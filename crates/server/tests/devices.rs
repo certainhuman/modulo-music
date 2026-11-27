@@ -306,6 +306,48 @@ async fn what_a_device_plays_reaches_the_others_and_is_kept() {
 }
 
 #[tokio::test]
+async fn a_song_just_begun_reaches_the_others_at_once() {
+    // As a song begins, the app's audio engine can say it is a moment
+    // before its start. Refused, the others would hear of the song only
+    // when the device next said where it was, up to half a minute later.
+    let h = Harness::start().await;
+    let (mut pc, _) = h.connect(ADMIN_TOKEN, "windows").await;
+    let (mut phone, _) = h.connect(PHONE_TOKEN, "android").await;
+    receive(&mut pc).await; // the phone came
+
+    let queue = [queue_entry("One"), queue_entry("Two")];
+    send(
+        &mut phone,
+        json!({"type": "state", "state": {
+            "queue": queue, "queue_version": 1, "index": 0,
+            "position_ms": 239_000, "duration_ms": 240_000, "playing": true,
+        }}),
+    )
+    .await;
+    assert_eq!(receive(&mut pc).await["device"]["state"]["index"], 0);
+
+    let began = std::time::Instant::now();
+    send(
+        &mut phone,
+        json!({"type": "state", "state": {
+            "queue_version": 1, "index": 1,
+            "position_ms": -19, "duration_ms": 0, "playing": true,
+        }}),
+    )
+    .await;
+    let told = receive(&mut pc).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(told["device"]["state"]["index"], 1, "{told}");
+    assert_eq!(told["device"]["state"]["position_ms"], 0, "{told}");
+    // Taken, not refused.
+    quiet(&mut phone).await;
+}
+
+#[tokio::test]
 async fn bad_states_are_refused_and_change_nothing() {
     let h = Harness::start().await;
     let (mut pc, _) = h.connect(ADMIN_TOKEN, "windows").await;

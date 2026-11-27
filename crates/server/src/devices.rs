@@ -76,14 +76,14 @@ pub struct PlayerState {
     pub queue_version: u64,
     #[serde(default)]
     pub index: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "milliseconds")]
     pub position_ms: u64,
     /// When the device was at `position_ms`, by the server's clock (Unix
     /// milliseconds), as near as the device can tell it: what members of a
     /// party it hosts keep in step by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_at: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "milliseconds")]
     pub duration_ms: u64,
     #[serde(default)]
     pub playing: bool,
@@ -100,6 +100,13 @@ pub struct PlayerState {
     /// Why the device could not play, while that is what it shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// A time in milliseconds, where less than none is none: as a song begins,
+/// an app's audio engine can say it is a moment before its start. Refusing
+/// the whole state for that kept the others from hearing of the song.
+fn milliseconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    Ok(u64::try_from(i64::deserialize(deserializer)?).unwrap_or(0))
 }
 
 impl PlayerState {
@@ -971,5 +978,18 @@ mod tests {
         assert!(serde_json::from_str::<PlayerState>(r#"{"playing": "yes"}"#).is_err());
         assert!(serde_json::from_str::<PlayerState>(r#"{"repeat": "twice"}"#).is_err());
         assert!(serde_json::from_str::<PlayerState>(r#"{"index": -1}"#).is_err());
+        assert!(serde_json::from_str::<PlayerState>(r#"{"position_ms": "soon"}"#).is_err());
+    }
+
+    #[test]
+    fn a_time_before_a_songs_start_reads_as_its_start() {
+        let state: PlayerState =
+            serde_json::from_str(r#"{"index": 1, "position_ms": -19, "duration_ms": -1}"#).unwrap();
+        assert_eq!(state.index, 1);
+        assert_eq!(state.position_ms, 0);
+        assert_eq!(state.duration_ms, 0);
+        let state: PlayerState =
+            serde_json::from_str(r#"{"position_ms": 61000, "duration_ms": 200000}"#).unwrap();
+        assert_eq!((state.position_ms, state.duration_ms), (61_000, 200_000));
     }
 }

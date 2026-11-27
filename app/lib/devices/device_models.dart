@@ -119,12 +119,15 @@ class PlayerSnapshot {
       : current?.track.duration ?? Duration.zero;
 
   /// As sent to the server. [withQueue] false leaves the queue out.
+  ///
+  /// As a song begins, the engine can say it is a moment before its start:
+  /// that is sent as its start, as servers refuse a time below zero.
   Json toJson({bool withQueue = true}) => {
     if (withQueue) 'queue': [for (final item in queue) queueItemToJson(item)],
     'queue_version': queueVersion,
     'index': index,
-    'position_ms': position.inMilliseconds,
-    'duration_ms': duration.inMilliseconds,
+    'position_ms': position.isNegative ? 0 : position.inMilliseconds,
+    'duration_ms': duration.isNegative ? 0 : duration.inMilliseconds,
     'playing': playing,
     'repeat': repeat.name,
     'shuffled': shuffled,

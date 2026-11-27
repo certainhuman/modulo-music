@@ -767,6 +767,71 @@ void main() {
     });
   });
 
+  group('what plays here', () {
+    /// Plays three songs here, from the first.
+    Future<TestApp> playThree(WidgetTester tester) async {
+      final app = await pumpApp(tester, desktop);
+      app.server.devices.setDevice('phone', name: 'Galaxy S24');
+      await controllerOf(tester).playList(
+        queueFromJson([
+          fakeQueueEntry('song-1', 'One'),
+          fakeQueueEntry('song-2', 'Two'),
+          fakeQueueEntry('song-3', 'Three'),
+        ]),
+        startAt: 0,
+      );
+      await tester.pump(told);
+      return app;
+    }
+
+    testWidgets('a song begun reaches the others at once, though the engine '
+        'says it is a moment before its start', (tester) async {
+      // Refused, the others heard of the song only when this device next
+      // said where it was: half a minute later.
+      final app = await playThree(tester);
+      final hub = app.server.devices;
+      app.engine.reportPosition(const Duration(seconds: 239));
+      await tester.pump(told);
+
+      app.engine.finishTrack();
+      app.engine.reportPosition(const Duration(milliseconds: -19));
+      var waited = Duration.zero;
+      const step = Duration(milliseconds: 50);
+      while (!hub.taken.any((state) => state['index'] == 1) &&
+          waited < PlaybackSync.heartbeat * 2) {
+        await tester.pump(step);
+        waited += step;
+      }
+      expect(waited, lessThanOrEqualTo(PlaybackSync.settle));
+      expect(hub.refused, isEmpty);
+      expect(hub.taken.last['position_ms'], 0);
+    });
+
+    testWidgets('refused, it is told in full the next time', (tester) async {
+      final app = await playThree(tester);
+      final hub = app.server.devices;
+      var refuse = true;
+      hub.refuseState = (_) => refuse;
+
+      await controllerOf(tester).playList(
+        queueFromJson([
+          fakeQueueEntry('song-4', 'Four'),
+          fakeQueueEntry('song-5', 'Five'),
+        ]),
+        startAt: 0,
+      );
+      await tester.pump(told);
+      expect(hub.refused.last['queue'], hasLength(2));
+
+      // The server never had the new queue, so the next word brings it.
+      refuse = false;
+      await controllerOf(tester).pause();
+      await tester.pump(told);
+      expect(hub.taken.last['playing'], isFalse);
+      expect(hub.taken.last['queue'], hasLength(2));
+    });
+  });
+
   group('moving music', () {
     testWidgets('does not count a target as playing until it is open', (
       tester,

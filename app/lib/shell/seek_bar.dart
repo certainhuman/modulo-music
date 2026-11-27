@@ -1,8 +1,11 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/format.dart';
 
 /// A slider over the current track with the elapsed and total time.
@@ -12,11 +15,16 @@ import 'package:modulo/widgets/format.dart';
 /// Listening to a party whose host holds the music, it looks it and stays
 /// where the music is, and letting go says so.
 class SeekBar extends ConsumerStatefulWidget {
-  const SeekBar({super.key, this.forThumb = false});
+  const SeekBar({super.key, this.forThumb = false, this.wide = false});
 
   /// On a phone: as high as a thumb needs to take hold of, rather than as
   /// high as it looks.
   final bool forThumb;
+
+  /// In a wide window's full player: a thin line from end to end of the
+  /// room it has, as wide as the cover over it, with the times under its
+  /// ends; its knob comes out where a pointer is on it (see [SlimSlider]).
+  final bool wide;
 
   @override
   ConsumerState<SeekBar> createState() => _SeekBarState();
@@ -49,41 +57,67 @@ class _SeekBarState extends ConsumerState<SeekBar> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
+    Widget slider({EdgeInsets? padding}) => Slider(
+      value: value,
+      max: max > 0 ? max : 1,
+      activeColor: muted,
+      thumbColor: muted,
+      padding: padding,
+      semanticFormatterCallback: (value) =>
+          formatDuration(Duration(milliseconds: value.round())),
+      onChanged: enabled
+          ? (value) {
+              if (!held) setState(() => _dragged = value);
+            }
+          : null,
+      onChangeEnd: (value) {
+        setState(() => _dragged = null);
+        ref
+            .read(playbackProvider.notifier)
+            .seek(Duration(milliseconds: value.round()));
+      },
+    );
+    final elapsed = Text(
+      formatDuration(Duration(milliseconds: value.round())),
+      style: timeStyle,
+    );
+    final total = Text(formatDuration(duration), style: timeStyle);
+
+    if (widget.wide) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SliderOverlay(
+            child: SizedBox(
+              height: SlimSlider.height,
+              child: SlimSlider(
+                held: _dragged != null,
+                child: slider(padding: EdgeInsets.zero),
+              ),
+            ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [elapsed, total],
+          ),
+        ],
+      );
+    }
     return Row(
       children: [
-        Text(
-          formatDuration(Duration(milliseconds: value.round())),
-          style: timeStyle,
-        ),
+        elapsed,
         Expanded(
           child: SliderOverlay(
             // A slider is as high as what it is given, and otherwise as
             // high as it looks.
             child: SizedBox(
               height: widget.forThumb ? kMinInteractiveDimension : null,
-              child: Slider(
-                value: value,
-                max: max > 0 ? max : 1,
-                activeColor: muted,
-                thumbColor: muted,
-                semanticFormatterCallback: (value) =>
-                    formatDuration(Duration(milliseconds: value.round())),
-                onChanged: enabled
-                    ? (value) {
-                        if (!held) setState(() => _dragged = value);
-                      }
-                    : null,
-                onChangeEnd: (value) {
-                  setState(() => _dragged = null);
-                  ref
-                      .read(playbackProvider.notifier)
-                      .seek(Duration(milliseconds: value.round()));
-                },
-              ),
+              child: slider(),
             ),
           ),
         ),
-        Text(formatDuration(duration), style: timeStyle),
+        total,
       ],
     );
   }
@@ -118,4 +152,75 @@ class SliderOverlay extends StatelessWidget {
     alwaysSizeToContent: true,
     child: Semantics(container: true, child: child),
   );
+}
+
+/// The look of a slider in the wide full player: a thin line, whose knob
+/// comes out and which thickens a little while a pointer is over it, it is
+/// [held], or it has the keyboard's focus, and goes again after. [quiet]
+/// for one that matters less than the seek bar, as the volume: its line
+/// is grey rather than white.
+///
+/// Give it [height] of room: its knob coming out does not make it higher.
+class SlimSlider extends StatefulWidget {
+  const SlimSlider({
+    super.key,
+    required this.child,
+    this.held = false,
+    this.quiet = false,
+  });
+
+  /// How high a slider of this look is given room for: as much as a
+  /// pointer can easily take hold of.
+  static const height = 24.0;
+
+  final Widget child;
+  final bool held;
+  final bool quiet;
+
+  @override
+  State<SlimSlider> createState() => _SlimSliderState();
+}
+
+class _SlimSliderState extends State<SlimSlider> {
+  bool _over = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final out = _over || _focused || widget.held;
+    final colors = ModuloColors.of(context);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _over = true),
+      onExit: (_) => setState(() => _over = false),
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (focused) => setState(() => _focused = focused),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: out ? 1 : 0),
+          duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
+          curve: Curves.easeOut,
+          builder: (context, t, child) => SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: lerpDouble(3, 5, t),
+              // Over a cover's colors rather than a grey of their own.
+              inactiveTrackColor: const Color(0x38FFFFFF),
+              activeTrackColor: widget.quiet
+                  ? Color.lerp(colors.textMuted, colors.textSecondary, t)
+                  : Theme.of(context).colorScheme.onSurface,
+              thumbShape: RoundSliderThumbShape(
+                enabledThumbRadius: 6 * t,
+                disabledThumbRadius: 0,
+                elevation: 0,
+                pressedElevation: 0,
+              ),
+              overlayShape: RoundSliderOverlayShape(overlayRadius: 14 * t),
+            ),
+            child: child!,
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
 }

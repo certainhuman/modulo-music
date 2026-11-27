@@ -2,9 +2,11 @@
 // it; in its cover's color on a phone, where the cover is swiped to skip
 // and the lyrics or what is up next take its place.
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -58,6 +60,53 @@ Future<TestApp> _playFavorites(WidgetTester tester, Size size) async {
   return app;
 }
 
+/// Lets [time] pass a frame at a time, as music plays and things move.
+Future<void> _run(
+  WidgetTester tester, [
+  Duration time = const Duration(seconds: 1),
+]) async {
+  const frame = Duration(milliseconds: 16);
+  for (var passed = Duration.zero; passed < time; passed += frame) {
+    await tester.pump(frame);
+  }
+}
+
+/// Plays Paranoid Android from favorites on a desktop, as things move for
+/// everyone else.
+Future<TestApp> _playMoving(WidgetTester tester) async {
+  final server = FakeServer()
+    ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+  final app = await pumpApp(tester, desktop, server: server, motion: true);
+  await tester.tap(chip('Playlists'));
+  await _run(tester);
+  await tester.tap(find.text('Favorite songs'));
+  await _run(tester);
+  await tester.tap(find.text('Paranoid Android'));
+  await _run(tester);
+  return app;
+}
+
+/// Where the player's cover is drawn: the largest picture in it, apart
+/// from the one blurred behind it.
+Rect _bigCover(WidgetTester tester) {
+  final covers = _inPlayer(find.byType(ArtImage)).evaluate().where(
+    (cover) => find
+        .ancestor(
+          of: find.byWidget(cover.widget),
+          matching: find.byType(ImageFiltered),
+        )
+        .evaluate()
+        .isEmpty,
+  );
+  final big = covers.reduce(
+    (one, other) =>
+        (one.widget as ArtImage).size >= (other.widget as ArtImage).size
+        ? one
+        : other,
+  );
+  return tester.getRect(find.byWidget(big.widget));
+}
+
 void main() {
   group('on a desktop', () {
     testWidgets('it is over its cover, blurred, and says where it plays from', (
@@ -69,6 +118,132 @@ void main() {
       expect(_inPlayer(find.text('PLAYING FROM ALBUM')), findsOneWidget);
       expect(_inPlayer(find.widgetWithText(Tab, 'Up next')), findsOneWidget);
       expect(_inPlayer(find.widgetWithText(Tab, 'Lyrics')), findsOneWidget);
+    });
+
+    testWidgets('its controls are under the cover, as wide as it, with play '
+        'under its middle and the volume under them', (tester) async {
+      final app = await _playFavorites(tester, desktop);
+      final cover = _bigCover(tester);
+      final seek = tester.getRect(_inPlayer(find.byType(SeekBar)));
+      expect(seek.left, closeTo(cover.left, 0.5));
+      expect(seek.right, closeTo(cover.right, 0.5));
+      expect(seek.top, greaterThan(cover.bottom));
+
+      final play = tester.getRect(_inPlayer(find.byTooltip('Pause')));
+      expect(play.center.dx, closeTo(cover.center.dx, 0.5));
+      expect(play.top, greaterThanOrEqualTo(seek.bottom));
+      // Shuffle and repeat close by previous and next, either side alike.
+      final shuffle = tester.getRect(_inPlayer(find.byTooltip('Shuffle')));
+      final repeat = tester.getRect(_inPlayer(find.byTooltip('Repeat: off')));
+      expect(shuffle.center.dy, closeTo(play.center.dy, 0.5));
+      expect(
+        play.center.dx - shuffle.center.dx,
+        closeTo(repeat.center.dx - play.center.dx, 0.5),
+      );
+      expect(shuffle.left, greaterThan(cover.left));
+      // Where the music is from, over the middle of the cover.
+      expect(
+        tester.getCenter(_inPlayer(find.text('PLAYING FROM ALBUM'))).dx,
+        closeTo(cover.center.dx, 0.5),
+      );
+
+      // The volume, under them, as wide as they are: the player bar's is
+      // under the player.
+      final mute = tester.getRect(_inPlayer(find.byTooltip('Mute')));
+      expect(mute.top, greaterThan(play.bottom));
+      expect(mute.center.dx, closeTo(shuffle.center.dx, 0.5));
+      final volume = _inPlayer(find.bySemanticsLabel('Volume'));
+      expect(volume, findsOneWidget);
+      final line = tester.getRect(_inPlayer(find.byType(Slider)).last);
+      await tester.tapAt(Offset(line.left + line.width / 4, line.center.dy));
+      await tester.pumpAndSettle();
+      expect(app.engine.volume, closeTo(0.25, 0.02));
+      await tester.tap(_inPlayer(find.byTooltip('Mute')));
+      await tester.pumpAndSettle();
+      expect(app.engine.volume, 0);
+      expect(_inPlayer(find.byTooltip('Unmute')), findsOneWidget);
+    });
+
+    testWidgets('its seek bar and volume are thin lines, whose knobs come '
+        'out while a pointer is over them', (tester) async {
+      await _playFavorites(tester, desktop);
+      final sliders = _inPlayer(find.byType(Slider));
+      double knob(Finder slider) {
+        final shape =
+            SliderTheme.of(tester.element(slider)).thumbShape
+                as RoundSliderThumbShape;
+        return shape.enabledThumbRadius;
+      }
+
+      expect(knob(sliders.first), 0);
+      expect(knob(sliders.last), 0);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(sliders.first));
+      await tester.pumpAndSettle();
+      expect(knob(sliders.first), greaterThan(0));
+      expect(knob(sliders.last), 0);
+
+      await mouse.moveTo(tester.getCenter(sliders.last));
+      await tester.pumpAndSettle();
+      expect(knob(sliders.first), 0);
+      expect(knob(sliders.last), greaterThan(0));
+    });
+
+    testWidgets('moving: its cover comes out of the player bar\'s, which is '
+        'not drawn on the way, and goes back into it', (tester) async {
+      await _playMoving(tester);
+      final origin = find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.byType(PlayingCoverOrigin),
+      );
+      final small = tester.getRect(origin);
+
+      await tester.tap(find.byTooltip('Full-screen player'));
+      await _run(tester, const Duration(milliseconds: 160));
+      final onTheWay = _bigCover(tester);
+      expect(tester.renderObject(origin), paintsNothing);
+      await _run(tester, const Duration(milliseconds: 400));
+      final big = _bigCover(tester);
+      expect(big.width, greaterThan(300));
+      // Between the two, not yet the one size or the other.
+      expect(onTheWay.width, inExclusiveRange(small.width, big.width));
+      expect(onTheWay.left, inExclusiveRange(small.left - 1, big.left));
+      expect(onTheWay.top, inExclusiveRange(big.top, small.top + 1));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _run(tester, const Duration(milliseconds: 150));
+      final goingBack = _bigCover(tester);
+      expect(goingBack.width, inExclusiveRange(small.width, big.width));
+      expect(tester.renderObject(origin), paintsNothing);
+      await _run(tester, const Duration(milliseconds: 300));
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(tester.renderObject(origin), isNot(paintsNothing));
+    });
+
+    testWidgets('moving: opened from the side panel\'s cover, it comes out of '
+        'that one', (tester) async {
+      await _playMoving(tester);
+      await tester.tap(find.byTooltip('Now playing view'));
+      await _run(tester, const Duration(milliseconds: 500));
+      final pressed = find.byTooltip('Open the full-screen player');
+      final panelCover = tester.getRect(
+        find.descendant(of: pressed, matching: find.byType(PlayingCoverOrigin)),
+      );
+
+      await tester.tap(pressed);
+      await _run(tester, const Duration(milliseconds: 32));
+      final leaving = _bigCover(tester);
+      // Near where it was pressed, at about its size, rather than at the
+      // bar's small one.
+      expect(leaving.width, greaterThan(panelCover.width * 0.8));
+      expect(
+        (leaving.center - panelCover.center).distance,
+        lessThan(panelCover.width / 2),
+      );
+      await _run(tester, const Duration(milliseconds: 600));
+      expect(find.byType(FullPlayer), findsOneWidget);
     });
 
     testWidgets('Esc closes it', (tester) async {

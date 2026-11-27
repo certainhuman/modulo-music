@@ -12,6 +12,7 @@ import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
+import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_morph.dart';
@@ -30,6 +31,7 @@ import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/volume.dart';
 import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 
@@ -49,10 +51,10 @@ Future<void> showFullPlayer(
   BuildContext context, {
   PlayerShowing showing = PlayerShowing.cover,
 }) {
-  ProviderScope.containerOf(
-    context,
-    listen: false,
-  ).read(playerShowingProvider.notifier).show(showing);
+  final container = ProviderScope.containerOf(context, listen: false);
+  container.read(playerShowingProvider.notifier).show(showing);
+  // In a wide window its cover comes out of the one pressed, or the bar's.
+  container.read(playingCoversProvider).chooseFrom(context);
   return Navigator.of(context).push(FullPlayerRoute());
 }
 
@@ -156,13 +158,8 @@ class FullPlayerRoute extends PageRoute<void> with PlayerCarrying {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (!_narrow(context)) {
-      if (Motion.reduced(context)) return child;
-      return FadeTransition(
-        opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
-        child: child,
-      );
-    }
+    // In a wide window the player brings itself in: see [_WidePlayer].
+    if (!_narrow(context)) return child;
     if (Motion.reduced(context)) {
       return FadeTransition(opacity: animation, child: child);
     }
@@ -372,15 +369,19 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
     final size = MediaQuery.sizeOf(context);
     final wide = size.width >= desktopBreakpoint;
     final morph = wide ? null : PlayerMorph.maybeOf(context);
+    // In a wide window, how far it has come in, where anything moves.
+    final route = ModalRoute.of(context)?.animation;
+    final coming = wide && !Motion.reduced(context) ? route : null;
     if (current == null) {
       final nothing = Scaffold(
         appBar: AppBar(leading: _CloseButton(onPressed: _close)),
         body: const _NothingPlaying(),
       );
       // With no mini player to grow out of, or go back into.
-      return morph == null
+      final fading = morph?.progress ?? coming;
+      return fading == null
           ? nothing
-          : FadeTransition(opacity: morph.progress, child: nothing);
+          : FadeTransition(opacity: fading, child: nothing);
     }
     final colors = current.art == null
         ? null
@@ -396,18 +397,34 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
           child: Scaffold(
             // On its way out of the mini player, what it is over shows
             // around it.
-            backgroundColor: morph == null
+            backgroundColor: morph == null && coming == null
                 ? ModuloColors.of(context).canvas
                 : Colors.transparent,
             // On its side, it is a phone's, however wide.
             body: wide && !_sideways(size)
                 ? Stack(
                     children: [
+                      // Over what it opens over first, so that the two are
+                      // never seen through each other for long.
                       Positioned.fill(
-                        child: _Backdrop(current: current, blurred: true),
+                        child: coming == null
+                            ? _Backdrop(current: current, blurred: true)
+                            : FadeTransition(
+                                opacity: coming.drive(
+                                  CurveTween(curve: _backdropShown),
+                                ),
+                                child: _Backdrop(
+                                  current: current,
+                                  blurred: true,
+                                ),
+                              ),
                       ),
                       SafeArea(
-                        child: _WidePlayer(current: current, onClose: _close),
+                        child: _WidePlayer(
+                          current: current,
+                          onClose: _close,
+                          coming: coming,
+                        ),
                       ),
                     ],
                   )
@@ -1212,18 +1229,34 @@ const _tallEnoughUpright = 540.0;
 bool _sideways(Size size) =>
     size.width > size.height && size.height < _tallEnoughUpright;
 
-/// The player in a wide window: the cover large at the left; what is up
-/// next, the lyrics and the devices at the right; the controls along the
-/// foot.
+/// The player in a wide window: the cover large, with the track's names and
+/// every control under it, at the left; what is up next, the lyrics and the
+/// devices at the right.
+///
+/// It comes in over what it opens over: the cover blurred behind it first,
+/// so the two are seen through each other only briefly; its cover out of
+/// the one pressed, or the player bar's ([CoverFlight]); and the rest
+/// rising into place once that has begun. Going, the same the other way:
+/// the rest first, and the cover back into its place. [coming] is how far
+/// in it is, where anything moves.
 class _WidePlayer extends ConsumerStatefulWidget {
-  const _WidePlayer({required this.current, required this.onClose});
+  const _WidePlayer({
+    required this.current,
+    required this.onClose,
+    this.coming,
+  });
 
   final QueueItem current;
   final VoidCallback onClose;
+  final Animation<double>? coming;
 
   @override
   ConsumerState<_WidePlayer> createState() => _WidePlayerState();
 }
+
+/// The blurred cover behind the wide player comes in over the first half
+/// of its way in, and goes over the last half of its way out.
+const _backdropShown = Interval(0, 0.5, curve: Curves.easeOut);
 
 class _WidePlayerState extends ConsumerState<_WidePlayer>
     with SingleTickerProviderStateMixin {
@@ -1252,10 +1285,93 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
     }
   }
 
+  /// How far the cover has come, and the rest, as [_WidePlayer.coming] is.
+  Animation<double>? _flown;
+  Animation<double>? _risen;
+
+  @override
+  void initState() {
+    super.initState();
+    _ease();
+  }
+
+  @override
+  void didUpdateWidget(_WidePlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.coming, widget.coming)) _ease();
+  }
+
+  void _ease() {
+    final coming = widget.coming;
+    _flown = coming?.drive(CurveTween(curve: Curves.easeInOutCubic));
+    _risen = coming?.drive(
+      CurveTween(curve: const Interval(0.35, 1, curve: Curves.easeOut)),
+    );
+  }
+
   @override
   void dispose() {
     _tab.dispose();
     super.dispose();
+  }
+
+  /// How far apart the cover and the names are, the names and the seek bar,
+  /// and the rows of controls under it.
+  static const _underCover = Space.xl;
+  static const _underNames = Space.md;
+  static const _betweenRows = Space.xs;
+
+  /// How high the transport is, and the volume; the seek bar's height
+  /// depends on its times' text: see [_controlsHeight].
+  static const _transportHeight = 72.0;
+  static const _volumeHeight = kMinInteractiveDimension;
+
+  /// How high everything under the names is, with text at the size it is.
+  static double _controlsHeight(BuildContext context) {
+    final times = Theme.of(context).textTheme.bodySmall;
+    final line = MediaQuery.textScalerOf(context)
+        .scale((times?.fontSize ?? 12) * (times?.height ?? 1.4));
+    return _underNames +
+        SlimSlider.height +
+        line +
+        _betweenRows +
+        _transportHeight +
+        _betweenRows +
+        _volumeHeight;
+  }
+
+  /// How far apart shuffle and repeat are from previous and next, and
+  /// previous and next from play; and so the least width the names and the
+  /// controls under the cover are given, however small it is.
+  static const _outerGap = 28.0;
+  static const _innerGap = 20.0;
+  static const _cluster =
+      2 * kMinInteractiveDimension +
+      2 * _outerGap +
+      2 * (40.0 + 16) +
+      2 * _innerGap +
+      _transportHeight;
+  static const _leastColumn = _cluster + Space.xs;
+
+  /// The largest the cover is drawn, however large the window: about as
+  /// sharp as the largest picture there is of it.
+  static const _largestCover = 840.0;
+
+  /// Whether [title], set large, needs two lines at [width] beside the
+  /// heart and the add button.
+  bool _twoLines(BuildContext context, String title, double width) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: title,
+        style: Theme.of(context).textTheme.displaySmall,
+      ),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout(maxWidth: math.max(0, width - 2 * kMinInteractiveDimension));
+    final two = painter.didExceedMaxLines;
+    painter.dispose();
+    return two;
   }
 
   @override
@@ -1265,13 +1381,6 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
     final failed = ref.watch(
       playbackProvider.select((state) => state.error != null),
     );
-    // Under the cover, room for the names, at least as much as they take
-    // with text at its usual size, and more where it is larger.
-    final names = math.max(
-      140.0,
-      Space.xl +
-          _Titles.heightOf(context, large: true, failedLines: failed ? 2 : 0),
-    );
     // What leads to the devices from elsewhere in the player turns to
     // their tab.
     ref.listen(playerShowingProvider, (_, showing) {
@@ -1279,134 +1388,237 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
       if (_tab.index == tab) return;
       Motion.reduced(context) ? _tab.index = tab : _tab.animateTo(tab);
     });
+    final risen = _risen;
+    Widget rises(Widget child) => risen == null
+        ? child
+        : AnimatedBuilder(
+            animation: risen,
+            builder: (context, child) => Opacity(
+              opacity: risen.value,
+              child: Transform.translate(
+                offset: Offset(0, Space.lg * (1 - risen.value)),
+                child: child,
+              ),
+            ),
+            child: child,
+          );
+    final flown = _flown;
+    final width = MediaQuery.sizeOf(context).width;
+    // The panel is as wide as its rows need, and no wider however wide the
+    // window: the rest is the cover's.
+    final panel = (width * 0.3).clamp(340.0, 460.0);
+    const body = EdgeInsets.fromLTRB(Space.xxl, Space.md, Space.xl, Space.xl);
+    // Beside the panel, where the cover and what is under it are.
+    final stage = EdgeInsets.only(
+      left: body.left,
+      right: Space.xxl + panel + body.right,
+    );
+
+    final top = Stack(
+      children: [
+        // Where the music is from, over the middle of the cover rather
+        // than of the window.
+        Positioned.fill(
+          child: Padding(
+            padding: stage.copyWith(top: Space.sm),
+            child: Center(
+              child: IgnorePointer(child: _PlayingFrom(current: current)),
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            Space.sm,
+            Space.sm,
+            Space.sm + ref.watch(playerCornerRoomProvider),
+            0,
+          ),
+          child: Row(
+            children: [
+              _CloseButton(onPressed: onClose),
+              const Spacer(),
+              const PartyButton(size: 24),
+              const DevicesButton(size: 24),
+              const _PlayerMenu(),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    Widget nowPlaying(BoxConstraints constraints) {
+      // The cover as large as there is the room for over the names and
+      // the controls, the names on one line where they fit on one beside
+      // a cover that large, and on two where they do not.
+      double coverFor(int lines) => math
+          .min(
+            math.min(
+              constraints.maxWidth,
+              constraints.maxHeight -
+                  _underCover -
+                  _Titles.heightOf(
+                    context,
+                    large: true,
+                    lines: lines,
+                    failedLines: failed ? 2 : 0,
+                  ) -
+                  _controlsHeight(context),
+            ),
+            _largestCover,
+          )
+          .clamp(160.0, _largestCover);
+      double columnFor(double cover) =>
+          math.min(constraints.maxWidth, math.max(cover, _leastColumn));
+      var lines = 1;
+      var cover = coverFor(1);
+      if (_twoLines(context, current.track.title, columnFor(cover))) {
+        lines = 2;
+        cover = coverFor(2);
+      }
+      final column = columnFor(cover);
+      final art = DecoratedBox(
+        decoration: const BoxDecoration(
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x99000000),
+              blurRadius: 48,
+              offset: Offset(0, 12),
+            ),
+          ],
+        ),
+        child: ArtImage(
+          source: current.art,
+          size: cover,
+          icon: Icons.music_note,
+        ),
+      );
+      // Where even the least cover leaves too little room, as with text
+      // very large in a short window, all of it is drawn smaller to fit.
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        child: SizedBox(
+          width: column,
+          // From the foot up, so that the cover is drawn last, over the
+          // rest, as it flies over them on the way in and out.
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            verticalDirection: VerticalDirection.up,
+            children: [
+              rises(
+                const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SeekBar(wide: true),
+                    SizedBox(height: _betweenRows),
+                    // Play in the middle, under the middle of the cover,
+                    // with shuffle and repeat close by rather than out at
+                    // the edges.
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        ShuffleButton(size: 22),
+                        SizedBox(width: _outerGap),
+                        TransportControls(large: true, gap: _innerGap),
+                        SizedBox(width: _outerGap),
+                        RepeatButton(size: 22),
+                      ],
+                    ),
+                    SizedBox(height: _betweenRows),
+                    // As wide as the buttons over it: what mutes it under
+                    // shuffle, the loud end under repeat.
+                    Center(
+                      child: SizedBox(width: _cluster, child: _Volume()),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: _underNames),
+              rises(
+                Row(
+                  children: [
+                    Expanded(
+                      child: _Titles(
+                        current: current,
+                        large: true,
+                        lines: lines,
+                      ),
+                    ),
+                    FavoriteButton(track: current.listed, iconSize: 28),
+                    _AddToPlaylist(current: current, size: 28),
+                  ],
+                ),
+              ),
+              const SizedBox(height: _underCover),
+              Center(
+                child: flown == null
+                    ? art
+                    : CoverFlight(
+                        progress: flown,
+                        covers: ref.watch(playingCoversProvider),
+                        child: art,
+                      ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Where the app has the window's title bar, what is not pressed on
         // the row moves the window, as its own buttons sit at its end.
-        WindowDragArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              Space.sm,
-              Space.sm,
-              Space.sm + ref.watch(playerCornerRoomProvider),
-              0,
-            ),
-            child: Row(
-              children: [
-                _CloseButton(onPressed: onClose),
-                Expanded(
-                  child: Center(
-                    child: IgnorePointer(child: _PlayingFrom(current: current)),
-                  ),
-                ),
-                const PartyButton(size: 24),
-                const DevicesButton(size: 24),
-                const _PlayerMenu(),
-              ],
-            ),
-          ),
-        ),
+        rises(WindowDragArea(child: top)),
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Space.xxl,
-              Space.lg,
-              Space.xxl,
-              Space.lg,
-            ),
+            padding: body,
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  flex: 5,
                   child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final cover = math.max(
-                        160.0,
-                        math.min(
-                          math.min(
-                            constraints.maxWidth,
-                            constraints.maxHeight - names,
-                          ),
-                          560.0,
-                        ),
-                      );
-                      return Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    builder: (context, constraints) => nowPlaying(constraints),
+                  ),
+                ),
+                const SizedBox(width: Space.xxl),
+                SizedBox(
+                  width: panel,
+                  // Material rather than a plain color: rows' ink shows
+                  // on it.
+                  child: rises(
+                    Material(
+                      color: const Color(0x40000000),
+                      borderRadius: BorderRadius.circular(Radii.panel),
+                      clipBehavior: Clip.antiAlias,
+                      // What is up next first; the lyrics and the devices
+                      // a tab away.
+                      child: Column(
                         children: [
-                          DecoratedBox(
-                            decoration: const BoxDecoration(
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Color(0x99000000),
-                                  blurRadius: 48,
-                                  offset: Offset(0, 12),
-                                ),
-                              ],
-                            ),
-                            child: ArtImage(
-                              source: current.art,
-                              size: cover,
-                              icon: Icons.music_note,
-                            ),
+                          TabBar(
+                            controller: _tab,
+                            tabs: const [
+                              Tab(text: 'Up next'),
+                              Tab(text: 'Lyrics'),
+                              Tab(text: 'Devices'),
+                              Tab(child: PartyTabLabel()),
+                            ],
                           ),
-                          const SizedBox(height: Space.xl),
-                          SizedBox(
-                            width: cover,
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: _Titles(current: current, large: true),
-                                ),
-                                FavoriteButton(
-                                  track: current.listed,
-                                  iconSize: 30,
-                                ),
-                                _AddToPlaylist(current: current, size: 30),
+                          Expanded(
+                            child: TabBarView(
+                              controller: _tab,
+                              children: const [
+                                QueueView(),
+                                LyricsView(large: true),
+                                DevicesList(),
+                                PartyList(),
                               ],
                             ),
                           ),
                         ],
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: Space.xxl),
-                Expanded(
-                  flex: 4,
-                  // Material rather than a plain color: rows' ink shows
-                  // on it.
-                  child: Material(
-                    color: const Color(0x40000000),
-                    borderRadius: BorderRadius.circular(Radii.panel),
-                    clipBehavior: Clip.antiAlias,
-                    // What is up next first; the lyrics and the devices
-                    // a tab away.
-                    child: Column(
-                      children: [
-                        TabBar(
-                          controller: _tab,
-                          tabs: const [
-                            Tab(text: 'Up next'),
-                            Tab(text: 'Lyrics'),
-                            Tab(text: 'Devices'),
-                            Tab(child: PartyTabLabel()),
-                          ],
-                        ),
-                        Expanded(
-                          child: TabBarView(
-                            controller: _tab,
-                            children: const [
-                              QueueView(),
-                              LyricsView(large: true),
-                              DevicesList(),
-                              PartyList(),
-                            ],
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -1414,28 +1626,65 @@ class _WidePlayerState extends ConsumerState<_WidePlayer>
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Space.xxl, 0, Space.xxl, Space.lg),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: const Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SeekBar(),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      ShuffleButton(size: 26),
-                      SizedBox(width: Space.lg),
-                      TransportControls(large: true),
-                      SizedBox(width: Space.lg),
-                      RepeatButton(size: 26),
-                    ],
+      ],
+    );
+  }
+}
+
+/// How loud it plays, under the transport in a wide window's player, over
+/// the bar that has it otherwise: a button that mutes it, the level as a
+/// thin line like the seek bar's, quieter, and what the loud end is.
+class _Volume extends ConsumerStatefulWidget {
+  const _Volume();
+
+  @override
+  ConsumerState<_Volume> createState() => _VolumeState();
+}
+
+class _VolumeState extends ConsumerState<_Volume> {
+  bool _held = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final volume = ref.watch(volumeProvider);
+    final change = ref.read(volumeProvider.notifier);
+    final colors = ModuloColors.of(context);
+    return Row(
+      children: [
+        IconButton(
+          tooltip: volume == 0 ? 'Unmute' : 'Mute',
+          iconSize: 20,
+          color: colors.textSecondary,
+          icon: Icon(volume == 0 ? Icons.volume_off : Icons.volume_down),
+          onPressed: change.toggleMute,
+        ),
+        Expanded(
+          child: SliderOverlay(
+            child: Semantics(
+              label: 'Volume',
+              child: SizedBox(
+                height: SlimSlider.height,
+                child: SlimSlider(
+                  quiet: true,
+                  held: _held,
+                  child: Slider(
+                    value: volume,
+                    padding: EdgeInsets.zero,
+                    onChanged: change.set,
+                    onChangeStart: (_) => setState(() => _held = true),
+                    onChangeEnd: (_) => setState(() => _held = false),
+                    semanticFormatterCallback: (value) =>
+                        '${(value * 100).round()}%',
                   ),
-                ],
+                ),
               ),
             ),
+          ),
+        ),
+        SizedBox(
+          width: kMinInteractiveDimension,
+          child: ExcludeSemantics(
+            child: Icon(Icons.volume_up, size: 20, color: colors.textMuted),
           ),
         ),
       ],
@@ -1868,10 +2117,15 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               // The covers of the queue side by side: swiped sideways, the
               // one before or after comes with the finger, and its track
               // plays.
-              return QueuePager(
+              Widget pager({required bool up}) => QueuePager(
                 // The cover is drawn outside these pages on its way from
-                // the mini player.
-                clipBehavior: morph == null ? Clip.hardEdge : Clip.none,
+                // the mini player, and back. Up, they are cut off at their
+                // edges, so that on its side, with the controls beside
+                // them, the cover coming or going is not drawn under those.
+                clipBehavior: up ? Clip.hardEdge : Clip.none,
+                // The cover going and the one coming fade and blur at the
+                // edges of the room they have, rather than being sliced.
+                fades: true,
                 page: (context, item, current) {
                   final art = ArtImage(
                     source: item.art,
@@ -1896,6 +2150,12 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                   );
                 },
               );
+              return morph == null
+                  ? pager(up: true)
+                  : _WhenUp(
+                      progress: morph.progress,
+                      builder: (context, up) => pager(up: up),
+                    );
             },
           ),
         },
@@ -2284,6 +2544,50 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       ],
     );
   }
+}
+
+/// Builds [builder] with whether the player is all the way out of the mini
+/// player, again only when that changes.
+class _WhenUp extends StatefulWidget {
+  const _WhenUp({required this.progress, required this.builder});
+
+  final Animation<double> progress;
+  final Widget Function(BuildContext context, bool up) builder;
+
+  @override
+  State<_WhenUp> createState() => _WhenUpState();
+}
+
+class _WhenUpState extends State<_WhenUp> {
+  late bool _up = widget.progress.isCompleted;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.progress.addStatusListener(_statusChanged);
+  }
+
+  @override
+  void didUpdateWidget(_WhenUp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.progress, widget.progress)) return;
+    oldWidget.progress.removeStatusListener(_statusChanged);
+    widget.progress.addStatusListener(_statusChanged);
+    _up = widget.progress.isCompleted;
+  }
+
+  @override
+  void dispose() {
+    widget.progress.removeStatusListener(_statusChanged);
+    super.dispose();
+  }
+
+  void _statusChanged(AnimationStatus status) {
+    if (status.isCompleted != _up) setState(() => _up = status.isCompleted);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _up);
 }
 
 /// The phone's player as far out of the mini player as it is: the card's

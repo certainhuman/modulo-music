@@ -12,6 +12,7 @@
 import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show ShaderMaskLayer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -98,6 +99,27 @@ Rect _inMiniPlayer(WidgetTester tester, String text) => tester.getRect(
 Finder _inPlayer(String text) => find
     .descendant(of: find.byType(FullPlayer), matching: find.text(text))
     .last;
+
+/// What of [finder]'s widget is drawn: its bounds on screen, less what
+/// anything it is drawn in cuts off.
+Rect _drawn(WidgetTester tester, Finder finder) {
+  final object = tester.renderObject(finder);
+  var drawn = MatrixUtils.transformRect(
+    object.getTransformTo(null),
+    object.paintBounds,
+  );
+  var child = object;
+  for (var parent = child.parent; parent != null; parent = parent.parent) {
+    final clip = parent.describeApproximatePaintClip(child);
+    if (clip != null) {
+      drawn = drawn.intersect(
+        MatrixUtils.transformRect(parent.getTransformTo(null), clip),
+      );
+    }
+    child = parent;
+  }
+  return drawn;
+}
 
 Matcher _near(Rect rect, [double within = 1]) => within == 0
     ? equals(rect)
@@ -819,6 +841,101 @@ void main() {
       );
       await _run(tester);
       await halfwayDown('with the lyrics', movesOut: false);
+    });
+
+    testWidgets('moving: on its side, a cover swiped to the next track '
+        'stays in its half, off the controls, fading out and in, and the '
+        'track changes as it lands', (tester) async {
+      await _playFavorites(tester, motion: true);
+      resize(tester, const Size(800, 400));
+      await _run(tester);
+      await tester.tap(find.byType(NowPlayingBar));
+      await _run(tester);
+      final pages = find.descendant(
+        of: find.byType(FullPlayer),
+        matching: find.byType(PageView),
+      );
+      final covers = find.descendant(
+        of: pages,
+        matching: find.byType(ArtImage),
+      );
+      final room = tester.getRect(pages);
+      // The controls are at the right, beside the covers.
+      expect(
+        tester.getRect(_inPlayer('Paranoid Android')).left,
+        greaterThanOrEqualTo(room.right),
+      );
+
+      // What is drawn through a mask, which the pages are while they move.
+      int masks() => tester.layers.whereType<ShaderMaskLayer>().length;
+      final masked = masks();
+      Opacity shown(Element cover) => tester.widget<Opacity>(
+        find
+            .ancestor(
+              of: find.byWidget(cover.widget),
+              matching: find.byType(Opacity),
+            )
+            .first,
+      );
+      ImageFiltered blurred(Element cover) => tester.widget<ImageFiltered>(
+        find
+            .ancestor(
+              of: find.byWidget(cover.widget),
+              matching: find.byType(ImageFiltered),
+            )
+            .first,
+      );
+
+      final finger = await tester.startGesture(room.center);
+      for (var step = 0; step < 12; step++) {
+        await finger.moveBy(const Offset(-25, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+        // The one going and the one coming, once a finger's first movement
+        // has told it from a tap, are cut off at the edges of their room:
+        // nothing of either is drawn over the controls.
+        if (step > 0) expect(covers, findsNWidgets(2));
+        for (final cover in covers.evaluate()) {
+          final drawn = _drawn(tester, find.byWidget(cover.widget));
+          if (drawn.isEmpty) continue;
+          expect(drawn.left, greaterThanOrEqualTo(room.left - 0.5));
+          expect(drawn.right, lessThanOrEqualTo(room.right + 0.5));
+        }
+        if (step == 6) {
+          // Neither is drawn whole: the one going fades and blurs away,
+          // and the one coming is still faint and soft, both melting into
+          // nothing at the edges of their room rather than sliced there.
+          for (final cover in covers.evaluate()) {
+            expect(shown(cover).opacity, inExclusiveRange(0, 1));
+            expect(blurred(cover).enabled, isTrue);
+          }
+          expect(masks(), masked + 1);
+        }
+      }
+      await finger.up();
+      // As the cover comes to rest, rather than well after.
+      await _run(tester, const Duration(milliseconds: 450));
+      expect(_inPlayer('Night Drive'), findsOneWidget);
+      expect(covers, findsOneWidget);
+      // At rest, drawn as it is.
+      expect(shown(covers.evaluate().single).opacity, 1);
+      expect(blurred(covers.evaluate().single).enabled, isFalse);
+      expect(masks(), masked);
+
+      // On the way down into the mini player, the cover is cut off by
+      // nothing: it is drawn whole wherever it is on the way.
+      final down = await tester.startGesture(
+        tester.getCenter(_inPlayer('Night Drive')),
+      );
+      await down.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await down.moveBy(const Offset(0, 100));
+      await tester.pump();
+      expect(_risen(tester), inExclusiveRange(0.2, 0.8));
+      expect(_drawn(tester, covers), _near(_cover(tester)));
+      await down.moveBy(const Offset(0, -300));
+      await down.up();
+      await _run(tester);
+      expect(_risen(tester), 1);
     });
 
     testWidgets('moving: a flick up opens it, and a flick down closes it', (

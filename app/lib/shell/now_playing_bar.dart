@@ -9,6 +9,7 @@ import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
+import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/levels_backdrop.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
@@ -109,7 +110,8 @@ class _TrackSummary extends ConsumerWidget {
             child: InkWell(
               borderRadius: BorderRadius.circular(Radii.cover),
               onTap: () => showFullPlayer(context),
-              child: art,
+              // The full player's cover comes out of this one.
+              child: PlayingCoverOrigin(inBar: true, child: art),
             ),
           )
         else

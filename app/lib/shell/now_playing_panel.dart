@@ -10,6 +10,7 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -251,10 +252,14 @@ class _NowPlaying extends ConsumerWidget {
               message: 'Open the full-screen player',
               child: InkWell(
                 onTap: () => showFullPlayer(context),
-                child: ArtImage(
-                  source: current.art,
-                  size: constraints.maxWidth,
-                  icon: Icons.music_note,
+                // The full player's cover comes out of this one when it
+                // is pressed.
+                child: PlayingCoverOrigin(
+                  child: ArtImage(
+                    source: current.art,
+                    size: constraints.maxWidth,
+                    icon: Icons.music_note,
+                  ),
                 ),
               ),
             ),

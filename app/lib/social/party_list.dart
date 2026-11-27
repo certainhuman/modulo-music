@@ -43,7 +43,7 @@ void showParty(BuildContext context, {bool toggle = false}) {
 String? partyInWords(PartyState state) => switch (state.party) {
   null => null,
   final party when state.hosting =>
-    party.people.isEmpty ? null : '${party.people.length} listening',
+    party.listening == 0 ? null : '${party.listening} listening',
   final party when !party.host.online => 'waiting for ${party.hostName}',
   final party when state.sittingOut => 'with ${party.hostName}, paused here',
   final party => 'with ${party.hostName}',
@@ -55,9 +55,9 @@ bool _lit(PartyState state) =>
     state.party != null && (state.hosting || !state.sittingOut);
 
 /// What marks the party's button and tab: how many listen to the party
-/// this device hosts.
+/// this device hosts, by its link too.
 Widget _marked(PartyState state, ColorScheme scheme, Widget child) {
-  final listening = state.hosting ? state.party!.people.length : 0;
+  final listening = state.hosting ? state.party!.listening : 0;
   return Badge(
     isLabelVisible: listening > 0,
     label: Text('$listening'),
@@ -170,9 +170,9 @@ class PartyButton extends ConsumerWidget {
 }
 
 /// The listen party: starting one, or joining one with its code; in the
-/// one this device hosts, its code to give, who may change the music and
-/// who listens; in one it listens to, whose it is, how it keeps up, and
-/// its code.
+/// one this device hosts, its code to give, what everyone listening may do
+/// and who listens; in one it listens to, whose it is, how it keeps up,
+/// its code and who else listens.
 class PartyList extends ConsumerStatefulWidget {
   const PartyList({super.key, this.atFoot = false});
 
@@ -285,7 +285,8 @@ class _PartyListState extends ConsumerState<PartyList> {
         _JoinWithCode(onJoin: sync.joinParty),
       ];
     } else if (state.hosting) {
-      final listening = party.people.length;
+      final guests = party.link?.guests ?? 0;
+      final listening = party.listening;
       rows = [
         _Row(
           icon: Icons.groups,
@@ -316,31 +317,13 @@ class _PartyListState extends ConsumerState<PartyList> {
         ),
         _Code(party: party),
         _linkRow(party, sync),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(_inset, 0, Space.sm, Space.xs),
-          child: Semantics(
-            label: 'Who changes the music',
-            child: SegmentedButton<PartyMode>(
-              showSelectedIcon: false,
-              style: const ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                tapTargetSize: MaterialTapTargetSize.padded,
-              ),
-              segments: [
-                for (final mode in PartyMode.values)
-                  ButtonSegment(value: mode, label: Text(mode.label)),
-              ],
-              selected: {party.mode},
-              onSelectionChanged: (chosen) => sync.setPartyMode(chosen.first),
-            ),
-          ),
-        ),
+        _Modes(chosen: party.mode, onChosen: sync.setPartyMode),
         for (final person in party.people)
-          _Row(
-            icon: Icons.headphones,
-            title: person.username,
-            subtitle: person.online ? 'Listening' : 'Away',
-            dim: !person.online,
+          _Person(name: person.username, away: !person.online),
+        if (guests > 0)
+          _Person(
+            name: guests == 1 ? '1 by link' : '$guests by link',
+            icon: Icons.link,
           ),
       ];
     } else {
@@ -348,22 +331,15 @@ class _PartyListState extends ConsumerState<PartyList> {
       final me = ref.watch(
         sessionProvider.select((session) => session.value?.user.id),
       );
-      final others = [
-        for (final person in party.people)
-          if (person.accountId != me) person.username,
-      ];
       rows = [
         _Row(
           icon: Icons.groups,
           title: "${party.hostName}'s listen party",
-          subtitle: [
-            if (!party.host.online)
-              'Waiting for ${party.hostName}'
-            else if (state.sittingOut)
-              'Paused here: play to catch up',
-            party.mode.forListeners(party.hostName),
-            if (others.isNotEmpty) 'with ${others.join(', ')}',
-          ].join(' · '),
+          subtitle: !party.host.online
+              ? 'Waiting for ${party.hostName}'
+              : state.sittingOut
+              ? 'Paused here: play to catch up'
+              : party.mode.forListeners(party.hostName),
           trailing: OutlinedButton(
             style: _compact,
             onPressed: sync.leaveParty,
@@ -371,6 +347,10 @@ class _PartyListState extends ConsumerState<PartyList> {
           ),
         ),
         _Code(party: party),
+        _Person(name: party.hostName, away: !party.host.online, note: 'host'),
+        for (final person in party.people)
+          if (person.accountId != me)
+            _Person(name: person.username, away: !person.online),
       ];
     }
     const padding = EdgeInsets.symmetric(
@@ -418,11 +398,7 @@ extension on _PartyListState {
     return _Row(
       icon: Icons.link,
       title: 'Link shared',
-      subtitle: switch (link.guests) {
-        0 => 'Ends with the party',
-        1 => '1 listening by link',
-        final n => '$n listening by link',
-      },
+      subtitle: 'Ends with the party',
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -670,6 +646,142 @@ class _JoinWithCodeState extends State<_JoinWithCode> {
   }
 }
 
+/// What the host lets all those listening do: three choices, the one
+/// chosen said in a few words under them.
+class _Modes extends StatelessWidget {
+  const _Modes({required this.chosen, required this.onChosen});
+
+  final PartyMode chosen;
+  final void Function(PartyMode mode) onChosen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(_inset, Space.sm, Space.sm, Space.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Everyone can', style: theme.textTheme.titleSmall),
+          const SizedBox(height: Space.xs),
+          Semantics(
+            label: 'What everyone listening can do',
+            child: SegmentedButton<PartyMode>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.padded,
+              ),
+              segments: [
+                for (final mode in PartyMode.values)
+                  ButtonSegment(value: mode, label: Text(mode.label)),
+              ],
+              selected: {chosen},
+              onSelectionChanged: (picked) => onChosen(picked.first),
+            ),
+          ),
+          const SizedBox(height: Space.xs),
+          Text(
+            chosen.meaning,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Someone in the party, on one line: the first letter of their name on a
+/// color of their own, their name, and whether they are away.
+class _Person extends StatelessWidget {
+  const _Person({required this.name, this.away = false, this.icon, this.note});
+
+  final String name;
+  final bool away;
+
+  /// In place of their letter, for those who are not one person.
+  final IconData? icon;
+
+  /// A word after the name, as for the host.
+  final String? note;
+
+  /// A color for [name], the same each time and on every device.
+  static Color colorOf(String name) {
+    var hash = 0;
+    for (final unit in name.codeUnits) {
+      hash = (hash * 31 + unit) & 0x7fffffff;
+    }
+    return HSLColor.fromAHSL(1, (hash % 360).toDouble(), 0.45, 0.72).toColor();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final icon = this.icon;
+    final note = this.note;
+    final quiet = theme.textTheme.bodySmall?.copyWith(color: colors.textMuted);
+    final face = icon != null
+        ? CircleAvatar(
+            radius: 13,
+            backgroundColor: colors.selected,
+            foregroundColor: colors.textSecondary,
+            child: Icon(icon, size: 16),
+          )
+        : CircleAvatar(
+            radius: 13,
+            // Faded while away, as their name is.
+            backgroundColor: colorOf(name).withValues(alpha: away ? 0.35 : 1),
+            foregroundColor: Palette.onAccent,
+            child: Text(
+              name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: Palette.onAccent,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          );
+    return Semantics(
+      label: [name, ?note, if (away) 'away'].join(', '),
+      excludeSemantics: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 40),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+          child: Row(
+            children: [
+              SizedBox(width: 24, child: Center(child: face)),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: name,
+                        style: TextStyle(
+                          color: away ? colors.textSecondary : null,
+                        ),
+                      ),
+                      if (note != null) TextSpan(text: '  $note', style: quiet),
+                      if (away) TextSpan(text: '  away', style: quiet),
+                    ],
+                  ),
+                  style: theme.textTheme.bodyMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// How far in what is under a row starts: under its name.
 const _inset = Space.sm + 24 + Space.md;
 
@@ -688,7 +800,6 @@ class _Row extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.trailing,
-    this.dim = false,
   });
 
   final IconData icon;
@@ -696,14 +807,11 @@ class _Row extends StatelessWidget {
   final String? subtitle;
   final Widget? trailing;
 
-  /// For someone whose device is away.
-  final bool dim;
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
-    final quiet = dim ? colors.textMuted : colors.textSecondary;
+    final quiet = colors.textSecondary;
     final subtitle = this.subtitle;
     final trailing = this.trailing;
     return ConstrainedBox(
@@ -722,9 +830,7 @@ class _Row extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: dim ? colors.textSecondary : null,
-                      ),
+                      style: theme.textTheme.titleSmall,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),

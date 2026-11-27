@@ -150,7 +150,10 @@ void main() {
       expect(partyOf(tester).hosting, isTrue);
       expect(inList(find.text('Listen party')), findsOneWidget);
       expect(inList(find.text('Give others the code to join')), findsOneWidget);
-      expect(inList(find.text('Only me')), findsOneWidget);
+      // What everyone listening can do: only listen, at first, as is said
+      // under the choice.
+      expect(inList(find.text('Everyone can')), findsOneWidget);
+      expect(inList(find.text('Only you change the music')), findsOneWidget);
 
       // Its code, in two threes, to read out or copy.
       expect(inList(find.text('ABC 234')), findsOneWidget);
@@ -160,9 +163,13 @@ void main() {
       expect(inList(find.byTooltip('Copied')), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
 
-      await tester.tap(inList(find.text('Everyone')));
+      await tester.tap(inList(find.text('Control')));
       await tester.pumpAndSettle();
       expect(sentOf(server, 'party_mode').single['mode'], 'everyone');
+      expect(
+        inList(find.text('They can skip, pause and change the queue')),
+        findsOneWidget,
+      );
 
       // Someone coming is said by the party's button, which counts
       // them, and not in words over the player.
@@ -175,7 +182,7 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
       expectNoWordsOfTheParty();
       expect(inList(find.text('1 listening')), findsOneWidget);
-      expect(inList(find.text('sam')), findsOneWidget);
+      expect(inList(find.bySemanticsLabel('sam')), findsOneWidget);
       expect((badgeOf(tester).label! as Text).data, '1');
       await tester.pump(const Duration(seconds: 5));
       expect(partyButtonSaying('Listen party, 1 listening'), findsOneWidget);
@@ -543,7 +550,7 @@ void main() {
       await tester.tap(inPlayer(find.bySemanticsLabel('Start a listen party')));
       await tester.pumpAndSettle();
       expect(sentOf(server, 'party_start'), hasLength(1));
-      expect(inPlayer(find.text('Only me')), findsOneWidget);
+      expect(inPlayer(find.text('Everyone can')), findsOneWidget);
       expect(inPlayer(find.text('ABC 234')), findsOneWidget);
     });
 
@@ -612,6 +619,105 @@ void main() {
     });
   });
 
+  group('who is in it', () {
+    testWidgets('the host sees each on a line, those away marked, and '
+        'those listening by link on one of their own', (tester) async {
+      final server = FakeServer();
+      await pumpApp(tester, desktop, server: server);
+      await openParty(tester);
+      await tester.tap(inList(find.bySemanticsLabel('Start a listen party')));
+      await tester.pumpAndSettle();
+      server.devices.tellParty({
+        ...server.devices.party!,
+        'people': [
+          FakeDeviceHub.partyPerson('alex'),
+          FakeDeviceHub.partyPerson('robin', online: false),
+        ],
+        'link': {
+          'url': 'https://music.example.org/s/partylinktoken0000000',
+          'guests': 1,
+        },
+      });
+      await tester.pumpAndSettle();
+
+      expect(inList(find.text('3 listening')), findsOneWidget);
+      expect((badgeOf(tester).label! as Text).data, '3');
+      expect(inList(find.bySemanticsLabel('alex')), findsOneWidget);
+      expect(inList(find.bySemanticsLabel('robin, away')), findsOneWidget);
+      expect(inList(find.text('1 by link')), findsOneWidget);
+      // Each on one line, as they are listed, by link last.
+      final alex = tester.getRect(inList(find.bySemanticsLabel('alex')));
+      final robin = tester.getRect(
+        inList(find.bySemanticsLabel('robin, away')),
+      );
+      expect(alex.height, lessThan(48));
+      expect(robin.top, greaterThanOrEqualTo(alex.bottom));
+      expect(
+        tester.getRect(inList(find.text('1 by link'))).top,
+        greaterThan(robin.bottom),
+      );
+      // Their names are said once: not "Listening" under each.
+      expect(inList(find.text('Listening')), findsNothing);
+
+      // With everyone gone, its code is given out again, and nothing is
+      // counted.
+      server.devices.tellParty({
+        ...server.devices.party!,
+        'people': <Map<String, dynamic>>[],
+        'link': null,
+      });
+      await tester.pumpAndSettle();
+      expect(inList(find.text('Give others the code to join')), findsOneWidget);
+      expect(badgeOf(tester).isLabelVisible, isFalse);
+    });
+
+    testWidgets('those listening see the host first, and the others, but '
+        'not themselves', (tester) async {
+      final app = await pumpApp(tester, desktop, server: clocked(tester));
+      app.server.devices.host(
+        FakeDeviceHub.partyView(
+          mode: 'add',
+          people: [
+            FakeDeviceHub.partyPerson('alex'),
+            FakeDeviceHub.partyPerson('robin', online: false),
+          ],
+          state: samPlays(),
+        ),
+      );
+      containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+      await tester.pumpAndSettle();
+      await openParty(tester);
+
+      expect(inList(find.text('You can add songs')), findsOneWidget);
+      final sam = inList(find.bySemanticsLabel('sam, host'));
+      expect(sam, findsOneWidget);
+      expect(inList(find.bySemanticsLabel('alex')), findsOneWidget);
+      expect(inList(find.bySemanticsLabel('robin, away')), findsOneWidget);
+      expect(inList(find.bySemanticsLabel(RegExp('^admin'))), findsNothing);
+      expect(
+        tester.getRect(sam).bottom,
+        lessThanOrEqualTo(
+          tester.getRect(inList(find.bySemanticsLabel('alex'))).top,
+        ),
+      );
+      // Nobody is run together in the words under the party's name.
+      expect(inList(find.textContaining('with alex')), findsNothing);
+
+      // The host's device goes away: said under the party's name, and by
+      // the host's line.
+      app.server.devices.tellParty({
+        ...app.server.devices.party!,
+        'host': {
+          ...(app.server.devices.party!['host'] as Map<String, dynamic>),
+          'online': false,
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(inList(find.text('Waiting for sam')), findsOneWidget);
+      expect(inList(find.bySemanticsLabel('sam, host, away')), findsOneWidget);
+    });
+  });
+
   group('a link to the party', () {
     testWidgets('the host shares one in place, copied as it comes, sees who '
         'listens by it, and takes it back', (tester) async {
@@ -632,7 +738,8 @@ void main() {
       expect(inList(find.text('Link shared')), findsOneWidget);
       expect(inList(find.text('Ends with the party')), findsOneWidget);
 
-      // Those listening by it are counted, and nobody is named.
+      // Those listening by it are counted with everyone, on a line of
+      // their own, and nobody is named.
       server.devices.tellParty({
         ...server.devices.party!,
         'link': {
@@ -641,7 +748,10 @@ void main() {
         },
       });
       await tester.pumpAndSettle();
-      expect(inList(find.text('3 listening by link')), findsOneWidget);
+      expect(inList(find.text('3 by link')), findsOneWidget);
+      expect(inList(find.text('3 listening')), findsOneWidget);
+      expect((badgeOf(tester).label! as Text).data, '3');
+      expect(partyButtonSaying('Listen party, 3 listening'), findsOneWidget);
 
       // Copied again, and taken back.
       await tester.tap(inList(find.byTooltip('Copy the link')));

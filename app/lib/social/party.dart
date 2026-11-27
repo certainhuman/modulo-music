@@ -4,16 +4,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/server/models.dart';
 
-/// Who may change what a listen party plays, besides its host.
+/// What those listening to a listen party may do, besides listen, as its
+/// host chooses.
 enum PartyMode {
-  host('Only me'),
-  add('Add songs'),
-  everyone('Everyone');
+  host('Listen', 'Only you change the music'),
+  add('Add songs', 'They can add to the queue'),
+  everyone('Control', 'They can skip, pause and change the queue');
 
-  const PartyMode(this.label);
+  const PartyMode(this.label, this.meaning);
 
-  /// As the host chooses it.
+  /// As the host chooses it: what they may do.
   final String label;
+
+  /// What it lets them do, in a few words to the host.
+  final String meaning;
 
   static PartyMode of(Object? name) =>
       values.where((mode) => mode.name == name).firstOrNull ?? host;
@@ -54,8 +58,6 @@ class PartyPerson {
   final bool online;
 }
 
-/// A listen party: one device's music, heard by others on the server in
-/// step.
 /// A party's link, as its host is told of it: anyone with it may listen,
 /// without an account.
 class PartyLink {
@@ -75,6 +77,8 @@ class PartyLink {
   final int guests;
 }
 
+/// A listen party: one device's music, heard by others on the server in
+/// step.
 class Party {
   const Party({
     required this.id,
@@ -172,6 +176,10 @@ class Party {
   /// The link anyone may listen in by, while the host shares one. Only
   /// its host is told of it.
   final PartyLink? link;
+
+  /// How many listen: those in it, and those listening by its link, which
+  /// only its host is told of.
+  int get listening => people.length + (link?.guests ?? 0);
 
   Party copyWith({RemoteDevice? host}) => Party(
     id: id,

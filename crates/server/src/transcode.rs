@@ -456,31 +456,54 @@ mod tests {
     }
 
     /// A FLAC of `seconds` of tone with a cover in it.
+    ///
+    /// Made as a tagger makes one: the sound first, then the cover put in
+    /// beside it. In one go, ffmpeg 6 (Ubuntu 24.04's) stops writing the
+    /// sound when the cover's one frame is written, and leaves a FLAC with
+    /// next to none.
     fn flac_with_cover(dir: &Path, seconds: u32) -> PathBuf {
+        let ffmpeg = |args: &[&str]| {
+            let status = std::process::Command::new("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "error", "-y"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "ffmpeg {args:?}");
+        };
+        let tone = dir.join("tone.flac");
+        let cover = dir.join("cover.jpg");
         let path = dir.join("song.flac");
-        let status = std::process::Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-y"])
-            .args([
-                "-f",
-                "lavfi",
-                "-i",
-                &format!("sine=f=440:d={seconds}:r=96000"),
-            ])
-            .args(["-f", "lavfi", "-i", "color=c=red:s=600x600:d=1"])
-            .args(["-map", "0:a", "-map", "1:v", "-frames:v", "1"])
-            .args([
-                "-c:a",
-                "flac",
-                "-c:v",
-                "mjpeg",
-                "-disposition:v",
-                "attached_pic",
-            ])
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        let sine = format!("sine=f=440:d={seconds}:r=96000");
+        ffmpeg(&["-f", "lavfi", "-i", &sine, "-c:a", "flac", path_str(&tone)]);
+        ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=600x600:d=1",
+            "-frames:v",
+            "1",
+            path_str(&cover),
+        ]);
+        ffmpeg(&[
+            "-i",
+            path_str(&tone),
+            "-i",
+            path_str(&cover),
+            "-map",
+            "0:a",
+            "-map",
+            "1:v",
+            "-c",
+            "copy",
+            "-disposition:v",
+            "attached_pic",
+            path_str(&path),
+        ]);
         path
+    }
+
+    fn path_str(path: &Path) -> &str {
+        path.to_str().unwrap()
     }
 
     fn streams_of(path: &Path) -> String {

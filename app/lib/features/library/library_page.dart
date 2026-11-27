@@ -34,6 +34,7 @@ import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// Where the library is looking stays put through switching sections and
 /// resizing between the desktop and mobile shells, which is why it is held
@@ -1254,6 +1255,28 @@ class _AlbumRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    List<MenuEntry> menu(BuildContext context) =>
+        albumMenu(context, ref, album);
+    // Its menu also from a right click, or from the keyboard as on Windows.
+    return CallbackShortcuts(
+      bindings: {
+        for (final key in contextMenuKeys)
+          key: () => showMenuAt(context, centerOf(context), menu),
+      },
+      child: GestureDetector(
+        onSecondaryTapUp: (details) =>
+            showMenuAt(context, details.globalPosition, menu),
+        child: _tile(context, ref, theme, menu),
+      ),
+    );
+  }
+
+  Widget _tile(
+    BuildContext context,
+    WidgetRef ref,
+    ThemeData theme,
+    MenuEntries menu,
+  ) {
     return ListTile(
       leading: ArtTakeoff(
         size: 48,
@@ -1296,22 +1319,14 @@ class _AlbumRow extends ConsumerWidget {
           },
           // On a phone the row opens the same menu when held.
           if (!isPhone(context))
-            PopupMenuButton<VoidCallback>(
-              tooltip: 'Album options',
-              onSelected: (run) => run(),
-              itemBuilder: (context) => albumMenu(context, ref, album),
-            ),
+            MoreButton(tooltip: 'Album options', entries: menu),
         ],
       ),
       onTap: () {
         ArtTakeoff.from(context);
         onTap();
       },
-      onLongPress: () => showMenuAt(
-        context,
-        centerOf(context),
-        (context) => albumMenu(context, ref, album),
-      ),
+      onLongPress: () => showMenuAt(context, centerOf(context), menu),
     );
   }
 }

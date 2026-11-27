@@ -29,6 +29,8 @@ import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/features/share/share_links.dart';
+import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/features/library/add_to_playlist.dart';
 
 /// One album's track list. Tapping a track plays the album from there.
 class AlbumPage extends ConsumerStatefulWidget {
@@ -271,7 +273,13 @@ class _AlbumMenu extends ConsumerWidget {
           AlbumSeed(album.album.id),
           title: album.album.title,
         ),
+        const MenuDivider(),
+        addToPlaylistEntry(context, ref, (
+          what: album.album.title,
+          trackIds: () => [for (final entry in album.tracks) entry.track.id],
+        )),
         shareLinkMenuItem(context, ref, ShareKind.album, album.album.id),
+        const MenuDivider(),
         // Getting audio and looking for better are the server's doing.
         // Offered where the server has somewhere to get audio from, as
         // [_FetchStatus] finds out while there are tracks without any.
@@ -283,23 +291,27 @@ class _AlbumMenu extends ConsumerWidget {
             enabled: online,
             keep: () => keepAlbumOnServer(actingOf(context), album.album),
           ),
-        PopupMenuItem(
-          enabled: online,
-          value: () async {
+        MenuAction(
+          'Find better audio',
+          () async {
             final acting = actingOf(context);
             if (await keepInLibrary(acting, album.album)) {
               await upgradeAlbum(acting, album);
             }
           },
-          child: const Text('Find better audio'),
+          icon: Icons.auto_awesome_outlined,
+          enabled: online,
         ),
         refreshMenuItem(context, ref, album.album),
-        if (ref.read(inLibraryProvider).contains(album.album.id))
-          PopupMenuItem(
+        if (ref.read(inLibraryProvider).contains(album.album.id)) ...[
+          const MenuDivider(),
+          MenuAction(
+            'Remove from library',
+            () => removeFromLibrary(context, ref, album.album),
+            icon: Icons.remove_circle_outline,
             enabled: online,
-            value: () => removeFromLibrary(context, ref, album.album),
-            child: const Text('Remove from library'),
           ),
+        ],
       ],
     );
   }

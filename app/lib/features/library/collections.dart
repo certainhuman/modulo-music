@@ -159,6 +159,17 @@ class PlaylistEditor {
     _changed(id);
   }
 
+  /// Puts tracks at the end of a playlist, in their order.
+  Future<void> addAll(String id, List<String> trackIds) async {
+    try {
+      for (final trackId in trackIds) {
+        await _api.addToPlaylist(id, trackId);
+      }
+    } finally {
+      _changed(id);
+    }
+  }
+
   Future<void> remove(String id, String entryId) async {
     await _api.removeFromPlaylist(id, entryId);
     _changed(id);

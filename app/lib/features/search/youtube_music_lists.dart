@@ -34,6 +34,7 @@ import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/widgets/toasts.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// Where adding an album or saving a playlist from YouTube Music has got
 /// to.
@@ -676,6 +677,7 @@ class _Header extends ConsumerWidget {
                   what: place.title,
                   items: () => linkItems(place, preview),
                 ),
+                const MenuDivider(),
                 // Keeping its audio and bettering it keep it, so they save
                 // it first.
                 keepOnServerEntry(
@@ -691,10 +693,11 @@ class _Header extends ConsumerWidget {
                   ),
                 ),
                 if (!place.isPlaylist)
-                  PopupMenuItem(
+                  MenuAction(
+                    'Find better audio',
+                    () => _saveThen(context, ref, album: upgradeAlbum),
+                    icon: Icons.auto_awesome_outlined,
                     enabled: online && !adding,
-                    value: () => _saveThen(context, ref, album: upgradeAlbum),
-                    child: const Text('Find better audio'),
                   ),
               ],
             ),

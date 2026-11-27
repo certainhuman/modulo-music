@@ -242,25 +242,6 @@ bool isPhone(BuildContext context) =>
       _ => false,
     };
 
-/// Shows a menu where the pointer is, or at the middle of what was long
-/// pressed: the same entries a row's or a cover's menu button offers.
-Future<void> showMenuAt(
-  BuildContext context,
-  Offset at,
-  List<PopupMenuEntry<VoidCallback>> Function(BuildContext) entries,
-) async {
-  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-  final run = await showMenu<VoidCallback>(
-    context: context,
-    position: RelativeRect.fromRect(
-      at & const Size(1, 1),
-      Offset.zero & overlay.size,
-    ),
-    items: entries(context),
-  );
-  run?.call();
-}
-
 /// The middle of [context]'s widget, on screen: where a menu opened by a
 /// long press goes.
 Offset centerOf(BuildContext context) {

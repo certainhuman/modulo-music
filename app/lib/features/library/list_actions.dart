@@ -11,6 +11,7 @@ import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/play_button.dart' show ArtColorsScope;
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// What the actions on an album or a playlist need, taken from a page as
 /// they start, so that they carry on if it goes: an album's page gives way
@@ -223,21 +224,16 @@ class ListMenuButton extends StatelessWidget {
   final String tooltip;
 
   /// Built as it opens, so each says what is so then.
-  final List<PopupMenuEntry<VoidCallback>> Function(BuildContext context) items;
+  final MenuEntries items;
 
   @override
-  Widget build(BuildContext context) => PopupMenuButton<VoidCallback>(
-    tooltip: tooltip,
-    icon: const Icon(Icons.more_horiz),
-    iconSize: 28,
-    onSelected: (run) => run(),
-    itemBuilder: items,
-  );
+  Widget build(BuildContext context) =>
+      MoreButton(tooltip: tooltip, iconSize: 28, entries: items);
 }
 
 /// "Play next" and "Add to queue", for [what]: its songs, as [items] gives
 /// them once asked for. Either says if none of it can be played now.
-List<PopupMenuEntry<VoidCallback>> queueEntries(
+List<MenuEntry> queueEntries(
   BuildContext context,
   WidgetRef ref, {
   required String what,
@@ -261,27 +257,34 @@ List<PopupMenuEntry<VoidCallback>> queueEntries(
   }
 
   return [
-    PopupMenuItem(
-      value: () => unawaited(queue(next: true)),
-      child: const Text('Play next'),
+    MenuAction(
+      'Play next',
+      () => unawaited(queue(next: true)),
+      icon: playNextIcon,
     ),
-    PopupMenuItem(
-      value: () => unawaited(queue(next: false)),
-      child: const Text('Add to queue'),
+    MenuAction(
+      'Add to queue',
+      () => unawaited(queue(next: false)),
+      icon: addToQueueIcon,
     ),
   ];
 }
 
+/// The icons of "Play next" and "Add to queue", wherever they are offered.
+const playNextIcon = Icons.playlist_play;
+const addToQueueIcon = Icons.queue_music;
+
 /// The entry that has the server keep a copy of what streams, or get
 /// audio for what has none where it cannot stream: [keep] asks it to.
-PopupMenuItem<VoidCallback> keepOnServerEntry(
+MenuAction keepOnServerEntry(
   WidgetRef ref, {
   required bool enabled,
   required Future<void> Function() keep,
-}) => PopupMenuItem(
+}) => MenuAction(
+  ref.read(canStreamProvider) ? 'Keep on server' : 'Get audio',
+  () => unawaited(keep()),
+  icon: Icons.cloud_download_outlined,
   enabled: enabled,
-  value: () => unawaited(keep()),
-  child: Text(ref.read(canStreamProvider) ? 'Keep on server' : 'Get audio'),
 );
 
 /// Says [error]'s message, as the server put it.

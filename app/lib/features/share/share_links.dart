@@ -11,6 +11,7 @@ import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/toasts.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// The signed-in person's share links that work, newest first; with
 /// `true`, everyone's, for an administrator.
@@ -79,16 +80,17 @@ String timeLeft(ShareLink link, DateTime now) {
 }
 
 /// The menu entry that makes a share link to [kind] [id] and copies it.
-PopupMenuItem<VoidCallback> shareLinkMenuItem(
+MenuAction shareLinkMenuItem(
   BuildContext context,
   WidgetRef ref,
   ShareKind kind,
   String id,
-) => PopupMenuItem(
+) => MenuAction(
+  'Share link',
+  () => makeShareLink(actingOf(context), kind, id),
+  icon: Icons.link,
   // Links are the server's doing.
   enabled: ref.read(onlineProvider),
-  value: () => makeShareLink(actingOf(context), kind, id),
-  child: const Text('Share link'),
 );
 
 /// Makes a link to [kind] [id], lasting a week, copies it, and says so,

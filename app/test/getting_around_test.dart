@@ -18,6 +18,7 @@ import 'package:modulo/widgets/cover_grid.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
+import 'support/menus.dart';
 
 /// "The Bends", by its release group.
 const _theBends = 'b8048f24-c026-3398-b23a-b5e50716cbc7';
@@ -439,13 +440,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final item = tester.widget<PopupMenuItem<VoidCallback>>(
-        find.ancestor(
-          of: find.text('Add to playlist'),
-          matching: find.byType(PopupMenuItem<VoidCallback>),
-        ),
-      );
-      expect(item.enabled, isFalse);
+      expect(menuEntryEnabled(tester, 'Add to playlist'), isFalse);
       await tester.tap(find.text('Go to artist'));
       await tester.pumpAndSettle();
       expect(find.text('In your library'), findsOneWidget);

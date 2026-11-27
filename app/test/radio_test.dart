@@ -16,6 +16,7 @@ import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
+import 'support/menus.dart';
 
 /// What plays, even with the full player over the shell.
 PlaybackState _playback(WidgetTester tester) => ProviderScope.containerOf(
@@ -103,13 +104,7 @@ void main() {
 
     await tester.tap(_rowMenu('Paranoid Android'));
     await tester.pumpAndSettle();
-    final entry = tester.widget<PopupMenuItem<VoidCallback>>(
-      find.ancestor(
-        of: find.text('Start radio'),
-        matching: find.byType(PopupMenuItem<VoidCallback>),
-      ),
-    );
-    expect(entry.enabled, isFalse);
+    expect(menuEntryEnabled(tester, 'Start radio'), isFalse);
   });
 
   testWidgets('radio that finds nothing says so', (tester) async {

@@ -27,6 +27,7 @@ import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/features/share/share_links.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// Runs a change to a playlist and says so if the server refuses it.
 Future<void> _attempt(
@@ -187,6 +188,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                                 .read(playlistEditorProvider)
                                 .remove(_id, entry.entryId),
                           ),
+                          icon: Icons.remove_circle_outline,
                         ),
                     ],
                     // Reordering is a change on the server, and not for those
@@ -391,6 +393,7 @@ class _Header extends ConsumerWidget {
                     PlaylistSeed(playlistId),
                     title: playlist.name,
                   ),
+                const MenuDivider(),
                 if (detail.entries.any(
                       (entry) => !entry.listed.track.isPlayable,
                     ) &&
@@ -406,32 +409,38 @@ class _Header extends ConsumerWidget {
                         keepPlaylistOnServer(actingOf(context), playlistId),
                   ),
                 shareLinkMenuItem(context, ref, ShareKind.playlist, playlistId),
+                const MenuDivider(),
                 if (playlist.isOwner) ...[
-                  PopupMenuItem(
+                  MenuAction(
+                    'Rename',
+                    () => _rename(context, ref, playlist.name),
+                    icon: Icons.edit_outlined,
                     enabled: online,
-                    value: () => _rename(context, ref, playlist.name),
-                    child: const Text('Rename'),
                   ),
-                  PopupMenuItem(
+                  MenuAction(
+                    'Share…',
+                    () => showShareDialog(context, playlist),
+                    icon: Icons.group_add_outlined,
                     enabled: online,
-                    value: () => showShareDialog(context, playlist),
-                    child: const Text('Share…'),
                   ),
-                  PopupMenuItem(
+                  MenuAction(
+                    'Delete',
+                    () => _delete(context, ref, playlist.name),
+                    icon: Icons.delete_outline,
                     enabled: online,
-                    value: () => _delete(context, ref, playlist.name),
-                    child: const Text('Delete'),
                   ),
                 ] else ...[
-                  PopupMenuItem(
+                  MenuAction(
+                    'Save a copy',
+                    () => _copy(context, ref, playlist.name),
+                    icon: Icons.copy_all_outlined,
                     enabled: online,
-                    value: () => _copy(context, ref, playlist.name),
-                    child: const Text('Save a copy'),
                   ),
-                  PopupMenuItem(
+                  MenuAction(
+                    'Stop seeing it',
+                    () => _leave(context, ref, playlist.name),
+                    icon: Icons.visibility_off_outlined,
                     enabled: online,
-                    value: () => _leave(context, ref, playlist.name),
-                    child: const Text('Stop seeing it'),
                   ),
                 ],
               ],

@@ -6,6 +6,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/server_api.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// Starts a radio station built around [seed], named [title], playing
 /// [first] first if given; says why in a message if none can start.
@@ -30,18 +31,19 @@ Future<void> startRadioAndSay(
 
 /// "Start radio", as a menu entry: only while the server can be reached,
 /// which finds the songs.
-PopupMenuItem<VoidCallback> radioMenuItem(
+MenuAction radioMenuItem(
   BuildContext context,
   WidgetRef ref,
   RadioSeed seed, {
   required String title,
   QueueItem? first,
-}) => PopupMenuItem(
-  enabled: ref.read(onlineProvider),
-  value: () => unawaited(
+}) => MenuAction(
+  'Start radio',
+  () => unawaited(
     startRadioAndSay(context, ref, seed, title: title, first: first),
   ),
-  child: const Text('Start radio'),
+  icon: Icons.sensors,
+  enabled: ref.read(onlineProvider),
 );
 
 /// What a station is called where it is shown: built around something, or

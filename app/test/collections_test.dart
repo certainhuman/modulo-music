@@ -13,6 +13,7 @@ import 'package:modulo/widgets/cover_grid.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
+import 'support/menus.dart';
 
 /// The row of the library showing [title], and something inside it.
 Finder _row(String title) =>
@@ -60,13 +61,14 @@ Future<void> _open(WidgetTester tester, String title) async {
   await tester.pumpAndSettle();
 }
 
-/// Picks [item] from the menu at the end of the row showing [title].
-Future<void> _chooseFromMenu(
+/// Picks [item] from the menu a phone shows for the row showing [title],
+/// held.
+Future<void> _chooseFromHeldRow(
   WidgetTester tester,
   String title,
   String item,
 ) async {
-  await tester.tap(_inRow(title, find.byTooltip('More')));
+  await tester.longPress(find.text(title));
   await tester.pumpAndSettle();
   await tester.tap(find.text(item));
   await tester.pumpAndSettle();
@@ -315,16 +317,17 @@ void main() {
       expect(server.playlists, hasLength(1));
     });
 
-    testWidgets('a track goes into a playlist from the menu on its row', (
+    // A desktop chooses beside the menu instead: see pc_menus_test.dart.
+    testWidgets('on a phone, a track goes into a playlist from its menu', (
       tester,
     ) async {
       final server = FakeServer();
       final running = server.addPlaylist('Running');
       server.addPlaylist('Dinner', [nightDriveTrackId]);
-      await pumpApp(tester, desktop, server: server);
+      await pumpApp(tester, phone, server: server);
       await _open(tester, 'OK Computer');
 
-      await _chooseFromMenu(tester, 'Paranoid Android', 'Add to playlist');
+      await _chooseFromHeldRow(tester, 'Paranoid Android', 'Add to playlist');
 
       // The sheet says what is being added and lists where it can go.
       expect(find.text('Add "Paranoid Android" to'), findsOneWidget);
@@ -342,13 +345,13 @@ void main() {
       expect(find.byTooltip('Back'), findsOneWidget);
     });
 
-    testWidgets('a track goes into a playlist made on the spot', (
+    testWidgets('on a phone, a track goes into a playlist made on the spot', (
       tester,
     ) async {
-      final app = await pumpApp(tester, desktop);
+      final app = await pumpApp(tester, phone);
       await _open(tester, 'OK Computer');
 
-      await _chooseFromMenu(tester, 'Airbag', 'Add to playlist');
+      await _chooseFromHeldRow(tester, 'Airbag', 'Add to playlist');
       await tester.tap(find.text('New playlist'));
       await tester.pumpAndSettle();
       await _giveName(tester, 'Slow', 'Create');
@@ -362,10 +365,10 @@ void main() {
     testWidgets('backing out of the name leaves everything as it was', (
       tester,
     ) async {
-      final app = await pumpApp(tester, desktop);
+      final app = await pumpApp(tester, phone);
       await _open(tester, 'OK Computer');
 
-      await _chooseFromMenu(tester, 'Airbag', 'Add to playlist');
+      await _chooseFromHeldRow(tester, 'Airbag', 'Add to playlist');
       await tester.tap(find.text('New playlist'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
@@ -837,14 +840,7 @@ void main() {
       // Its songs can still be queued, but it cannot be changed.
       await tester.tap(find.byTooltip('Playlist options'));
       await tester.pumpAndSettle();
-      bool enabled(String entry) => tester
-          .widget<PopupMenuItem<VoidCallback>>(
-            find.ancestor(
-              of: find.text(entry),
-              matching: find.byType(PopupMenuItem<VoidCallback>),
-            ),
-          )
-          .enabled;
+      bool enabled(String entry) => menuEntryEnabled(tester, entry);
       expect(enabled('Play next'), isTrue);
       for (final change in ['Rename', 'Share…', 'Delete']) {
         expect(enabled(change), isFalse, reason: change);

@@ -22,6 +22,8 @@ import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/features/library/list_actions.dart';
 
 /// An artist's page, from MusicBrainz, by their MusicBrainz ID.
 final artistPageProvider = FutureProvider.family<ArtistPage, String>(
@@ -705,12 +707,10 @@ class _ArtistMenu extends ConsumerWidget {
     if (musicbrainzId == null && artist.popular.isEmpty) {
       return const SizedBox.shrink();
     }
-    return PopupMenuButton<VoidCallback>(
+    return MoreButton(
       tooltip: 'Artist options',
-      icon: const Icon(Icons.more_horiz),
       iconSize: 28,
-      onSelected: (run) => run(),
-      itemBuilder: (context) => [
+      entries: (context) => [
         // Their radio is of those like them, whom MusicBrainz names.
         if (musicbrainzId != null)
           radioMenuItem(
@@ -721,8 +721,11 @@ class _ArtistMenu extends ConsumerWidget {
           ),
         if (artist.popular.isNotEmpty)
           for (final next in [true, false])
-            PopupMenuItem(
-              value: () {
+            MenuAction(
+              next
+                  ? 'Play their popular songs next'
+                  : 'Add their popular songs to the queue',
+              () {
                 final messenger = ScaffoldMessenger.of(context);
                 ref
                     .read(playbackProvider.notifier)
@@ -738,11 +741,7 @@ class _ArtistMenu extends ConsumerWidget {
                         ..showSnackBar(SnackBar(content: Text(message))),
                     );
               },
-              child: Text(
-                next
-                    ? 'Play their popular songs next'
-                    : 'Add their popular songs to the queue',
-              ),
+              icon: next ? playNextIcon : addToQueueIcon,
             ),
       ],
     );

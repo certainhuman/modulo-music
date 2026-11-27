@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/typography.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
@@ -57,28 +58,61 @@ class RowHover extends InheritedNotifier<ValueNotifier<bool>> {
       context.dependOnInheritedWidgetOfExactType<RowHover>()?.notifier?.value;
 }
 
-/// Shows [child] only while its row is pointed at, unless [always].
-class RevealOnRowHover extends StatelessWidget {
+/// Shows [child] only while its row is pointed at, or it has the
+/// keyboard's focus, unless [always].
+class RevealOnRowHover extends StatefulWidget {
   const RevealOnRowHover({super.key, required this.child, this.always = false});
 
   final Widget child;
   final bool always;
 
   @override
+  State<RevealOnRowHover> createState() => _RevealOnRowHoverState();
+}
+
+class _RevealOnRowHoverState extends State<RevealOnRowHover> {
+  final _node = FocusNode(canRequestFocus: false, skipTraversal: true);
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Asked afresh whenever the focus moves: a menu opened from it had the
+    // focus inside it, and its rows go without saying they lost it.
+    FocusManager.instance.addListener(_focusMoved);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_focusMoved);
+    _node.dispose();
+    super.dispose();
+  }
+
+  void _focusMoved() {
+    final focused = _node.hasFocus;
+    if (focused != _focused && mounted) setState(() => _focused = focused);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final hovered = RowHover.of(context);
     // Narrow windows are usually touch screens, with nothing to hover.
     final narrow = MediaQuery.sizeOf(context).width < 840;
-    final shown = always || hovered == null || hovered || narrow;
+    final shown =
+        widget.always || _focused || hovered == null || hovered || narrow;
     // Still there when hidden: a keyboard or screen reader can reach it.
     // Kept in what assistive technology is told about, too, rather than
     // added as the pointer arrives, which made the framework send updates
     // the desktop engines refuse.
-    return AnimatedOpacity(
-      opacity: shown ? 1 : 0,
-      duration: const Duration(milliseconds: 120),
-      alwaysIncludeSemantics: true,
-      child: child,
+    return Focus(
+      focusNode: _node,
+      child: AnimatedOpacity(
+        opacity: shown ? 1 : 0,
+        duration: const Duration(milliseconds: 120),
+        alwaysIncludeSemantics: true,
+        child: widget.child,
+      ),
     );
   }
 }
@@ -157,7 +191,7 @@ class TrackRow extends StatefulWidget {
   final Widget? menu;
 
   /// The same entries, for a right click or a long press on the row.
-  final List<PopupMenuEntry<VoidCallback>> Function(BuildContext)? contextMenu;
+  final MenuEntries? contextMenu;
 
   /// What the row is dragged by, where rows can be reordered.
   final Widget? handle;
@@ -254,109 +288,116 @@ class _TrackRowState extends State<TrackRow> {
         notifier: _hovered,
         // Outside the tile, so a track that cannot be played now still has
         // its menu: going to its artist, finding better audio.
-        child: GestureDetector(
-          onSecondaryTapUp: contextMenu == null
-              ? null
-              : (details) =>
-                    showMenuAt(context, details.globalPosition, contextMenu),
-          // Held, a row that can be played is the tile's to answer, so that
-          // assistive technology hears of it with the rest of the row: on a
-          // phone it has no button for its menu.
-          onLongPress: widget.enabled ? null : openMenu,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              // In columns, under the heads of a track list's columns, each
-              // part has the same width in every row.
-              final columns =
-                  widget.album != null &&
-                  settledWidth(context, constraints.maxWidth) >=
-                      TrackRow.columnsFrom;
-              final phone = isPhone(context);
-              final status = widget.status ?? (phone ? null : widget.format);
-              final progress = phone ? null : widget.progress;
-              final statusText =
-                  progress ??
-                  (status == null || status.isEmpty
-                      ? null
-                      : Text(
-                          status,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: widget.enabled
-                                ? colors.textSecondary
-                                : colors.textMuted,
+        // And from the keyboard, as on Windows, once the row has its focus.
+        child: CallbackShortcuts(
+          bindings: {
+            if (openMenu != null)
+              for (final key in contextMenuKeys) key: openMenu,
+          },
+          child: GestureDetector(
+            onSecondaryTapUp: contextMenu == null
+                ? null
+                : (details) =>
+                      showMenuAt(context, details.globalPosition, contextMenu),
+            // Held, a row that can be played is the tile's to answer, so that
+            // assistive technology hears of it with the rest of the row: on a
+            // phone it has no button for its menu.
+            onLongPress: widget.enabled ? null : openMenu,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // In columns, under the heads of a track list's columns, each
+                // part has the same width in every row.
+                final columns =
+                    widget.album != null &&
+                    settledWidth(context, constraints.maxWidth) >=
+                        TrackRow.columnsFrom;
+                final phone = isPhone(context);
+                final status = widget.status ?? (phone ? null : widget.format);
+                final progress = phone ? null : widget.progress;
+                final statusText =
+                    progress ??
+                    (status == null || status.isEmpty
+                        ? null
+                        : Text(
+                            status,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: widget.enabled
+                                  ? colors.textSecondary
+                                  : colors.textMuted,
+                            ),
+                          ));
+                return ListTile(
+                  enabled: widget.enabled,
+                  selected: widget.current,
+                  // Close together, as a track list is read down.
+                  visualDensity: const VisualDensity(vertical: -2),
+                  leading: _leading(context),
+                  title: Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: columns
+                      ? (widget.wideSubtitle ?? widget.subtitle)
+                      : widget.subtitle,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (columns)
+                        SizedBox(
+                          width: constraints.maxWidth * TrackRow.albumShare,
+                          child: DefaultTextStyle.merge(
+                            style: meta,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: widget.album,
+                            ),
                           ),
-                        ));
-              return ListTile(
-                enabled: widget.enabled,
-                selected: widget.current,
-                // Close together, as a track list is read down.
-                visualDensity: const VisualDensity(vertical: -2),
-                leading: _leading(context),
-                title: Text(
-                  widget.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: columns
-                    ? (widget.wideSubtitle ?? widget.subtitle)
-                    : widget.subtitle,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (columns)
-                      SizedBox(
-                        width: constraints.maxWidth * TrackRow.albumShare,
-                        child: DefaultTextStyle.merge(
-                          style: meta,
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: widget.album,
+                        ),
+                      if (columns)
+                        SizedBox(
+                          width: TrackListHeader.statusWidth,
+                          child: statusText,
+                        )
+                      else if (statusText != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: statusText,
+                        ),
+                      if (widget.mark case final mark?)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: mark,
+                        )
+                      else if (widget.availability case final availability?)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: AvailabilityMark(
+                            availability,
+                            detail: widget.status ?? widget.format,
                           ),
                         ),
-                      ),
-                    if (columns)
-                      SizedBox(
-                        width: TrackListHeader.statusWidth,
-                        child: statusText,
-                      )
-                    else if (statusText != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: statusText,
-                      ),
-                    if (widget.mark case final mark?)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: mark,
-                      )
-                    else if (widget.availability case final availability?)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: AvailabilityMark(
-                          availability,
-                          detail: widget.status ?? widget.format,
+                      ?widget.favorite,
+                      if (widget.duration case final duration?)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 40),
+                          child: Text(
+                            duration,
+                            style: meta,
+                            textAlign: TextAlign.end,
+                          ),
                         ),
-                      ),
-                    ?widget.favorite,
-                    if (widget.duration case final duration?)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 40),
-                        child: Text(
-                          duration,
-                          style: meta,
-                          textAlign: TextAlign.end,
-                        ),
-                      ),
-                    ?widget.menu,
-                    // On a desktop, waiting to be pointed at, as the heart does.
-                    if (widget.handle case final handle?)
-                      RevealOnRowHover(child: handle),
-                  ],
-                ),
-                onTap: widget.onTap,
-                onLongPress: openMenu,
-              );
-            },
+                      ?widget.menu,
+                      // On a desktop, waiting to be pointed at, as the heart does.
+                      if (widget.handle case final handle?)
+                        RevealOnRowHover(child: handle),
+                    ],
+                  ),
+                  onTap: widget.onTap,
+                  onLongPress: openMenu,
+                );
+              },
+            ),
           ),
         ),
       ),

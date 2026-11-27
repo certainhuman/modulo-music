@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favorite_button.dart';
+import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
@@ -13,6 +14,7 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/format.dart';
@@ -45,16 +47,18 @@ extension ListedTrackAlbum on ListedTrack {
 
 /// Something else that can be done with a track, offered in its menu.
 class TrackAction {
-  const TrackAction(this.label, this.run);
+  const TrackAction(this.label, this.run, {this.icon});
 
   final String label;
   final VoidCallback run;
+  final IconData? icon;
 }
 
 /// The menu at the end of a track's row: going to its album and artists,
 /// adding it to a playlist, and whatever [more] the place it is shown in
-/// has to offer.
-class TrackMenu extends ConsumerWidget {
+/// has to offer. On a desktop it shows while the row is pointed at, as the
+/// heart does.
+class TrackMenu extends ConsumerStatefulWidget {
   const TrackMenu({
     super.key,
     required this.track,
@@ -71,8 +75,9 @@ class TrackMenu extends ConsumerWidget {
   final bool onAlbum;
 
   /// What the menu offers, for the button and for a right click or long
-  /// press on the row.
-  static List<PopupMenuEntry<VoidCallback>> entries(
+  /// press on the row: the queue first, then playlists, then going
+  /// elsewhere, then the rest.
+  static List<MenuEntry> entries(
     BuildContext context,
     WidgetRef ref,
     ListedTrack track, {
@@ -86,36 +91,20 @@ class TrackMenu extends ConsumerWidget {
       for (final credit in track.track.artists) ?ArtistPlace.of(credit),
     ];
     return [
-      if (album != null && !onAlbum)
-        PopupMenuItem(
-          value: () => openPlace(ref, album.$2),
-          child: const Text('Go to album'),
-        ),
-      for (final artist in artists)
-        PopupMenuItem(
-          value: () => openPlace(ref, artist),
-          // Which, when there are several.
-          child: Text(
-            artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
-          ),
-        ),
       for (final next in [true, false])
-        PopupMenuItem(
-          value: () {
-            final messenger = ScaffoldMessenger.of(context);
-            ref
-                .read(playbackProvider.notifier)
-                .enqueueAndSay(
-                  [QueueItem.listed(track)],
-                  next: next,
-                  what: track.track.title,
-                  say: (message) => messenger
-                    ..hideCurrentSnackBar()
-                    ..showSnackBar(SnackBar(content: Text(message))),
-                );
-          },
-          child: Text(next ? 'Play next' : 'Add to queue'),
-        ),
+        MenuAction(next ? 'Play next' : 'Add to queue', () {
+          final messenger = ScaffoldMessenger.of(context);
+          ref
+              .read(playbackProvider.notifier)
+              .enqueueAndSay(
+                [QueueItem.listed(track)],
+                next: next,
+                what: track.track.title,
+                say: (message) => messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(SnackBar(content: Text(message))),
+              );
+        }, icon: next ? playNextIcon : addToQueueIcon),
       radioMenuItem(
         context,
         ref,
@@ -123,54 +112,84 @@ class TrackMenu extends ConsumerWidget {
         title: track.track.title,
         first: QueueItem.listed(track),
       ),
-      PopupMenuItem(
-        enabled: online,
-        value: () => showAddToPlaylist(context, track: track),
-        child: const Text('Add to playlist'),
-      ),
+      const MenuDivider(),
+      addToPlaylistEntry(context, ref, (
+        what: track.track.title,
+        trackIds: () => [track.track.id],
+      )),
+      const MenuDivider(),
+      if (album != null && !onAlbum)
+        MenuAction(
+          'Go to album',
+          () => openPlace(ref, album.$2),
+          icon: Icons.album_outlined,
+        ),
+      for (final artist in artists)
+        MenuAction(
+          // Which, when there are several.
+          artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
+          () => openPlace(ref, artist),
+          icon: Icons.person_outline,
+        ),
+      const MenuDivider(),
       shareLinkMenuItem(context, ref, ShareKind.song, track.track.id),
       // Asked for there and then; one this person asked for lately leads
       // to how it is going, or went, where it can be asked for again.
       switch (ref.read(myUpgradeProvider(track.track.id))) {
-        null => PopupMenuItem(
+        null => MenuAction(
+          'Find better audio',
+          () => upgradeTrack(context, track),
+          icon: Icons.auto_awesome_outlined,
           enabled: online,
-          value: () => upgradeTrack(context, track),
-          child: const Text('Find better audio'),
         ),
-        final mine => PopupMenuItem(
+        final mine => MenuAction(
+          mine.status.isBusy
+              ? 'See how the upgrade is going'
+              : 'See how the upgrade went',
+          () => openUpgrades(ref, trackId: track.track.id),
+          icon: Icons.auto_awesome_outlined,
           enabled: online,
-          value: () => openUpgrades(ref, trackId: track.track.id),
-          child: Text(
-            mine.status.isBusy
-                ? 'See how the upgrade is going'
-                : 'See how the upgrade went',
-          ),
         ),
       },
+      const MenuDivider(),
       for (final action in more)
-        PopupMenuItem(
+        MenuAction(
+          action.label,
+          action.run,
+          icon: action.icon,
           enabled: online,
-          value: action.run,
-          child: Text(action.label),
         ),
     ];
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TrackMenu> createState() => _TrackMenuState();
+}
+
+class _TrackMenuState extends ConsumerState<TrackMenu> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
     // On a phone the row opens the same menu when held, and the button
     // would only crowd it.
     if (isPhone(context)) return const SizedBox.shrink();
     // Rebuilt when the server comes and goes, for what needs it.
     ref.watch(onlineProvider);
-    return PopupMenuButton<VoidCallback>(
-      tooltip: 'More',
-      padding: EdgeInsets.zero,
-      icon: const Icon(Icons.more_horiz),
-      style: IconButton.styleFrom(visualDensity: VisualDensity.compact),
-      onSelected: (run) => run(),
-      itemBuilder: (context) =>
-          entries(context, ref, track, more: more, onAlbum: onAlbum),
+    return RevealOnRowHover(
+      // Kept while its menu is open, which the pointer has gone to.
+      always: _open,
+      child: MoreButton(
+        compact: true,
+        onOpenChanged: (open) => setState(() => _open = open),
+        entries: (context) => TrackMenu.entries(
+          context,
+          ref,
+          widget.track,
+          more: widget.more,
+          onAlbum: widget.onAlbum,
+        ),
+      ),
     );
   }
 }

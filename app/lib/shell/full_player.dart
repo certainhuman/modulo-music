@@ -10,7 +10,6 @@ import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favorite_button.dart';
-import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/lyrics_view.dart';
@@ -32,6 +31,7 @@ import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// Opens the full player over everything else.
 ///
@@ -1117,14 +1117,13 @@ class _AddToPlaylist extends ConsumerWidget {
   final bool atFoot;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => IconButton(
-    tooltip: 'Add to playlist',
+  Widget build(BuildContext context, WidgetRef ref) => AddToPlaylistButton(
     iconSize: size,
     color: atFoot ? Theme.of(context).colorScheme.onSurface : null,
-    icon: const Icon(Icons.playlist_add),
-    onPressed: ref.watch(onlineProvider)
-        ? () => showAddToPlaylist(context, track: current.listed)
-        : null,
+    adding: (
+      what: current.track.title,
+      trackIds: () => [current.listed.track.id],
+    ),
   );
 }
 
@@ -1180,11 +1179,8 @@ class _PlayerMenu extends ConsumerWidget {
     final radio = ref.watch(playbackProvider.select((state) => state.radio));
     if (current == null) return const SizedBox(width: 48);
     final recording = current.recording;
-    return PopupMenuButton<VoidCallback>(
-      tooltip: 'More',
-      icon: const Icon(Icons.more_horiz),
-      onSelected: (run) => run(),
-      itemBuilder: (context) => [
+    return MoreButton(
+      entries: (context) => [
         radioMenuItem(
           context,
           ref,
@@ -1195,9 +1191,10 @@ class _PlayerMenu extends ConsumerWidget {
           first: current,
         ),
         if (radio != null)
-          PopupMenuItem(
-            value: ref.read(playbackProvider.notifier).stopRadio,
-            child: const Text('Stop radio'),
+          MenuAction(
+            'Stop radio',
+            ref.read(playbackProvider.notifier).stopRadio,
+            icon: Icons.stop_circle_outlined,
           ),
       ],
     );

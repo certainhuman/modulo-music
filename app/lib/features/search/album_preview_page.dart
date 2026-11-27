@@ -26,6 +26,7 @@ import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// An album as adding it would bring it in, by its MusicBrainz release
 /// group.
@@ -267,6 +268,7 @@ class _Header extends ConsumerWidget {
                   ]),
                   title: album.title,
                 ),
+                const MenuDivider(),
                 // Keeping its audio and bettering it keep the album, so
                 // they add it first.
                 keepOnServerEntry(
@@ -279,11 +281,11 @@ class _Header extends ConsumerWidget {
                         keepAlbumOnServer(acting, added.album),
                   ),
                 ),
-                PopupMenuItem(
+                MenuAction(
+                  'Find better audio',
+                  () => _add(actingOf(context), album, then: upgradeAlbum),
+                  icon: Icons.auto_awesome_outlined,
                   enabled: online && !adding,
-                  value: () =>
-                      _add(actingOf(context), album, then: upgradeAlbum),
-                  child: const Text('Find better audio'),
                 ),
               ],
             ),

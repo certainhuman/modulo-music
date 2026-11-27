@@ -769,6 +769,8 @@ void main() {
     await tester.tap(find.byTooltip('Album options'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Find better audio'));
+    // A desktop's menu does what was chosen once it has closed, a frame on.
+    await tester.pump();
     await tester.pump();
     await tester.pump();
 

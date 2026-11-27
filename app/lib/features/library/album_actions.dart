@@ -18,79 +18,92 @@ import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/widgets/toasts.dart';
 import 'package:modulo/features/share/share_links.dart';
+import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/features/library/add_to_playlist.dart';
 
 /// What can be done with an album in the library, as a menu's entries:
 /// playing it, shuffled or not, saving it on the device, going to its
 /// artists, and taking it out of the library.
-List<PopupMenuEntry<VoidCallback>> albumMenu(
-  BuildContext context,
-  WidgetRef ref,
-  Album album,
-) {
+List<MenuEntry> albumMenu(BuildContext context, WidgetRef ref, Album album) {
   final online = ref.read(onlineProvider);
   final download = ref.read(downloadsProvider).album(album.id);
   final artists = [for (final credit in album.artists) ?ArtistPlace.of(credit)];
+  final container = ProviderScope.containerOf(context, listen: false);
   return [
-    PopupMenuItem(
-      value: () => playAlbum(context, ref, album),
-      child: const Text('Play'),
+    MenuAction(
+      'Play',
+      () => playAlbum(context, ref, album),
+      icon: Icons.play_arrow_outlined,
     ),
-    PopupMenuItem(
-      value: () => playAlbum(context, ref, album, shuffle: true),
-      child: const Text('Shuffle'),
+    MenuAction(
+      'Shuffle',
+      () => playAlbum(context, ref, album, shuffle: true),
+      icon: Icons.shuffle,
     ),
-    PopupMenuItem(
-      value: () => queueAlbum(context, ref, album, next: true),
-      child: const Text('Play next'),
+    const MenuDivider(),
+    MenuAction(
+      'Play next',
+      () => queueAlbum(context, ref, album, next: true),
+      icon: playNextIcon,
     ),
-    PopupMenuItem(
-      value: () => queueAlbum(context, ref, album, next: false),
-      child: const Text('Add to queue'),
+    MenuAction(
+      'Add to queue',
+      () => queueAlbum(context, ref, album, next: false),
+      icon: addToQueueIcon,
     ),
     radioMenuItem(context, ref, AlbumSeed(album.id), title: album.title),
+    const MenuDivider(),
+    addToPlaylistEntry(context, ref, (
+      what: album.title,
+      trackIds: () async => [
+        for (final entry in (await container.read(
+          albumProvider(album.id).future,
+        )).tracks)
+          entry.track.id,
+      ],
+    )),
     shareLinkMenuItem(context, ref, ShareKind.album, album.id),
-    if (ref.read(downloadsAvailableProvider)) ...[
+    if (ref.read(downloadsAvailableProvider))
       if (download.isWanted)
-        PopupMenuItem(
-          value: () =>
-              ref.read(downloadsProvider.notifier).removeAlbum(album.id),
-          child: const Text('Remove download'),
+        MenuAction(
+          'Remove download',
+          () => ref.read(downloadsProvider.notifier).removeAlbum(album.id),
+          icon: Icons.file_download_off_outlined,
         )
       else
-        PopupMenuItem(
+        MenuAction(
+          'Download',
+          () => _download(context, ref, album),
+          icon: Icons.arrow_circle_down_outlined,
           enabled: online,
-          value: () => _download(context, ref, album),
-          child: const Text('Download'),
         ),
-    ],
+    const MenuDivider(),
     for (final artist in artists)
-      PopupMenuItem(
-        value: () => openPlace(ref, artist),
-        child: Text(
-          artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
-        ),
+      MenuAction(
+        artists.length == 1 ? 'Go to artist' : 'Go to ${artist.name}',
+        () => openPlace(ref, artist),
+        icon: Icons.person_outline,
       ),
-    const PopupMenuDivider(),
+    const MenuDivider(),
     refreshMenuItem(context, ref, album),
-    PopupMenuItem(
+    MenuAction(
+      'Remove from library',
+      () => removeFromLibrary(context, ref, album),
+      icon: Icons.remove_circle_outline,
       enabled: online,
-      value: () => removeFromLibrary(context, ref, album),
-      child: const Text('Remove from library'),
     ),
   ];
 }
 
 /// The menu entry that refreshes [album]: see [refreshAlbum].
-PopupMenuItem<VoidCallback> refreshMenuItem(
-  BuildContext context,
-  WidgetRef ref,
-  Album album,
-) => PopupMenuItem(
-  // Reading it again is the server's doing.
-  enabled: ref.read(onlineProvider),
-  value: () => refreshAlbum(context, ref, album),
-  child: const Text('Refresh'),
-);
+MenuAction refreshMenuItem(BuildContext context, WidgetRef ref, Album album) =>
+    MenuAction(
+      'Refresh',
+      () => refreshAlbum(context, ref, album),
+      icon: Icons.refresh,
+      // Reading it again is the server's doing.
+      enabled: ref.read(onlineProvider),
+    );
 
 /// Has the server read [album] again from wherever it came from, and says
 /// what changed. Its page, the lists it is in, and its cover show it at

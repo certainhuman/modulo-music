@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/home/shortcuts.dart';
+import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/sidebar.dart';
@@ -169,9 +170,8 @@ void main() {
     _expectMosaics(tester, albums, _libraryRow);
   });
 
-  testWidgets('Home and the sheet that adds to a playlist picture them too', (
-    tester,
-  ) async {
+  testWidgets('Home and the chooser that adds to a playlist picture them '
+      'too', (tester) async {
     final (server, albums) = _server();
     await pumpApp(tester, desktop, server: server, start: Destination.home);
     Finder shortcut(String name) => find
@@ -204,6 +204,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // Beside the menu, on a desktop.
     await tester.tap(find.text('Add to playlist'));
     await tester.pumpAndSettle();
 
@@ -211,10 +212,10 @@ void main() {
       tester,
       albums,
       (name) => find.descendant(
-        of: find.byType(BottomSheet),
+        of: find.byType(PlaylistChooser),
         matching: find.ancestor(
           of: find.text(name),
-          matching: find.byType(ListTile),
+          matching: find.byType(MenuItemButton),
         ),
       ),
     );

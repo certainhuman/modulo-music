@@ -212,6 +212,65 @@ async fn a_song_link_opens_its_page_for_anyone() {
 }
 
 #[tokio::test]
+async fn a_shared_lossless_song_plays_at_high_whatever_asks_and_downloads_as_it_is() {
+    let s = setup().await;
+    // Three seconds of noise, which FLAC cannot make small.
+    if !s.state.transcodes.usable().await {
+        eprintln!("no ffmpeg with libopus on PATH, so this test checks nothing");
+        return;
+    }
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "anoisesrc=d=3:c=pink:r=44100:a=0.3"])
+        .args(["-ac", "2", "-c:a", "flac"])
+        .args([
+            "-metadata",
+            "title=Liftoff",
+            "-metadata",
+            "artist=Mara Vell",
+        ])
+        .args([
+            "-metadata",
+            "album=Low Orbit",
+            "-metadata",
+            "album_artist=Mara Vell",
+        ])
+        .args(["-metadata", "track=3"])
+        .arg(s._folder.path("Mara Vell/Low Orbit/03 3.flac"))
+        .status();
+    assert!(made.unwrap().success());
+    s.state.local.as_ref().unwrap().scan().await.unwrap();
+    let track: Uuid = sqlx::query_scalar("SELECT id FROM track WHERE title = 'Liftoff'")
+        .fetch_one(&s.state.db)
+        .await
+        .unwrap();
+    let original = std::fs::read(s._folder.path("Mara Vell/Low Orbit/03 3.flac")).unwrap();
+    let (_, token) = s.share(SAM, "song", track, "7d").await;
+    let audio = format!("/s/{token}/tracks/{track}/audio");
+
+    // Played, it is Opus at 192 kbps, without the page asking, and asking
+    // for more changes nothing.
+    for asked in ["", "?max_kbps=100000"] {
+        let (status, headers, body) = s.open(&format!("{audio}{asked}"), &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_TYPE], "audio/webm");
+        assert!(!headers.contains_key("x-modulo-kbps"));
+        assert!(
+            body.len() * 3 < original.len(),
+            "{} of {}",
+            body.len(),
+            original.len()
+        );
+    }
+
+    // Saved, it is the file as it is.
+    let (status, headers, body) = s.open(&format!("{audio}?download=1"), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "audio/flac");
+    assert_eq!(body, original);
+}
+
+#[tokio::test]
 async fn a_shared_song_streams_in_parts_and_downloads_by_name() {
     let s = setup().await;
     let (_, token) = s.share(SAM, "song", s.tracks[0], "7d").await;

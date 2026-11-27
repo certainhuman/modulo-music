@@ -937,6 +937,9 @@ at 192 kbps and holds up at 96:
   server's own.
 - Songs streamed from a source as they come are sent as they are. Songs
   saved for offline are always as they are.
+- Share links' audio plays at most at 192 kbps whatever asks, so a link
+  passed around costs the server's upload no more than that; a shared
+  song's download sends the file as it is.
 - Conversions go a week after they were last sent, or once the audio they
   were made from has, and the least lately sent past 5 GB in all.
 - It needs ffmpeg with libopus, as the Docker image's has; ffmpeg's own
@@ -952,7 +955,8 @@ more of it, once it has begun to arrive, is opened again a step lower, to
 High and then Low, from where it had got to; what was arriving of it stops,
 and the lower step lasts until ten minutes after the last stall. A song is
 never switched part way through otherwise. In a browser Auto is High, and a
-browser that cannot play Opus is sent songs as they are.
+browser that cannot play Opus (Safari before 17.4) is sent songs as they
+are.
 
 ### Share links
 
@@ -985,7 +989,7 @@ opened.
 | `GET /s/{token}` | The page: a song's is its player; an album's or playlist's lists its songs above a player bar, with lock-screen controls. `?play=3` opens it with the third song ready. |
 | `GET /s/{token}/embed` | A small player for other sites to frame, 152 pixels tall for a song and 352 for a list. Only this may be framed. |
 | `GET /s/{token}/cover.jpg`, `/s/{token}/tracks/{track}/cover.jpg` | The cover, 1200 pixels, or 300 with `?size=small`; a playlist's is its first four albums' covers. |
-| `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it, `?max_kbps=` included, which the page's player asks for at 192 where the browser plays Opus; `?download=1` sends it as it is and names it "Artist - Title". |
+| `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked: the server, not the visitor, holds shared songs to High (see Lower bitrates). `?download=1` sends it as it is and names it "Artist - Title". |
 | `GET /s/{token}/tracks/{track}/video.mp4` | A shared song as a video: its cover, still, with the song as sound, for Discord to play in the chat. |
 | `GET /oembed?url=...` | oEmbed for a link of this server, as JSON only (anything else 501): a `rich` answer whose `html` frames the small player. `maxwidth` and `maxheight` are kept to. A party's link has a `link` answer: "Listen party" and the cover of what plays. |
 

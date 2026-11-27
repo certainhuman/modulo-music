@@ -32,6 +32,7 @@ use crate::share::address::{AddressError, AddressView};
 use crate::share::page::{self, Context};
 use crate::share::{self, Cover, Kind, Lasts, Link, LinkView, ShareError, Shared};
 use crate::storage::rendition_file;
+use crate::transcode::HIGH_KBPS;
 
 const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 const RENDITION_HEADER: HeaderName = HeaderName::from_static("x-modulo-rendition");
@@ -573,9 +574,6 @@ async fn track_cover(
 pub struct AudioQuery {
     #[serde(default)]
     download: Option<String>,
-    /// What the page's player asks for where the browser plays Opus: see
-    /// [`stream_by_id`]. A download is always of the song as it is.
-    max_kbps: Option<u32>,
 }
 
 /// What a download is called: "Artist - Title.flac".
@@ -640,8 +638,8 @@ fn disposition(name: &str) -> HeaderValue {
     .unwrap_or_else(|_| HeaderValue::from_static("attachment"))
 }
 
-/// A shared song's audio, in parts as asked; `?download` to save it as it
-/// is, and `?max_kbps=` to play it converted, as the page's player does.
+/// A shared song's audio, in parts as asked: at most at High, converted to
+/// Opus over it, whatever asks; or with `?download`, as it is, to save.
 async fn audio(
     State(state): State<AppState>,
     ClientAddress(address): ClientAddress,
@@ -651,7 +649,7 @@ async fn audio(
 ) -> Result<Response, Refused> {
     let (_, shared) = open(&state, address, &token).await?;
     let track = shared.track(track).ok_or(Refused::Ended)?.clone();
-    let ceiling = query.max_kbps.filter(|_| query.download.is_none());
+    let ceiling = query.download.is_none().then_some(HIGH_KBPS);
     let mut response =
         stream_by_id(&state, track.id, None, Keeping::IfWanted, ceiling, request).await?;
     if query.download.is_some() && response.status().is_success() {

@@ -466,7 +466,7 @@ class _NothingPlaying extends ConsumerWidget {
                     if (remote != null) ...[
                       const SizedBox(height: Space.xs),
                       Text(
-                        'What you play next plays there.',
+                        'Music you play will play there.',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: ModuloColors.of(context).textSecondary,
                         ),
@@ -2570,10 +2570,9 @@ class QueueView extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Text(
                 playback.radio != null
-                    ? 'More songs from the radio are on their way.'
-                    : 'Nothing. "Play next" and "Add to queue", in the menu '
-                          'of a track or an album, put music here; "Start '
-                          'radio" plays on and on.',
+                    ? 'More radio songs are coming.'
+                    : 'Empty. Add songs with Play next, Add to queue or Start '
+                          'radio.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

@@ -34,8 +34,7 @@ class OfflineBanner extends ConsumerWidget {
             const SizedBox(width: Space.md),
             Expanded(
               child: Text(
-                'Offline. Showing what is downloaded to this device, and '
-                'looking for the server.',
+                'Offline. Showing your downloads.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colors.textSecondary,
                 ),

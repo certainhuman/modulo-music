@@ -33,8 +33,8 @@ class _FetchesCardState extends ConsumerState<FetchesCard> {
     return SettingsGroup(
       title: 'Fetches and upgrades',
       description:
-          'Songs waiting are only counted. A failed one is named, and can '
-          'be one someone streamed or favorited. Who asked is never shown.',
+          'Queued songs are only counted; failed ones are named. Who asked '
+          'is never shown.',
       children: [
         ...cardContent(
           context,
@@ -109,13 +109,13 @@ class _QueueTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final words = [
-      if (queue.running > 0) '${formatCount(queue.running)} under way',
-      if (queue.waiting > 0) '${formatCount(queue.waiting)} waiting',
+      if (queue.running > 0) '${formatCount(queue.running)} in progress',
+      if (queue.waiting > 0) '${formatCount(queue.waiting)} queued',
     ];
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
-      subtitle: Text(words.isEmpty ? 'Nothing waiting' : words.join(' · ')),
+      subtitle: Text(words.isEmpty ? 'Nothing queued' : words.join(' · ')),
     );
   }
 }

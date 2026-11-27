@@ -162,9 +162,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             child: EmptyState(
               icon: Icons.cloud_off,
               title: 'Search needs the server',
-              message:
-                  'Music is found and added on the server. What is '
-                  'downloaded to this device is in the library.',
+              message: 'Your downloads are in the library.',
               actionLabel: 'Open your library',
               onAction: () => goToLibrary(ref),
             ),
@@ -392,7 +390,7 @@ class _Searching extends StatelessWidget {
               Space.sm,
             ),
             child: Text(
-              'Asking $asking. This can take a few seconds.',
+              'Searching $asking. This can take a few seconds.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -423,8 +421,8 @@ class _PartialNote extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Too many matches to check them all. If what you want is not '
-              'here, add the artist\'s name.',
+              "Too many matches. If yours isn't here, add the artist's "
+              'name.',
               style: theme.textTheme.bodySmall?.copyWith(color: color),
             ),
           ),
@@ -711,7 +709,7 @@ class AddOrOpen extends ConsumerWidget {
     say(
       catalogId != null || ref.read(canStreamProvider)
           ? 'Added "$title" to your library.'
-          : 'Added "$title". Its tracks play once the server has their audio.',
+          : 'Added "$title". Songs play once the server has their audio.',
     );
   }
 
@@ -779,8 +777,8 @@ class _Recent extends ConsumerWidget {
         icon: Icons.search,
         title: 'Find music to add',
         message:
-            'Search for an album, a song, an artist or a playlist. A '
-            'title with its artist finds the right one fastest.',
+            'Search for albums, songs, artists or playlists. Add the '
+            'artist to a title for the best match.',
       );
     }
     return ListView(
@@ -797,7 +795,7 @@ class _Recent extends ConsumerWidget {
             leading: const Icon(Icons.history),
             title: Text(words),
             trailing: IconButton(
-              tooltip: 'Forget "$words"',
+              tooltip: 'Remove "$words"',
               icon: const Icon(Icons.close),
               onPressed: () => change.forget(words),
             ),

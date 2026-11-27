@@ -181,7 +181,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Mix'));
       await tester.pumpAndSettle();
-      final handle = find.byTooltip('Drag to move');
+      final handle = find.byTooltip('Drag to reorder');
 
       expect(_opacityInRow(tester, 'Airbag', handle), 0);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -210,7 +210,7 @@ void main() {
       await scrollTo(tester, find.text('Airbag'));
 
       expect(
-        _opacityInRow(tester, 'Airbag', find.byTooltip('Drag to move')),
+        _opacityInRow(tester, 'Airbag', find.byTooltip('Drag to reorder')),
         1,
       );
     });

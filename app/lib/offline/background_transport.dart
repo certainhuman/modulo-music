@@ -46,8 +46,8 @@ class BackgroundTransport implements DownloadTransport {
     _downloader.updates.listen(_heard);
     _downloader.configureNotificationForGroup(
       _group,
-      running: const TaskNotification('Saving music', '{displayName}'),
-      error: const TaskNotification('Could not save', '{displayName}'),
+      running: const TaskNotification('Downloading music', '{displayName}'),
+      error: const TaskNotification('Download failed', '{displayName}'),
       progressBar: true,
     );
     await _downloader.trackTasksInGroup(_group);

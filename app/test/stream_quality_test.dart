@@ -85,7 +85,7 @@ void main() {
     await openSettings(tester);
 
     expect(find.text('Streaming quality'), findsOneWidget);
-    expect(find.text('Lowered when the connection is slow.'), findsOneWidget);
+    expect(find.text('Lower on slow connections.'), findsOneWidget);
     expect(app.engine.quality, StreamQuality.auto);
 
     await tester.ensureVisible(find.text('Low'));
@@ -93,7 +93,7 @@ void main() {
     await tester.tap(find.text('Low'));
     await tester.pumpAndSettle();
     expect(app.preferences.getString('stream_quality'), 'low');
-    expect(find.text('At most 96 kbps.'), findsOneWidget);
+    expect(find.text('Up to 96 kbps.'), findsOneWidget);
     expect(app.engine.quality, StreamQuality.low);
   });
 }

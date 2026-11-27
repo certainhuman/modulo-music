@@ -41,7 +41,7 @@ void toggleLibrarySearch(NavigatorState navigator) {
   navigator.popUntil((route) => route.isFirst);
   final route = RawDialogRoute<void>(
     barrierDismissible: true,
-    barrierLabel: 'Close the search',
+    barrierLabel: 'Close search',
     barrierColor: const Color(0x99000000),
     transitionDuration: Motion.hover,
     pageBuilder: (context, _, _) => const LibrarySearch(),

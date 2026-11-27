@@ -68,8 +68,8 @@ class _CacheCardState extends ConsumerState<CacheCard> {
                 Space.xs,
               ),
               child: Text(
-                'Songs streamed and not saved, and pictures nothing saved '
-                'needs. What is saved is never let go.',
+                'Streamed songs and unused pictures. Saved music is never '
+                'removed.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colors.textSecondary,
                 ),
@@ -77,12 +77,12 @@ class _CacheCardState extends ConsumerState<CacheCard> {
             ),
             if (cached != null)
               Meter(
-                label: 'Streamed songs kept',
+                label: 'Cached songs',
                 figure: '${formatBytes(cached)} of ${limits.streamBudgetGb} GB',
                 value: budget == 0 ? 0 : (cached / budget).clamp(0, 1),
               ),
             LimitRow(
-              label: 'Keep a streamed song',
+              label: 'Keep streamed songs',
               value: limits.streamKeepHours,
               choices: const [1, 3, 6, 12, 24, 48, 72, 168],
               show: (hours) => hours < 24
@@ -92,7 +92,7 @@ class _CacheCardState extends ConsumerState<CacheCard> {
                   _save(limits.copyWith(streamKeepHours: value)),
             ),
             LimitRow(
-              label: 'Keep one played often',
+              label: 'Keep often-played songs',
               value: limits.popularKeepDays,
               choices: const [7, 14, 30, 60, 90, 180, 365],
               show: (days) => '$days days',
@@ -100,7 +100,7 @@ class _CacheCardState extends ConsumerState<CacheCard> {
                   _save(limits.copyWith(popularKeepDays: value)),
             ),
             LimitRow(
-              label: 'Room for streamed songs',
+              label: 'Space for streamed songs',
               value: limits.streamBudgetGb,
               choices: const [5, 10, 20, 50, 100, 200, 500, 1000],
               show: (gb) => '$gb GB',
@@ -108,7 +108,7 @@ class _CacheCardState extends ConsumerState<CacheCard> {
                   _save(limits.copyWith(streamBudgetGb: value)),
             ),
             LimitRow(
-              label: 'Room for pictures',
+              label: 'Space for pictures',
               value: limits.pictureBudgetGb,
               choices: const [1, 2, 5, 10, 20, 50],
               show: (gb) => '$gb GB',

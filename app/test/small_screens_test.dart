@@ -403,7 +403,7 @@ void main() {
           ('previous', _inPlayer(find.byTooltip('Previous'))),
           ('play', _inPlayer(find.byTooltip('Pause'))),
           ('next', _inPlayer(find.byTooltip('Next'))),
-          ('shuffle', _inPlayer(find.byTooltip('Shuffle up next'))),
+          ('shuffle', _inPlayer(find.byTooltip('Shuffle'))),
           ('repeat', _inPlayer(find.byTooltip('Repeat: off'))),
           ('the seek bar', _inPlayer(find.byType(Slider))),
         ]) {
@@ -659,7 +659,7 @@ void main() {
         lessThan(4),
       );
       expect(
-        (tester.getRect(find.byTooltip('Order')).center.dy - filter.center.dy)
+        (tester.getRect(find.byTooltip('Sort')).center.dy - filter.center.dy)
             .abs(),
         lessThan(4),
       );
@@ -687,7 +687,7 @@ void main() {
           find.ancestor(of: chip('Songs'), matching: find.byType(ChoiceChip)),
         ),
         ('filter', find.byType(TextField)),
-        ('order', find.byTooltip('Order')),
+        ('order', find.byTooltip('Sort')),
       ]) {
         final box = tester.getSemantics(target).rect.size;
         expect(box.height, greaterThanOrEqualTo(48), reason: what);
@@ -818,7 +818,7 @@ void main() {
       expect(_tabs, findsNothing);
       expect(find.text('Your library'), findsNothing);
       final account = tester.getRect(_account);
-      for (final button in ['Order', 'Show as a list']) {
+      for (final button in ['Sort', 'Show as a list']) {
         expect(
           tester.getRect(find.byTooltip(button)).overlaps(account),
           isFalse,
@@ -873,7 +873,7 @@ void main() {
     await tester.tap(find.byType(NowPlayingBar));
     await tester.pumpAndSettle();
     for (final tooltip in [
-      'Shuffle up next',
+      'Shuffle',
       'Previous',
       'Pause',
       'Next',

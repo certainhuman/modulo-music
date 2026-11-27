@@ -106,9 +106,9 @@ class _ScanTile extends StatelessWidget {
     final last = scan?.last;
     final String words;
     if (scan == null) {
-      words = 'None set up (MODULO_MUSIC_DIR)';
+      words = 'Not set up (MODULO_MUSIC_DIR)';
     } else if (scan.running) {
-      words = 'Being scanned now';
+      words = 'Scanning…';
     } else if (scan.error != null) {
       words = 'The last scan stopped early';
     } else if (last == null) {
@@ -168,7 +168,7 @@ class _UnreadableDialog extends StatelessWidget {
     );
     final shown = report.failures.length;
     return AlertDialog(
-      title: const Text('Files that could not be read'),
+      title: const Text('Unreadable files'),
       scrollable: true,
       content: SizedBox(
         width: 480,

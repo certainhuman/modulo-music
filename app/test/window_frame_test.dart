@@ -134,7 +134,7 @@ void main() {
         findsOneWidget,
       );
       // Folded too, over the way home.
-      await tester.tap(find.byTooltip('Fold your library away'));
+      await tester.tap(find.byTooltip('Collapse library'));
       await tester.pumpAndSettle();
       expect(
         tester.getRect(find.byTooltip('Account')).bottom,

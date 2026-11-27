@@ -606,8 +606,8 @@ class PlaybackSync {
     if (_outOfTouchSaid?.isActive ?? false) return;
     _outOfTouchSaid = Timer(const Duration(seconds: 3), () {});
     _say(
-      '${device.name} is out of touch. To play here instead, choose '
-      'Use this device.',
+      'Lost touch with ${device.name}. To play here, choose Use this '
+      'device.',
     );
   }
 
@@ -713,7 +713,7 @@ class PlaybackSync {
           'ended' => 'That listen party has ended.',
           'no_party' => 'No listen party has that code.',
           'hosting' => 'End your own listen party first.',
-          'full' => 'As many as can be listen to that party already.',
+          'full' => 'That party is full.',
           _ => "That can't be done in the listen party.",
         });
       case 'replaced':
@@ -924,7 +924,7 @@ class PlaybackSync {
 
   void _commanded(Json command, Duration onItsWay) {
     if (_isTooOld(command, onItsWay)) {
-      _answer(command, 'It was asleep and got this too late to do it.');
+      _answer(command, 'It was asleep and missed this.');
       // What else came meanwhile is as old: connected again, none of it is
       // heard, and the clocks are compared afresh.
       _restart();
@@ -1635,8 +1635,8 @@ class PlaybackSync {
         if (move.holding != null) {
           _failed(
             move,
-            'It paused again straight away. It may have to be open on screen '
-            'first.',
+            'It paused right away. Modulo may need to be open on screen '
+            'there.',
           );
         }
         return;

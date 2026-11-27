@@ -18,7 +18,7 @@ Future<void> _fillIn(
   await tester.enterText(field('Username'), username);
   await tester.enterText(field('Password'), password);
   if (passwordAgain != null) {
-    await tester.enterText(field('Password again'), passwordAgain);
+    await tester.enterText(field('Confirm password'), passwordAgain);
   }
 }
 
@@ -131,7 +131,7 @@ void main() {
         passwordAgain: 'a good passwrod',
       );
       await _press(tester, 'Create account');
-      expect(find.text('The two passwords are not the same.'), findsOneWidget);
+      expect(find.text("Passwords don't match."), findsOneWidget);
       expect(app.server.accounts, isEmpty);
 
       await _fillIn(
@@ -215,9 +215,7 @@ void main() {
       // Straight into the app, not back to the sign-in page.
       expect(find.byType(Sidebar), findsOneWidget);
       expect(
-        find.textContaining(
-          'Offline. Showing what is downloaded to this device',
-        ),
+        find.textContaining('Offline. Showing your downloads.'),
         findsOneWidget,
       );
       // Being offline is no reason to forget who was signed in.
@@ -289,7 +287,7 @@ void main() {
 
       expect(find.text('Administrator'), findsOneWidget);
       expect(find.text('http://127.0.0.1:4650'), findsOneWidget);
-      expect(find.text('Connected, server version 0.1.0'), findsOneWidget);
+      expect(find.text('Connected · version 0.1.0'), findsOneWidget);
       // At the foot of the page, below what administrators can change.
       await tester.scrollUntilVisible(
         find.text('9.9.9-test'),

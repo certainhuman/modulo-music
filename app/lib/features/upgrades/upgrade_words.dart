@@ -87,7 +87,7 @@ UpgradeWords stageWords(UpgradeStage stage) {
       tone: UpgradeTone.waiting,
     ),
     UpgradeStep.checking => (
-      text: '${again}Checking and putting it in place…',
+      text: '${again}Checking and saving…',
       tone: UpgradeTone.moving,
     ),
     UpgradeStep.fetching => switch (transfer?.state) {
@@ -107,14 +107,14 @@ UpgradeWords stageWords(UpgradeStage stage) {
         tone: UpgradeTone.waiting,
       ),
       TransferState.metadata => (
-        text: '${again}Finding out what the torrent holds…',
+        text: '${again}Reading the torrent…',
         tone: UpgradeTone.waiting,
       ),
       TransferState.stalled => (
         text: switch (transfer!.fraction) {
           final fraction? when fraction > 0 =>
-            '${again}Stalled at ${percent(fraction)} · nobody sharing it is reachable',
-          _ => '${again}Stalled · nobody sharing it is reachable',
+            '${again}Stalled at ${percent(fraction)} · no one sharing it is online',
+          _ => '${again}Stalled · no one sharing it is online',
         },
         tone: UpgradeTone.waiting,
       ),
@@ -287,7 +287,7 @@ String endedNote(List<UpgradeItem> ended) {
   return switch ((done, not)) {
     (_, 0) => '$done songs upgraded',
     (0, _) => '$not songs not upgraded',
-    _ => '$done upgraded, $not not',
+    _ => '$done upgraded, $not unchanged',
   };
 }
 
@@ -301,6 +301,6 @@ String endedBrief(List<UpgradeItem> ended) {
   return switch ((done, not)) {
     (_, 0) => '$done upgraded',
     (0, _) => '$not not upgraded',
-    _ => '$done upgraded, $not not',
+    _ => '$done upgraded, $not unchanged',
   };
 }

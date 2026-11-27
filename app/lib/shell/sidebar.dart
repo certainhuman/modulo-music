@@ -951,7 +951,7 @@ class _Library extends ConsumerWidget {
           ),
           fold.unfoldedOnly(
             IconButton(
-              tooltip: 'Fold your library away',
+              tooltip: 'Collapse library',
               iconSize: 20,
               onPressed: onCollapse,
               icon: const Icon(Icons.chevron_left),
@@ -992,7 +992,7 @@ class _Library extends ConsumerWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           IconButton(
-            tooltip: filtering ? 'Stop filtering' : 'Filter your library',
+            tooltip: filtering ? 'Clear filter' : 'Filter your library',
             isSelected: filtering,
             iconSize: 20,
             onPressed: onFiltering,
@@ -1036,7 +1036,7 @@ class _Library extends ConsumerWidget {
           Flexible(
             flex: filtering ? 0 : 1,
             child: PopupMenuButton<SidebarOrder>(
-              tooltip: 'Order your library',
+              tooltip: 'Sort library',
               initialValue: order,
               onSelected: ref.read(sidebarLayoutProvider.notifier).order,
               itemBuilder: (context) => [
@@ -1086,7 +1086,7 @@ class _Library extends ConsumerWidget {
               child: Semantics(
                 button: true,
                 child: Tooltip(
-                  message: 'Show your library',
+                  message: 'Expand library',
                   child: InkWell(
                     onTap: unfold,
                     borderRadius: BorderRadius.circular(Radii.cover),
@@ -1112,9 +1112,9 @@ class _Library extends ConsumerWidget {
                     padding: const EdgeInsets.all(Space.lg),
                     child: Text(
                       filter.text.isEmpty
-                          ? 'Nothing here yet. Albums you add, playlists you '
-                                'make and artists you follow are listed here.'
-                          : 'Nothing in your library matches.',
+                          ? 'Nothing yet. Albums, playlists and artists you '
+                                'add show up here.'
+                          : 'No matches.',
                       style: theme.textTheme.bodySmall,
                     ),
                   ),

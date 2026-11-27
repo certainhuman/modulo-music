@@ -95,7 +95,7 @@ void main() {
 
       await tester.enterText(field('Username'), 'sam');
       await tester.enterText(field('Password'), 'a good password');
-      await tester.enterText(field('Password again'), 'a good password');
+      await tester.enterText(field('Confirm password'), 'a good password');
       await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
       await tester.pumpAndSettle();
 
@@ -131,7 +131,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(FilledButton, 'Sign in'), findsNothing);
-      expect(find.textContaining('Still signed in.'), findsOneWidget);
+      expect(find.textContaining("Couldn't sign out."), findsOneWidget);
       expect(app.server.sessions, contains(cookie));
 
       app.server.unreachable = false;

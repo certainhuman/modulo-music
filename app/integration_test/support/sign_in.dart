@@ -179,7 +179,7 @@ Future<void> signInThroughTheApp(
   );
   if (firstAccount) {
     await tester.enterText(
-      find.widgetWithText(TextField, 'Password again'),
+      find.widgetWithText(TextField, 'Confirm password'),
       testPassword,
     );
   }
@@ -212,7 +212,7 @@ Future<void> signInThroughTheApp(
 /// Opens the library's first album by title and waits for its tracks.
 Future<void> openFirstAlbum(WidgetTester tester) async {
   await waitFor(tester, 'the albums', () => shown(find.byType(CoverTile)));
-  await tester.tap(find.byTooltip('Order'));
+  await tester.tap(find.byTooltip('Sort'));
   await tester.pump(const Duration(milliseconds: 500));
   await tester.tap(
     find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, 'Title'),

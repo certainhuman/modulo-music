@@ -568,10 +568,7 @@ void main() {
       final app = await pumpApp(tester, desktop);
       await openSettings(tester);
 
-      final tile = find.widgetWithText(
-        SwitchListTile,
-        'Bars behind the player',
-      );
+      final tile = find.widgetWithText(SwitchListTile, 'Visualizer');
       await tester.ensureVisible(tile);
       await tester.pumpAndSettle();
       expect(tester.widget<SwitchListTile>(tile).value, isTrue);

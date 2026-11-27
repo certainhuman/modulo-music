@@ -26,7 +26,7 @@ void main() {
     await openAdministration(tester);
     await _scrollTo(tester, _tile('LRCLIB'));
 
-    expect(find.text('Where metadata comes from'), findsOneWidget);
+    expect(find.text('Metadata sources'), findsOneWidget);
     expect(
       find.text('Albums, songs and artists · musicbrainz.org'),
       findsOneWidget,
@@ -94,7 +94,7 @@ void main() {
     final server = FakeServer()..beforeMetadataServices = true;
     await pumpApp(tester, desktop, server: server);
     await openAdministration(tester);
-    await _scrollTo(tester, find.text('Where metadata comes from'));
+    await _scrollTo(tester, find.text('Metadata sources'));
 
     expect(
       find.text('This server is older than the app. Update it to see this.'),

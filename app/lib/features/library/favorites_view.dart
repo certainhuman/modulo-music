@@ -129,7 +129,7 @@ class _NoFavorites extends StatelessWidget {
     return const EmptyState(
       icon: Icons.favorite_border,
       title: 'No favorites yet',
-      message: 'Tap the heart on a track and it is kept here.',
+      message: 'Tap the heart on a song to add it here.',
     );
   }
 }

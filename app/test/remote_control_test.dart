@@ -733,7 +733,7 @@ void main() {
       await controllerOf(tester).resume();
       await tester.pumpAndSettle();
       expect(app.engine.calls, isEmpty);
-      expect(find.textContaining('is out of touch'), findsOneWidget);
+      expect(find.textContaining('Lost touch with'), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 31));
       await tester.pumpAndSettle();
@@ -884,7 +884,7 @@ void main() {
       expect(app.engine.calls, isNot(contains('pause')));
       expect(devicesOf(tester).moving, isNull);
       expect(playbackOf(tester).remote, isNull);
-      expect(find.textContaining('paused again straight away'), findsOneWidget);
+      expect(find.textContaining('paused right away'), findsOneWidget);
     });
 
     testWidgets('to a device that never answers plays on here, and calls '

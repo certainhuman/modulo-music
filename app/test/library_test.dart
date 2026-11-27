@@ -56,7 +56,7 @@ Future<void> _fromMenu(WidgetTester tester, String title, String item) async {
 }
 
 Future<void> _order(WidgetTester tester, String order) async {
-  await tester.tap(find.byTooltip('Order'));
+  await tester.tap(find.byTooltip('Sort'));
   await tester.pumpAndSettle();
   await tester.tap(
     find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, order),
@@ -250,7 +250,7 @@ void main() {
 
       await tester.tap(chip('Songs'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Order'));
+      await tester.tap(find.byTooltip('Sort'));
       await tester.pumpAndSettle();
       expect(find.text('Recently added'), findsOneWidget);
       expect(find.text('Most played'), findsNothing);
@@ -513,9 +513,7 @@ void main() {
       await _fromMenu(tester, 'OK Computer', 'Download');
       expect(app.offline.audio, isNotEmpty);
 
-      await tester.tap(
-        find.byTooltip('Only what is downloaded to this device'),
-      );
+      await tester.tap(find.byTooltip('Only downloads'));
       await tester.pumpAndSettle();
 
       expect(_shown(tester), ['OK Computer']);
@@ -526,7 +524,7 @@ void main() {
       _container(tester).read(onlineProvider.notifier).set(online: false);
       await tester.pumpAndSettle();
 
-      expect(find.text('Nothing is downloaded to this device'), findsOneWidget);
+      expect(find.text('No downloads'), findsOneWidget);
     });
 
     testWidgets('are each person\'s own', (tester) async {
@@ -767,9 +765,7 @@ void main() {
       await _fromMenu(tester, 'OK Computer', 'Download');
       await _show(tester, 'Songs');
 
-      await tester.tap(
-        find.byTooltip('Only what is downloaded to this device'),
-      );
+      await tester.tap(find.byTooltip('Only downloads'));
       await tester.pumpAndSettle();
 
       // Of its songs, only Paranoid Android has audio.

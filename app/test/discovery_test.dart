@@ -174,7 +174,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Recent searches'), findsOneWidget);
-      await tester.tap(find.byTooltip('Forget "karma police"'));
+      await tester.tap(find.byTooltip('Remove "karma police"'));
       await tester.pumpAndSettle();
       expect(find.text('karma police'), findsNothing);
 
@@ -204,13 +204,10 @@ void main() {
     testWidgets('shows only what is downloaded from its chip', (tester) async {
       await pumpApp(tester, desktop);
 
-      expect(
-        find.byTooltip('Only what is downloaded to this device'),
-        findsOne,
-      );
+      expect(find.byTooltip('Only downloads'), findsOne);
       await tester.tap(find.widgetWithText(FilterChip, 'Downloaded'));
       await tester.pumpAndSettle();
-      expect(find.text('Nothing is downloaded to this device'), findsOneWidget);
+      expect(find.text('No downloads'), findsOneWidget);
     });
 
     testWidgets('lists songs with their albums in a column, on a wide '

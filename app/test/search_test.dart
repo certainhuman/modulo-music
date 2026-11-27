@@ -161,8 +161,7 @@ void main() {
     // What was added is the album's details, not its audio.
     expect(
       find.text(
-        'Added "Pablo Honey". Its tracks play once the server has their '
-        'audio.',
+        'Added "Pablo Honey". Songs play once the server has their audio.',
       ),
       findsOneWidget,
     );
@@ -495,8 +494,7 @@ void main() {
     await pumpApp(tester, desktop, server: server);
     await _openSearch(tester);
     const advice =
-        'Too many matches to check them all. If what you want is not here, '
-        'add the artist\'s name.';
+        "Too many matches. If yours isn't here, add the artist's name.";
 
     await _searchFor(tester, 'love');
     expect(find.text(advice), findsOneWidget);

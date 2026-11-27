@@ -186,7 +186,7 @@ void main() {
 
       // Drag the last above the first.
       await tester.drag(
-        find.byTooltip('Drag to move').last,
+        find.byTooltip('Drag to reorder').last,
         const Offset(0, -400),
       );
       await waitFor(

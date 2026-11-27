@@ -144,9 +144,7 @@ void main() {
       await restartOffline(tester);
 
       expect(
-        find.textContaining(
-          'Offline. Showing what is downloaded to this device',
-        ),
+        find.textContaining('Offline. Showing your downloads.'),
         findsOneWidget,
       );
       expect(find.text('OK Computer'), findsOneWidget);
@@ -194,7 +192,7 @@ void main() {
       final server = FakeServer()..unreachable = true;
       await pumpApp(tester, desktop, server: server);
 
-      expect(find.text('Nothing is downloaded to this device'), findsOneWidget);
+      expect(find.text('No downloads'), findsOneWidget);
       // One way to retry, in the banner, not a second one below it.
       expect(find.text('Try again'), findsOneWidget);
     });
@@ -228,14 +226,14 @@ void main() {
     testWidgets('show how much is saved and can remove it all', (tester) async {
       final app = await pumpApp(tester, desktop);
       await openSettings(tester);
-      expect(find.textContaining('Nothing yet.'), findsOneWidget);
+      expect(find.textContaining('None yet.'), findsOneWidget);
 
       await tester.tap(inNavigation('Library'));
       await tester.pumpAndSettle();
       await _downloadOkComputer(tester);
       await openSettings(tester);
       expect(
-        find.text('1 track, 2.0 KB. Signing out keeps it for 30 days.'),
+        find.text('1 track, 2.0 KB. Kept 30 days after you sign out.'),
         findsOneWidget,
       );
 
@@ -244,7 +242,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(app.offline.audio, isEmpty);
-      expect(find.textContaining('Nothing yet.'), findsOneWidget);
+      expect(find.textContaining('None yet.'), findsOneWidget);
     });
 
     testWidgets('limit what downloads take up, and say why the rest wait', (
@@ -286,8 +284,8 @@ void main() {
       await openSettings(tester);
       expect(
         find.text(
-          '1 track, 2.0 KB of 2 GB, 1 more waiting for room. Signing out '
-          'keeps them for 30 days.',
+          '1 track, 2.0 KB of 2 GB, 1 more waiting for space. Kept 30 days '
+          'after you sign out.',
         ),
         findsOneWidget,
       );
@@ -299,7 +297,7 @@ void main() {
       expect(app.offline.audio, hasLength(2));
       expect(app.preferences.getInt('download_limit_gb'), isNull);
       expect(
-        find.text('2 tracks, 3.9 KB. Signing out keeps them for 30 days.'),
+        find.text('2 tracks, 3.9 KB. Kept 30 days after you sign out.'),
         findsOneWidget,
       );
     });
@@ -390,8 +388,8 @@ void main() {
         await openSettings(tester);
         expect(
           find.text(
-            'Nothing yet, 1 waiting for Wi-Fi. Signing out keeps it for '
-            '30 days.',
+            'Nothing yet, 1 waiting for Wi-Fi. Kept 30 days after you sign '
+            'out.',
           ),
           findsOneWidget,
         );
@@ -404,7 +402,7 @@ void main() {
 
         expect(app.offline.audio.keys, [_paranoidAndroid]);
         expect(
-          find.text('1 track, 2.0 KB. Signing out keeps it for 30 days.'),
+          find.text('1 track, 2.0 KB. Kept 30 days after you sign out.'),
           findsOneWidget,
         );
       });
@@ -490,9 +488,8 @@ void main() {
       await signOutFromSettings(tester);
       expect(
         find.text(
-          'The track downloaded to this device stays here for 30 days, '
-          'ready for when you sign in again. If anyone else signs in here '
-          'first, it is removed.',
+          'Your downloaded track stays on this device for 30 days, unless '
+          'someone else signs in here.',
         ),
         findsOneWidget,
       );
@@ -502,7 +499,7 @@ void main() {
       expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
       expect(
         find.textContaining(
-          '1 track downloaded by admin stays on this device until ',
+          "admin's downloaded track stays on this device until ",
         ),
         findsOneWidget,
       );
@@ -557,7 +554,7 @@ void main() {
       expect(app.offline.audio, isEmpty);
       expect(app.offline.documents, isEmpty);
       expect(app.preferences.getKeys(), isEmpty);
-      expect(find.textContaining('downloaded by admin'), findsNothing);
+      expect(find.textContaining("admin's downloaded"), findsNothing);
     });
 
     testWidgets('leaves the sign-in page a way to remove the downloads', (
@@ -573,7 +570,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(app.offline.audio, isEmpty);
-      expect(find.textContaining('downloaded by admin'), findsNothing);
+      expect(find.textContaining("admin's downloaded"), findsNothing);
       expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
     });
 

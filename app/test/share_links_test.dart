@@ -111,7 +111,7 @@ void main() {
     expect(find.text('OK Computer'), findsOneWidget);
     expect(find.text('7 days left'), findsOneWidget);
     // Unfolded, as the one just made.
-    expect(find.text('Take back'), findsOneWidget);
+    expect(find.text('Turn off'), findsOneWidget);
   });
 
   testWidgets('a link unfolds to last longer, or to be taken back', (
@@ -124,7 +124,7 @@ void main() {
 
     expect(find.text('7 days left · opened 3 times'), findsOneWidget);
     expect(find.text('Album · Radiohead'), findsOneWidget);
-    expect(find.text('Take back'), findsNothing);
+    expect(find.text('Turn off'), findsNothing);
 
     await tester.tap(find.text('OK Computer'));
     await tester.pumpAndSettle();
@@ -134,11 +134,11 @@ void main() {
     expect(link['expires_at'] - server.serverSeconds(), closeTo(30 * _day, 5));
     expect(find.text('30 days left · opened 3 times'), findsOneWidget);
 
-    await tester.tap(find.text('Take back'));
+    await tester.tap(find.text('Turn off'));
     await tester.pumpAndSettle();
     expect(server.shareLinks, isEmpty);
     expect(find.text('"OK Computer" is no longer shared'), findsOneWidget);
-    expect(find.textContaining('None.'), findsOneWidget);
+    expect(find.textContaining('No links yet.'), findsOneWidget);
   });
 
   testWidgets('administrators may make links that never end and see '

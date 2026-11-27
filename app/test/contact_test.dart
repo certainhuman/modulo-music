@@ -42,7 +42,7 @@ void main() {
 
     expect(_shown(tester), contains('https://music.example.org/about'));
     expect(_shown(tester), contains('From MODULO_CONTACT on the server'));
-    expect(find.text('No contact is set'), findsNothing);
+    expect(find.text('No contact set'), findsNothing);
   });
 
   testWidgets('others are neither shown it nor ask for it', (tester) async {
@@ -77,8 +77,7 @@ void main() {
     expect(tester.widget<TextField>(_field).controller!.text, isEmpty);
     expect(
       find.text(
-        'Leave it empty to send what MODULO_CONTACT says on the server: '
-        'https://music.example.org/about',
+        'Leave empty to use MODULO_CONTACT: https://music.example.org/about',
       ),
       findsOneWidget,
     );
@@ -124,17 +123,17 @@ void main() {
     await openAdministration(tester);
 
     expect(find.text('Needs attention'), findsOneWidget);
-    expect(find.text('No contact is set'), findsOneWidget);
+    expect(find.text('No contact set'), findsOneWidget);
     await scrollTo(tester, find.text('Contact'));
     expect(_shown(tester), contains('Not set'));
 
     await _openContact(tester);
-    expect(find.text('Leave it empty to name nobody.'), findsOneWidget);
+    expect(find.text('Leave empty for none.'), findsOneWidget);
     await tester.enterText(_field, 'https://example.org/modulo');
     await _save(tester);
     await scrollTo(tester, find.text('Administration'), up: true);
 
-    expect(find.text('No contact is set'), findsNothing);
+    expect(find.text('No contact set'), findsNothing);
   });
 
   testWidgets('a contact the server refuses says why, and stays open', (

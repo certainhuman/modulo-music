@@ -110,7 +110,7 @@ void main() {
       expect(_inPlayer(find.byTooltip('Next')), findsOneWidget);
       expect(_inPlayer(find.byType(SeekBar)), findsNothing);
       expect(_inPlayer(find.byTooltip('Previous')), findsNothing);
-      expect(_inPlayer(find.byTooltip('Shuffle up next')), findsNothing);
+      expect(_inPlayer(find.byTooltip('Shuffle')), findsNothing);
       expect(_inPlayer(find.text('Paranoid Android')), findsWidgets);
       expect(
         tester.getSize(find.byType(AnimatedSwitcher).first).height,

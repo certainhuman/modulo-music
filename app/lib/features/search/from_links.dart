@@ -398,7 +398,7 @@ class _LinkResultState extends ConsumerState<LinkResult> {
         preview.when(
           loading: () => const Padding(
             padding: EdgeInsets.all(Space.xl),
-            child: Center(child: SmallSpinner(label: 'Reading the link')),
+            child: Center(child: SmallSpinner(label: 'Reading link…')),
           ),
           error: (error, _) => Text(switch (error) {
             ServerException(:final message) => message,
@@ -492,8 +492,8 @@ class _AddFromLinkDialogState extends ConsumerState<_AddFromLinkDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'A song, album or playlist on YouTube, YouTube Music, '
-              'Bandcamp or SoundCloud, for music not found in Search.',
+              'A song, album or playlist from YouTube, YouTube Music, '
+              'Bandcamp or SoundCloud.',
             ),
             const SizedBox(height: Space.md),
             TextField(
@@ -509,7 +509,7 @@ class _AddFromLinkDialogState extends ConsumerState<_AddFromLinkDialog> {
             ),
             if (_reading) ...[
               const SizedBox(height: Space.lg),
-              const Center(child: SmallSpinner(label: 'Reading the link')),
+              const Center(child: SmallSpinner(label: 'Reading link…')),
             ],
             if (preview != null) ...[
               const SizedBox(height: Space.lg),
@@ -530,7 +530,7 @@ class _AddFromLinkDialogState extends ConsumerState<_AddFromLinkDialog> {
         if (preview == null)
           FilledButton(
             onPressed: _reading ? null : _read,
-            child: const Text('Look'),
+            child: const Text('Go'),
           ),
       ],
     );

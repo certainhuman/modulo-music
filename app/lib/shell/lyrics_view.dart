@@ -27,8 +27,8 @@ class LyricsView extends ConsumerWidget {
     if (current.isUpcoming) {
       return const EmptyState(
         icon: Icons.lyrics_outlined,
-        title: 'Lyrics are on their way',
-        message: 'They show once the song has started.',
+        title: 'Loading lyrics…',
+        message: 'They show once the song starts.',
       );
     }
     final trackId = current.track.id;
@@ -46,17 +46,13 @@ class LyricsView extends ConsumerWidget {
               : const EmptyState(
                   icon: Icons.cloud_off,
                   title: 'Lyrics need the server',
-                  message:
-                      'Lyrics are kept on the device with the albums '
-                      'downloaded to it.',
+                  message: 'Downloaded albums keep their lyrics.',
                 ),
           data: (lyrics) => switch (lyrics) {
             null => const EmptyState(
               icon: Icons.lyrics_outlined,
               title: 'No lyrics for this song',
-              message:
-                  'None were found for it on LRCLIB or in the server\'s '
-                  'music folder.',
+              message: "None found on LRCLIB or in the server's music folder.",
             ),
             Lyrics(lines: final lines?) when lines.isNotEmpty => _TimedLyrics(
               key: ValueKey(trackId),
@@ -92,7 +88,7 @@ class _Credit extends StatelessWidget {
       child: Text(
         switch (source) {
           LyricsSource.lrclib => 'Lyrics from LRCLIB',
-          LyricsSource.file => 'Lyrics from a file beside the song',
+          LyricsSource.file => 'Lyrics from a file next to the song',
           LyricsSource.tags => 'Lyrics from the song\'s file',
         },
         style: theme.textTheme.bodySmall?.copyWith(

@@ -15,7 +15,7 @@ Future<void> showChangePasswordDialog(BuildContext context) async {
   if ((changed ?? false) && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Password changed. Other devices have to sign in again.'),
+        content: Text('Password changed. Your other devices are signed out.'),
       ),
     );
   }
@@ -52,9 +52,8 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
     final problem = switch (null) {
       _ when _current.text.isEmpty => 'Enter your current password.',
       _ when _new.text.length < _shortest =>
-        'The new password needs at least $_shortest characters.',
-      _ when _new.text != _repeated.text =>
-        'The two new passwords are not the same.',
+        'Use at least $_shortest characters.',
+      _ when _new.text != _repeated.text => "Passwords don't match.",
       _ => null,
     };
     setState(() {
@@ -72,7 +71,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
       if (mounted) {
         setState(() {
           _problem = error.code == 'invalid_credentials'
-              ? 'Your current password is not right.'
+              ? 'Current password is incorrect.'
               : error.message;
           _busy = false;
         });
@@ -119,13 +118,12 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
                 controller: _repeated,
                 obscureText: true,
                 autofillHints: const [AutofillHints.newPassword],
-                decoration: labeled('New password again'),
+                decoration: labeled('Confirm new password'),
                 onSubmitted: (_) => _change(),
               ),
               const SizedBox(height: 12),
               Text(
-                'Every other device signed in to this account will have to '
-                'sign in again.',
+                'Your other devices will be signed out.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

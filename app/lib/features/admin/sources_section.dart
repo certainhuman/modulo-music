@@ -33,8 +33,8 @@ class SourcesSection extends ConsumerWidget {
     final theme = Theme.of(context);
     final sources = ref.watch(sourcesProvider);
     return SettingsGroup(
-      title: 'Where audio comes from',
-      description: 'Sources are asked in this order. Drag to change it.',
+      title: 'Audio sources',
+      description: 'Tried in this order. Drag to reorder.',
       children: [
         switch (sources) {
           AsyncData(:final value) => ReorderableListView.builder(
@@ -98,7 +98,7 @@ class _SourceTile extends StatelessWidget {
       leading: DragHandle(index: index),
       title: Text(source.name),
       subtitle: Text(
-        source.available ? kind : '$kind. Not usable: $reason',
+        source.available ? kind : '$kind. Unavailable: $reason',
         style: source.available
             ? null
             : TextStyle(color: theme.colorScheme.error),

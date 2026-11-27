@@ -115,9 +115,8 @@ class HomePage extends ConsumerWidget {
               icon: Icons.home_outlined,
               title: 'Nothing here yet',
               message:
-                  'Add some albums and play them, or follow an artist, and '
-                  'what you play, what is new and what you might like show '
-                  'up here.',
+                  'Add albums, play music or follow artists, and this page '
+                  'fills up.',
               actionLabel: 'Find music',
               onAction: () => goToSearch(ref),
             ),

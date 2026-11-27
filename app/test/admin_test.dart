@@ -257,9 +257,9 @@ void main() {
       expect(find.text('Needs attention'), findsOneWidget);
       for (final title in [
         'yt-dlp is missing',
-        'ffmpeg cannot be run',
-        'YouTube Music is resting for streams',
-        'YouTube Music is resting for searches',
+        "ffmpeg won't run",
+        'YouTube Music paused for streams',
+        'YouTube Music paused for searches',
         'The music folder scan stopped early',
         "The server's data disk is nearly full",
       ]) {
@@ -273,7 +273,7 @@ void main() {
       );
       // Each of the two says until when it rests.
       expect(
-        find.textContaining(RegExp('^Resting until '), skipOffstage: false),
+        find.textContaining(RegExp('^Paused until '), skipOffstage: false),
         findsNWidgets(2),
       );
     });
@@ -291,7 +291,7 @@ void main() {
       await openAdministration(tester);
 
       expect(find.text('Needs attention'), findsNothing);
-      expect(find.text('Turned off as a source of audio'), findsOneWidget);
+      expect(find.text('Turned off as a source'), findsOneWidget);
       expect(find.text('Not searched'), findsOneWidget);
     });
 
@@ -303,8 +303,8 @@ void main() {
       await openAdministration(tester);
 
       await scrollTo(tester, find.text('Missing audio'));
-      expect(find.text('1 under way · 4 waiting'), findsOneWidget);
-      expect(find.text('Nothing waiting'), findsOneWidget);
+      expect(find.text('1 in progress · 4 queued'), findsOneWidget);
+      expect(find.text('Nothing queued'), findsOneWidget);
     });
 
     testWidgets('failures, each by its song, artist and reason', (
@@ -358,10 +358,7 @@ void main() {
         find.text('Video unavailable', skipOffstage: false),
         findsOneWidget,
       );
-      expect(
-        find.textContaining('can be one someone streamed or favorited'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('failed ones are named'), findsOneWidget);
       expect(find.text('Older 3', skipOffstage: false), findsNothing);
 
       await scrollTo(tester, find.text('Show all 6'));
@@ -442,7 +439,7 @@ void main() {
 
       expect(find.text('Scan now', skipOffstage: false), findsNothing);
       expect(
-        find.text('None set up (MODULO_MUSIC_DIR)', skipOffstage: false),
+        find.text('Not set up (MODULO_MUSIC_DIR)', skipOffstage: false),
         findsOneWidget,
       );
     });
@@ -458,7 +455,7 @@ void main() {
       );
       // Those it already had.
       expect(find.text('Accounts'), findsOneWidget);
-      expect(find.text('Where audio comes from'), findsOneWidget);
+      expect(find.text('Audio sources'), findsOneWidget);
       expect(find.text('Administrator · You'), findsOneWidget);
     });
 
@@ -552,7 +549,7 @@ void main() {
       await _pass(tester, 12);
 
       expect(_asked(app.server, 'storage'), greaterThan(storage));
-      expect(find.textContaining('Not up to date.'), findsNothing);
+      expect(find.textContaining("Couldn't refresh."), findsNothing);
     });
 
     testWidgets('without blinking while what failed is asked for again', (
@@ -599,13 +596,13 @@ void main() {
       await _pass(tester, 6);
       expect(find.text('Modulo 0.1.0'), findsOneWidget);
       expect(
-        find.text('Not up to date. The database is busy.'),
+        find.text("Couldn't refresh. The database is busy."),
         findsOneWidget,
       );
 
       app.server.statusFailure = null;
       await _pass(tester, 6);
-      expect(find.textContaining('Not up to date.'), findsNothing);
+      expect(find.textContaining("Couldn't refresh."), findsNothing);
     });
 
     testWidgets('failures too, when a queue has moved', (tester) async {
@@ -641,7 +638,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(app.server.scansStarted, 1);
-      expect(find.text('Being scanned now'), findsOneWidget);
+      expect(find.text('Scanning…'), findsOneWidget);
       final button = tester.widget<ButtonStyleButton>(
         find.ancestor(
           of: find.text('Scan now'),
@@ -680,7 +677,7 @@ void main() {
 
         expect(find.text('Administrator · You'), findsOneWidget);
         expect(
-          find.textContaining('1 device · Seen 5 min ago · Created '),
+          find.textContaining('1 device · Last seen 5 min ago · Created '),
           findsNWidgets(2),
         );
         expect(find.byTooltip('Change sam'), findsOneWidget);
@@ -831,26 +828,23 @@ void main() {
       expect(find.text("Reset sam's password"), findsOneWidget);
       expect(
         find.textContaining(
-          'you included, can sign in as them and see their private library, '
-          'favorites, playlists and plays.',
+          'including you, can sign in as them and see their library, '
+          'favorites, playlists and history.',
         ),
         findsOneWidget,
       );
 
       await tester.enterText(field('New password'), 'short');
       await _press(tester, 'Reset');
-      expect(
-        find.text('The new password needs at least 8 characters.'),
-        findsOneWidget,
-      );
+      expect(find.text('Use at least 8 characters.'), findsOneWidget);
 
       await tester.enterText(field('New password'), 'another password');
-      await tester.enterText(field('New password again'), 'another passwork');
+      await tester.enterText(field('Confirm new password'), 'another passwork');
       await _press(tester, 'Reset');
-      expect(find.text('The two passwords are not the same.'), findsOneWidget);
+      expect(find.text("Passwords don't match."), findsOneWidget);
       expect(sam.password, 'long enough');
 
-      await tester.enterText(field('New password again'), 'another password');
+      await tester.enterText(field('Confirm new password'), 'another password');
       await _press(tester, 'Reset');
       expect(sam.password, 'another password');
       expect(server.sessions.values, isNot(contains('sam')));

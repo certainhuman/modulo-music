@@ -140,7 +140,10 @@ void main() {
 
     await _fromTrackMenu(tester, 'Airbag', 'Play next');
 
-    expect(find.text('Nothing of "Airbag" can be played now.'), findsOneWidget);
+    expect(
+      find.text('Nothing in "Airbag" can be played right now.'),
+      findsOneWidget,
+    );
     expect(_queued(tester), ['Paranoid Android']);
   });
 
@@ -226,14 +229,14 @@ void main() {
       await tester.tap(inPlayer(find.text('Clear')));
       await tester.pumpAndSettle();
       expect(_playback(tester).upNext, isEmpty);
-      expect(inPlayer(find.textContaining('Nothing. "Play next"')), findsOne);
+      expect(inPlayer(find.textContaining('Empty. Add songs')), findsOne);
     });
 
     testWidgets('shuffles what is up next and repeats', (tester) async {
       final app = await withSomethingUpNext(tester);
       final before = _queued(tester);
 
-      await tester.tap(find.byTooltip('Shuffle up next'));
+      await tester.tap(find.byTooltip('Shuffle'));
       await tester.pumpAndSettle();
       expect(_playback(tester).shuffled, isTrue);
       expect(_playback(tester).current!.track.title, 'Paranoid Android');
@@ -242,15 +245,15 @@ void main() {
         before.take(_playback(tester).index + 1),
       );
       expect(_queued(tester)..sort(), [...before]..sort());
-      expect(find.byTooltip('Put up next back in order'), findsOneWidget);
+      expect(find.byTooltip('Turn off shuffle'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Repeat: off'));
       await tester.pumpAndSettle();
       expect(app.engine.repeat, Repeat.all);
-      await tester.tap(find.byTooltip('Repeat: everything'));
+      await tester.tap(find.byTooltip('Repeat: all'));
       await tester.pumpAndSettle();
       expect(app.engine.repeat, Repeat.one);
-      expect(find.byTooltip('Repeat: this track'), findsOneWidget);
+      expect(find.byTooltip('Repeat: one'), findsOneWidget);
     });
 
     testWidgets('names in it lead to their pages, and it makes way', (
@@ -276,13 +279,13 @@ void main() {
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byTooltip('Shuffle up next'), findsOneWidget);
+      expect(find.byTooltip('Shuffle'), findsOneWidget);
 
       await tester.tap(orPlayerIcon('Up next', find.text('Up next')));
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Nothing. "Play next"'), findsOneWidget);
+      expect(find.textContaining('Empty. Add songs'), findsOneWidget);
     });
   });
 }

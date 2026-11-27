@@ -19,8 +19,8 @@ class PublicAddressCard extends ConsumerWidget {
     return SettingsGroup(
       title: 'Public address',
       description:
-          'Where people outside reach this server. Share links are made '
-          'with it.',
+          'How people outside your network reach this server. Share links '
+          'use it.',
       children: cardContent(
         context,
         address,
@@ -108,9 +108,8 @@ class _AddressFieldState extends ConsumerState<_AddressField> {
                 hintText: environment ?? 'https://music.example.org',
                 helperText: problem == null
                     ? environment == null
-                          ? 'Empty, links use the address this app reaches '
-                                'the server at.'
-                          : 'Empty, links use MODULO_PUBLIC_URL.'
+                          ? "Empty: links use this app's server address."
+                          : 'Empty: links use MODULO_PUBLIC_URL.'
                     : null,
                 errorText: problem,
                 helperMaxLines: 2,

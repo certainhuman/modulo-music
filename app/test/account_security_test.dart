@@ -24,7 +24,10 @@ Future<void> _changePassword(
 }) async {
   await tester.enterText(field('Current password'), current);
   await tester.enterText(field('New password'), replacement);
-  await tester.enterText(field('New password again'), repeated ?? replacement);
+  await tester.enterText(
+    field('Confirm new password'),
+    repeated ?? replacement,
+  );
   await tester.tap(find.widgetWithText(FilledButton, 'Change'));
   await tester.pumpAndSettle();
 }
@@ -49,7 +52,7 @@ void main() {
       expect(server.sessions, contains(FakeServer.adminToken));
       expect(find.byType(AlertDialog), findsNothing);
       expect(
-        find.text('Password changed. Other devices have to sign in again.'),
+        find.text('Password changed. Your other devices are signed out.'),
         findsOneWidget,
       );
     });
@@ -64,7 +67,7 @@ void main() {
         replacement: 'a brand new password',
       );
 
-      expect(find.text('Your current password is not right.'), findsOneWidget);
+      expect(find.text('Current password is incorrect.'), findsOneWidget);
       expect(app.server.accounts['admin']!.password, FakeServer.adminPassword);
       // Still signed in: a wrong password is not a lost session.
       expect(find.byType(Sidebar), findsOneWidget);
@@ -83,10 +86,7 @@ void main() {
         repeated: 'a brand new pasword',
       );
 
-      expect(
-        find.text('The two new passwords are not the same.'),
-        findsOneWidget,
-      );
+      expect(find.text("Passwords don't match."), findsOneWidget);
       expect(
         app.server.requests.where((url) => url.path == '/api/v1/auth/password'),
         isEmpty,
@@ -179,7 +179,7 @@ void main() {
           'http://music.example.com:4650',
         ),
       );
-      expect(find.textContaining('not encrypted'), findsOneWidget);
+      expect(find.textContaining("isn't encrypted"), findsOneWidget);
 
       await tester.enterText(
         field('Server address'),
@@ -187,7 +187,7 @@ void main() {
       );
       await tester.tap(find.widgetWithText(OutlinedButton, 'Connect'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('not encrypted'), findsNothing);
+      expect(find.textContaining("isn't encrypted"), findsNothing);
     });
   });
 }

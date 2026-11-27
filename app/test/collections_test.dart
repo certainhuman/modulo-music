@@ -462,7 +462,7 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await _show(tester, 'Playlists');
       await _open(tester, 'Mix');
-      final handles = find.byTooltip('Drag to move');
+      final handles = find.byTooltip('Drag to reorder');
       expect(handles, findsNWidgets(3));
 
       // The first, dragged well past the last.
@@ -498,7 +498,7 @@ void main() {
       server.collectionsBroken = true;
 
       await tester.drag(
-        find.byTooltip('Drag to move').first,
+        find.byTooltip('Drag to reorder').first,
         const Offset(0, 500),
       );
       await tester.pumpAndSettle();
@@ -704,7 +704,7 @@ void main() {
       expect(tester.takeException(), isNull);
       // The last row is under the playlist's header, down the page.
       await scrollTo(tester, find.text('Paranoid Android'));
-      expect(find.byTooltip('Drag to move'), findsNWidgets(3));
+      expect(find.byTooltip('Drag to reorder'), findsNWidgets(3));
     });
 
     testWidgets('the player has the heart and the playlists under the thumb', (
@@ -836,7 +836,7 @@ void main() {
       await _open(tester, 'Mix');
 
       expect(_titles(tester), ['Paranoid Android', 'Night Drive']);
-      expect(find.byTooltip('Drag to move'), findsNothing);
+      expect(find.byTooltip('Drag to reorder'), findsNothing);
       // Its songs can still be queued, but it cannot be changed.
       await tester.tap(find.byTooltip('Playlist options'));
       await tester.pumpAndSettle();

@@ -86,7 +86,7 @@ class _ServerCardState extends ConsumerState<ServerCard> {
             direct: status.youtubeEnabled ? status.streams : null,
             otherwise: status.youtubeEnabled
                 ? 'Not asked directly'
-                : 'Turned off as a source of audio',
+                : 'Turned off as a source',
           ),
           _DirectTile(
             title: 'YouTube Music for searches',
@@ -134,8 +134,8 @@ class _ToolTile extends StatelessWidget {
       subtitle: Text(switch (tool.state) {
         ToolState.ready => 'Version ${tool.version ?? 'unknown'}',
         ToolState.notSet => 'Not set up ($variable)',
-        ToolState.notFound => 'Not where $variable says it is',
-        ToolState.failed => 'There, but it will not run',
+        ToolState.notFound => 'Not found at $variable',
+        ToolState.failed => "Found, but won't run",
       }),
     );
   }
@@ -160,18 +160,15 @@ class _DirectTile extends StatelessWidget {
     final (icon, words) = switch (direct?.state) {
       null => (Icons.remove_circle_outline, otherwise),
       DirectState.answering => (Icons.check_circle_outline, 'Working'),
-      DirectState.untried => (Icons.schedule, 'Not asked yet'),
-      DirectState.unreachable => (
-        Icons.cloud_off,
-        'Could not be reached when last asked',
-      ),
+      DirectState.untried => (Icons.schedule, 'Not used yet'),
+      DirectState.unreachable => (Icons.cloud_off, 'Unreachable last time'),
       DirectState.refusing => (
         Icons.warning_amber,
-        'Refused when last asked. Three times in a row and it rests.',
+        'Refused last time. Pauses after 3 refusals in a row.',
       ),
       DirectState.resting => (
         Icons.pause_circle_outline,
-        'Resting until '
+        'Paused until '
             '${clockTime(context, DateTime.now().add(direct!.restingFor ?? Duration.zero))}',
       ),
     };

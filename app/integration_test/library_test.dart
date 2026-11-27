@@ -104,7 +104,7 @@ void main() {
       await saveScreenshot(tester, 'library-1-albums');
 
       // In order by year, and filtered.
-      await tester.tap(find.byTooltip('Order'));
+      await tester.tap(find.byTooltip('Sort'));
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(
         find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, 'Year'),
@@ -178,7 +178,7 @@ void main() {
         () =>
             shown(find.text('Paranoid Android')) || shown(find.text('15 Step')),
       );
-      await tester.tap(find.byTooltip('Order'));
+      await tester.tap(find.byTooltip('Sort'));
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(
         find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, 'Title'),

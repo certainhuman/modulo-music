@@ -88,8 +88,7 @@ class AlbumPreviewPage extends ConsumerWidget {
             const EmptyState(
               icon: Icons.cloud_off,
               title: 'This album needs the server',
-              message:
-                  'An album not in the library is looked up on the server.',
+              message: 'Albums outside your library load from the server.',
             ),
           )
         else

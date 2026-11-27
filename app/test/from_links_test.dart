@@ -272,7 +272,7 @@ void main() {
       ),
       'https://example.com/song',
     );
-    await tester.tap(find.text('Look'));
+    await tester.tap(find.text('Go'));
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -288,7 +288,7 @@ void main() {
       ),
       'https://music.youtube.com/watch?v=qj9kRCH6VY0',
     );
-    await tester.tap(find.text('Look'));
+    await tester.tap(find.text('Go'));
     await tester.pumpAndSettle();
     expect(find.text('A New Beginning'), findsOneWidget);
     await tester.tap(find.text('Add to your library').last);

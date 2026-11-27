@@ -174,9 +174,8 @@ class _UpgradesPageState extends ConsumerState<UpgradesPage> {
                       ),
                       if (!online)
                         note(
-                          'Looking for better audio is the server\'s doing. '
-                          'What you asked for shows here once it can be '
-                          'reached.',
+                          'Upgrades run on the server. They show here once '
+                          "it's reachable.",
                         )
                       else if (items == null)
                         switch (upgrades) {
@@ -190,9 +189,8 @@ class _UpgradesPageState extends ConsumerState<UpgradesPage> {
                         if (!upgrades.value!.isAvailable) note(nowhereToLook),
                         if (items.isEmpty)
                           note(
-                            'None in the last week. Find better audio for a '
-                            "song from its menu, or for an album from its "
-                            "page's menu.",
+                            'None this week. Find better audio from a '
+                            "song's or album's menu.",
                           ),
                         ...rows(underWay),
                         ...rows(waiting),

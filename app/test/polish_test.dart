@@ -121,6 +121,9 @@ void main() {
         containsAllInOrder(['Account', 'Server', 'Playback', 'On this device']),
       );
 
+      // Above the player bar, which covers the end of the page.
+      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Louder'));
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, 'Louder'));
       await tester.pumpAndSettle();
       final louder = tester.widget<ChoiceChip>(

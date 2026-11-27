@@ -513,7 +513,7 @@ class LinkPreviewPage extends ConsumerWidget {
               title: place.isPlaylist
                   ? 'This playlist needs the server'
                   : 'This album needs the server',
-              message: 'What YouTube Music has is read on the server.',
+              message: 'YouTube Music loads through the server.',
             ),
           )
         else
@@ -780,7 +780,7 @@ class _Header extends ConsumerWidget {
       builder: (context) => AlertDialog(
         title: Text('Delete "${place.title}"?'),
         content: const Text(
-          'The playlist saved from here is deleted for good.',
+          "The saved playlist is deleted. This can't be undone.",
         ),
         actions: [
           TextButton(

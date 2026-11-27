@@ -754,7 +754,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       // Said already: the device controlled is out of touch, or the
       // party's host does not let those listening add songs.
       if (state.remote != null || _following) return;
-      say('Nothing of "$what" can be played now.');
+      say('Nothing in "$what" can be played right now.');
     } else if (wasPlaying) {
       say(next ? 'Playing "$what" next.' : 'Added "$what" to the queue.');
     }
@@ -1308,7 +1308,7 @@ class PlaybackController extends Notifier<PlaybackState> {
         return;
       }
       if (queued.isEmpty && first == null) {
-        throw const ServerException('Radio found nothing like it just now.');
+        throw const ServerException("Radio couldn't find similar songs.");
       }
       if (recording != null) await server.ready(recording);
       await playList(

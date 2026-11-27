@@ -18,8 +18,7 @@ enum Repeat {
 class PlaybackBlocked implements Exception {
   const PlaybackBlocked();
 
-  static const message =
-      "Press Play on Modulo's page: this browser won't start sound by itself.";
+  static const message = 'Press Play: this browser blocks sound until you do.';
 
   @override
   String toString() => message;

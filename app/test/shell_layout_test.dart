@@ -152,7 +152,7 @@ void main() {
       expect(_inSidebar(find.text('Your library')), findsOneWidget);
 
       // The chevron beside it folds it, and is remembered so.
-      await tester.tap(find.byTooltip('Fold your library away'));
+      await tester.tap(find.byTooltip('Collapse library'));
       await tester.pumpAndSettle();
       expect(_inSidebar(find.text('Your library')), findsNothing);
       expect(app.preferences.getBool('sidebar_collapsed'), isTrue);
@@ -165,7 +165,7 @@ void main() {
       expect(currentSection(tester), Destination.library);
       expect(_inSidebar(find.text('Your library')), findsNothing);
 
-      await tester.tap(find.byTooltip('Show your library'));
+      await tester.tap(find.byTooltip('Expand library'));
       await tester.pumpAndSettle();
       expect(_inSidebar(find.text('Your library')), findsOneWidget);
       expect(app.preferences.getBool('sidebar_collapsed'), isFalse);
@@ -244,7 +244,7 @@ void main() {
         ),
       );
       final library = tile('Your library');
-      final unfold = tile('Show your library');
+      final unfold = tile('Expand library');
       final cover = tile('Favorite songs');
 
       expect(library.left, cover.left);
@@ -410,7 +410,7 @@ void main() {
 
       expect(_inSidebar(find.text('Your library')), findsNothing);
       // There is no room to unfold it.
-      expect(find.byTooltip('Show your library'), findsNothing);
+      expect(find.byTooltip('Expand library'), findsNothing);
     });
 
     testWidgets('folds and unfolds in one smooth movement: its words go '
@@ -439,7 +439,7 @@ void main() {
       }
 
       double shown(String text) => shownOf(_inSidebar(find.text(text)));
-      final chevron = find.byTooltip('Show your library');
+      final chevron = find.byTooltip('Expand library');
 
       // Where the icons and the first cover are across.
       List<double> icons() => [
@@ -497,7 +497,7 @@ void main() {
         return widths;
       }
 
-      await tester.tap(find.byTooltip('Fold your library away'));
+      await tester.tap(find.byTooltip('Collapse library'));
       final folding = await go();
       expect(folding.last, SidebarLayout.collapsedWidth);
       for (var frame = 1; frame < folding.length; frame++) {
@@ -511,13 +511,13 @@ void main() {
       // At rest, only the folded layout is there.
       expect(_inSidebar(find.text('Your library')), findsNothing);
       expect(_inSidebar(find.text('Search')), findsNothing);
-      expect(find.byTooltip('Show your library'), findsOneWidget);
+      expect(find.byTooltip('Expand library'), findsOneWidget);
       expect(
         tester.getSize(page).width,
         pageBeside + unfolded - SidebarLayout.collapsedWidth,
       );
 
-      await tester.tap(find.byTooltip('Show your library'));
+      await tester.tap(find.byTooltip('Expand library'));
       final unfolding = await go();
       expect(unfolding.last, unfolded);
       for (var frame = 1; frame < unfolding.length; frame++) {
@@ -528,7 +528,7 @@ void main() {
       expect(chevronFading, greaterThanOrEqualTo(6));
       expect(shown('Search'), 1);
       expect(shown('Favorite songs'), 1);
-      expect(find.byTooltip('Show your library'), findsNothing);
+      expect(find.byTooltip('Expand library'), findsNothing);
       expect(tester.getSize(page).width, pageBeside);
     });
 
@@ -604,10 +604,10 @@ void main() {
       }
 
       expect(across(), 5);
-      await tester.tap(find.byTooltip('Fold your library away'));
+      await tester.tap(find.byTooltip('Collapse library'));
       await go();
       expect(across(), 6);
-      await tester.tap(find.byTooltip('Show your library'));
+      await tester.tap(find.byTooltip('Expand library'));
       await go();
       expect(across(), 5);
     });
@@ -652,17 +652,17 @@ void main() {
       final page = find.byType(CurrentPage);
       final pageBeside = tester.getSize(page).width;
 
-      await tester.tap(find.byTooltip('Fold your library away'));
+      await tester.tap(find.byTooltip('Collapse library'));
       await tester.pump();
       expect(tester.getSize(sidebar).width, SidebarLayout.collapsedWidth);
       expect(_inSidebar(find.text('Your library')), findsNothing);
-      expect(find.byTooltip('Show your library'), findsOneWidget);
+      expect(find.byTooltip('Expand library'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Show your library'));
+      await tester.tap(find.byTooltip('Expand library'));
       await tester.pump();
       expect(tester.getSize(sidebar).width, SidebarLayout.defaultWidth);
       expect(_inSidebar(find.text('Your library')), findsOneWidget);
-      expect(find.byTooltip('Show your library'), findsNothing);
+      expect(find.byTooltip('Expand library'), findsNothing);
       expect(tester.getSize(page).width, pageBeside);
     });
   });

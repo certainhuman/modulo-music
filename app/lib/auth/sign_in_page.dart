@@ -214,14 +214,12 @@ class _InTheClearWarning extends ConsumerWidget {
           Expanded(
             child: Text(
               page
-                  ? 'This page is not encrypted, so your password and music '
-                        'would cross the internet where others could read '
-                        'them. A server outside your own network should be '
-                        'reached through an https:// address.'
-                  : 'This address is not encrypted, so your password and '
-                        'music would cross the internet where others could '
-                        'read them. Use an https:// address for a server '
-                        'outside your own network.',
+                  ? "This page isn't encrypted, so others could read your "
+                        'password and music. Use an https:// address for a '
+                        'server outside your network.'
+                  : "This address isn't encrypted, so others could read "
+                        'your password and music. Use https:// for a server '
+                        'outside your network.',
               style: theme.textTheme.bodySmall,
             ),
           ),
@@ -244,8 +242,8 @@ class _KeptDownloads extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final (tracks, stay, them) = kept.tracks == 1
-        ? ('1 track', 'stays', 'it')
-        : ('${kept.tracks} tracks', 'stay', 'them');
+        ? ('downloaded track', 'stays', 'it')
+        : ('${kept.tracks} downloaded tracks', 'stay', 'them');
     // Named only when it is not the server chosen above.
     final server = ref.watch(serverUrlProvider).toString() == kept.server
         ? ''
@@ -263,9 +261,8 @@ class _KeptDownloads extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '$tracks downloaded by ${kept.username}$server $stay on '
-                  'this device until $day, for when that account signs in '
-                  'again. Signing in as anyone else removes $them.',
+                  "${kept.username}'s $tracks$server $stay on this device "
+                  'until $day. Signing in as someone else removes $them.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.textSecondary,
                   ),
@@ -311,9 +308,7 @@ class _Account extends ConsumerWidget {
         .when(
           loading: () => const Padding(
             padding: EdgeInsets.all(Space.xl),
-            child: Center(
-              child: SmallSpinner(size: 28, label: 'Asking the server'),
-            ),
+            child: Center(child: SmallSpinner(size: 28, label: 'Connecting…')),
           ),
           error: (error, _) => _Problem(
             message: '$error',
@@ -362,7 +357,7 @@ class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
       _ when username.isEmpty => 'Enter a username.',
       _ when password.isEmpty => 'Enter a password.',
       _ when widget.firstAccount && password != _repeated.text =>
-        'The two passwords are not the same.',
+        "Passwords don't match.",
       _ => null,
     };
     setState(() {
@@ -402,8 +397,8 @@ class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
             Text('Create the first account', style: theme.textTheme.titleLarge),
             const SizedBox(height: 4),
             Text(
-              'This server has no accounts yet. The one you create now will '
-              'be its administrator.',
+              'This server has no accounts yet. This one will be its '
+              'administrator.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -446,7 +441,7 @@ class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
               obscureText: true,
               autofillHints: const [AutofillHints.newPassword],
               decoration: const InputDecoration(
-                labelText: 'Password again',
+                labelText: 'Confirm password',
                 prefixIcon: Icon(Icons.lock_outline),
               ),
               onSubmitted: (_) => _submit(),

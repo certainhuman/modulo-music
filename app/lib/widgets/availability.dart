@@ -15,7 +15,7 @@ enum Availability {
   none(
     icon: Icons.music_off_outlined,
     label: 'No audio',
-    explanation: 'Your server has no audio for it, and cannot stream it',
+    explanation: "Your server can't get audio for it",
   ),
 
   /// The server streams it from a source when it plays, keeping no copy of
@@ -23,14 +23,14 @@ enum Availability {
   streams(
     icon: Icons.sensors,
     label: 'Streams',
-    explanation: 'Streams when it plays. Your server has no copy yet',
+    explanation: 'Streams when played. Not on your server yet',
   ),
 
   /// The server is getting audio for it.
   gettingAudio(
     icon: Icons.cloud_download_outlined,
     label: 'Getting audio',
-    explanation: 'Your server is getting its audio',
+    explanation: 'Your server is getting the audio',
   ),
 
   /// The server has its audio.
@@ -59,7 +59,7 @@ enum Availability {
   notDownloaded(
     icon: Icons.cloud_off_outlined,
     label: 'Not downloaded',
-    explanation: 'Not downloaded. It plays when your server is back',
+    explanation: 'Not downloaded. Plays when your server is back',
   );
 
   const Availability({
@@ -143,7 +143,7 @@ CoverBadge? albumBadge({
   if (tracks != null && tracks > 0 && tracksWithAudio == 0) {
     return (
       icon: Availability.streams.icon,
-      label: 'Streams when it plays. Your server has none of it yet',
+      label: 'Streams when played. None of it is on your server yet',
       muted: true,
     );
   }

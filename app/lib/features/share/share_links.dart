@@ -126,7 +126,7 @@ Future<void> makeShareLink(Acting acting, ShareKind kind, String id) async {
               onPressed: () => openSharedLinksIn(container, linkId: link.id),
             )
           : actionToast(
-              'Link made · $lasts',
+              'Link created · $lasts',
               label: 'Copy',
               onPressed: () => Clipboard.setData(ClipboardData(text: url)),
             ),

@@ -483,7 +483,7 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
             const SizedBox(width: 4),
             if (ordered)
               PopupMenuButton<VoidCallback>(
-                tooltip: 'Order',
+                tooltip: 'Sort',
                 icon: const Icon(Icons.sort),
                 onSelected: (run) => run(),
                 itemBuilder: (context) => switch (view) {
@@ -576,10 +576,8 @@ class _NothingSaved extends StatelessWidget {
   Widget build(BuildContext context) {
     return const EmptyState(
       icon: Icons.cloud_off,
-      title: 'Nothing is downloaded to this device',
-      message:
-          'Albums you download while connected can be played without the '
-          'server.',
+      title: 'No downloads',
+      message: 'Download albums to play them offline.',
     );
   }
 }
@@ -973,8 +971,8 @@ class _PlaylistsView extends ConsumerWidget {
         ? Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              'Playlists you make are kept here. Add tracks to one from '
-              'the menu at the end of a track.',
+              "Your playlists show up here. Add songs from a song's ⋯ "
+              'menu.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -1106,8 +1104,8 @@ class _NoPlaylists extends StatelessWidget {
   Widget build(BuildContext context) {
     return const EmptyState(
       icon: Icons.cloud_off,
-      title: 'No playlists are downloaded to this device',
-      message: 'Playlists you have opened while connected show up here.',
+      title: 'No downloaded playlists',
+      message: 'Playlists you open online show up here.',
     );
   }
 }
@@ -1192,8 +1190,8 @@ Widget _noAlbums(WidgetRef ref) => EmptyState(
   icon: Icons.library_music_outlined,
   title: 'Your library is empty',
   message:
-      'Find albums to add under Search. Music in the server\'s '
-      'folder shows up here too.',
+      "Add albums from Search. Music in the server's folder shows up "
+      'here too.',
   actionLabel: 'Find music',
   onAction: () => goToSearch(ref),
 );
@@ -1412,9 +1410,7 @@ class _Artists extends ConsumerWidget {
         empty: EmptyState(
           icon: Icons.person_outline,
           title: 'No artists yet',
-          message:
-              'The artists of the albums you add are here, and those you '
-              'follow from their pages.',
+          message: 'Artists from your albums, and those you follow.',
           actionLabel: 'Find music',
           onAction: () => goToSearch(ref),
         ),
@@ -1617,7 +1613,7 @@ class _NoSongs extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => EmptyState(
     icon: Icons.music_note_outlined,
     title: 'No songs yet',
-    message: 'The songs of the albums you add are here.',
+    message: 'Songs from your albums show up here.',
     actionLabel: 'Find music',
     onAction: () => goToSearch(ref),
   );
@@ -1693,7 +1689,7 @@ class _SavedChip extends ConsumerWidget {
     final online = ref.watch(onlineProvider);
     final selected = options.savedOnly || !online;
     return FilterChip(
-      tooltip: 'Only what is downloaded to this device',
+      tooltip: 'Only downloads',
       avatar: Icon(
         Availability.downloaded.icon,
         size: 18,

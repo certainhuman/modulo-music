@@ -53,7 +53,7 @@ void main() {
       await tester.sendEventToBinding(wheel.removePointer());
 
       // Unfolded, the list has its scroll bar, as lists do here.
-      await tester.tap(find.byTooltip('Show your library'));
+      await tester.tap(find.byTooltip('Expand library'));
       await tester.pumpAndSettle();
       expect(scrollbars, findsWidgets);
     },

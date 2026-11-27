@@ -66,10 +66,7 @@ void main() {
       words({'step': 'found', 'ahead': 1}).text,
       'Better copy found · 2nd to download',
     );
-    expect(
-      words({'step': 'checking'}).text,
-      'Checking and putting it in place…',
-    );
+    expect(words({'step': 'checking'}).text, 'Checking and saving…');
 
     expect(stageWords(_fetching(null)).text, 'Asking Soulseek…');
     expect(
@@ -90,17 +87,17 @@ void main() {
     );
     expect(
       stageWords(_fetching({'state': 'metadata'})).text,
-      'Finding out what the torrent holds…',
+      'Reading the torrent…',
     );
     expect(
       stageWords(
         _fetching({'state': 'stalled', 'done_bytes': 21, 'total_bytes': 50}),
       ).text,
-      'Stalled at 42% · nobody sharing it is reachable',
+      'Stalled at 42% · no one sharing it is online',
     );
     expect(
       stageWords(_fetching({'state': 'stalled'})).text,
-      'Stalled · nobody sharing it is reachable',
+      'Stalled · no one sharing it is online',
     );
     expect(
       stageWords(
@@ -263,14 +260,14 @@ void main() {
     );
     expect(
       endedNote([item('Airbag', 'done'), item('Lucky', 'failed')]),
-      '1 upgraded, 1 not',
+      '1 upgraded, 1 unchanged',
     );
     // Beside "Upgrades" in the account menu, in a word or two.
     expect(endedBrief([item('Airbag', 'done')]), '1 upgraded');
     expect(endedBrief([item('Airbag', 'failed')]), '1 not upgraded');
     expect(
       endedBrief([item('Airbag', 'done'), item('Lucky', 'failed')]),
-      '1 upgraded, 1 not',
+      '1 upgraded, 1 unchanged',
     );
   });
 

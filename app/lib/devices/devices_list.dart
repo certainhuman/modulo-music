@@ -359,16 +359,14 @@ class DevicesList extends ConsumerWidget {
       for (final device in others) otherRow(device),
       if (!online)
         _Note(
-          'Your other devices show up here when the server can be '
-          'reached.',
+          'Your other devices show up when the server is reachable.',
           color: colors.textSecondary,
         )
       else if (!devices.connected)
-        _Note('Looking for your other devices.', color: colors.textSecondary)
+        _Note('Looking for devices…', color: colors.textSecondary)
       else if (others.isEmpty)
         _Note(
-          'Open Modulo on another device signed in as you, and it shows '
-          'up here.',
+          'Sign in to Modulo on another device to see it here.',
           color: colors.textSecondary,
         ),
     ];

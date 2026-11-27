@@ -46,8 +46,8 @@ final albumUpgradeProvider = FutureProvider.autoDispose
 
 //// What is said where the server has no source of better audio turned on.
 const nowhereToLook =
-    'This server has nowhere to look for better audio. An administrator can '
-    'turn on Soulseek or Prowlarr in Administration.';
+    'No source of better audio is set up. An administrator can turn on '
+    'Soulseek or Prowlarr in Administration.';
 
 /// Why the server would not, as the app puts it.
 String _refusal(ServerException error) =>
@@ -153,7 +153,7 @@ class _UpgradeDetailState extends ConsumerState<UpgradeDetail> {
         alignment: AlignmentDirectional.centerStart,
         child: WaitingMark(
           color: Theme.of(context).colorScheme.primary,
-          label: 'Finding out how it is going',
+          label: 'Checking progress…',
         ),
       ),
     };
@@ -280,7 +280,7 @@ class _UpgradeDetailState extends ConsumerState<UpgradeDetail> {
                       label: Text(
                         status.state == null
                             ? 'Find better audio'
-                            : 'Look again',
+                            : 'Search again',
                       ),
                       onPressed: _busy
                           ? null
@@ -464,7 +464,7 @@ class _OfferTile extends StatelessWidget {
       ?offer.quality,
       if (size != null) megabytes(size),
       ?offer.detail,
-      if (!offer.better) 'not better than now',
+      if (!offer.better) 'no better than now',
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),

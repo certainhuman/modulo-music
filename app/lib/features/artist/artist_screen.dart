@@ -484,7 +484,7 @@ class _DiscographyState extends ConsumerState<_Discography> {
             child: EmptyState(
               icon: Icons.album_outlined,
               title: 'Nothing released',
-              message: '${artist.releasesFrom} lists no releases of theirs.',
+              message: '${artist.releasesFrom} lists no releases.',
             ),
           ),
         const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
@@ -517,8 +517,8 @@ class _FromLibrary extends ConsumerWidget {
           hasScrollBody: false,
           child: EmptyState(
             icon: Icons.album_outlined,
-            title: 'No albums of theirs',
-            message: 'The library has their songs only on others\' albums.',
+            title: 'No albums',
+            message: "Their songs are only on other artists' albums.",
           ),
         )
       else

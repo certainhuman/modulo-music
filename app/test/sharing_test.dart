@@ -45,7 +45,7 @@ void main() {
 
       await _open(tester, 'Sam\'s Mix');
       expect(find.text('Night Drive'), findsOneWidget);
-      expect(find.byTooltip('Drag to move'), findsNothing);
+      expect(find.byTooltip('Drag to reorder'), findsNothing);
       await tester.tap(
         find.descendant(
           of: _row('Night Drive'),
@@ -60,7 +60,7 @@ void main() {
       await tester.tap(find.byTooltip('Playlist options'));
       await tester.pumpAndSettle();
       expect(find.text('Save a copy'), findsOneWidget);
-      expect(find.text('Stop seeing it'), findsOneWidget);
+      expect(find.text('Remove'), findsOneWidget);
       expect(find.text('Rename'), findsNothing);
       expect(find.text('Share…'), findsNothing);
     },
@@ -82,7 +82,7 @@ void main() {
     final mine = server.playlistsOf['admin']!.single;
     expect(mine.name, 'Mine now');
     expect(mine.trackIds, [nightDriveTrackId]);
-    expect(find.text('Saved "Mine now" among your playlists.'), findsOneWidget);
+    expect(find.text('Saved "Mine now" to your playlists.'), findsOneWidget);
   });
 
   testWidgets('a shared playlist can be put out of sight', (tester) async {
@@ -92,7 +92,7 @@ void main() {
     await _showPlaylists(tester);
     await _open(tester, 'Sam\'s Mix');
 
-    await _playlistMenu(tester, 'Stop seeing it');
+    await _playlistMenu(tester, 'Remove');
 
     expect(server.shares[theirs.id], isEmpty);
     expect(find.text('Sam\'s Mix'), findsNothing);
@@ -113,7 +113,7 @@ void main() {
     await _showPlaylists(tester);
     await _open(tester, 'Sam\'s Mix');
 
-    expect(find.byTooltip('Drag to move'), findsOneWidget);
+    expect(find.byTooltip('Drag to reorder'), findsOneWidget);
   });
 
   testWidgets('only playlists that can be changed are offered to add to', (

@@ -145,10 +145,15 @@ void main() {
     expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     expect(find.text('Standard'), findsOneWidget);
 
+    // Above the player bar, which covers the end of the page.
+    await tester.ensureVisible(find.text('Louder'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Louder'));
     await tester.pumpAndSettle();
     expect(app.preferences.getString('leveling_target'), 'louder');
 
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(toggle).value, isFalse);

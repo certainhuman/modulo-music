@@ -76,7 +76,7 @@ class DragHandle extends StatelessWidget {
   Widget build(BuildContext context) => ReorderableDragStartListener(
     index: index,
     child: const Tooltip(
-      message: 'Drag to move',
+      message: 'Drag to reorder',
       child: Padding(
         padding: EdgeInsets.all(8),
         child: Icon(Icons.drag_handle),

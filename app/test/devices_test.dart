@@ -439,9 +439,7 @@ void main() {
     await pumpApp(tester, desktop, server: server);
     await _openDevices(tester);
     expect(
-      find.text(
-        'Your other devices show up here when the server can be reached.',
-      ),
+      find.text('Your other devices show up when the server is reachable.'),
       findsOneWidget,
     );
     expect(find.text('studio-pc'), findsNothing);
@@ -466,7 +464,7 @@ void main() {
     await tester.pump(const Duration(seconds: 70));
     expect(server.devices.connects, 1);
     await _openDevices(tester);
-    expect(find.text('Looking for your other devices.'), findsOneWidget);
+    expect(find.text('Looking for devices…'), findsOneWidget);
   });
 
   testWidgets('a server that fails to connect is tried again', (tester) async {
@@ -523,7 +521,7 @@ void main() {
     await tester.enterText(field('Name'), '  ');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Give it a name.'), findsOneWidget);
+    expect(find.text('Enter a name.'), findsOneWidget);
 
     await tester.enterText(field('Name'), 'Kitchen');
     await tester.tap(find.text('Save'));

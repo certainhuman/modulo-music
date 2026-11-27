@@ -104,8 +104,8 @@ class SharedLinksPage extends ConsumerWidget {
                         ),
                       if (!online)
                         note(
-                          'Links are the server\'s. They show here once '
-                          'it can be reached.',
+                          'Links live on the server. They show here once '
+                          "it's reachable.",
                         )
                       else if (items == null)
                         switch (links) {
@@ -117,8 +117,8 @@ class SharedLinksPage extends ConsumerWidget {
                         }
                       else if (items.isEmpty)
                         note(
-                          'None. Share a song, album or playlist from its '
-                          'menu: anyone with the link can listen.',
+                          'No links yet. Share a song, album or playlist '
+                          'from its menu; anyone with the link can listen.',
                         )
                       else
                         for (final link in items)
@@ -320,15 +320,14 @@ class _LinkRowState extends ConsumerState<_LinkRow> {
                   Padding(
                     padding: const EdgeInsets.only(left: Space.lg),
                     child: Tooltip(
-                      message:
-                          'Stop the link working, for everyone it was sent to',
+                      message: 'Turn off this link for everyone',
                       child: OutlinedButton(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: theme.colorScheme.error,
                           visualDensity: VisualDensity.compact,
                         ),
                         onPressed: _busy || !online ? null : _revoke,
-                        child: const Text('Take back'),
+                        child: const Text('Turn off'),
                       ),
                     ),
                   ),

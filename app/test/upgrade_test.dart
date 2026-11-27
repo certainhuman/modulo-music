@@ -205,7 +205,7 @@ void main() {
     expect(
       find.textContaining(
         'MP3 · 320 kbps · 42 MB · someone, a free slot · '
-        'not better than now',
+        'no better than now',
       ),
       findsOneWidget,
     );
@@ -278,7 +278,7 @@ void main() {
     expect(find.byTooltip('Use this one'), findsOneWidget);
 
     // And it can be looked for again from here.
-    await tester.tap(find.text('Look again'));
+    await tester.tap(find.text('Search again'));
     await tester.pump();
     await tester.pump();
     expect(server.upgrades[nightDriveTrackId]?['state'], 'queued');
@@ -329,7 +329,7 @@ void main() {
 
     expect(app.server.upgradeStops, [nightDriveTrackId]);
     expect(_onPage(find.text('Stopped')), findsOneWidget);
-    expect(find.text('Look again'), findsOneWidget);
+    expect(find.text('Search again'), findsOneWidget);
     await tester.pumpAndSettle();
   });
 
@@ -649,7 +649,7 @@ void main() {
     await tester.pump();
     expect(_ended, findsOneWidget);
     final semantics = tester.ensureSemantics();
-    expect(_accountSays(tester), contains('1 upgraded, 1 not'));
+    expect(_accountSays(tester), contains('1 upgraded, 1 unchanged'));
     semantics.dispose();
   });
 
@@ -710,7 +710,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(UpgradesPage), findsOneWidget);
-    expect(find.textContaining('None in the last week'), findsOneWidget);
+    expect(find.textContaining('None this week'), findsOneWidget);
 
     // Back to where it was opened from.
     await tester.tap(find.byTooltip('Back'));

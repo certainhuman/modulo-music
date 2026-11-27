@@ -147,9 +147,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
             const EmptyState(
               icon: Icons.queue_music,
               title: 'Nothing in this playlist yet',
-              message:
-                  'Add tracks from the menu at the end of a track, in an '
-                  'album or in your favorites.',
+              message: "Add songs from a song's ⋯ menu.",
             ),
           ),
           final entries => SliverMainAxisGroup(
@@ -243,7 +241,7 @@ class _Header extends ConsumerWidget {
       builder: (context) => AlertDialog(
         title: Text('Delete "$name"?'),
         content: const Text(
-          'The playlist is deleted for good. Its tracks stay in the library.',
+          "This can't be undone. Its songs stay in your library.",
         ),
         actions: [
           TextButton(
@@ -277,7 +275,7 @@ class _Header extends ConsumerWidget {
     await _attempt(context, () async {
       await ref.read(playlistEditorProvider).copy(playlistId, name: name);
       messenger.showSnackBar(
-        SnackBar(content: Text('Saved "$name" among your playlists.')),
+        SnackBar(content: Text('Saved "$name" to your playlists.')),
       );
     });
   }
@@ -296,9 +294,10 @@ class _Header extends ConsumerWidget {
       final sure = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('Stop seeing "$name"?'),
+          title: Text('Remove "$name"?'),
           content: const Text(
-            'It goes from your playlists until it is shared with you again.',
+            "It's removed from your playlists until it's shared with you "
+            'again.',
           ),
           actions: [
             TextButton(
@@ -307,7 +306,7 @@ class _Header extends ConsumerWidget {
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Stop seeing it'),
+              child: const Text('Remove'),
             ),
           ],
         ),
@@ -355,7 +354,7 @@ class _Header extends ConsumerWidget {
               saved: true,
               tooltip: playlist.isOwner
                   ? 'Delete "${playlist.name}"'
-                  : 'Stop seeing "${playlist.name}"',
+                  : 'Remove "${playlist.name}"',
               onPressed: !online
                   ? null
                   : playlist.isOwner
@@ -437,7 +436,7 @@ class _Header extends ConsumerWidget {
                     enabled: online,
                   ),
                   MenuAction(
-                    'Stop seeing it',
+                    'Remove',
                     () => _leave(context, ref, playlist.name),
                     icon: Icons.visibility_off_outlined,
                     enabled: online,

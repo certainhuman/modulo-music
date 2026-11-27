@@ -84,9 +84,7 @@ final class Stop extends MediaCommand {
 final class Refused extends MediaCommand {
   const Refused();
 
-  static const message =
-      "Android won't let Modulo play just now. It may have to be open on "
-      'screen first.';
+  static const message = 'Android blocked playback. Open Modulo and try again.';
 }
 
 final class SeekTo extends MediaCommand {

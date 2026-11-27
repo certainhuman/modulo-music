@@ -37,53 +37,46 @@ List<Attention> needingAttention({
           (
             title: 'yt-dlp is missing',
             detail:
-                'Nothing is where MODULO_YTDLP says, so YouTube Music '
-                'cannot be fetched from.',
+                "MODULO_YTDLP points to nothing, so YouTube Music can't "
+                'be used.',
           ),
         ],
         ToolState.failed => [
-          (
-            title: 'yt-dlp will not run',
-            detail: 'It did not say which version it is when asked.',
-          ),
+          (title: "yt-dlp won't run", detail: "It didn't report its version."),
         ],
         ToolState.ready || null => const [],
       },
     if (tools != null && tools.ffmpeg.state != ToolState.ready)
       (
-        title: 'ffmpeg cannot be run',
+        title: "ffmpeg won't run",
         detail:
-            'Some audio, Opus among it, cannot be measured, and streams '
-            'cannot be kept. Set MODULO_FFMPEG on the server.',
+            "Some audio, including Opus, can't be measured, and streams "
+            "can't be cached. Set MODULO_FFMPEG on the server.",
       ),
     if (wantsYtdlp && streams != null && streams.resting)
       (
-        title: 'YouTube Music is resting for streams',
+        title: 'YouTube Music paused for streams',
         detail:
-            'It kept refusing, so only yt-dlp is asked until '
-            '${until(streams)}. Streams are slower to start.',
+            'It kept refusing, so only yt-dlp is used until '
+            '${until(streams)}. Streams start slower.',
       ),
     if (searches != null && searches.resting)
       (
-        title: 'YouTube Music is resting for searches',
+        title: 'YouTube Music paused for searches',
         detail:
-            'It kept refusing, so searches go without it until '
-            '${until(searches)}.',
+            'It kept refusing, so searches skip it until ${until(searches)}.',
       ),
     if (scanError != null)
       (title: 'The music folder scan stopped early', detail: scanError),
     if (contact != null && contact.inUse == null)
       (
-        title: 'No contact is set',
+        title: 'No contact set',
         detail:
-            'MusicBrainz may slow down a server that names nobody to '
-            'contact about it. Set one under Contact.',
+            'MusicBrainz may throttle servers without one. Set one under '
+            'Contact.',
       ),
     for (final disk in storage?.disks ?? const <ServerDisk>[])
       if (disk.low)
-        (
-          title: '${disk.name} is nearly full',
-          detail: 'Less than 5 GB is free.',
-        ),
+        (title: '${disk.name} is nearly full', detail: 'Less than 5 GB free.'),
   ];
 }

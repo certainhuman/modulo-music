@@ -173,10 +173,7 @@ void main() {
   testWidgets('autoplay is a setting, on until turned off', (tester) async {
     final app = await pumpApp(tester, desktop);
     await openSettings(tester);
-    final setting = find.widgetWithText(
-      SwitchListTile,
-      'Keep playing similar music',
-    );
+    final setting = find.widgetWithText(SwitchListTile, 'Autoplay');
     await scrollTo(tester, setting);
     expect(tester.widget<SwitchListTile>(setting).value, isTrue);
 

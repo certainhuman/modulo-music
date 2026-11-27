@@ -170,7 +170,7 @@ class _AccountTile extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.password),
           title: const Text('Change password'),
-          subtitle: online ? null : const Text('Needs the server'),
+          subtitle: online ? null : const Text('Unavailable offline'),
           enabled: online,
           onTap: () => showChangePasswordDialog(context),
         ),
@@ -210,7 +210,7 @@ class _DownloadsTile extends ConsumerWidget {
       _ => '$count tracks$taken',
     };
     final how = full
-        ? 'waiting for room'
+        ? 'waiting for space'
         : wifi
         ? 'waiting for Wi-Fi'
         : 'on the way';
@@ -221,13 +221,12 @@ class _DownloadsTile extends ConsumerWidget {
     };
     return ListTile(
       leading: const Icon(Icons.download_done),
-      title: const Text('Downloaded to this device'),
+      title: const Text('Downloads'),
       subtitle: Text(
         count == 0 && coming == 0
-            ? 'Nothing yet. Download an album to play it without the server.'
-            : '$saved$more. Signing out keeps '
-                  '${count + coming == 1 ? 'it' : 'them'} for '
-                  '${keptAfterSigningOut.inDays} days.',
+            ? 'None yet. Download an album to play it offline.'
+            : '$saved$more. Kept ${keptAfterSigningOut.inDays} days after you '
+                  'sign out.',
       ),
       trailing: count == 0
           ? null
@@ -253,8 +252,8 @@ class _DownloadLimitTile extends ConsumerWidget {
       children: [
         const ListTile(
           leading: Icon(Icons.sd_storage_outlined),
-          title: Text('Limit downloads'),
-          subtitle: Text('Past it, new downloads wait.'),
+          title: Text('Download limit'),
+          subtitle: Text('New downloads wait at the limit.'),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(56, 0, Space.lg, Space.md),
@@ -285,9 +284,8 @@ class _FavoritesTile extends ConsumerWidget {
     secondary: const Icon(Icons.favorite_border),
     title: const Text('Download favorites'),
     subtitle: const Text(
-      'Every song you heart is downloaded here too. One you unheart goes a '
-      'day later, and turning this off removes them all, except songs on '
-      'albums you downloaded.',
+      'Songs you favorite download here too. Turning this off removes them, '
+      'except songs on downloaded albums.',
     ),
     value: ref.watch(downloadFavoritesProvider),
     onChanged: ref.read(downloadFavoritesProvider.notifier).set,
@@ -303,8 +301,7 @@ class _WiFiOnlyTile extends ConsumerWidget {
     secondary: const Icon(Icons.wifi),
     title: const Text('Download only on Wi-Fi'),
     subtitle: const Text(
-      'On mobile data, downloads wait until this device is on Wi-Fi again. '
-      'Songs you play still stream on any network.',
+      'Downloads wait for Wi-Fi. Streaming works on any network.',
     ),
     value: ref.watch(downloadOnlyOnWiFiProvider),
     onChanged: ref.read(downloadOnlyOnWiFiProvider.notifier).set,
@@ -325,10 +322,7 @@ class _LevelingTile extends ConsumerWidget {
         SwitchListTile(
           secondary: const Icon(Icons.graphic_eq),
           title: const Text('Even out volume'),
-          subtitle: const Text(
-            'Plays every track at about the same loudness, '
-            'whatever album or source it comes from.',
-          ),
+          subtitle: const Text('Plays every track at about the same loudness.'),
           value: leveling.enabled,
           onChanged: setting.setEnabled,
         ),
@@ -373,10 +367,10 @@ class _StreamQualityTile extends ConsumerWidget {
           leading: const Icon(Icons.network_check),
           title: const Text('Streaming quality'),
           subtitle: Text(switch (quality) {
-            StreamQuality.auto => 'Lowered when the connection is slow.',
-            StreamQuality.original => 'Always as the server has it.',
-            StreamQuality.high => 'At most 192 kbps.',
-            StreamQuality.low => 'At most 96 kbps.',
+            StreamQuality.auto => 'Lower on slow connections.',
+            StreamQuality.original => 'As stored on the server.',
+            StreamQuality.high => 'Up to 192 kbps.',
+            StreamQuality.low => 'Up to 96 kbps.',
           }),
         ),
         Padding(
@@ -411,11 +405,8 @@ class _AutoplayTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
     secondary: const Icon(Icons.all_inclusive),
-    title: const Text('Keep playing similar music'),
-    subtitle: const Text(
-      'When the queue ends, songs like what just played follow, found by '
-      'the server.',
-    ),
+    title: const Text('Autoplay'),
+    subtitle: const Text('Plays similar songs when the queue ends.'),
     value: ref.watch(autoplayProvider),
     onChanged: ref.read(autoplayProvider.notifier).set,
   );
@@ -428,11 +419,10 @@ class _VisualizerTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
     secondary: const Icon(Icons.graphic_eq),
-    title: const Text('Bars behind the player'),
+    title: const Text('Visualizer'),
     subtitle: const Text(
-      'Soft bars move with the music behind the small player, in a deeper '
-      "shade of the cover's color. They stay away while the system asks for "
-      'less motion.',
+      'Bars move with the music behind the mini player. Off when reduced '
+      'motion is on.',
     ),
     value: ref.watch(visualizerProvider),
     onChanged: ref.read(visualizerProvider.notifier).set,
@@ -458,7 +448,7 @@ class _ServerTile extends ConsumerWidget {
           loading: () => ListTile(
             leading: const SmallSpinner(size: 24),
             title: Text(address),
-            subtitle: const Text('Checking the server'),
+            subtitle: const Text('Connecting…'),
           ),
           error: (error, _) => ListTile(
             leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
@@ -469,7 +459,7 @@ class _ServerTile extends ConsumerWidget {
           data: (health) => ListTile(
             leading: Icon(Icons.dns, color: theme.colorScheme.primary),
             title: Text(address),
-            subtitle: Text('Connected, server version ${health.serverVersion}'),
+            subtitle: Text('Connected · version ${health.serverVersion}'),
             trailing: retry,
           ),
         );
@@ -485,9 +475,7 @@ class _AdministrationTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => ListTile(
     leading: const Icon(Icons.admin_panel_settings_outlined),
     title: const Text('Administration'),
-    subtitle: const Text(
-      'Accounts, where audio comes from, and how the server is doing',
-    ),
+    subtitle: const Text('Accounts, sources and server status'),
     trailing: const Icon(Icons.chevron_right),
     onTap: () => openPlace(ref, const AdminPlace()),
   );

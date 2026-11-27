@@ -34,8 +34,8 @@ class MetadataSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return SettingsGroup(
-      title: 'Where metadata comes from',
-      description: 'Tap one to point it at a mirror of your own.',
+      title: 'Metadata sources',
+      description: 'Tap one to use your own mirror.',
       children: cardContent(
         context,
         ref.watch(metadataServicesProvider),

@@ -21,7 +21,7 @@ class DeviceNameTile extends ConsumerWidget {
     return ListTile(
       leading: Icon(platformIcon(thisPlatform)),
       title: const Text('Device name'),
-      subtitle: Text(online ? name : '$name\nNeeds the server to change'),
+      subtitle: Text(online ? name : "$name\nCan't be changed offline"),
       isThreeLine: !online,
       trailing: online ? const Icon(Icons.edit_outlined) : null,
       onTap: online
@@ -57,7 +57,7 @@ class _RenameDialogState extends ConsumerState<_RenameDialog> {
   Future<void> _save() async {
     final name = _field.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = 'Give it a name.');
+      setState(() => _error = 'Enter a name.');
       return;
     }
     setState(() {
@@ -86,7 +86,7 @@ class _RenameDialogState extends ConsumerState<_RenameDialog> {
       maxLength: 100,
       decoration: InputDecoration(
         labelText: 'Name',
-        helperText: 'What your other devices call this one',
+        helperText: 'Shown on your other devices',
         errorText: _error,
       ),
       onSubmitted: (_) => _save(),

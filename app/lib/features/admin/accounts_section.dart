@@ -186,16 +186,16 @@ class _AccountTileState extends ConsumerState<_AccountTile> {
                 context,
                 title: 'Remove $name as administrator?',
                 message:
-                    'They keep their account and everything in it, and can '
-                    'no longer open Administration.',
+                    'They keep their account but lose access to '
+                    'Administration.',
                 action: 'Remove',
               )
             : await _confirm(
                 context,
                 title: 'Make $name an administrator?',
                 message:
-                    'They can change every account, yours included, reset '
-                    'passwords, and set up where audio comes from.',
+                    'They can manage every account, including yours, and '
+                    "the server's sources.",
                 action: 'Make administrator',
               );
         if (!confirmed) return;
@@ -207,9 +207,8 @@ class _AccountTileState extends ConsumerState<_AccountTile> {
             context,
             title: 'Disable $name?',
             message:
-                'They are signed out everywhere and cannot sign in. '
-                'Everything of theirs is kept for when you enable the '
-                'account again.',
+                "They're signed out everywhere and can't sign in. Their "
+                'data is kept.',
             action: 'Disable',
             danger: true,
           );
@@ -233,8 +232,8 @@ class _AccountTileState extends ConsumerState<_AccountTile> {
           context,
           title: 'Delete $name?',
           message:
-              'They are signed out everywhere and can no longer use this '
-              'server. This cannot be undone.',
+              "They're signed out everywhere and lose access to this "
+              "server. This can't be undone.",
           action: 'Delete',
           danger: true,
         );
@@ -268,7 +267,7 @@ class _AccountTileState extends ConsumerState<_AccountTile> {
       if (account.devices case final devices?)
         devices == 0 ? 'Not signed in' : countOf(devices, 'device'),
       if (account.lastSeenAt case final seen?)
-        'Seen ${formatAgo(seen, DateTime.now())}',
+        'Last seen ${formatAgo(seen, DateTime.now())}',
       if (account.createdAt case final created?)
         'Created ${formatDay(created)}',
     ];
@@ -402,9 +401,9 @@ class _ResetPasswordDialogState extends ConsumerState<_ResetPasswordDialog> {
   Future<void> _reset() async {
     if (_busy) return;
     final problem = _new.text.length < _shortest
-        ? 'The new password needs at least $_shortest characters.'
+        ? 'Use at least $_shortest characters.'
         : _new.text != _repeated.text
-        ? 'The two passwords are not the same.'
+        ? "Passwords don't match."
         : null;
     setState(() {
       _problem = problem;
@@ -441,9 +440,9 @@ class _ResetPasswordDialogState extends ConsumerState<_ResetPasswordDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '$name is signed out everywhere. Whoever has the new password, '
-              'you included, can sign in as them and see their private '
-              'library, favorites, playlists and plays.',
+              '$name will be signed out everywhere. Anyone with the new '
+              'password, including you, can sign in as them and see their '
+              'library, favorites, playlists and history.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: ModuloColors.of(context).textSecondary,
               ),
@@ -464,7 +463,7 @@ class _ResetPasswordDialogState extends ConsumerState<_ResetPasswordDialog> {
               controller: _repeated,
               obscureText: true,
               decoration: const InputDecoration(
-                labelText: 'New password again',
+                labelText: 'Confirm new password',
               ),
               onSubmitted: (_) => _reset(),
             ),
@@ -563,7 +562,8 @@ class _AddAccountDialogState extends ConsumerState<_AddAccountDialog> {
               obscureText: true,
               decoration: const InputDecoration(
                 labelText: 'Password',
-                helperText: 'At least 8 characters. Tell it to them yourself.',
+                helperText:
+                    'At least 8 characters. Share it with them yourself.',
               ),
               onSubmitted: (_) => _create(),
             ),

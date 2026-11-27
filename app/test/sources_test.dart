@@ -21,10 +21,10 @@ void main() {
     await openAdministration(tester);
     await _scrollTo(tester, _tile('Soulseek'));
 
-    expect(find.text('Where audio comes from'), findsOneWidget);
+    expect(find.text('Audio sources'), findsOneWidget);
     expect(_tile('YouTube Music'), findsOneWidget);
     expect(
-      find.text('Finds better audio. Not usable: API key is not set.'),
+      find.text('Finds better audio. Unavailable: API key is not set.'),
       findsOneWidget,
     );
   });
@@ -35,7 +35,7 @@ void main() {
     await pumpApp(tester, desktop, server: server, token: token);
     await openSettings(tester);
 
-    expect(find.text('Where audio comes from'), findsNothing);
+    expect(find.text('Audio sources'), findsNothing);
     expect(
       server.requests.where((url) => url.path.contains('/admin/')),
       isEmpty,

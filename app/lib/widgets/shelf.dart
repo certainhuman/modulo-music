@@ -137,7 +137,7 @@ class _ShelfState extends State<Shelf> {
                           icon: const Icon(Icons.chevron_left),
                         ),
                         IconButton(
-                          tooltip: 'Scroll on',
+                          tooltip: 'Scroll forward',
                           iconSize: 20,
                           visualDensity: VisualDensity.compact,
                           onPressed: atEnd ? null : () => _page(1),

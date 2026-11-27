@@ -45,9 +45,7 @@ class AdminPage extends ConsumerWidget {
               : const StateMessage(
                   icon: Icons.admin_panel_settings_outlined,
                   title: 'For administrators',
-                  message:
-                      'An administrator of this server can make your account '
-                      'one.',
+                  message: 'Ask an administrator to make you one.',
                 ),
         ),
       ],
@@ -263,7 +261,7 @@ class _DashboardState extends ConsumerState<_Dashboard> {
                           0,
                         ),
                         child: Text(
-                          'Not up to date. ${status.error}',
+                          "Couldn't refresh. ${status.error}",
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.error,
                           ),

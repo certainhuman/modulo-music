@@ -56,7 +56,7 @@ Future<void> _signOut(
   } on ServerException catch (error) {
     messenger?.showSnackBar(
       actionToast(
-        'Still signed in. ${error.message}',
+        "Couldn't sign out. ${error.message}",
         label: 'Try again',
         onPressed: () => unawaited(
           _signOut(session, messenger, removeDownloads: removeDownloads),
@@ -84,12 +84,10 @@ class _SignOutDialogState extends State<_SignOutDialog> {
   Widget build(BuildContext context) {
     final days = keptAfterSigningOut.inDays;
     final kept = widget.tracks == 1
-        ? 'The track downloaded to this device stays here for $days days, '
-              'ready for when you sign in again. If anyone else signs in '
-              'here first, it is removed.'
-        : 'The ${widget.tracks} tracks downloaded to this device stay here '
-              'for $days days, ready for when you sign in again. If anyone '
-              'else signs in here first, they are removed.';
+        ? 'Your downloaded track stays on this device for $days days, '
+              'unless someone else signs in here.'
+        : 'Your ${widget.tracks} downloaded tracks stay on this device for '
+              '$days days, unless someone else signs in here.';
     return AlertDialog(
       title: const Text('Sign out?'),
       content: Column(

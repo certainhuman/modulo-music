@@ -9,12 +9,11 @@ import 'package:modulo/server/server_providers.dart';
 
 /// What the contact is for, and where it goes.
 const contactAbout =
-    'A web or email address where whoever runs this server can be reached. '
-    'It is sent, in the User-Agent of every request, to MusicBrainz, the '
-    'Cover Art Archive, Wikimedia, ListenBrainz and LRCLIB, and to nobody '
-    'else. They ask every client for one, so that they can get in touch '
-    'about a server that misbehaves rather than block it. MusicBrainz may '
-    'slow down a server that names nobody.';
+    'A web or email address for whoever runs this server. It is sent in the '
+    'User-Agent to MusicBrainz, the Cover Art Archive, Wikimedia, '
+    'ListenBrainz and LRCLIB, and nowhere else. They ask for one so they can '
+    'get in touch instead of blocking a misbehaving server. MusicBrainz may '
+    'throttle servers without one.';
 
 /// Who the services the server asks for metadata, pictures and lyrics are
 /// told to contact about it. For administrators.
@@ -27,8 +26,8 @@ class ContactCard extends ConsumerWidget {
     return SettingsGroup(
       title: 'Contact',
       description:
-          'Sent to the services the server asks for metadata, pictures and '
-          'lyrics, so that they can reach you.',
+          'Sent to metadata, picture and lyrics services so they can reach '
+          'you.',
       children: cardContent(
         context,
         contact,
@@ -57,7 +56,7 @@ class _ContactTile extends StatelessWidget {
       subtitle: Text(switch (contact.from) {
         ContactFrom.administration => 'Set here',
         ContactFrom.environment => 'From MODULO_CONTACT on the server',
-        null => 'MusicBrainz may slow down a server that names nobody',
+        null => 'MusicBrainz may throttle servers without one',
       }),
       trailing: const Icon(Icons.edit_outlined),
       onTap: () => showDialog<void>(
@@ -140,9 +139,8 @@ class _ContactDialogState extends ConsumerState<ContactDialog> {
                 decoration: InputDecoration(
                   labelText: 'Web or email address',
                   helperText: environment == null
-                      ? 'Leave it empty to name nobody.'
-                      : 'Leave it empty to send what MODULO_CONTACT says on '
-                            'the server: $environment',
+                      ? 'Leave empty for none.'
+                      : 'Leave empty to use MODULO_CONTACT: $environment',
                   helperMaxLines: 3,
                 ),
               ),

@@ -104,10 +104,7 @@ void main() {
     await _openRadiohead(tester);
 
     expect(find.text('Nothing released'), findsOneWidget);
-    expect(
-      find.text('MusicBrainz lists no releases of theirs.'),
-      findsOneWidget,
-    );
+    expect(find.text('MusicBrainz lists no releases.'), findsOneWidget);
     expect(server.youtubeMusicArtists, [radioheadArtistId]);
   });
 

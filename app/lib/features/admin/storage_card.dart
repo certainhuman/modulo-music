@@ -27,7 +27,7 @@ class StorageCard extends ConsumerWidget {
           ),
           FigureRow(label: 'Pictures', figure: formatBytes(storage.pictures)),
           FigureRow(
-            label: 'Songs being streamed',
+            label: 'Streamed songs',
             figure: formatBytes(storage.streaming),
           ),
           FigureRow(label: 'Database', figure: formatBytes(storage.database)),

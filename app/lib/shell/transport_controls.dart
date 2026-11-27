@@ -109,7 +109,7 @@ class ShuffleButton extends ConsumerWidget {
     final colors = ModuloColors.of(context);
     final held = ref.watch(heldByHostProvider);
     return IconButton(
-      tooltip: shuffled ? 'Put up next back in order' : 'Shuffle up next',
+      tooltip: shuffled ? 'Turn off shuffle' : 'Shuffle',
       isSelected: shuffled,
       iconSize: size,
       color: held ? colors.textMuted : colors.textSecondary,
@@ -142,8 +142,8 @@ class RepeatButton extends ConsumerWidget {
     return IconButton(
       tooltip: switch (repeat) {
         Repeat.off => 'Repeat: off',
-        Repeat.all => 'Repeat: everything',
-        Repeat.one => 'Repeat: this track',
+        Repeat.all => 'Repeat: all',
+        Repeat.one => 'Repeat: one',
       },
       isSelected: repeat != Repeat.off,
       iconSize: size,

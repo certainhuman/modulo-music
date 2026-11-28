@@ -46,6 +46,10 @@ impl Harness {
                 },
             );
         }
+        folder.write(
+            "Mara Vell/Low Orbit/02 Two.lrc",
+            b"[00:00.50]Two, as sung\n[00:01.20]and once more\n",
+        );
         let musicbrainz = MockServer::start().await;
         let state = common::state_with_music(&musicbrainz, &folder).await;
         state.local.as_ref().unwrap().scan().await.unwrap();
@@ -153,6 +157,20 @@ async fn receive(socket: &mut Socket) -> Value {
         match message {
             Some(Ok(Message::Text(text))) => return serde_json::from_str(&text).unwrap(),
             Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return Value::Null,
+            _ => {}
+        }
+    }
+}
+
+/// How the connection closes: its code, past any frames before.
+async fn closed_with(socket: &mut Socket) -> Option<u16> {
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .expect("a frame within 5 seconds");
+        match message {
+            Some(Ok(Message::Close(frame))) => return frame.map(|frame| frame.code.into()),
+            None | Some(Err(_)) => return None,
             _ => {}
         }
     }
@@ -333,14 +351,38 @@ async fn the_link_ends_with_the_party_and_those_listening_are_told() {
     let (mut guest, key) = h.guest(&url).await;
     send(&mut host, json!({"type": "party_end"})).await;
     assert_eq!(receive_a(&mut guest, "ended").await["type"], "ended");
-    assert!(
-        receive(&mut guest).await.is_null(),
-        "and the connection closes"
-    );
+    // And it closes as ended, which says so again should that be lost.
+    assert_eq!(closed_with(&mut guest).await, Some(4000));
     let (status, _) = get(&url, None).await;
     assert_eq!(status, 404);
     let (status, _) = get(&format!("{url}/now/audio?g={key}"), None).await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn guests_read_the_lyrics_of_what_plays() {
+    let h = Harness::start().await;
+    let (mut host, url) = h.sharing().await;
+    h.plays(&mut host, 1).await;
+    let (_guest, key) = h.guest(&url).await;
+    let lyrics = |id: Uuid, key: &str| format!("{url}/now/lyrics?id={id}&g={key}");
+
+    let (status, _) = get(&lyrics(h.tracks[1], "nobody"), None).await;
+    assert_eq!(status, 403, "only with the page open");
+    let (status, body) = get(&lyrics(h.tracks[1], &key), None).await;
+    assert_eq!(status, 200, "{body}");
+    let found: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        found["lines"][0],
+        json!({ "time_ms": 500, "text": "Two, as sung" })
+    );
+    assert!(
+        found.get("source").is_none(),
+        "where they came from is not said"
+    );
+    // A song without, and one the party does not play.
+    assert_eq!(get(&lyrics(h.tracks[0], &key), None).await.0, 404);
+    assert_eq!(get(&lyrics(Uuid::now_v7(), &key), None).await.0, 404);
 }
 
 #[tokio::test]

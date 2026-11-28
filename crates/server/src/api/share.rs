@@ -17,6 +17,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Router, middleware};
 use serde::Deserialize;
+use serde_json::json;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use uuid::Uuid;
@@ -320,9 +321,11 @@ pub fn public_routes() -> Router<AppState> {
         .route("/s/{token}/live", get(super::share_party::live))
         .route("/s/{token}/now/audio", get(super::share_party::audio))
         .route("/s/{token}/now/cover.jpg", get(super::share_party::cover))
+        .route("/s/{token}/now/lyrics", get(super::share_party::lyrics))
         .route("/s/{token}/cover.jpg", get(cover))
         .route("/s/{token}/tracks/{track}/cover.jpg", get(track_cover))
         .route("/s/{token}/tracks/{track}/audio", get(audio))
+        .route("/s/{token}/tracks/{track}/lyrics", get(lyrics))
         .route("/s/{token}/tracks/{track}/video.mp4", get(video))
         .route("/oembed", get(oembed))
         .layer(middleware::from_fn(shared_headers))
@@ -339,6 +342,13 @@ async fn asset(Path(file): Path<String>) -> Response {
             page::PARTY_SCRIPT.as_bytes(),
             "text/javascript; charset=utf-8",
         ),
+        "lyrics.js" => (
+            page::LYRICS_SCRIPT.as_bytes(),
+            "text/javascript; charset=utf-8",
+        ),
+        "icon.svg" => (page::ICON_SVG, "image/svg+xml"),
+        "icon.png" => (page::ICON_PNG, "image/png"),
+        "touch-icon.png" => (page::TOUCH_ICON, "image/png"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (
@@ -636,6 +646,36 @@ fn disposition(name: &str) -> HeaderValue {
         "attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"
     ))
     .unwrap_or_else(|_| HeaderValue::from_static("attachment"))
+}
+
+/// A shared song's lyrics, for its page to show in place of the cover.
+async fn lyrics(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path((token, track)): Path<(String, Uuid)>,
+) -> Result<Response, Refused> {
+    let (_, shared) = open(&state, address, &token).await?;
+    let track = shared.track(track).ok_or(Refused::Ended)?;
+    Ok(lyrics_of(&state, track.id).await)
+}
+
+/// A song's lyrics as a page takes them: each line with its time when they
+/// are timed, the words alone, or that it has none. 404 for a song without,
+/// or whose lyrics cannot be found now.
+pub(super) async fn lyrics_of(state: &AppState, id: Uuid) -> Response {
+    match state.lyrics.for_track(id).await {
+        Ok(Some(found)) => Json(json!({
+            "lines": found.lines,
+            "plain": found.plain,
+            "instrumental": found.instrumental,
+        }))
+        .into_response(),
+        Ok(None) => (StatusCode::NOT_FOUND, "no lyrics").into_response(),
+        Err(error) => {
+            tracing::debug!(?error, "a shared song's lyrics could not be had");
+            (StatusCode::NOT_FOUND, "no lyrics").into_response()
+        }
+    }
 }
 
 /// A shared song's audio, in parts as asked: at most at High, converted to

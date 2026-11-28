@@ -148,6 +148,63 @@ fn card(html: &str) -> Value {
 }
 
 #[tokio::test]
+async fn a_shared_songs_lyrics_come_by_its_link_and_its_page_has_the_apps_icon() {
+    let s = setup().await;
+    s._folder.write(
+        "Mara Vell/Low Orbit/02 2.lrc",
+        b"[00:01.00]Halflight, as sung\n[00:03.50]\n[00:04.00]and again\n",
+    );
+    let (id, token) = s.share(SAM, "song", s.tracks[1], "7d").await;
+    let lyrics = |track: Uuid| format!("/s/{token}/tracks/{track}/lyrics");
+
+    let (status, headers, body) = s.open(&lyrics(s.tracks[1]), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+    let found: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        found["lines"][0],
+        json!({ "time_ms": 1000, "text": "Halflight, as sung" })
+    );
+    assert_eq!(found["lines"][1]["text"], "", "a pause");
+    assert_eq!(found["instrumental"], false);
+    assert!(
+        found.get("source").is_none(),
+        "where they came from is not said"
+    );
+    // Only of what the link shares.
+    assert_eq!(
+        s.open(&lyrics(s.tracks[0]), &[]).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    // The page asks for them, and for the app's icon, under /s/ as all of
+    // a link is.
+    let (_, html) = s.page(&token).await;
+    assert!(html.contains(&lyrics(s.tracks[1])));
+    assert!(html.contains(r#"id="lyrics-btn""#));
+    assert!(html.contains(r#"<link rel="icon" type="image/svg+xml" href="/s/_/icon.svg">"#));
+    let (status, headers, body) = s.open("/s/_/icon.svg", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+    assert!(body.starts_with(b"<svg"));
+    for icon in ["/s/_/icon.png", "/s/_/touch-icon.png"] {
+        let (status, headers, _) = s.open(icon, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{icon}");
+        assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    }
+
+    // Taken back, no more.
+    let (status, _) = s
+        .call(SAM, Method::DELETE, &format!("/share-links/{id}"), None)
+        .await;
+    assert!(status.is_success());
+    assert_eq!(
+        s.open(&lyrics(s.tracks[1]), &[]).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn a_song_link_opens_its_page_for_anyone() {
     let s = setup().await;
     let (_, token) = s.share(SAM, "song", s.tracks[1], "7d").await;

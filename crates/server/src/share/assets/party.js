@@ -8,6 +8,7 @@
   // Further from the host than this, and the song is moved to where the
   // host is.
   const DRIFT_MS = 1500;
+  const ENDED = "This party has ended.";
   const $ = id => document.getElementById(id);
   const audio = $("audio");
   const join = $("join");
@@ -27,6 +28,9 @@
   let over = false;      // the party or its link has ended
   let socket = null;
   let ours = 0;          // until when a pause is this page's own doing
+  // Lyrics follow what is heard here, or the host where nothing is.
+  const lyrics = window.modulo.lyrics(() =>
+    listening && !audio.paused ? audio.currentTime * 1000 : hostPosition());
 
   /// Pauses here, as this page means to; any other pause is the listener's.
   function hush() {
@@ -80,6 +84,9 @@
       cover.onerror = () => { cover.hidden = true; };
       cover.onload = () => { cover.hidden = false; $("party-placeholder")?.remove(); };
     }
+    // Asked for with the key, as the audio is; kept through a reconnection.
+    if (!song) lyrics.show(null);
+    else if (key) lyrics.show(song.id, data.lyrics + "?id=" + encodeURIComponent(song.id) + "&g=" + encodeURIComponent(key));
     const next = (frame && frame.tracks || []).slice(1);
     const list = $("upnext");
     // Drawn again only when what is next changes, so the covers stay.
@@ -139,6 +146,9 @@
     join.disabled = true;
     setButton(false);
     say(text);
+    lyrics.show(null);
+    $("upnext").closest(".upnext").hidden = true;
+    if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
     if (socket) socket.close();
   }
 
@@ -157,18 +167,25 @@
         render();
         follow();
       } else if (message.type === "ended") {
-        end("This party has ended.");
+        end(ENDED);
       } else if (message.type === "full") {
         end("This party is full. Try again later.");
       }
     };
-    socket.onclose = () => {
+    socket.onclose = event => {
       if (over) return;
-      // A connection lost is tried again; the key changes with it.
+      // Ended, said by how it closed, should the saying have been lost.
+      if (event.code === 4000) return end(ENDED);
+      // A connection lost is tried again; the key changes with it. A link
+      // that ended while this page could not hear of it (the server
+      // restarted, say) no longer opens its page: said at once, not tried
+      // again for ever.
       key = null;
       join.disabled = true;
       say("Reconnecting…");
-      setTimeout(connect, 2000);
+      fetch(location.pathname, { method: "HEAD", cache: "no-store" })
+        .then(answer => { if (answer.status === 404) end(ENDED); else setTimeout(connect, 2000); })
+        .catch(() => setTimeout(connect, 2000));
     };
   }
 

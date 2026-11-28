@@ -22,6 +22,12 @@ pub const STYLESHEET: &str = include_str!("assets/share.css");
 pub const SCRIPT: &str = include_str!("assets/share.js");
 /// A listen party's page's script: it follows what the host plays.
 pub const PARTY_SCRIPT: &str = include_str!("assets/party.js");
+/// Lyrics in place of the cover, for both pages' scripts.
+pub const LYRICS_SCRIPT: &str = include_str!("assets/lyrics.js");
+/// The app's own icon, as a browser's tab shows it and a phone keeps it.
+pub const ICON_SVG: &[u8] = include_bytes!("../../../../app/web/favicon.svg");
+pub const ICON_PNG: &[u8] = include_bytes!("../../../../app/web/favicon.png");
+pub const TOUCH_ICON: &[u8] = include_bytes!("../../../../app/web/icons/apple-touch-icon.png");
 
 /// The stylesheet and scripts, as a few hex digits of their hash, asked
 /// for with them: they are kept for an hour, and a browser holding older
@@ -31,6 +37,7 @@ static ASSETS: LazyLock<String> = LazyLock::new(|| {
         .chain_update(STYLESHEET)
         .chain_update(SCRIPT)
         .chain_update(PARTY_SCRIPT)
+        .chain_update(LYRICS_SCRIPT)
         .finalize();
     hash[..6].iter().map(|byte| format!("{byte:02x}")).collect()
 });
@@ -45,6 +52,23 @@ const MOST_CARD_BYTES: usize = 3000;
 const MOST_CARD_ROWS: usize = 8;
 
 const PLAY: &str = "M8 5v14l11-7z";
+/// Lines of text: Lyrics.
+const LYRICS: &str = "M14 17H4v2h10v-2zm6-8H4v2h16V9zM4 15h16v-2H4v2zM4 5v2h16V5H4z";
+
+/// The icon every page asks for, under `/s/_/` as all a link needs is.
+const ICONS: &str = r#"<link rel="icon" type="image/svg+xml" href="/s/_/icon.svg"><link rel="icon" type="image/png" href="/s/_/icon.png"><link rel="apple-touch-icon" href="/s/_/touch-icon.png">"#;
+
+/// Where the lyrics of what plays take the cover's place, its size, once
+/// Lyrics is pressed.
+const LYRICS_BOX: &str = r#"<div class="cover lyrics" id="lyrics" aria-label="Lyrics"></div>"#;
+
+/// Lyrics, shown once the song playing is found to have them.
+fn lyrics_button() -> String {
+    format!(
+        r#"<button class="pill lyrics-btn" id="lyrics-btn" aria-pressed="false" hidden>{}Lyrics</button>"#,
+        icon(LYRICS)
+    )
+}
 /// A party's Listen.
 const HEADPHONES: &str = "M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z";
 const DOWNLOAD: &str = "M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z";
@@ -245,6 +269,7 @@ fn track_data(ctx: &Context<'_>) -> String {
                 "src": ctx.under(&format!("tracks/{}/audio", track.id)),
                 "cover": ctx.under(&format!("tracks/{}/cover.jpg", track.id)),
                 "thumb": ctx.under(&format!("tracks/{}/cover.jpg?size=small", track.id)),
+                "lyrics": ctx.under(&format!("tracks/{}/lyrics", track.id)),
             })
         })
         .collect();
@@ -346,12 +371,13 @@ fn head(ctx: &Context<'_>, extra_style: &str) -> String {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{title}</title>
-{tags}<link rel="stylesheet" href="/s/_/share.css?v={assets}">
+{tags}{icons}<link rel="stylesheet" href="/s/_/share.css?v={assets}">
 <style nonce="{nonce}">:root{{--tint:{tint};--accent:{accent}}}{extra_style}</style>
 </head>
 "#,
         title = escape(&document_title(ctx.shared)),
         tags = head_tags(ctx),
+        icons = ICONS,
         nonce = ctx.nonce,
         tint = ctx.colors.tint,
         accent = ctx.colors.accent,
@@ -369,6 +395,7 @@ fn script(ctx: &Context<'_>) -> String {
     let assets = &*ASSETS;
     format!(
         r#"<script type="application/json" id="share-data">{}</script>
+<script src="/s/_/lyrics.js?v={assets}"></script>
 <script src="/s/_/share.js?v={assets}"></script>
 </body>
 </html>
@@ -451,14 +478,14 @@ fn song_page(ctx: &Context<'_>) -> String {
 <div class="backdrop"></div>
 {top}
 <main class="card">
-{cover}
+{cover}{lyrics_box}
 <div class="side">
 <div class="kind">Song</div>
 <h1 class="title">{title}</h1>
 <div class="byline"><b>{artist}</b></div>
 <div class="from">{album}</div>
 <div class="seek"><span class="time now">0:00</span><input type="range" min="0" max="1000" value="0" aria-label="Position"><span class="time all">{length}</span></div>
-<div class="actions"><button class="play-big" id="play-big" aria-label="Play">{play}</button>{download}</div>
+<div class="actions"><button class="play-big" id="play-big" aria-label="Play">{play}</button><span class="pills">{download}{lyrics}</span></div>
 </div>
 </main>
 </div>
@@ -467,6 +494,8 @@ fn song_page(ctx: &Context<'_>) -> String {
         head = head(ctx, &backdrop(ctx, ".solo .backdrop")),
         top = top_row(ctx, "top-mark"),
         cover = cover_image(ctx, 320, &track.title),
+        lyrics_box = LYRICS_BOX,
+        lyrics = lyrics_button(),
         title = escape(&track.title),
         artist = escape(&track.artist),
         album = escape(track.album.as_deref().unwrap_or_default()),
@@ -509,12 +538,12 @@ fn list_page(ctx: &Context<'_>) -> String {
 <div class="page"><div class="backdrop"></div><div class="wrap">
 {top}
 <header class="hero">
-{cover}
+{cover}{lyrics_box}
 <div class="text">
 <div class="kind">{kind}</div>
 <h1 class="title">{title}</h1>
 <div class="byline">{byline}</div>
-<div class="actions"><span class="spacer"></span><button class="play-big" id="play-big" aria-label="Play">{play}</button></div>
+<div class="actions">{lyrics}<span class="spacer"></span><button class="play-big" id="play-big" aria-label="Play">{play}</button></div>
 </div>
 </header>
 <ol class="tracks">{rows}</ol>
@@ -536,6 +565,8 @@ fn list_page(ctx: &Context<'_>) -> String {
         head = head(ctx, &backdrop(ctx, ".page > .backdrop")),
         top = top_row(ctx, "topbar"),
         cover = cover_image(ctx, 232, &shared.title),
+        lyrics_box = LYRICS_BOX,
+        lyrics = lyrics_button(),
         title = escape(&shared.title),
         play = icon(PLAY),
         thumb = first.map_or_else(String::new, |track| ctx
@@ -627,12 +658,12 @@ pub fn ended() -> &'static str {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Link ended</title>
-<link rel="stylesheet" href="/s/_/share.css?v={}">
+{}<link rel="stylesheet" href="/s/_/share.css?v={}">
 </head>
 <body><div class="ended"><div><div class="wordmark">modulo</div><h1>This link has ended.</h1><p>Ask whoever sent it for a new one.</p></div></div></body>
 </html>
 "#,
-            *ASSETS
+            ICONS, *ASSETS
         )
     });
     &PAGE
@@ -947,6 +978,7 @@ pub fn party_page(ctx: &PartyContext<'_>) -> String {
         "live": ctx.under("live"),
         "audio": ctx.under("now/audio"),
         "cover": ctx.under("now/cover.jpg"),
+        "lyrics": ctx.under("now/lyrics"),
     })
     .to_string()
     .replace('<', "\\u003c");
@@ -958,7 +990,7 @@ pub fn party_page(ctx: &PartyContext<'_>) -> String {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Listen party</title>
-{tags}<link rel="stylesheet" href="/s/_/share.css?v={assets}">
+{tags}{icons}<link rel="stylesheet" href="/s/_/share.css?v={assets}">
 <style nonce="{nonce}">:root{{--tint:{tint};--accent:{accent}}}{backdrop}</style>
 </head>
 <body>
@@ -966,18 +998,19 @@ pub fn party_page(ctx: &PartyContext<'_>) -> String {
 <div class="backdrop"></div>
 <div class="top-mark"><span class="wordmark">modulo</span><span>Listen party</span></div>
 <main class="card">
-{cover}
+{cover}{lyrics_box}
 <div class="side">
 <h1 class="title" id="party-title">{title}</h1>
 <div class="byline"><b id="party-artist">{artist}</b><span class="from" id="party-album">{album}</span></div>
 <div class="seek"><span class="time now">0:00</span><div class="progress" role="progressbar" aria-label="Position"><div class="fill"></div></div><span class="time all">{length}</span></div>
-<div class="actions"><button class="listen" id="join" disabled>{listen}<span class="label">Listen</span></button><span class="status" id="party-status">Connecting…</span></div>
+<div class="actions"><button class="listen" id="join" disabled>{listen}<span class="label">Listen</span></button>{lyrics}<span class="status" id="party-status">Connecting…</span></div>
 </div>
 </main>
 <section class="upnext"{hide_next}><div class="label">Up next</div><ol class="tracks" id="upnext" data-ids="{ids}">{next}</ol></section>
 </div>
 <audio id="audio" preload="none"></audio>
 <script type="application/json" id="party-data">{data}</script>
+<script src="/s/_/lyrics.js?v={assets}"></script>
 <script src="/s/_/party.js?v={assets}"></script>
 </body>
 </html>
@@ -990,6 +1023,9 @@ pub fn party_page(ctx: &PartyContext<'_>) -> String {
         album = escape(now.map_or("", |song| song.album.as_str())),
         length = minutes(now.and_then(|song| song.duration_ms)),
         listen = icon(HEADPHONES),
+        lyrics_box = LYRICS_BOX,
+        lyrics = lyrics_button(),
+        icons = ICONS,
         hide_next = if ctx.songs.len() > 1 { "" } else { " hidden" },
         ids = escape(&ids),
     )
@@ -1138,6 +1174,10 @@ mod tests {
         assert_eq!(parts[1]["content"], "-# modulo");
         assert!(!html.contains("Ends with the party"));
         assert!(html.contains(&format!("/s/_/party.js?v={}", *ASSETS)));
+        assert!(html.contains(&format!("/s/_/lyrics.js?v={}", *ASSETS)));
+        assert!(html.contains(r#"id="lyrics-btn""#) && html.contains(r#"id="lyrics""#));
+        assert!(html.contains(r#""lyrics":"/s/q3XbV9fLk2RmT8wZpA4sNe7J/now/lyrics""#));
+        assert!(html.contains(r#"href="/s/_/icon.svg""#));
     }
 
     #[test]
@@ -1145,6 +1185,7 @@ mod tests {
         assert_eq!(ASSETS.len(), 12);
         assert!(ASSETS.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert!(ended().contains(&format!("/s/_/share.css?v={}", *ASSETS)));
+        assert!(ended().contains(r#"<link rel="icon" type="image/png" href="/s/_/icon.png">"#));
     }
 
     #[test]

@@ -14,6 +14,7 @@
   const audio = $("audio");
   const tracks = data.tracks;
   let index = -1;
+  const lyrics = window.modulo?.lyrics ? window.modulo.lyrics(() => audio.currentTime * 1000) : { show() {} };
 
   function playAt(i) {
     if (i < 0 || i >= tracks.length) return;
@@ -64,6 +65,7 @@
 
   function update() {
     const t = tracks[index] || tracks[0];
+    lyrics.show(t.lyrics, t.lyrics);
     const playing = index >= 0 && !audio.paused;
     // Only the icon's shape changes, and only when playing starts or stops:
     // rebuilding the icon on every time update (several a second) swapped

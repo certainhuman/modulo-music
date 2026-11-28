@@ -29,6 +29,14 @@ use crate::share::Cover;
 use crate::share::art::Colors;
 use crate::share::page::{self, PartyContext, PartySong};
 
+/// How the live connection closes when the party or its link has ended:
+/// the page says so, and does not try again.
+const CLOSED_ENDED: u16 = 4000;
+/// How it closes for someone who fell behind: they connect again.
+const CLOSED_AGAIN: u16 = 4001;
+/// How it closes when as many listen as may.
+const CLOSED_FULL: u16 = 4002;
+
 /// How often the live connection is pinged, so that nothing between ends it
 /// for being quiet: Cloudflare gives up on one silent for 100 seconds.
 const PING_EVERY: Duration = Duration::from_secs(25);
@@ -207,16 +215,16 @@ async fn listen(state: AppState, token: String, mut socket: WebSocket) {
     let (key, mut outbox) = match state.devices.guest_join(&token) {
         Ok(joined) => joined,
         Err(refused) => {
-            let kind = match refused {
-                GuestRefused::Full => "full",
-                GuestRefused::Ended => "ended",
+            let (kind, code) = match refused {
+                GuestRefused::Full => ("full", CLOSED_FULL),
+                GuestRefused::Ended => ("ended", CLOSED_ENDED),
             };
             let _ = socket
                 .send(Message::Text(json!({ "type": kind }).to_string().into()))
                 .await;
             let _ = socket
                 .send(Message::Close(Some(CloseFrame {
-                    code: 1000,
+                    code,
                     reason: kind.into(),
                 })))
                 .await;
@@ -242,10 +250,18 @@ async fn listen(state: AppState, token: String, mut socket: WebSocket) {
                             break;
                         }
                     }
-                    // The party or its link ended, after saying so.
+                    // The party or its link ended, after saying so; or this
+                    // guest fell too far behind to be told more, and is let
+                    // go to connect again. The close says which, should the
+                    // saying have been lost.
                     _ => {
+                        let (code, reason) = if state.devices.shared_party(&token).is_some() {
+                            (CLOSED_AGAIN, "again")
+                        } else {
+                            (CLOSED_ENDED, "ended")
+                        };
                         let _ = socket
-                            .send(Message::Close(Some(CloseFrame { code: 1000, reason: "ended".into() })))
+                            .send(Message::Close(Some(CloseFrame { code, reason: reason.into() })))
                             .await;
                         break;
                     }
@@ -298,6 +314,32 @@ pub(super) async fn audio(
     // At most High, whatever is asked, as every shared song is played.
     let ceiling = Some(crate::transcode::HIGH_KBPS);
     Ok(stream_by_id(&state, id, None, Keeping::IfWanted, ceiling, request).await?)
+}
+
+/// The lyrics of a song the party plays now or next, for someone with the
+/// page open: what the live connection told them of.
+pub(super) async fn lyrics(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path(token): Path<String>,
+    Query(query): Query<NowQuery>,
+) -> Result<Response, Refused> {
+    let Some(party) = find(&state, address, &token)? else {
+        state.shares.limiter.missed(address);
+        return Err(Refused::Ended);
+    };
+    if !query
+        .g
+        .as_deref()
+        .is_some_and(|key| state.devices.is_guest(&token, key))
+    {
+        return Ok((StatusCode::FORBIDDEN, "listen along first").into_response());
+    }
+    let Some(entry) = entry(&party, query.id.as_deref(), COVERS_AHEAD) else {
+        return Ok((StatusCode::NOT_FOUND, "not playing now").into_response());
+    };
+    let id = super::listen::track_of_entry(&state, entry).await?;
+    Ok(super::share::lyrics_of(&state, id).await)
 }
 
 /// The cover of a song the party plays now or next.

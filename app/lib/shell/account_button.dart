@@ -6,6 +6,7 @@ import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/features/upgrades/upgrades_status.dart';
+import 'package:modulo/shell/adaptive_shell.dart' show desktopBreakpoint;
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_list.dart';
@@ -53,29 +54,39 @@ class AccountButton extends ConsumerWidget {
     final name = user?.username ?? '';
     final shell = context;
     final isAdmin = user?.isAdmin ?? false;
+    // A desktop has the devices and the party by its player at all times.
+    final desktop = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
     return MoreButton(
       tooltip: 'Account',
       // So that someone made an administrator, or no longer one, is soon
       // offered what they now may do.
       onOpen: () => ref.read(sessionProvider.notifier).refreshUser(),
       entries: (context) => [
-        if (user != null) MenuHeading(isAdmin ? '$name, administrator' : name),
+        if (user != null)
+          MenuHeading(
+            name,
+            mark: isAdmin
+                ? (Icons.admin_panel_settings_outlined, 'Administrator')
+                : null,
+          ),
         const MenuDivider(),
-        // Here as well as by the player, which a phone shows only while
-        // something plays here.
-        MenuAction(
-          'Devices',
-          () => showDevices(shell),
-          icon: Icons.devices_outlined,
-        ),
-        // With whose it is, or how many listen.
-        MenuAction(
-          'Listen party',
-          () => showParty(shell),
-          icon: Icons.groups_outlined,
-          brief: partyInWords(ref.read(partyProvider)),
-        ),
-        const MenuDivider(),
+        // On a phone, here as well as by the player, which it shows only
+        // while something plays here.
+        if (!desktop) ...[
+          MenuAction(
+            'Devices',
+            () => showDevices(shell),
+            icon: Icons.devices_outlined,
+          ),
+          // With whose it is, or how many listen.
+          MenuAction(
+            'Listen party',
+            () => showParty(shell),
+            icon: Icons.groups_outlined,
+            brief: partyInWords(ref.read(partyProvider)),
+          ),
+          const MenuDivider(),
+        ],
         // With, while any waits or is under way, how they are going, and
         // once they ended, how, until they are looked at.
         MenuAction(

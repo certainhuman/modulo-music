@@ -137,6 +137,7 @@ MenuEntry shareLinkMenuItem(
         detail: Text('How long it lasts'),
       ),
     ),
+    flush: true,
     chooser: (context, close) => ShareLengthChooser(
       lengths: shareLengths(isAdmin: isAdmin),
       onChosen: (length) {
@@ -166,10 +167,12 @@ class ShareLengthChooser extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      for (final length in lengths)
+      for (final (index, length) in lengths.indexed)
         Semantics(
           selected: length == current,
           child: DesktopMenuItem(
+            // To the edges of what it is in: see [MenuChooser.flush].
+            reach: DesktopMenu.reachOf(index, lengths.length),
             // Room for the tick only where one is ticked.
             leadingIcon: current == null
                 ? null

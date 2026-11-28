@@ -39,9 +39,50 @@ class MenuAction extends MenuEntry {
 
 /// A line that only says something, as whose the account menu is.
 class MenuHeading extends MenuEntry {
-  const MenuHeading(this.label);
+  const MenuHeading(this.label, {this.mark});
 
   final String label;
+
+  /// An icon after [label], and what it means, as an administrator's.
+  final (IconData, String)? mark;
+}
+
+/// [label], followed by [mark] where it has one.
+class _HeadingText extends StatelessWidget {
+  const _HeadingText(this.label, this.mark, {required this.style});
+
+  final String label;
+  final (IconData, String)? mark;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    final mark = this.mark;
+    if (mark == null) return text;
+    final (icon, meaning) = mark;
+    final size = (style?.fontSize ?? 14) + 2;
+    return Row(
+      children: [
+        Flexible(child: text),
+        const SizedBox(width: Space.xs),
+        Tooltip(
+          message: meaning,
+          child: Icon(
+            icon,
+            size: size,
+            color: ModuloColors.of(context).accent,
+            semanticLabel: meaning,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// Where one group ends and the next begins, on a desktop.
@@ -59,6 +100,7 @@ class MenuChooser extends MenuEntry {
     required this.run,
     required this.chooser,
     this.enabled = true,
+    this.flush = false,
   });
 
   final String label;
@@ -68,6 +110,10 @@ class MenuChooser extends MenuEntry {
   /// What opens beside the menu. [close] closes that and the menu both.
   final Widget Function(BuildContext context, VoidCallback close) chooser;
   final bool enabled;
+
+  /// Whether [chooser]'s first and last rows reach its edges themselves,
+  /// as [DesktopMenu.flush] says, so it keeps no room at its top or foot.
+  final bool flush;
 }
 
 /// What a menu is of, shown over it on a phone: a song's, an album's or a
@@ -124,6 +170,36 @@ abstract final class DesktopMenu {
     ),
   );
 
+  /// How far a menu's first row reaches above its words, and its last row
+  /// below them: to the menu's edges, so that either is lit to them when
+  /// pointed at. Where the menu keeps no room of its own, as with [flush].
+  static const edge = Space.xs;
+
+  /// [style] for a menu whose rows reach its edges, as [rows] do: clipped
+  /// to its corners with `Clip.antiAlias`.
+  static final flush = style.copyWith(
+    padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+  );
+
+  /// [style], a row's, made taller by [reach] above and below its words.
+  static ButtonStyle reaching(ButtonStyle style, EdgeInsets reach) {
+    if (reach == EdgeInsets.zero) return style;
+    final height = rowHeight + reach.vertical;
+    return style.copyWith(
+      minimumSize: WidgetStatePropertyAll(Size(0, height)),
+      maximumSize: WidgetStatePropertyAll(Size(double.infinity, height)),
+      padding: WidgetStatePropertyAll(
+        EdgeInsets.fromLTRB(Space.md, reach.top, Space.md, reach.bottom),
+      ),
+    );
+  }
+
+  /// What reaches above or below [index] of [count] rows.
+  static EdgeInsets reachOf(int index, int count) => EdgeInsets.only(
+    top: index == 0 ? edge : 0,
+    bottom: index == count - 1 ? edge : 0,
+  );
+
   /// A row of a menu, or of a chooser beside one.
   static ButtonStyle item(BuildContext context) {
     final theme = Theme.of(context);
@@ -155,7 +231,8 @@ abstract final class DesktopMenu {
     VoidCallback close,
   ) {
     final style = item(context);
-    final rows = <Widget>[];
+    // Each with how far it reaches past its words, to the menu's edges.
+    final rows = <Widget Function(EdgeInsets reach)>[];
     var divide = false;
     // Every row keeps room for an icon where any has one, so the words line
     // up; where none has, there is no room kept.
@@ -166,10 +243,10 @@ abstract final class DesktopMenu {
         case MenuDivider():
           // Only between groups: never first, last, or twice.
           divide = rows.isNotEmpty;
-        case MenuHeading(:final label):
-          if (divide) rows.add(const _Divider());
+        case MenuHeading(:final label, :final mark):
+          if (divide) rows.add((_) => const _Divider());
           divide = false;
-          rows.add(_Heading(label));
+          rows.add((reach) => _Heading(label, mark, reach: reach));
         case MenuAction(
           :final label,
           :final run,
@@ -177,10 +254,11 @@ abstract final class DesktopMenu {
           :final enabled,
           :final brief,
         ):
-          if (divide) rows.add(const _Divider());
+          if (divide) rows.add((_) => const _Divider());
           divide = false;
           rows.add(
-            DesktopMenuItem(
+            (reach) => DesktopMenuItem(
+              reach: reach,
               leadingIcon: leading(icon),
               trailing: brief == null
                   ? null
@@ -197,13 +275,15 @@ abstract final class DesktopMenu {
           :final icon,
           :final chooser,
           :final enabled,
+          :final flush,
         ):
-          if (divide) rows.add(const _Divider());
+          if (divide) rows.add((_) => const _Divider());
           divide = false;
           rows.add(
-            SubmenuButton(
-              style: style,
-              menuStyle: DesktopMenu.style,
+            (reach) => SubmenuButton(
+              style: reaching(style, reach),
+              menuStyle: flush ? DesktopMenu.flush : DesktopMenu.style,
+              clipBehavior: Clip.antiAlias,
               leadingIcon: leading(icon),
               // Grayed out as a row that cannot be used is.
               menuChildren: enabled
@@ -214,7 +294,9 @@ abstract final class DesktopMenu {
           );
       }
     }
-    return rows;
+    return [
+      for (final (index, row) in rows.indexed) row(reachOf(index, rows.length)),
+    ];
   }
 
   static bool _hasIcon(MenuEntry entry) => switch (entry) {
@@ -243,10 +325,15 @@ class DesktopMenuItem extends StatefulWidget {
     this.trailing,
     this.onPressed,
     this.closeOnActivate = true,
+    this.reach = EdgeInsets.zero,
   });
 
   final Widget child;
   final Widget? leadingIcon;
+
+  /// How far it reaches above and below its words: to the menu's edge,
+  /// for its first and last rows. See [DesktopMenu.edge].
+  final EdgeInsets reach;
 
   /// At its end, as how things are going where it leads.
   final Widget? trailing;
@@ -280,7 +367,7 @@ class _DesktopMenuItemState extends State<DesktopMenuItem> {
 
   @override
   Widget build(BuildContext context) => MenuItemButton(
-    style: DesktopMenu.item(context),
+    style: DesktopMenu.reaching(DesktopMenu.item(context), widget.reach),
     focusNode: _focus,
     statesController: _states,
     leadingIcon: widget.leadingIcon,
@@ -294,20 +381,23 @@ class _DesktopMenuItemState extends State<DesktopMenuItem> {
 
 /// A line of a desktop menu that only says something.
 class _Heading extends StatelessWidget {
-  const _Heading(this.label);
+  const _Heading(this.label, this.mark, {this.reach = EdgeInsets.zero});
 
   final String label;
+  final (IconData, String)? mark;
+  final EdgeInsets reach;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(
-      horizontal: Space.md,
-      vertical: Space.xs,
+    padding: EdgeInsets.fromLTRB(
+      Space.md,
+      Space.xs + reach.top,
+      Space.md,
+      Space.xs + reach.bottom,
     ),
-    child: Text(
+    child: _HeadingText(
       label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+      mark,
       style: Theme.of(context).textTheme.bodySmall
           ?.copyWith(color: ModuloColors.of(context).textSecondary),
     ),
@@ -416,7 +506,8 @@ class _MoreButtonState extends State<MoreButton> {
       container: true,
       child: MenuAnchor(
         controller: _menu,
-        style: DesktopMenu.style,
+        style: DesktopMenu.flush,
+        clipBehavior: Clip.antiAlias,
         onOpen: () => widget.onOpenChanged?.call(true),
         onClose: () => widget.onOpenChanged?.call(false),
         menuChildren: DesktopMenu.rows(context, _entries, _menu.close),
@@ -489,7 +580,8 @@ Future<void> showMenuAt(
         container: true,
         child: MenuAnchor(
           controller: menu,
-          style: DesktopMenu.style,
+          style: DesktopMenu.flush,
+          clipBehavior: Clip.antiAlias,
           onClose: () {
             // Gone after the frame that closed it.
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -651,7 +743,7 @@ class _PhoneMenu extends StatelessWidget {
       switch (entry) {
         case MenuDivider():
           divide = rows.isNotEmpty;
-        case MenuHeading(:final label):
+        case MenuHeading(:final label, :final mark):
           if (subject == null && rows.isEmpty) {
             rows.add(
               Padding(
@@ -661,7 +753,11 @@ class _PhoneMenu extends StatelessWidget {
                   Space.xl,
                   Space.sm,
                 ),
-                child: Text(label, style: theme.textTheme.titleSmall),
+                child: _HeadingText(
+                  label,
+                  mark,
+                  style: theme.textTheme.titleSmall,
+                ),
               ),
             );
             divide = true;

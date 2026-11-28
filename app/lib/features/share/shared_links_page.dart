@@ -245,6 +245,7 @@ class _LinkRowState extends ConsumerState<_LinkRow> {
         enabled: online && !_busy,
         // Only a desktop has this menu.
         run: () {},
+        flush: true,
         chooser: (context, close) => ShareLengthChooser(
           lengths: shareLengths(isAdmin: isAdmin),
           current: _length(now),

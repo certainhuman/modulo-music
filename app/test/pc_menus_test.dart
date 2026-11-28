@@ -190,7 +190,10 @@ void main() {
       ]);
       // On its album's page, going to it is no use.
       expect(find.text('Go to album'), findsNothing);
-      expect(tester.getSize(_item('Play next')).height, DesktopMenu.rowHeight);
+      expect(
+        tester.getSize(_item('Add to queue')).height,
+        DesktopMenu.rowHeight,
+      );
       expect(
         find.descendant(
           of: _item('Add to playlist'),
@@ -527,6 +530,59 @@ void main() {
   });
 
   group('beyond tracks and albums, on a desktop', () {
+    testWidgets("a menu's first and last rows are lit to its edges", (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, server: _withPlaylists());
+      await _openOkComputer(tester);
+      final mouse = await _Mouse.plugIn(tester);
+      await mouse.pointAt(find.text('Airbag'));
+      await mouse.click(_more('Airbag'));
+      await tester.pumpAndSettle();
+
+      // What the rows are in: the menu, rounded and cut to its corners.
+      Rect menuAround(Finder row) => tester.getRect(
+        find
+            .ancestor(
+              of: row,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Material &&
+                    widget.shape is RoundedRectangleBorder &&
+                    widget.clipBehavior == Clip.antiAlias,
+              ),
+            )
+            .first,
+      );
+      final menu = menuAround(_item('Play next'));
+      final first = tester.getRect(_item('Play next'));
+      final last = tester.getRect(_item('Find better audio'));
+      expect(first.top, menu.top);
+      expect(last.bottom, menu.bottom);
+      expect(first.height, DesktopMenu.rowHeight + DesktopMenu.edge);
+      expect(last.height, DesktopMenu.rowHeight + DesktopMenu.edge);
+      // Their words are as far from the edges as before.
+      expect(
+        tester
+            .getCenter(
+              find.descendant(
+                of: _item('Play next'),
+                matching: find.text('Play next'),
+              ),
+            )
+            .dy,
+        moreOrLessEquals(
+          first.top + DesktopMenu.edge + DesktopMenu.rowHeight / 2,
+        ),
+      );
+
+      // As are a share link's lengths, beside it.
+      await mouse.pointAt(_item('Share link'));
+      await tester.pumpAndSettle();
+      final lengths = menuAround(_item('1 day'));
+      expect(tester.getRect(_item('1 day')).top, lengths.top);
+    });
+
     testWidgets("the account button's menu is a desktop menu like the rest", (
       tester,
     ) async {
@@ -558,10 +614,13 @@ void main() {
         findsNothing,
       );
       await tester.pumpAndSettle();
-      expect(find.text('admin, administrator'), findsOneWidget);
+      // Their name, marked as an administrator's.
+      expect(find.text('admin'), findsOneWidget);
+      expect(find.byTooltip('Administrator'), findsOneWidget);
+      // The devices and the party are by the player.
+      expect(_item('Devices'), findsNothing);
+      expect(_item('Listen party'), findsNothing);
       _expectInOrder(tester, [
-        'Devices',
-        'Listen party',
         'Upgrades',
         'Shared links',
         'Administration',
@@ -846,7 +905,7 @@ void main() {
         'Add from a link',
       ]);
       expect(
-        tester.getSize(_item('New playlist')).height,
+        tester.getSize(_item('New collection')).height,
         DesktopMenu.rowHeight,
       );
       expect(
@@ -1041,7 +1100,8 @@ void main() {
       await tester.tap(find.byTooltip('Account').first);
       await tester.pumpAndSettle();
 
-      expect(inSheet(find.text('admin, administrator')), findsOneWidget);
+      expect(inSheet(find.text('admin')), findsOneWidget);
+      expect(inSheet(find.byTooltip('Administrator')), findsOneWidget);
       expect(inSheet(find.byIcon(Icons.settings_outlined)), findsOneWidget);
       expect(find.byType(PopupMenuItem<VoidCallback>), findsNothing);
       await tester.tap(sheetRow('Settings'));

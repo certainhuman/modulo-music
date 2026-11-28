@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -79,29 +81,109 @@ String timeLeft(ShareLink link, DateTime now) {
   return left.inMinutes > 0 ? '${left.inMinutes} min left' : 'Ending';
 }
 
-/// The menu entry that makes a share link to [kind] [id] and copies it.
-MenuAction shareLinkMenuItem(
+/// How far ahead of this device's clock the server's may be. The server
+/// sets a link's end by its own clock, so a link just made to last a week
+/// can have a moment more than a week left here.
+const _clockSlack = Duration(hours: 1);
+
+/// What [link] was last made to last, as near as its time left tells.
+ShareLength lengthOf(ShareLink link, DateTime now) {
+  final expiresAt = link.expiresAt;
+  if (expiresAt == null) return ShareLength.forever;
+  final left = expiresAt.difference(now) - _clockSlack;
+  if (left <= const Duration(days: 1)) return ShareLength.day;
+  if (left <= const Duration(days: 7)) return ShareLength.week;
+  return ShareLength.month;
+}
+
+/// How long a link may be made to last: without end only by an
+/// administrator.
+List<ShareLength> shareLengths({required bool isAdmin}) => [
+  ShareLength.day,
+  ShareLength.week,
+  ShareLength.month,
+  if (isAdmin) ShareLength.forever,
+];
+
+/// The menu entry that makes a share link to [kind] [id] and copies it. On
+/// a desktop it opens how long it is to last beside the menu; on a phone
+/// it makes one lasting a week, which the Shared links page changes.
+MenuEntry shareLinkMenuItem(
   BuildContext context,
   WidgetRef ref,
   ShareKind kind,
   String id,
-) => MenuAction(
-  'Share link',
-  () => makeShareLink(actingOf(context), kind, id),
-  icon: Icons.link,
-  // Links are the server's doing.
-  enabled: ref.read(onlineProvider),
-);
+) {
+  final acting = actingOf(context);
+  final isAdmin = ref.read(sessionProvider).value?.user.isAdmin ?? false;
+  return MenuChooser(
+    'Share link',
+    icon: Icons.link,
+    // Links are the server's doing.
+    enabled: ref.read(onlineProvider),
+    run: () => makeShareLink(acting, kind, id),
+    chooser: (context, close) => ShareLengthChooser(
+      lengths: shareLengths(isAdmin: isAdmin),
+      onChosen: (length) {
+        close();
+        unawaited(makeShareLink(acting, kind, id, length: length));
+      },
+    ),
+  );
+}
 
-/// Makes a link to [kind] [id], lasting a week, copies it, and says so,
+/// How long a link lasts, as rows beside a desktop's menu, the one it
+/// lasts now ticked.
+class ShareLengthChooser extends StatelessWidget {
+  const ShareLengthChooser({
+    super.key,
+    required this.lengths,
+    required this.onChosen,
+    this.current,
+  });
+
+  final List<ShareLength> lengths;
+  final ShareLength? current;
+  final ValueChanged<ShareLength> onChosen;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final length in lengths)
+        Semantics(
+          selected: length == current,
+          child: MenuItemButton(
+            style: DesktopMenu.item(context),
+            leadingIcon: SizedBox.square(
+              dimension: DesktopMenu.iconSize,
+              child: length == current ? const Icon(Icons.check) : null,
+            ),
+            onPressed: () => onChosen(length),
+            child: Text(length.label),
+          ),
+        ),
+    ],
+  );
+}
+
+/// Makes a link to [kind] [id], lasting [length], copies it, and says so,
 /// with the way to the link on the Shared links page. Where the browser
 /// will not let the link be copied without a press, the toast's button
 /// copies it.
-Future<void> makeShareLink(Acting acting, ShareKind kind, String id) async {
+Future<void> makeShareLink(
+  Acting acting,
+  ShareKind kind,
+  String id, {
+  ShareLength length = ShareLength.week,
+}) async {
   final (:container, :messenger) = acting;
   final ShareLink link;
   try {
-    link = await container.read(serverApiProvider).createShareLink(kind, id);
+    link = await container
+        .read(serverApiProvider)
+        .createShareLink(kind, id, length: length);
   } on ServerException catch (error) {
     sayRefusal(messenger, error);
     return;

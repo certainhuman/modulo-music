@@ -963,9 +963,12 @@ are.
 Anyone signed in can make a link to a song, an album or a playlist from its
 menu in the app. Whoever has the link can listen without an account, in
 any browser, and download the songs, each in its own format. A link lasts
-a day, a week (unless another is chosen) or 30 days; an administrator can
-also make one that does not end. The Shared links page, from the account
-menu, lists your links, changes how long each lasts, and takes them back.
+a day, a week or 30 days; an administrator can also make one that does not
+end. On a desktop, **Share link** opens these beside the menu; on a phone
+it makes a link lasting a week. The Shared links page, from the account
+menu, lists your links, changes how long each lasts, and takes them back:
+on a phone a link unfolds where it is, and on a desktop it has a menu, from
+its "…", a click or a right click, as the app's other rows do.
 Where the song playing has lyrics, **Lyrics** shows them in place of the
 cover, the line sung now bright when they are timed; pressed again, the
 cover is back. Every page names the app's icon, under `/s/_/` as all a

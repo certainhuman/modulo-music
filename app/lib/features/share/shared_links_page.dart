@@ -8,9 +8,12 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/settling_width.dart';
 import 'package:modulo/widgets/shelf.dart';
@@ -33,9 +36,10 @@ final everyonesLinksProvider = NotifierProvider<EveryonesLinks, bool>(
 );
 
 /// The share links the signed-in person made, newest first, and for an
-/// administrator everyone's. Each row unfolds, where it is, into how long
-/// it lasts and taking it back. A link is copied when it is made: the
-/// server keeps none, so one cannot be copied again here.
+/// administrator everyone's. On a phone each row unfolds, where it is, into
+/// how long it lasts and taking it back; on a desktop each has a menu of
+/// the same, as the app's other rows do. A link is copied when it is made:
+/// the server keeps none, so one cannot be copied again here.
 class SharedLinksPage extends ConsumerWidget {
   const SharedLinksPage({super.key});
 
@@ -140,8 +144,11 @@ class SharedLinksPage extends ConsumerWidget {
 }
 
 /// A link in the list: what it is to, how long it has left, and how often
-/// it was opened. Pressed, it unfolds into how long it lasts and taking it
-/// back, and folds again.
+/// it was opened. Pressed on a phone, it unfolds into how long it lasts and
+/// taking it back, and folds again; on a desktop, pressed or right-clicked,
+/// its menu opens where it was pressed, as from its "…".
+///
+/// Unfolded on a desktop, as the link just made is, it is only lit.
 class _LinkRow extends ConsumerStatefulWidget {
   const _LinkRow({super.key, required this.link, required this.everyone});
 
@@ -161,15 +168,31 @@ class _LinkRowState extends ConsumerState<_LinkRow> {
 
   bool _busy = false;
 
+  /// The length just chosen, shown until the server's answer comes.
+  ShareLength? _picked;
+
+  /// Where a press began, for its menu to open there.
+  Offset? _pressedAt;
+
   ShareLink get _link => widget.link;
+
+  @override
+  void didUpdateWidget(_LinkRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.link.expiresAt != widget.link.expiresAt) _picked = null;
+  }
 
   Future<void> _change(ShareLength length) async {
     final messenger = ScaffoldMessenger.of(context);
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _picked = length;
+    });
     try {
       await ref.read(serverApiProvider).changeShareLink(_link.id, length);
     } on ServerException catch (error) {
       sayRefusal(messenger, error);
+      if (mounted) setState(() => _picked = null);
     }
     ref.invalidate(shareLinksProvider);
     if (mounted) setState(() => _busy = false);
@@ -192,15 +215,61 @@ class _LinkRowState extends ConsumerState<_LinkRow> {
     if (mounted) setState(() => _busy = false);
   }
 
-  /// The shortest choice the link's time left fits in: what it was last
+  /// How long the link lasts: the length just chosen, or what it was last
   /// made to last, as near as can be told.
-  ShareLength _length(DateTime now) {
-    final expiresAt = _link.expiresAt;
-    if (expiresAt == null) return ShareLength.forever;
-    final left = expiresAt.difference(now);
-    if (left <= const Duration(days: 1)) return ShareLength.day;
-    if (left <= const Duration(days: 7)) return ShareLength.week;
-    return ShareLength.month;
+  ShareLength _length(DateTime now) => _picked ?? lengthOf(_link, now);
+
+  /// What the link is to, in the app: its album, the song's album, or its
+  /// playlist where it is one's own to look at.
+  Place? get _place => switch (_link.kind) {
+    ShareKind.album => AlbumPlace(catalogId: _link.itemId),
+    ShareKind.song => switch ((_link.albumId, _link.releaseGroupId)) {
+      (final album?, _) => AlbumPlace(catalogId: album),
+      (null, final group?) => AlbumPlace(musicbrainzId: group),
+      _ => null,
+    },
+    ShareKind.playlist => widget.everyone ? null : PlaylistPlace(_link.itemId),
+  };
+
+  /// The link's menu on a desktop: how long it lasts, beside it; going to
+  /// what it is to; and turning it off.
+  List<MenuEntry> _entries(BuildContext context) {
+    final online = ref.read(onlineProvider);
+    final isAdmin = ref.read(sessionProvider).value?.user.isAdmin ?? false;
+    final now = ref.read(clockProvider)();
+    final place = _place;
+    return [
+      MenuChooser(
+        'Lasts',
+        icon: Icons.schedule,
+        enabled: online && !_busy,
+        // Only a desktop has this menu.
+        run: () {},
+        chooser: (context, close) => ShareLengthChooser(
+          lengths: shareLengths(isAdmin: isAdmin),
+          current: _length(now),
+          onChosen: (length) {
+            close();
+            if (length != _length(ref.read(clockProvider)())) _change(length);
+          },
+        ),
+      ),
+      if (place != null)
+        MenuAction(
+          _link.kind == ShareKind.playlist ? 'Go to playlist' : 'Go to album',
+          () => openPlace(ref, place),
+          icon: _link.kind == ShareKind.playlist
+              ? Icons.queue_music
+              : Icons.album_outlined,
+        ),
+      const MenuDivider(),
+      MenuAction(
+        'Turn off',
+        _revoke,
+        icon: Icons.link_off,
+        enabled: online && !_busy,
+      ),
+    ];
   }
 
   @override
@@ -230,17 +299,32 @@ class _LinkRowState extends ConsumerState<_LinkRow> {
       if (widget.everyone && link.owner != null) link.owner!,
       kind,
       if (link.artist case final artist? when artist.isNotEmpty) artist,
+      ?opened,
     ].join(' · ');
-    final left = [timeLeft(link, now), ?opened].join(' · ');
+    final left = timeLeft(link, now);
     final still = Motion.reduced(context);
+    final desktop = !isPhone(context);
 
     final header = InkWell(
-      onTap: () => ref.read(unfoldedShareLinkProvider.notifier).toggle(link.id),
+      onTapDown: desktop
+          ? (details) => _pressedAt = details.globalPosition
+          : null,
+      onTap: desktop
+          ? () {
+              showMenuAt(context, _pressedAt ?? centerOf(context), _entries);
+              _pressedAt = null;
+            }
+          : () => ref.read(unfoldedShareLinkProvider.notifier).toggle(link.id),
+      onSecondaryTapUp: desktop
+          ? (details) => showMenuAt(context, details.globalPosition, _entries)
+          : null,
       borderRadius: BorderRadius.circular(Radii.card),
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: Space.sm,
-          vertical: Space.xs,
+        padding: EdgeInsets.fromLTRB(
+          Space.sm,
+          Space.xs,
+          desktop ? 0 : Space.sm,
+          Space.xs,
         ),
         child: Row(
           children: [
@@ -287,7 +371,7 @@ class _LinkRowState extends ConsumerState<_LinkRow> {
       ),
     );
 
-    final rest = !unfolded
+    final rest = !unfolded || desktop
         ? const SizedBox(width: double.infinity)
         : LayoutBuilder(
             builder: (context, constraints) => Padding(
@@ -346,9 +430,29 @@ class _LinkRowState extends ConsumerState<_LinkRow> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            MergeSemantics(
-              child: Semantics(expanded: unfolded, child: header),
-            ),
+            if (desktop)
+              // Its menu from the keyboard too, as on Windows.
+              CallbackShortcuts(
+                bindings: {
+                  for (final key in contextMenuKeys)
+                    key: () => showMenuAt(context, centerOf(context), _entries),
+                },
+                child: Row(
+                  children: [
+                    Expanded(child: MergeSemantics(child: header)),
+                    MoreButton(
+                      entries: _entries,
+                      tooltip: 'Link options',
+                      compact: true,
+                    ),
+                    const SizedBox(width: Space.xs),
+                  ],
+                ),
+              )
+            else
+              MergeSemantics(
+                child: Semantics(expanded: unfolded, child: header),
+              ),
             if (still)
               rest
             else

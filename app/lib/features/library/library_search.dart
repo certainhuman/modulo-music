@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/collections.dart';
+import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/features/search/search.dart';
@@ -15,6 +17,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -60,10 +63,11 @@ void toggleLibrarySearch(NavigatorState navigator) {
   );
 }
 
-/// Finds the playlists, albums, artists and songs of the library whose
-/// names have the words typed, the best answers first in each. The arrow
-/// keys choose among them, Enter opens the one chosen or plays a song, and
-/// the button at the end of a playlist or an album plays it. While the
+/// Finds the collections, playlists, albums, artists and songs of the
+/// library whose names have the words typed, the best answers first in
+/// each. The arrow keys choose among them, Enter opens the one chosen or
+/// plays a song, and the button at the end of a collection, a playlist or
+/// an album plays it. While the
 /// server is there, the last choice searches for the words beyond the
 /// library.
 class LibrarySearch extends ConsumerStatefulWidget {
@@ -90,7 +94,7 @@ class _Found {
   /// Opens it, or plays it if it is a song.
   final VoidCallback choose;
 
-  /// Plays a playlist or an album without opening it.
+  /// Plays a collection, a playlist or an album without opening it.
   final VoidCallback? play;
 }
 
@@ -99,6 +103,7 @@ class _LibrarySearchState extends ConsumerState<LibrarySearch> {
   static const _typing = Duration(milliseconds: 250);
 
   /// The most of each kind shown.
+  static const _collections = 3;
   static const _playlists = 3;
   static const _albums = 4;
   static const _artists = 3;
@@ -194,6 +199,33 @@ class _LibrarySearchState extends ConsumerState<LibrarySearch> {
               for (final credit in album.artists) ?credit.artistId,
           };
     final favorites = ref.watch(favoritesProvider).value;
+
+    // Found by their names or whose they are, as the library lists them.
+    final collections = [
+      for (final collection in _best(
+        [
+          for (final collection
+              in ref.watch(collectionsProvider).value ?? const <Collection>[])
+            if ((downloads == null ||
+                    downloads.collection(collection.id).saved > 0) &&
+                _matches([collection.name, collection.owner]))
+              collection,
+        ],
+        (collection) => collection.name,
+        _collections,
+      ))
+        _Found(
+          title: collection.name,
+          detail: collection.detail,
+          art: CollectionArtView(art: collection.art, size: _art),
+          choose: () => openPlace(ref, CollectionPlace(collection.id)),
+          play: () => playCollection(
+            actingOf(context),
+            collection.id,
+            name: collection.name,
+          ),
+        ),
+    ];
 
     final playlists = <_Found>[
       if (favorites != null &&
@@ -310,6 +342,7 @@ class _LibrarySearchState extends ConsumerState<LibrarySearch> {
     ];
 
     return [
+      if (collections.isNotEmpty) ('Collections', collections),
       if (playlists.isNotEmpty) ('Playlists', playlists),
       if (foundAlbums.isNotEmpty) ('Albums', foundAlbums),
       if (artists.isNotEmpty) ('Artists', artists),

@@ -41,7 +41,7 @@ Future<void> _type(WidgetTester tester, String words) async {
 /// What the search found, under each heading, top to bottom.
 Map<String, List<String>> _found(WidgetTester tester) {
   final search = find.byType(LibrarySearch);
-  const kinds = {'Playlists', 'Albums', 'Artists', 'Songs'};
+  const kinds = {'Collections', 'Playlists', 'Albums', 'Artists', 'Songs'};
   final headings = [
     for (final element
         in find.descendant(of: search, matching: find.byType(Text)).evaluate())
@@ -165,6 +165,38 @@ void main() {
     expect(_found(tester), {
       'Songs': ['Night Drive'],
     });
+  });
+
+  testWidgets('finds collections by their names, or whose they are, first, '
+      'and opens them', (tester) async {
+    final server = FakeServer()..addPlaylist('Radio days', [nightDriveTrackId]);
+    server
+      ..addCollection('Radio hits', albums: [okComputerAlbumId])
+      ..addCollection(
+        'Christmas',
+        owner: 'alex',
+        albums: [fixturesAlbumId],
+        everyone: 'listen',
+      );
+    await pumpApp(tester, desktop, server: server);
+    await _ctrlK(tester);
+
+    await _type(tester, 'radio');
+    final found = _found(tester);
+    expect(found.keys.first, 'Collections');
+    expect(found['Collections'], ['Radio hits']);
+    expect(found['Playlists'], ['Radio days']);
+
+    // Whose it is finds it too.
+    await _type(tester, 'alex');
+    expect(_found(tester), {
+      'Collections': ['Christmas'],
+    });
+
+    await _enter(tester);
+    expect(_field, findsNothing);
+    expect(find.text('Christmas'), findsWidgets);
+    expect(find.text('Fixtures'), findsWidgets);
   });
 
   testWidgets('puts first what starts with the words, then what has a word '

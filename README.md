@@ -1744,9 +1744,10 @@ show. In a wide window, lists of songs show each song's album in a
 column, under the heads of the columns.
 
 Ctrl+K searches the whole library from anywhere, over the page: up to a
-few playlists, albums, artists and songs whose names have the words typed,
-the best answers first. The arrow keys choose, Enter opens the one chosen
-(or plays a song), and the button at the end of a playlist or album plays
+few collections, playlists, albums, artists and songs whose names have the
+words typed (a collection's by whose it is too), the best answers first.
+The arrow keys choose, Enter opens the one chosen (or plays a song), and
+the button at the end of a collection, playlist or album plays
 it. While the server is there, the last choice searches for the words
 under Search, beyond the library.
 

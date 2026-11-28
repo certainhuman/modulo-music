@@ -501,6 +501,7 @@ impl Art {
         let rows: Vec<(String, Uuid, i64, String, i64)> = sqlx::query_as(
             "WITH saved_album AS (
                  SELECT album_id AS id FROM library_album
+                 UNION SELECT album_id FROM collection_item WHERE album_id IS NOT NULL
                  UNION SELECT at.album_id FROM album_track at
                        JOIN favorite_track f ON f.track_id = at.track_id
                  UNION SELECT at.album_id FROM album_track at

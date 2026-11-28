@@ -113,6 +113,16 @@ account.
   is shared with; administrators are no exception. Someone it is shared
   with can stop seeing it, and can save a copy of their own. Anyone signed
   in can list the other accounts' usernames, to share with them.
+- **Sharing collections.** A collection's owner chooses what everyone on
+  the server may do with it (nothing, listen, or also change what is in
+  it), and anyone's own level over that, including keeping one person out.
+  Only the owner renames or deletes it, or says who may do what. **A
+  playlist its owner puts in a collection can be played by everyone who
+  can see the collection** (not changed; they can save a copy), for as long
+  as it is in there and its owner can see the collection too. A playlist
+  put in by anyone else shows only to those it is shared with otherwise,
+  so nobody can pass someone else's playlist on. Someone a collection is
+  shared with can stop seeing it.
 
 - **Wrong passwords.** After 5 wrong passwords for one username from one
   address, or 20 for any usernames from one address, each further attempt
@@ -338,6 +348,13 @@ from the music folder has no `musicbrainz_id`.
 | `PUT /playlists/{id}/shares/{account_id}`, `DELETE /playlists/{id}/shares/{account_id}` | Share your playlist with someone (`{"can_edit"}`), or stop. Someone it is shared with can delete their own share, to stop seeing it. Refusals answer 403 with the code `not_allowed`. |
 | `POST /playlists/{id}/copy` | Make your own copy of a playlist you can see. Body: `{"name"}`, optional. |
 | `POST /playlists/{id}/tracks/{entry_id}/move` | Move one entry. Body: `{"position"}`, counted from zero. |
+| `GET /collections`, `POST /collections` | The collections you can see, yours by name, then those shared with you; make one (`{"name"}`, 409 `collection_exists` for one of yours of that name). Each is `{"id", "name", "owner", "is_owner", "can_edit", "everyone", "people", "album_count", "playlist_count", "covers"}`: `everyone` is what everyone may do (`"none"`, `"listen"` or `"change"`), `people` how many have a level of their own other than none, the counts and `covers` of only what you can see, the covers of its first four items as playlists' are (an album's own, a playlist's first). See Sharing collections. |
+| `GET /collections/{id}` | One collection with its `items` in order, each `{"id", "added_at"}` and either an `album` (as `GET /me/albums` lists one, without `added_at`) or a `playlist` (as `GET /playlists` lists one). A playlist you see only for its being in a collection says `"through_collection": true`; it opens with `GET /playlists/{id}`, is not among yours, and has no share of yours to delete. Playlists you may not listen to are left out. |
+| `PATCH /collections/{id}`, `DELETE /collections/{id}` | Rename your collection or change what everyone may do with it (`{"name", "everyone"}`, either); delete it, leaving what was in it as it was. Owner only: 403 `not_allowed`. |
+| `POST /collections/{id}/items` | Put an album or a playlist you can see at the end: `{"album_id"}` or `{"playlist_id"}`. Answers `{"id"}`, the item's. One already in it stays where it is; a playlist's owner putting it in again makes it theirs to share by the collection. Needs `change`. An album in a collection is kept on the server, with its audio, as one in a library is. |
+| `DELETE /collections/{id}/items/{item_id}`, `POST /collections/{id}/items/{item_id}/move` | Take an item out; move it (`{"index"}`, counted from zero among everything in it). Need `change`. |
+| `GET /collections/{id}/shares` | Who may do what with your collection: `{"everyone", "people": [{"account_id", "username", "level"}]}`, `people` being those with a level of their own. Owner only. |
+| `PUT /collections/{id}/shares/{account_id}`, `DELETE /collections/{id}/shares/{account_id}` | Give someone a level of their own (`{"level"}`), or take it away, leaving them everyone's. Owner only, but anyone may set their own to `"none"`, to stop seeing a collection shared with them. |
 
 Searches take `limit` (default 20, at most 100). Lists take `limit` (default
 100, at most 500) and `offset`. Importing something already in the catalog
@@ -1691,10 +1708,10 @@ an album someone else added, or the server's music folder has, is added to
 yours at once, without asking MusicBrainz, and its audio is shared. Albums
 in the music folder are in everyone's library from the start.
 
-The Library has five lists:
+The Library has six lists:
 
 - **All**, the first until another is chosen (remembered): shelves of
-  playlists, albums and artists, and your top songs (those you play
+  collections, playlists, albums and artists, and your top songs (those you play
   most, where the server counts plays; otherwise the first songs), each
   with **Show all**.
 - **Albums**, as covers or as a list (remembered), most recently added
@@ -1712,6 +1729,9 @@ The Library has five lists:
   title, artist or album. Tapping one plays the list as it is shown.
 - **Playlists**, as a list or as covers (remembered), with your favorite
   songs first.
+- **Collections**: **New collection**, then each collection as a shelf of
+  its albums and playlists, under its name and what it holds (or whose it
+  is), with **Open**.
 
 Pointed at, an album's or a playlist's cover shows a button that plays it
 without opening it.
@@ -1959,6 +1979,34 @@ next time the album is opened.
 Both are kept on the server, so they are the same on every device you sign
 in on. Tracks without audio can be favorites and in playlists; they are
 skipped when playing.
+
+### Collections
+
+A collection gathers albums and playlists under a name, to share: a road
+trip, Sunday mornings, the children's music.
+
+- **Adding.** The menu of an album or a playlist (its cover, row or page)
+  has **Add to collection**: in a window, a chooser beside the menu, to
+  find a collection or name a new one; on a phone, a sheet with the new
+  one last, nearest the thumb. Only the collections you can change are
+  offered. The sidebar's **+** makes one, too.
+- **Its page.** Its albums and playlists as rows, in its order, each
+  opening its own page. Play and Shuffle play all of them, in its order. Whoever can change it drags rows by their handles, takes one
+  out from its menu, and finds more to add at the end of the list, among
+  your albums and playlists, each with **Add**.
+- **Sharing.** Its owner's menu has **Share**, which opens **Who can see
+  it** in place under the header: Not shared, Listen or Change for
+  everyone, and each person under that, their own level in the accent. A
+  choice the same as everyone's goes back to everyone's. See Sharing
+  collections, under Accounts.
+- **How it looks.** The covers of its first four albums and playlists, set
+  a little apart, so it is not taken for one playlist's square; one alone
+  has a collection mark.
+- **Downloads.** **Download** keeps every album and playlist in it on the
+  device, and follows it: what is put in later downloads, and what is taken
+  out goes, unless you downloaded it yourself or another downloaded
+  collection has it. Removing the download does the same for all of it.
+  Its page, as last seen, opens without the server.
 
 ### Working without the server
 

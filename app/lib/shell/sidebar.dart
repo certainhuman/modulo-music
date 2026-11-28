@@ -9,6 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/features/collections/collection_shelves.dart';
+import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/offline/connection.dart';
@@ -40,6 +42,7 @@ enum SidebarShows {
   playlists('Playlists'),
   albums('Albums'),
   artists('Artists'),
+  collections('Collections'),
 
   /// Albums downloaded to this device.
   downloaded('Downloaded');
@@ -255,6 +258,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
   List<_Item> _items() {
     final favorites = ref.watch(favoritesProvider).value;
     final playlists = ref.watch(playlistsProvider).value ?? const [];
+    final collections = ref.watch(collectionsProvider).value ?? const [];
     final albums = ref.watch(albumsProvider).value ?? const [];
     final artists = ref.watch(libraryArtistsProvider).value ?? const [];
     final shows = _shows;
@@ -266,6 +270,13 @@ class _SidebarState extends ConsumerState<Sidebar> {
           )
         : null;
     bool showing(SidebarShows kind) => shows == null || shows == kind;
+    final keptCollections = shows == SidebarShows.downloaded
+        ? ref.watch(
+            downloadsProvider.select(
+              (downloads) => downloads.collections.keys.toSet(),
+            ),
+          )
+        : const <String>{};
 
     final items = <_Item>[
       if (showing(SidebarShows.playlists))
@@ -280,6 +291,19 @@ class _SidebarState extends ConsumerState<Sidebar> {
           menu: (context) => favoritesMenu(context, ref),
           pinned: true,
         ),
+      for (final collection in collections)
+        if (showing(SidebarShows.collections) ||
+            keptCollections.contains(collection.id))
+          _Item(
+            title: collection.name,
+            detail: collection.isOwner
+                ? 'Collection'
+                : 'Collection · ${collection.owner}',
+            art: collection.art,
+            place: CollectionPlace(collection.id),
+            kind: SidebarShows.collections,
+            menu: (context) => collectionMenu(context, ref, collection),
+          ),
       for (final playlist in playlists)
         if (showing(SidebarShows.playlists) ||
             (saved != null && saved.hasAllOfPlaylist(playlist.id)))
@@ -858,6 +882,22 @@ class _Library extends ConsumerWidget {
   final VoidCallback onFilterChanged;
   final List<_Item> items;
 
+  Future<void> _newCollection(BuildContext context, WidgetRef ref) async {
+    final name = await askPlaylistName(
+      context,
+      title: 'New collection',
+      action: 'Create',
+    );
+    if (name == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final collection = await ref.read(collectionEditorProvider).create(name);
+      openInLibrary(ref, CollectionPlace(collection.id));
+    } on ServerException catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
+
   Future<void> _newPlaylist(BuildContext context, WidgetRef ref) async {
     final name = await askPlaylistName(
       context,
@@ -962,6 +1002,10 @@ class _Library extends ConsumerWidget {
                 PopupMenuItem(
                   value: () => _newPlaylist(context, ref),
                   child: const Text('New playlist'),
+                ),
+                PopupMenuItem(
+                  value: () => _newCollection(context, ref),
+                  child: const Text('New collection'),
                 ),
                 PopupMenuItem(
                   value: () => showAddFromLink(context),

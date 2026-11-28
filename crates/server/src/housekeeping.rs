@@ -201,7 +201,7 @@ impl Housekeeping {
     }
 
     /// Removes albums, songs and artists nothing holds: albums in nobody's
-    /// library whose songs nobody has made a favorite, put in a playlist,
+    /// library or collection whose songs nobody has made a favorite, put in a playlist,
     /// played, queued or is fetching, and that have no music-folder file;
     /// each album whole. See docs/persistence.md.
     async fn forget_unsaved(&self, now: SystemTime, report: &mut Report) -> sqlx::Result<()> {
@@ -229,9 +229,10 @@ impl Housekeeping {
             .await?;
         held.extend(tracks.iter().filter(|id| fresh(id)).copied());
 
-        // Albums in a library, or shared.
+        // Albums in a library or a collection, or shared.
         let saved: HashSet<Uuid> = sqlx::query_scalar(
             "SELECT album_id FROM library_album
+             UNION SELECT album_id FROM collection_item WHERE album_id IS NOT NULL
              UNION SELECT album_id FROM share_link WHERE album_id IS NOT NULL",
         )
         .fetch_all(&self.db)
@@ -366,6 +367,9 @@ impl Housekeeping {
                AND NOT EXISTS (SELECT 1 FROM album_track at
                                JOIN library_album l ON l.album_id = at.album_id
                                WHERE at.track_id = r.track_id)
+               AND NOT EXISTS (SELECT 1 FROM album_track at
+                               JOIN collection_item g ON g.album_id = at.album_id
+                               WHERE at.track_id = r.track_id)
                AND NOT EXISTS (SELECT 1 FROM share_link s WHERE s.track_id = r.track_id)
                AND NOT EXISTS (SELECT 1 FROM album_track at
                                JOIN share_link s ON s.album_id = at.album_id
@@ -434,6 +438,9 @@ pub async fn cached_audio_bytes(db: &SqlitePool) -> sqlx::Result<u64> {
            AND NOT EXISTS (SELECT 1 FROM playlist_entry e WHERE e.track_id = r.track_id)
            AND NOT EXISTS (SELECT 1 FROM album_track at
                            JOIN library_album l ON l.album_id = at.album_id
+                           WHERE at.track_id = r.track_id)
+           AND NOT EXISTS (SELECT 1 FROM album_track at
+                           JOIN collection_item g ON g.album_id = at.album_id
                            WHERE at.track_id = r.track_id)",
     )
     .bind(crate::local::PROVIDER)

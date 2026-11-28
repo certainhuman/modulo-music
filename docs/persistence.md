@@ -6,7 +6,7 @@ it is done.
 
 | Kind | What | How long |
 |---|---|---|
-| **Kept** | What people made or chose: accounts, settings, the library's albums and artists, followed artists, favorites, playlists and their shares, share links while they last, play history, the music folder's own files, and the audio of anything in someone's library, favorites or a playlist, or shared by a link | Until someone removes it |
+| **Kept** | What people made or chose: accounts, settings, the library's albums and artists, followed artists, favorites, playlists and their shares, collections and their albums, share links while they last, play history, the music folder's own files, and the audio of anything in someone's library, favorites, a playlist or a collection, or shared by a link | Until someone removes it |
 | **Cached** | What can be had again: catalog entries for what was looked at or streamed but not saved, the audio of those, pictures, lyrics, artist pages, discovery | Until unused for a while, or past a size limit, least recently used first |
 | **Passing** | What is under way or soon stale: searches, stream buffers, upgrade progress, rate limits | In memory, for minutes or until a restart |
 
@@ -30,8 +30,8 @@ Four rules follow from that:
 
 | What | Kind | How long |
 |---|---|---|
-| Accounts, settings, library, follows, favorites, playlists, shares, plays | Kept | Until removed |
-| Audio of anything in a library, favorites or a playlist; the music folder's files | Kept | Until removed there |
+| Accounts, settings, library, follows, favorites, playlists, collections, shares, plays | Kept | Until removed |
+| Audio of anything in a library, favorites, a playlist or a collection; the music folder's files | Kept | Until removed there |
 | Share links, and what each shares: its song, or its album whole, and their audio | Kept | Until the link ends, is taken back, or its owner's account is disabled or deleted. Ended links are removed at the next hourly cleanup, and what only they held goes with them |
 | A shared song's video for Discord (`share-video/`) | Cached | While its link lasts; removed at the next cleanup after |
 | Songs converted to lower bitrates (`transcodes/`) | Cached | A week after last sent, or once their audio goes; within 5 GB, the least lately sent going first |

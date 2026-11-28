@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/artist/more_by.dart';
+import 'package:modulo/features/collections/add_to_collection.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/favorite_button.dart';
@@ -277,6 +278,11 @@ class _AlbumMenu extends ConsumerWidget {
         addToPlaylistEntry(context, ref, (
           what: album.album.title,
           trackIds: () => [for (final entry in album.tracks) entry.track.id],
+        )),
+        addToCollectionEntry(context, ref, (
+          what: album.album.title,
+          albumId: album.album.id,
+          playlistId: null,
         )),
         shareLinkMenuItem(context, ref, ShareKind.album, album.album.id),
         const MenuDivider(),

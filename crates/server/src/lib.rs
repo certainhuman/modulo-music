@@ -15,6 +15,7 @@ pub mod devices;
 pub mod discover;
 pub mod fetch;
 pub mod filing;
+pub mod groups;
 pub mod housekeeping;
 pub mod library;
 pub mod limits;

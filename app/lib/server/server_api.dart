@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:modulo/server/admin_models.dart';
+import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 
 /// A failure talking to the server, with a message fit to show to a person.
@@ -1197,6 +1198,85 @@ class ServerApi {
     ['api', 'v1', 'playlists', id, 'tracks', entryId, 'move'],
     {'position': position},
   );
+
+  // --- Collections ---------------------------------------------------------
+
+  /// The collections the signed-in person may see, as the server sent them:
+  /// their own by name, then those shared with them.
+  Future<Json> collectionsDocument() => _get(['api', 'v1', 'collections']);
+
+  static List<Collection> parseCollections(Json document) => [
+    for (final item in document['items'] as List<dynamic>)
+      Collection.fromJson(item as Json),
+  ];
+
+  /// One collection with what is in it, as the server sent it.
+  Future<Json> collectionDocument(String id) =>
+      _get(['api', 'v1', 'collections', id]);
+
+  Future<Collection> createCollection(String name) async => Collection.fromJson(
+    await _post(['api', 'v1', 'collections'], {'name': name}),
+  );
+
+  /// Renames one of the signed-in person's collections, or changes what
+  /// everyone may do with it.
+  Future<Collection> changeCollection(
+    String id, {
+    String? name,
+    CollectionLevel? everyone,
+  }) async => Collection.fromJson(
+    await _send(
+      'PATCH',
+      ['api', 'v1', 'collections', id],
+      body: {'name': ?name, 'everyone': ?everyone?.name},
+    ),
+  );
+
+  Future<void> deleteCollection(String id) =>
+      _send('DELETE', ['api', 'v1', 'collections', id]);
+
+  /// Puts an album or a playlist at the end of a collection, where it is
+  /// not in it already. Returns its item's ID.
+  Future<String> addToCollection(
+    String id, {
+    String? albumId,
+    String? playlistId,
+  }) async =>
+      (await _post(
+            ['api', 'v1', 'collections', id, 'items'],
+            {'album_id': ?albumId, 'playlist_id': ?playlistId},
+          ))['id']
+          as String;
+
+  Future<void> removeFromCollection(String id, String itemId) =>
+      _send('DELETE', ['api', 'v1', 'collections', id, 'items', itemId]);
+
+  /// Moves one item of a collection to [index], counted from zero.
+  Future<void> moveInCollection(String id, String itemId, int index) => _post(
+    ['api', 'v1', 'collections', id, 'items', itemId, 'move'],
+    {'index': index},
+  );
+
+  Future<CollectionShares> collectionShares(String id) async =>
+      CollectionShares.fromJson(
+        await _get(['api', 'v1', 'collections', id, 'shares']),
+      );
+
+  /// Gives someone a level of their own; for the signed-in person,
+  /// [CollectionLevel.none] stops their seeing it.
+  Future<void> shareCollection(
+    String id,
+    String accountId,
+    CollectionLevel level,
+  ) => _send(
+    'PUT',
+    ['api', 'v1', 'collections', id, 'shares', accountId],
+    body: {'level': level.name},
+  );
+
+  /// Takes away someone's own level, leaving them everyone's.
+  Future<void> unshareCollection(String id, String accountId) =>
+      _send('DELETE', ['api', 'v1', 'collections', id, 'shares', accountId]);
 
   // --- Plumbing ------------------------------------------------------------
 

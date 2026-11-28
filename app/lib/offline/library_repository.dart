@@ -7,6 +7,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart' show clockProvider;
+import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -56,18 +57,21 @@ class LibraryRepository {
   static const _capabilities = 'capabilities';
   static const _playlists = 'playlists';
   static String _playlist(String id) => playlistDocument(id);
+  static const _collections = 'collections';
 
   /// The names the saved copies of an album, and of a track's lyrics, go
   /// by: what a download keeps of them for use without the server.
   static String albumDocument(String id) => 'album-$id';
   static String lyricsDocument(String trackId) => 'lyrics-$trackId';
   static String playlistDocument(String id) => 'playlist-$id';
+  static String collectionDocument(String id) => 'collection-$id';
 
   /// Whether the document called [name] is the copy of a page, kept as it
   /// was last looked at: an album, a playlist or a track's lyrics.
   static bool isPage(String name) =>
       name.startsWith(albumDocument('')) ||
       name.startsWith(playlistDocument('')) ||
+      name.startsWith(collectionDocument('')) ||
       name.startsWith(lyricsDocument(''));
 
   /// The pages saved in [store] that are of something the person keeps:
@@ -75,6 +79,7 @@ class LibraryRepository {
   static Future<Set<String>> savedPages(OfflineStore store) async {
     final albums = await store.readDocument(_albums);
     final playlists = await store.readDocument(_playlists);
+    final collections = await store.readDocument(_collections);
     try {
       return {
         if (albums != null)
@@ -83,6 +88,9 @@ class LibraryRepository {
         if (playlists != null)
           for (final playlist in ServerApi.parsePlaylists(playlists))
             playlistDocument(playlist.id),
+        if (collections != null)
+          for (final collection in ServerApi.parseCollections(collections))
+            collectionDocument(collection.id),
       };
     } on Object catch (error) {
       // Not what this version saves: nothing can be told to be kept.
@@ -223,6 +231,18 @@ class LibraryRepository {
   Future<PlaylistDetail> playlist(String id) async => PlaylistDetail.fromJson(
     await _document(_playlist(id), () => _api.playlistDocument(id)),
   );
+
+  Future<List<Collection>> collections() async => ServerApi.parseCollections(
+    await _document(_collections, _api.collectionsDocument),
+  );
+
+  Future<CollectionDetail> collection(String id) async =>
+      CollectionDetail.fromJson(
+        await _document(
+          collectionDocument(id),
+          () => _api.collectionDocument(id),
+        ),
+      );
 
   /// A track's lyrics, or `null` if there are none. That there are none is
   /// saved too, so it is known offline.

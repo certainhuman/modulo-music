@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/collections/add_to_collection.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/collections.dart';
@@ -263,6 +264,11 @@ List<MenuEntry> playlistMenu(
     ),
     radioMenuItem(context, ref, PlaylistSeed(id), title: name),
     const MenuDivider(),
+    addToCollectionEntry(context, ref, (
+      what: name,
+      albumId: null,
+      playlistId: id,
+    )),
     shareLinkMenuItem(context, ref, ShareKind.playlist, id),
     if (ref.read(downloadsAvailableProvider))
       if (download.isWanted)
@@ -315,12 +321,14 @@ List<MenuEntry> playlistMenu(
         icon: Icons.copy_all_outlined,
         enabled: online,
       ),
-      MenuAction(
-        'Remove',
-        () => leavePlaylist(context, ref, id, name, ask: true),
-        icon: Icons.visibility_off_outlined,
-        enabled: online,
-      ),
+      // One seen through a collection is not among theirs to remove.
+      if (!playlist.throughCollection)
+        MenuAction(
+          'Remove',
+          () => leavePlaylist(context, ref, id, name, ask: true),
+          icon: Icons.visibility_off_outlined,
+          enabled: online,
+        ),
     ],
   ];
 }

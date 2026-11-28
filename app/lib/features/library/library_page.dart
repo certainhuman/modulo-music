@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/collections/collection_shelves.dart';
+import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/collections.dart';
@@ -14,6 +16,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -50,7 +53,8 @@ enum LibraryView {
   albums('Albums', 'Filter albums'),
   artists('Artists', 'Filter artists'),
   songs('Songs', 'Filter songs'),
-  playlists('Playlists', 'Filter playlists');
+  playlists('Playlists', 'Filter playlists'),
+  collections('Collections', 'Filter collections');
 
   const LibraryView(this.label, this.filterHint);
 
@@ -336,6 +340,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     LibraryView.artists => const _ArtistsView(),
                     LibraryView.songs => const _SongsView(),
                     LibraryView.playlists => const _PlaylistsView(),
+                    LibraryView.collections => const _CollectionsView(),
                   },
                 ),
             ],
@@ -422,7 +427,9 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
     // were made.
     final ordered = switch (view) {
       LibraryView.albums || LibraryView.artists || LibraryView.songs => true,
-      LibraryView.all || LibraryView.playlists => false,
+      LibraryView.all ||
+      LibraryView.playlists ||
+      LibraryView.collections => false,
     };
     // As covers or as a list.
     final grid = switch (view) {
@@ -514,7 +521,9 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
                           child: Text(order.label),
                         ),
                   ],
-                  LibraryView.all || LibraryView.playlists => const [],
+                  LibraryView.all ||
+                  LibraryView.playlists ||
+                  LibraryView.collections => const [],
                 },
               ),
             if (grid != null)
@@ -733,6 +742,10 @@ class _EverythingState extends ConsumerState<_Everything> {
       ref.watch(libraryArtistsProvider).value ?? const [],
     );
     final playlists = _playlistShelf(context, ref);
+    final collections = _collectionsShown(
+      ref,
+      ref.watch(collectionsProvider).value ?? const [],
+    );
     final songs = _songs();
     final saved = ref.watch(_savedAudio);
     final show = ref.read(libraryViewProvider.notifier).show;
@@ -740,6 +753,14 @@ class _EverythingState extends ConsumerState<_Everything> {
     Widget showAll(LibraryView view) =>
         TextButton(onPressed: () => show(view), child: const Text('Show all'));
     final parts = <Widget>[
+      if (collections.isNotEmpty)
+        Shelf(
+          title: 'Collections',
+          tileWidth: cover,
+          action: showAll(LibraryView.collections),
+          count: math.min(collections.length, _onAShelf),
+          tile: (index) => collectionCover(context, ref, collections[index]),
+        ),
       if (playlists.isNotEmpty)
         Shelf(
           title: 'Playlists',
@@ -794,7 +815,8 @@ class _EverythingState extends ConsumerState<_Everything> {
         ref,
         total:
             widget.albums.length +
-            (ref.watch(playlistsProvider).value?.length ?? 0),
+            (ref.watch(playlistsProvider).value?.length ?? 0) +
+            (ref.watch(collectionsProvider).value?.length ?? 0),
         empty: _noAlbums(ref),
       );
     }
@@ -803,6 +825,7 @@ class _EverythingState extends ConsumerState<_Everything> {
         ref
           ..invalidate(libraryArtistsProvider)
           ..invalidate(playlistsProvider)
+          ..invalidate(collectionsProvider)
           ..invalidate(songsProvider)
           ..invalidate(songPagesProvider);
         return ref.refresh(albumsProvider.future);
@@ -810,6 +833,63 @@ class _EverythingState extends ConsumerState<_Everything> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: Space.xl),
         children: parts,
+      ),
+    );
+  }
+}
+
+// --- Collections ------------------------------------------------------------
+
+/// The collections shown of [collections]: cut down by the filter, and by
+/// asking for only what is downloaded, as playlists are.
+List<Collection> _collectionsShown(
+  WidgetRef ref,
+  List<Collection> collections,
+) {
+  final options = ref.watch(libraryOptionsProvider);
+  return collectionsShown(
+    collections,
+    matches: options.matches,
+    downloads: options.savedOnly && ref.watch(downloadsAvailableProvider)
+        ? ref.watch(downloadsProvider)
+        : null,
+  );
+}
+
+/// The collections the signed-in person may see, each as a shelf of what
+/// is in it, and a way to make another.
+class _CollectionsView extends ConsumerWidget {
+  const _CollectionsView();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final online = ref.watch(onlineProvider);
+    final answer = ref.watch(collectionsProvider);
+    final collections = answer.value;
+    if (collections == null) {
+      return answer.hasError
+          ? (online
+                ? ErrorState(
+                    message: '${answer.error}',
+                    onRetry: () => ref.invalidate(collectionsProvider),
+                  )
+                : const _NothingSaved())
+          : const SkeletonFill(child: SkeletonShelves());
+    }
+    final cutDown = ref.watch(
+      libraryOptionsProvider.select(
+        (options) => options.filter.trim().isNotEmpty || options.savedOnly,
+      ),
+    );
+    return CollectionShelves(
+      collections: _collectionsShown(ref, collections),
+      // Kept on the server, so making one needs it.
+      canMake: online && !cutDown,
+      tileWidth: MediaQuery.sizeOf(context).width < 600 ? _narrowCover : 150,
+      empty: _nothingShown(
+        ref,
+        total: collections.length,
+        empty: const _NothingSaved(),
       ),
     );
   }

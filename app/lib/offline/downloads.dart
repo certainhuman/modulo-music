@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/collections/collections_state.dart'
+    show collectionsProvider;
 import 'package:modulo/features/library/collections.dart'
     show playlistsProvider;
 import 'package:modulo/logging/log.dart';
@@ -15,6 +18,7 @@ import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/playback_controller.dart' show clockProvider;
+import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -119,12 +123,40 @@ class SavedAudio {
   );
 }
 
+/// A collection kept on the device: what was in it when last looked at,
+/// as `album:<id>` and `playlist:<id>`, and which of those it keeps for
+/// itself, having downloaded them, rather than the person on their own.
+class KeptCollection {
+  const KeptCollection({required this.items, required this.own});
+
+  factory KeptCollection.fromJson(Json json) => KeptCollection(
+    items: [...(json['items'] as List<dynamic>).cast<String>()],
+    own: {...(json['own'] as List<dynamic>).cast<String>()},
+  );
+
+  final List<String> items;
+  final Set<String> own;
+
+  Json toJson() => {
+    'items': items,
+    'own': [...own],
+  };
+
+  /// The key of [item] in [items].
+  static String? keyOf(CollectionItem item) => switch (item) {
+    CollectionItem(:final album?) => 'album:${album.id}',
+    CollectionItem(:final playlist?) => 'playlist:${playlist.id}',
+    _ => null,
+  };
+}
+
 class DownloadsState {
   const DownloadsState({
     this.saved = const {},
     this.renditions = const {},
     this.wanted = const {},
     this.playlists = const {},
+    this.collections = const {},
     this.favorites = const {},
     this.leaving = const {},
     this.active,
@@ -151,6 +183,10 @@ class DownloadsState {
   /// playlist: those of them the server has audio for, as the playlist
   /// last stood.
   final Map<String, List<String>> playlists;
+
+  /// The collections the person asked to keep, by collection: each keeps
+  /// its albums and playlists, as [wanted] and [playlists] have them.
+  final Map<String, KeptCollection> collections;
 
   /// The tracks kept for being favorites, while the setting to download
   /// them is on: see [downloadFavoritesProvider].
@@ -237,6 +273,23 @@ class DownloadsState {
   AlbumDownload playlist(String playlistId) =>
       _of(playlists[playlistId] ?? const <String>[]);
 
+  /// How far along a collection asked to be kept is: all its albums' and
+  /// playlists' tracks together.
+  AlbumDownload collection(String collectionId) {
+    final kept = collections[collectionId];
+    if (kept == null) return _of(const <String>[]);
+    return _of([
+      ...{for (final key in kept.items) ...?_tracksOf(key)},
+    ]);
+  }
+
+  /// The tracks kept of what [key] says, as [KeptCollection.items] has it.
+  List<String>? _tracksOf(String key) => switch (key.split(':')) {
+    ['album', final id] => wanted[id],
+    ['playlist', final id] => playlists[id],
+    _ => null,
+  };
+
   AlbumDownload _of(List<String> tracks) {
     final inProgress = tracks.any(isQueued);
     return AlbumDownload(
@@ -255,6 +308,7 @@ class DownloadsState {
     Map<String, String>? renditions,
     Map<String, List<String>>? wanted,
     Map<String, List<String>>? playlists,
+    Map<String, KeptCollection>? collections,
     Set<String>? favorites,
     Map<String, DateTime>? leaving,
     List<DownloadJob>? waiting,
@@ -269,6 +323,7 @@ class DownloadsState {
     renditions: renditions ?? this.renditions,
     wanted: wanted ?? this.wanted,
     playlists: playlists ?? this.playlists,
+    collections: collections ?? this.collections,
     favorites: favorites ?? this.favorites,
     leaving: leaving ?? this.leaving,
     active: active,
@@ -288,6 +343,7 @@ class DownloadsState {
         renditions: renditions,
         wanted: wanted,
         playlists: playlists,
+        collections: collections,
         favorites: favorites,
         leaving: leaving,
         active: active,
@@ -361,6 +417,9 @@ class Downloads extends Notifier<DownloadsState> {
           for (final track in tracks as List<dynamic>)
             LibraryRepository.lyricsDocument(track as String),
         ],
+      if (document?['collections'] case final Json collections)
+        for (final collectionId in collections.keys)
+          LibraryRepository.collectionDocument(collectionId),
       if (document?['favorites'] case final List<dynamic> favorites)
         for (final track in favorites)
           LibraryRepository.lyricsDocument(track as String),
@@ -399,6 +458,10 @@ class Downloads extends Notifier<DownloadsState> {
   /// in this era: see [_followPlaylists].
   bool _followingPlaylists = false;
 
+  /// Whether kept collections are followed as the list of collections
+  /// changes, in this era: see [_watchCollections].
+  bool _followingCollections = false;
+
   /// The kept albums and playlists whose audio the server is getting, as
   /// `album:<id>` or `playlist:<id>`: looked at again every
   /// [fetchFollowEvery] until the server is done, so that each track is
@@ -423,6 +486,7 @@ class Downloads extends Notifier<DownloadsState> {
     _signIn = signIn;
     final era = ++_era;
     _followingPlaylists = false;
+    _followingCollections = false;
     _fetching.clear();
     // Work begun in this era stops when the provider goes, too.
     ref.onDispose(() {
@@ -509,6 +573,12 @@ class Downloads extends Notifier<DownloadsState> {
               in playlists.entries)
             playlistId: [...(tracks as List<dynamic>).cast<String>()],
       },
+      collections: {
+        if (document?['collections'] case final Json collections)
+          for (final MapEntry(key: collectionId, value: kept)
+              in collections.entries)
+            collectionId: KeptCollection.fromJson(kept as Json),
+      },
       favorites: {
         if (document?['favorites'] case final List<dynamic> favorites)
           ...favorites.cast<String>(),
@@ -540,6 +610,7 @@ class Downloads extends Notifier<DownloadsState> {
     if (finished.isNotEmpty) await _save();
     _watchLeaving();
     _watchPlaylists(era);
+    _watchCollections(era);
     unawaited(_work());
   }
 
@@ -566,14 +637,16 @@ class Downloads extends Notifier<DownloadsState> {
     final library = ref.read(libraryRepositoryProvider);
     for (final id in state.playlists.keys.toList()) {
       if (!_current(era)) return;
-      if (!ids.contains(id)) {
-        // Only as the server says: a copy kept offline may be behind.
-        if (ref.read(onlineProvider)) await removePlaylist(id);
-        continue;
-      }
       try {
         await followPlaylist(await library.playlist(id));
       } on ServerException catch (error) {
+        // Not listed, and not to be had: deleted, or no longer shared with
+        // the person, directly or by a collection. Only as the server
+        // says: a copy kept offline may be behind.
+        if (!ids.contains(id) && error.status == 404) {
+          if (ref.read(onlineProvider)) await removePlaylist(id);
+          continue;
+        }
         log(
           'Could not look again at a kept playlist',
           name: 'modulo.downloads',
@@ -586,6 +659,10 @@ class Downloads extends Notifier<DownloadsState> {
   Future<void> _save() => _store.writeDocument(_document, {
     'albums': state.wanted,
     'playlists': state.playlists,
+    'collections': {
+      for (final MapEntry(:key, :value) in state.collections.entries)
+        key: value.toJson(),
+    },
     'favorites': [...state.favorites],
     'leaving': {
       for (final MapEntry(:key, :value) in state.leaving.entries)
@@ -714,6 +791,146 @@ class Downloads extends Notifier<DownloadsState> {
     ];
     unawaited(_keepCovers(keeping));
     unawaited(_keepLyrics([for (final one in keeping) one.track.id]));
+  }
+
+  /// Keeps a collection on this device: each of its albums and playlists,
+  /// as [keepAlbum] and [keepPlaylist] keep them, those already kept left
+  /// as they are. From then on its download follows it: see
+  /// [followCollection].
+  Future<void> keepCollection(CollectionDetail collection) =>
+      _keepCollection(collection, asked: true);
+
+  /// Brings a kept collection's download in line with [collection] as it
+  /// now stands: albums and playlists put in it are kept, and those taken
+  /// out are let go, unless the person kept them themselves or another
+  /// kept collection has them. A collection not kept is left alone.
+  Future<void> followCollection(CollectionDetail collection) =>
+      _keepCollection(collection, asked: false);
+
+  Future<void> _keepCollection(
+    CollectionDetail collection, {
+    required bool asked,
+  }) async {
+    await _ready;
+    if (!ref.mounted || _signIn == null) return;
+    final era = _era;
+    final id = collection.collection.id;
+    final before = state.collections[id];
+    if (before == null && !asked) return;
+    final items = [
+      for (final item in collection.items) ?KeptCollection.keyOf(item),
+    ];
+    if (!asked && listEquals(items, before?.items)) return;
+    final own = {...?before?.own};
+    final library = ref.read(libraryRepositoryProvider);
+    state = state.copyWith(
+      collections: {
+        ...state.collections,
+        id: KeptCollection(items: items, own: own),
+      },
+    );
+    for (final item in collection.items) {
+      if (!_current(era)) return;
+      final key = KeptCollection.keyOf(item);
+      if (key == null || (before?.items.contains(key) ?? false) && !asked) {
+        continue;
+      }
+      try {
+        switch (item) {
+          case CollectionItem(:final album?):
+            final kept = state.wanted.containsKey(album.id);
+            if (kept && !own.contains(key)) continue;
+            await keepAlbum(await library.album(album.id));
+          case CollectionItem(:final playlist?):
+            final kept = state.playlists.containsKey(playlist.id);
+            if (kept && !own.contains(key)) continue;
+            await keepPlaylist(await library.playlist(playlist.id));
+        }
+        own.add(key);
+      } on ServerException catch (error) {
+        log(
+          'Could not keep what is in a collection',
+          name: 'modulo.downloads',
+          error: error,
+        );
+      }
+    }
+    if (!_current(era)) return;
+    final gone = {
+      for (final key in own)
+        if (!items.contains(key)) key,
+    };
+    state = state.copyWith(
+      collections: {
+        ...state.collections,
+        id: KeptCollection(items: items, own: own.difference(gone)),
+      },
+    );
+    await _letGoOf(gone, from: id);
+    await _save();
+    _watchCollections(era);
+  }
+
+  /// Once a collection is kept, follows the list of collections: one no
+  /// longer listed (deleted, or no longer shared with the person) stops
+  /// being kept, as the server says.
+  void _watchCollections(int era) {
+    if (_followingCollections || state.collections.isEmpty || !_current(era)) {
+      return;
+    }
+    _followingCollections = true;
+    ref.listen(collectionsProvider, (_, next) {
+      if (next case AsyncData(:final value)
+          when !next.isLoading && ref.read(onlineProvider) && _current(era)) {
+        final ids = {for (final collection in value) collection.id};
+        for (final id in state.collections.keys.toList()) {
+          if (!ids.contains(id)) unawaited(removeCollection(id));
+        }
+      }
+    });
+  }
+
+  /// Stops keeping a collection on this device: the albums and playlists
+  /// it kept go, unless another kept collection has them.
+  Future<void> removeCollection(String collectionId) async {
+    await _ready;
+    if (_signIn == null) return;
+    final kept = state.collections[collectionId];
+    if (kept == null) return;
+    state = state.copyWith(
+      collections: {...state.collections}..remove(collectionId),
+    );
+    await _letGoOf(kept.own, from: collectionId);
+    await _save();
+  }
+
+  /// Lets go of the albums and playlists of [keys] that collection [from]
+  /// kept, but for those another kept collection has: that one keeps them
+  /// from then on.
+  Future<void> _letGoOf(Set<String> keys, {required String from}) async {
+    for (final key in keys) {
+      final other = state.collections.entries
+          .where((kept) => kept.key != from && kept.value.items.contains(key))
+          .firstOrNull;
+      if (other != null) {
+        state = state.copyWith(
+          collections: {
+            ...state.collections,
+            other.key: KeptCollection(
+              items: other.value.items,
+              own: {...other.value.own, key},
+            ),
+          },
+        );
+        continue;
+      }
+      switch (key.split(':')) {
+        case ['album', final albumId]:
+          await removeAlbum(albumId);
+        case ['playlist', final playlistId]:
+          await removePlaylist(playlistId);
+      }
+    }
   }
 
   /// Removes a playlist's audio from this device. A track that something
@@ -963,6 +1180,7 @@ class Downloads extends Notifier<DownloadsState> {
     await _ready;
     if (_signIn == null) return;
     await ref.read(downloadFavoritesProvider.notifier).set(false);
+    state = state.copyWith(collections: const {});
     for (final albumId in state.wanted.keys.toList()) {
       await removeAlbum(albumId);
     }

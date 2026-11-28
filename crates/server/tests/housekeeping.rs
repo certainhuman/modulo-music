@@ -395,6 +395,42 @@ async fn audio_someone_keeps_never_goes() {
 }
 
 #[tokio::test]
+async fn an_album_in_a_collection_is_kept_with_its_audio() {
+    let s = setup().await;
+    let (album, songs) = s.album("Collected", 2, s.long_ago()).await;
+    let kept = s.kept_audio(songs[0], 5_000_000, s.long_ago()).await;
+    let collection = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO collection (id, account_id, name, created_at) VALUES (?, ?, 'Trip', 1)",
+    )
+    .bind(collection)
+    .bind(s.admin().await)
+    .execute(s.db())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO collection_item (id, collection_id, album_id, position, added_at)
+         VALUES (?, ?, ?, 0, 1)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(collection)
+    .bind(album)
+    .execute(s.db())
+    .await
+    .unwrap();
+
+    let report = s.run_at(s.now + 400 * DAY).await;
+
+    assert_eq!(
+        (report.albums, report.tracks, report.audio_files),
+        (0, 0, 0),
+        "{report:?}"
+    );
+    assert!(s.exists("album", album).await);
+    assert!(s.audio.path().join(&kept).exists());
+}
+
+#[tokio::test]
 async fn past_its_room_streamed_audio_goes_longest_unplayed_first() {
     let s = setup_with(Settings {
         stream_budget_gb: 1,

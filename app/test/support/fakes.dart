@@ -112,6 +112,27 @@ final coverPng = Uint8List.fromList(const [
   0x82,
 ]);
 
+/// A collection of albums and playlists as the fake server keeps one.
+class FakeCollection {
+  FakeCollection(this.id, this.owner, this.name);
+
+  final String id;
+
+  /// The owner's lower-cased username.
+  final String owner;
+  String name;
+
+  /// What everyone else may do: `none`, `listen` or `change`.
+  String everyone = 'none';
+
+  /// Levels of their own, by lower-cased username.
+  final people = <String, String>{};
+
+  /// What is in it, in its order: each item's ID, an album's or a
+  /// playlist's ID, and who put it in, by lower-cased username.
+  final items = <({String id, String? album, String? playlist, String by})>[];
+}
+
 /// A playlist as the fake server keeps one.
 class FakePlaylist {
   FakePlaylist(this.id, this.name);
@@ -1766,6 +1787,340 @@ class FakeServer {
     };
   }
 
+  /// Collections of albums and playlists, by when they were made.
+  final collections = <FakeCollection>[];
+
+  /// Makes a collection for [owner] holding [albums], then [playlists],
+  /// put in by their owners.
+  FakeCollection addCollection(
+    String name, {
+    String owner = 'admin',
+    List<String> albums = const [],
+    List<String> playlists = const [],
+    String everyone = 'none',
+  }) {
+    if (!accounts.containsKey(owner)) addAccount(owner, '$owner-password');
+    final collection = FakeCollection('collection-${++_serial}', owner, name)
+      ..everyone = everyone;
+    for (final album in albums) {
+      collection.items.add((
+        id: 'item-${++_serial}',
+        album: album,
+        playlist: null,
+        by: owner,
+      ));
+    }
+    for (final playlist in playlists) {
+      collection.items.add((
+        id: 'item-${++_serial}',
+        album: null,
+        playlist: playlist,
+        by: _playlistOwner(playlist) ?? owner,
+      ));
+    }
+    collections.add(collection);
+    return collection;
+  }
+
+  /// Whose the playlist is, by lower-cased username.
+  String? _playlistOwner(String id) {
+    for (final MapEntry(key: owner, value: lists) in playlistsOf.entries) {
+      if (lists.any((playlist) => playlist.id == id)) return owner;
+    }
+    return null;
+  }
+
+  FakePlaylist? _playlistAnywhere(String id) {
+    for (final lists in playlistsOf.values) {
+      final found = lists.where((playlist) => playlist.id == id).firstOrNull;
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  /// What [who] may do with [collection].
+  String _levelOf(FakeCollection collection, String who) =>
+      collection.owner == who
+      ? 'change'
+      : collection.people[who] ?? collection.everyone;
+
+  /// Whether [who] may hear the playlist through a collection: one its
+  /// owner put in, that both of them can see.
+  bool _reached(String who, String playlistId) {
+    final owner = _playlistOwner(playlistId);
+    return collections.any(
+      (collection) =>
+          _levelOf(collection, who) != 'none' &&
+          _levelOf(collection, owner ?? '') != 'none' &&
+          collection.items.any(
+            (item) => item.playlist == playlistId && item.by == owner,
+          ),
+    );
+  }
+
+  /// Whether [who] may hear the playlist at all.
+  bool _hears(String who, String playlistId) =>
+      _playlistOwner(playlistId) == who ||
+      shares[playlistId]?[who] != null ||
+      _reached(who, playlistId);
+
+  /// What of [collection] [who] may see, in its order.
+  List<({String id, String? album, String? playlist, String by})> _seenOf(
+    FakeCollection collection,
+    String who,
+  ) => [
+    for (final item in collection.items)
+      if (item.album != null || _hears(who, item.playlist!)) item,
+  ];
+
+  /// A playlist as [who] sees it in a collection.
+  Map<String, Object?> _playlistAs(String who, String id) {
+    final playlist = _playlistAnywhere(id)!;
+    final owner = _playlistOwner(id)!;
+    final canEdit = shares[id]?[who];
+    return {
+      ...playlistJson(
+        playlist,
+        owner: accounts[owner]?.username ?? owner,
+        isOwner: owner == who,
+        canEdit: owner == who || (canEdit ?? false),
+      ),
+      if (owner != who && canEdit == null) 'through_collection': true,
+    };
+  }
+
+  Map<String, Object?> collectionJson(FakeCollection collection, String who) {
+    final seen = _seenOf(collection, who);
+    final covers = <Map<String, String>>[];
+    for (final item in seen) {
+      final cover = switch (item) {
+        (album: final String album, playlist: _, id: _, by: _) => {
+          'album': album,
+        },
+        (album: null, playlist: final String playlist, id: _, by: _) =>
+          switch ((_playlistAs(who, playlist)['covers'] as List).firstOrNull) {
+            final Map<String, String> cover => cover,
+            _ => null,
+          },
+        _ => null,
+      };
+      if (cover == null ||
+          covers.any((known) => known.values.first == cover.values.first)) {
+        continue;
+      }
+      covers.add(cover);
+      if (covers.length == 4) break;
+    }
+    final level = _levelOf(collection, who);
+    return {
+      'id': collection.id,
+      'name': collection.name,
+      'owner': accounts[collection.owner]?.username ?? collection.owner,
+      'is_owner': collection.owner == who,
+      'can_edit': level == 'change',
+      'everyone': collection.everyone,
+      'people': collection.people.values.where((l) => l != 'none').length,
+      'album_count': seen.where((item) => item.album != null).length,
+      'playlist_count': seen.where((item) => item.playlist != null).length,
+      'covers': covers,
+    };
+  }
+
+  /// Collections, for the account that is asking. Returns `null` for a
+  /// request about anything else.
+  http.Response? _groups(
+    http.Request request,
+    Map<String, dynamic> body,
+    FakeAccount me,
+  ) {
+    final path = request.url.pathSegments;
+    if (path.length < 3 ||
+        path[0] != 'api' ||
+        path[1] != 'v1' ||
+        path[2] != 'collections') {
+      return null;
+    }
+    if (request.method != 'GET' && collectionsBroken) {
+      return _error(500, 'internal', 'internal error');
+    }
+    final who = me.username.toLowerCase();
+    final noContent = http.Response('', 204);
+    final noCollection = _error(404, 'not_found', 'no such collection');
+    final ownerOnly = _error(
+      403,
+      'not_allowed',
+      "only the collection's owner can do that",
+    );
+    final listenOnly = _error(
+      403,
+      'not_allowed',
+      'this collection is shared with you to listen to, not to change',
+    );
+    FakeCollection? seen(String id) => collections
+        .where((c) => c.id == id && _levelOf(c, who) != 'none')
+        .firstOrNull;
+    Object named(Object? given, {FakeCollection? renaming}) {
+      final name = (given as String).trim();
+      if (name.isEmpty) {
+        return _error(400, 'bad_request', 'a collection needs a name');
+      }
+      final taken = collections.any(
+        (other) =>
+            other.owner == who &&
+            other != renaming &&
+            other.name.toLowerCase() == name.toLowerCase(),
+      );
+      return taken
+          ? _error(
+              409,
+              'collection_exists',
+              'you already have a collection with that name',
+            )
+          : name;
+    }
+
+    switch ((request.method, path.sublist(3))) {
+      case ('GET', []):
+        final mine = [
+          for (final c in collections)
+            if (c.owner == who) c,
+        ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        final others = [
+          for (final c in collections)
+            if (c.owner != who && _levelOf(c, who) != 'none') c,
+        ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        return _json({
+          'items': [
+            for (final c in [...mine, ...others]) collectionJson(c, who),
+          ],
+        });
+      case ('POST', []):
+        final name = named(body['name']);
+        if (name is! String) return name as http.Response;
+        final made = FakeCollection('collection-${++_serial}', who, name);
+        collections.add(made);
+        return _json(collectionJson(made, who));
+      case ('GET', [final id]):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        return _json({
+          ...collectionJson(found, who),
+          'items': [
+            for (final item in _seenOf(found, who))
+              {
+                'id': item.id,
+                'added_at': 1,
+                if (item.album case final album?)
+                  'album': {...?_albumSummary(album), ..._audioCounts(album)},
+                if (item.playlist case final playlist?)
+                  'playlist': _playlistAs(who, playlist),
+              },
+          ],
+        });
+      case ('PATCH', [final id]):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        if (found.owner != who) return ownerOnly;
+        if (body['name'] != null) {
+          final name = named(body['name'], renaming: found);
+          if (name is! String) return name as http.Response;
+          found.name = name;
+        }
+        if (body['everyone'] case final String level) found.everyone = level;
+        return _json(collectionJson(found, who));
+      case ('DELETE', [final id]):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        if (found.owner != who) return ownerOnly;
+        collections.remove(found);
+        return noContent;
+      case ('POST', [final id, 'items']):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        if (_levelOf(found, who) != 'change') return listenOnly;
+        final album = body['album_id'] as String?;
+        final playlist = body['playlist_id'] as String?;
+        if (album != null && _albumSummary(album) == null) {
+          return _error(404, 'not_found', 'no such album');
+        }
+        if (playlist != null && !_hears(who, playlist)) {
+          return _error(404, 'not_found', 'no such playlist');
+        }
+        final already = found.items.indexWhere(
+          (item) =>
+              (album != null && item.album == album) ||
+              (playlist != null && item.playlist == playlist),
+        );
+        if (already >= 0) return _json({'id': found.items[already].id});
+        final item = (
+          id: 'item-${++_serial}',
+          album: album,
+          playlist: playlist,
+          by: who,
+        );
+        found.items.add(item);
+        return _json({'id': item.id});
+      case ('DELETE', [final id, 'items', final itemId]):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        if (_levelOf(found, who) != 'change') return listenOnly;
+        final before = found.items.length;
+        found.items.removeWhere((item) => item.id == itemId);
+        return found.items.length < before
+            ? noContent
+            : _error(404, 'not_found', 'no such item');
+      case ('POST', [final id, 'items', final itemId, 'move']):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        if (_levelOf(found, who) != 'change') return listenOnly;
+        final from = found.items.indexWhere((item) => item.id == itemId);
+        if (from < 0) return _error(404, 'not_found', 'no such item');
+        final item = found.items.removeAt(from);
+        found.items.insert(
+          (body['index'] as int).clamp(0, found.items.length),
+          item,
+        );
+        return noContent;
+      case ('GET', [final id, 'shares']):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        if (found.owner != who) return ownerOnly;
+        return _json({
+          'everyone': found.everyone,
+          'people': [
+            for (final MapEntry(key: name, value: level)
+                in found.people.entries)
+              {
+                'account_id': accounts[name]!.id,
+                'username': accounts[name]!.username,
+                'level': level,
+              },
+          ],
+        });
+      case ('PUT', [final id, 'shares', final accountId]):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        final name = accounts.keys
+            .where((name) => accounts[name]!.id == accountId)
+            .firstOrNull;
+        if (name == null) return _error(404, 'not_found', 'no such account');
+        final level = body['level'] as String;
+        if (found.owner != who && !(name == who && level == 'none')) {
+          return ownerOnly;
+        }
+        found.people[name] = level;
+        return noContent;
+      case ('DELETE', [final id, 'shares', final accountId]):
+        final found = seen(id);
+        if (found == null) return noCollection;
+        if (found.owner != who) return ownerOnly;
+        found.people.removeWhere((name, _) => accounts[name]?.id == accountId);
+        return noContent;
+      default:
+        return _error(404, 'not_found', 'no such thing');
+    }
+  }
+
   /// Favorites and playlists, for the account that is asking. Returns
   /// `null` for a request that is about neither.
   http.Response? _collections(
@@ -1944,6 +2299,18 @@ class FakeServer {
           fetching[trackId] = {'state': 'queued', 'error': null};
         }
         return _playlistFetchStatus(found);
+      case ('GET', ['playlists', final id])
+          when playlist(id) == null &&
+              shared(id) == null &&
+              _reached(owner, id):
+        return _json({
+          ..._playlistAs(owner, id),
+          'tracks': [
+            for (final (entryId, trackId) in _playlistAnywhere(id)!.entries)
+              if (_listed(trackId) case final track?)
+                {'entry_id': entryId, ...track},
+          ],
+        });
       case ('GET', ['playlists', final id]):
         final mine = playlist(id);
         final theirs = shared(id);
@@ -2167,6 +2534,8 @@ class FakeServer {
     if (me == null || me.disabled) {
       return _error(401, 'unauthorized', 'sign in to use this server');
     }
+    final groups = _groups(request, body, me);
+    if (groups != null) return groups;
     final collections = _collections(request, body, me);
     if (collections != null) return collections;
     final library = _library(request, body, me);

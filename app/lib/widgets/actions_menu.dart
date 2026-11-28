@@ -561,7 +561,8 @@ Future<void> showPhoneMenu(
   final media = MediaQuery.of(context);
   // On a screen as short as a phone on its side, the rows are a little
   // shorter and the sheet may reach the top, so that every row of the
-  // longest menus is on screen at once.
+  // longest menus is on screen at once. Upright, it leaves a strip of the
+  // page above it, and no more.
   final short = media.size.height < 480;
   final run = await showModalBottomSheet<VoidCallback>(
     context: context,
@@ -573,7 +574,7 @@ Future<void> showPhoneMenu(
       maxWidth: 640,
       maxHeight: short
           ? media.size.height - media.padding.top
-          : media.size.height * 0.85,
+          : media.size.height - media.padding.top - kToolbarHeight,
     ),
     builder: (context) =>
         _PhoneMenu(items: items, subject: subject, short: short),

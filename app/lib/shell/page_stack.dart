@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/admin/admin_page.dart';
 import 'package:modulo/features/artist/artist_screen.dart';
+import 'package:modulo/features/collections/collection_view.dart';
 import 'package:modulo/features/library/album_page.dart';
 import 'package:modulo/features/library/favorites_view.dart';
 import 'package:modulo/features/library/playlists_view.dart';
@@ -190,6 +191,19 @@ final class PlaylistPlace extends Place {
 
   @override
   int get hashCode => Object.hash(PlaylistPlace, id);
+}
+
+/// A collection of albums and playlists.
+final class CollectionPlace extends Place {
+  const CollectionPlace(this.id);
+
+  final String id;
+
+  @override
+  bool operator ==(Object other) => other is CollectionPlace && other.id == id;
+
+  @override
+  int get hashCode => Object.hash(CollectionPlace, id);
 }
 
 /// What each section has opened on top of itself, most recent last. Each
@@ -902,6 +916,7 @@ class PlaceView extends StatelessWidget {
     final AlbumPlace album => AlbumScreen(place: album),
     final ArtistPlace artist => ArtistScreen(place: artist),
     PlaylistPlace(:final id) => PlaylistPage(playlistId: id),
+    CollectionPlace(:final id) => CollectionView(collectionId: id),
     final LinkPlace found => LinkPreviewPage(place: found),
     FavoritesPlace() => const FavoritesPage(),
     SettingsPlace() => const SettingsPage(),

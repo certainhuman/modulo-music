@@ -280,13 +280,18 @@ pub fn credit_text(credits: &[ArtistCredit]) -> String {
 /// (see the module's documentation). `?2` is now, in Unix seconds.
 macro_rules! live {
     () => {
-        "NOT a.disabled
-         AND (l.expires_at > ?2 OR (l.expires_at IS NULL AND a.is_admin))
-         AND (l.playlist_id IS NULL OR EXISTS (
-             SELECT 1 FROM playlist p
-             LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = l.account_id
-             WHERE p.id = l.playlist_id
-               AND (p.account_id = l.account_id OR s.account_id IS NOT NULL)))"
+        concat!(
+            "NOT a.disabled
+             AND (l.expires_at > ?2 OR (l.expires_at IS NULL AND a.is_admin))
+             AND (l.playlist_id IS NULL OR EXISTS (
+                 SELECT 1 FROM playlist p
+                 LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = l.account_id
+                 WHERE p.id = l.playlist_id
+                   AND (p.account_id = l.account_id OR s.account_id IS NOT NULL))
+               OR ",
+            crate::groups::through_a_collection!("l.account_id", "l.playlist_id"),
+            ")"
+        )
     };
 }
 

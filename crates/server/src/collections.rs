@@ -8,7 +8,8 @@
 //!
 //! A playlist's owner can share it with others on the server, to listen to
 //! or also to change its tracks. Only the owner can rename or delete it, or
-//! change whom it is shared with.
+//! change whom it is shared with. Putting it in a collection shares it too,
+//! to listen to, with whoever can see the collection (see [`crate::groups`]).
 
 use std::collections::HashMap;
 
@@ -19,6 +20,7 @@ use uuid::Uuid;
 use crate::auth::unix_now;
 use crate::catalog::Track;
 use crate::catalog::store;
+use crate::groups::through_a_collection;
 
 /// The longest name a playlist can have, in characters.
 pub const LONGEST_NAME: usize = 200;
@@ -62,6 +64,11 @@ pub struct Playlist {
     /// Whether the account may change its tracks: its own, or shared with
     /// it to change.
     pub can_edit: bool,
+    /// Whether the account sees it only for its being in a collection it
+    /// can see: it is not among the account's playlists, and there is
+    /// nothing to leave.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub through_collection: bool,
     /// The covers of its first few albums, each once, in playing order:
     /// what it is pictured by wherever it is listed. Filled in by
     /// [`with_covers`] and [`playlists`]; empty until then.
@@ -269,7 +276,8 @@ pub async fn playlists(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Playl
                 (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id) AS track_count,
                 o.username AS owner,
                 p.account_id = ?1 AS is_owner,
-                (p.account_id = ?1 OR COALESCE(s.can_edit, 0) = 1) AS can_edit
+                (p.account_id = ?1 OR COALESCE(s.can_edit, 0) = 1) AS can_edit,
+                FALSE AS through_collection
          FROM playlist p
          JOIN account o ON o.id = p.account_id
          LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = ?1
@@ -300,7 +308,10 @@ pub async fn with_covers(db: &SqlitePool, mut playlist: Playlist) -> sqlx::Resul
 /// the order their tracks come: the cover each track shows, which is its
 /// album's as [`listed`] picks it, or else its lone album's. Tracks with
 /// neither are passed over, and a playlist with none is not in the answer.
-async fn covers(db: &SqlitePool, playlists: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Vec<Cover>>> {
+pub(crate) async fn covers(
+    db: &SqlitePool,
+    playlists: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, Vec<Cover>>> {
     let mut covers: HashMap<Uuid, Vec<Cover>> = HashMap::new();
     // As many as SQLite takes in one statement, and more than anyone has.
     for ids in playlists.chunks(500) {
@@ -358,28 +369,68 @@ async fn covers(db: &SqlitePool, playlists: &[Uuid]) -> sqlx::Result<HashMap<Uui
     Ok(covers)
 }
 
-/// A playlist the account owns or has had shared with it, without its
-/// tracks. `None` if it has no such playlist.
+/// The columns of a [`Playlist`] as account `?1` sees playlist `p`, joined
+/// to its owner `o` and its share `s` with the account.
+macro_rules! seen_as {
+    () => {
+        "SELECT p.id, p.name,
+                (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id) AS track_count,
+                o.username AS owner,
+                p.account_id = ?1 AS is_owner,
+                (p.account_id = ?1 OR COALESCE(s.can_edit, 0) = 1) AS can_edit,
+                (p.account_id <> ?1 AND s.account_id IS NULL) AS through_collection
+         FROM playlist p
+         JOIN account o ON o.id = p.account_id
+         LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = ?1"
+    };
+}
+
+/// Whether account `?1` may see playlist `p`, joined to its share `s` with
+/// the account: its own, shared with it, or in a collection it can see.
+macro_rules! may_see {
+    () => {
+        concat!(
+            "(p.account_id = ?1 OR s.account_id IS NOT NULL OR ",
+            through_a_collection!("?1", "p.id"),
+            ")"
+        )
+    };
+}
+
+/// A playlist the account owns, has had shared with it, or can see in a
+/// collection, without its tracks. `None` if it has no such playlist.
 async fn summary(
     conn: &mut SqliteConnection,
     account: Uuid,
     playlist: Uuid,
 ) -> sqlx::Result<Option<Playlist>> {
-    sqlx::query_as(
-        "SELECT p.id, p.name,
-                (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id) AS track_count,
-                o.username AS owner,
-                p.account_id = ?1 AS is_owner,
-                (p.account_id = ?1 OR COALESCE(s.can_edit, 0) = 1) AS can_edit
-         FROM playlist p
-         JOIN account o ON o.id = p.account_id
-         LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = ?1
-         WHERE p.id = ?2 AND (p.account_id = ?1 OR s.account_id IS NOT NULL)",
-    )
-    .bind(account)
-    .bind(playlist)
-    .fetch_optional(conn)
-    .await
+    sqlx::query_as(concat!(seen_as!(), " WHERE p.id = ?2 AND ", may_see!()))
+        .bind(account)
+        .bind(playlist)
+        .fetch_optional(conn)
+        .await
+}
+
+/// Those of these playlists the account may see, as it sees them, with
+/// their covers.
+pub(crate) async fn playlists_by_id(
+    db: &SqlitePool,
+    account: Uuid,
+    ids: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, Playlist>> {
+    let mut found = HashMap::with_capacity(ids.len());
+    let mut conn = db.acquire().await?;
+    for id in ids {
+        if let Some(playlist) = summary(&mut conn, account, *id).await? {
+            found.insert(*id, playlist);
+        }
+    }
+    drop(conn);
+    let mut covers = covers(db, ids).await?;
+    for (id, playlist) in &mut found {
+        playlist.covers = covers.remove(id).unwrap_or_default();
+    }
+    Ok(found)
 }
 
 /// The playlist, if the account may see it and may also `edit` it, or own
@@ -451,16 +502,17 @@ pub async fn create_playlist_named_after(
     Err(NameError::Taken)
 }
 
-/// Whether the account may see the playlist: its own, or one shared with
-/// it.
+/// Whether the account may see the playlist: its own, one shared with it,
+/// or one in a collection it can see.
 pub async fn can_see(db: &SqlitePool, account: Uuid, playlist: Uuid) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(concat!(
         "SELECT EXISTS (
              SELECT 1 FROM playlist p
              LEFT JOIN playlist_share s ON s.playlist_id = p.id AND s.account_id = ?1
-             WHERE p.id = ?2 AND (p.account_id = ?1 OR s.account_id IS NOT NULL)
-         )",
-    )
+             WHERE p.id = ?2 AND ",
+        may_see!(),
+        ")"
+    ))
     .bind(account)
     .bind(playlist)
     .fetch_one(db)

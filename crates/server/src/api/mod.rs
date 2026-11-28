@@ -9,6 +9,7 @@ mod contact;
 mod devices;
 mod error;
 mod fetch;
+mod groups;
 mod library;
 mod limits;
 mod links;
@@ -193,6 +194,24 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/playlists/{id}/shares/{account_id}",
             put(collections::share).delete(collections::unshare),
+        )
+        .route("/collections", get(groups::list).post(groups::create))
+        .route(
+            "/collections/{id}",
+            get(groups::get)
+                .patch(groups::change)
+                .delete(groups::delete),
+        )
+        .route("/collections/{id}/items", post(groups::add))
+        .route("/collections/{id}/items/{item_id}", delete(groups::remove))
+        .route(
+            "/collections/{id}/items/{item_id}/move",
+            post(groups::move_item),
+        )
+        .route("/collections/{id}/shares", get(groups::shares))
+        .route(
+            "/collections/{id}/shares/{account_id}",
+            put(groups::share).delete(groups::unshare),
         )
         .route("/share-links", get(share::list).post(share::create))
         .route(

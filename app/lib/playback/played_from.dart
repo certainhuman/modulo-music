@@ -7,6 +7,7 @@ import 'package:modulo/shell/page_stack.dart';
 String? playedFromTag(Place place) => switch (place) {
   AlbumPlace() => playedFromAlbum,
   PlaylistPlace(:final id) => 'playlist:$id',
+  CollectionPlace(:final id) => 'collection:$id',
   FavoritesPlace() => 'favorites',
   ArtistPlace(:final musicbrainzId, :final catalogId, :final name) =>
     'artist:${musicbrainzId ?? catalogId ?? name}',

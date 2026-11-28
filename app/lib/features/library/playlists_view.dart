@@ -6,6 +6,7 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/playback/played_from.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
+import 'package:modulo/features/collections/add_to_collection.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
@@ -235,25 +236,32 @@ class _Header extends ConsumerWidget {
             ),
             onShuffle: canPlay ? () => player.playShuffled(items) : null,
             // It is the person's, or shared with them: the tick takes it
-            // out of their playlists, asking first.
-            save: SaveButton(
-              saved: true,
-              tooltip: playlist.isOwner
-                  ? 'Delete "${playlist.name}"'
-                  : 'Remove "${playlist.name}"',
-              onPressed: !online
-                  ? null
-                  : playlist.isOwner
-                  ? () =>
-                        deletePlaylist(context, ref, playlistId, playlist.name)
-                  : () => leavePlaylist(
-                      context,
-                      ref,
-                      playlistId,
-                      playlist.name,
-                      ask: true,
-                    ),
-            ),
+            // out of their playlists, asking first. One seen through a
+            // collection is not among them.
+            save: playlist.throughCollection
+                ? null
+                : SaveButton(
+                    saved: true,
+                    tooltip: playlist.isOwner
+                        ? 'Delete "${playlist.name}"'
+                        : 'Remove "${playlist.name}"',
+                    onPressed: !online
+                        ? null
+                        : playlist.isOwner
+                        ? () => deletePlaylist(
+                            context,
+                            ref,
+                            playlistId,
+                            playlist.name,
+                          )
+                        : () => leavePlaylist(
+                            context,
+                            ref,
+                            playlistId,
+                            playlist.name,
+                            ask: true,
+                          ),
+                  ),
             download: DownloadButton(
               status: ref.watch(
                 downloadsProvider.select(
@@ -300,6 +308,11 @@ class _Header extends ConsumerWidget {
                     keep: () =>
                         keepPlaylistOnServer(actingOf(context), playlistId),
                   ),
+                addToCollectionEntry(context, ref, (
+                  what: playlist.name,
+                  albumId: null,
+                  playlistId: playlistId,
+                )),
                 shareLinkMenuItem(context, ref, ShareKind.playlist, playlistId),
                 const MenuDivider(),
                 if (playlist.isOwner) ...[
@@ -330,13 +343,18 @@ class _Header extends ConsumerWidget {
                     icon: Icons.copy_all_outlined,
                     enabled: online,
                   ),
-                  MenuAction(
-                    'Remove',
-                    () =>
-                        leavePlaylist(context, ref, playlistId, playlist.name),
-                    icon: Icons.visibility_off_outlined,
-                    enabled: online,
-                  ),
+                  if (!playlist.throughCollection)
+                    MenuAction(
+                      'Remove',
+                      () => leavePlaylist(
+                        context,
+                        ref,
+                        playlistId,
+                        playlist.name,
+                      ),
+                      icon: Icons.visibility_off_outlined,
+                      enabled: online,
+                    ),
                 ],
               ],
             ),

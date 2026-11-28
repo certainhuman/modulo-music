@@ -20,6 +20,7 @@ import 'package:modulo/widgets/toasts.dart';
 import 'package:modulo/features/share/share_links.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
+import 'package:modulo/features/collections/add_to_collection.dart';
 
 /// What can be done with an album in the library, as a menu's entries:
 /// playing it, shuffled or not, saving it on the device, going to its
@@ -61,6 +62,11 @@ List<MenuEntry> albumMenu(BuildContext context, WidgetRef ref, Album album) {
         )).tracks)
           entry.track.id,
       ],
+    )),
+    addToCollectionEntry(context, ref, (
+      what: album.title,
+      albumId: album.id,
+      playlistId: null,
     )),
     shareLinkMenuItem(context, ref, ShareKind.album, album.id),
     if (ref.read(downloadsAvailableProvider))

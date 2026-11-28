@@ -90,12 +90,18 @@ List<ArtSource> _tiles(List<ArtSource> sources) => switch (sources) {
 };
 
 /// The mark in the corner of a playlist pictured by one cover alone, which
-/// would otherwise be taken for that album.
+/// would otherwise be taken for that album; or, with its [icon], of a
+/// collection.
 class PlaylistMark extends StatelessWidget {
-  const PlaylistMark({super.key, required this.size});
+  const PlaylistMark({
+    super.key,
+    required this.size,
+    this.icon = Icons.queue_music,
+  });
 
   /// How wide the picture it marks is.
   final double size;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -111,17 +117,31 @@ class PlaylistMark extends StatelessWidget {
           ),
           child: SizedBox.square(
             dimension: mark,
-            child: Icon(
-              Icons.queue_music,
-              size: mark * 0.75,
-              color: Colors.white,
-            ),
+            child: Icon(icon, size: mark * 0.75, color: Colors.white),
           ),
         ),
       ),
     );
   }
 }
+
+/// A collection's: the covers of its first albums and playlists, four to a
+/// square and set a little apart, so that it reads as a group of things
+/// rather than one playlist's square.
+final class StackedArt extends CollectionArt {
+  const StackedArt(this.sources);
+
+  /// How many covers it shows.
+  static const most = 4;
+
+  final List<ArtSource> sources;
+
+  @override
+  ArtSource? get tintSource => sources.firstOrNull;
+}
+
+/// The icon collections go by where they have no covers.
+const collectionIcon = Icons.collections_bookmark_outlined;
 
 /// Favorite songs: a heart.
 final class FavoritesArt extends CollectionArt {
@@ -194,6 +214,20 @@ class CollectionArtView extends StatelessWidget {
       standIn: standIn,
       overlay: sources.isEmpty ? null : PlaylistMark(size: size),
     ),
+    StackedArt(:final sources) when sources.length >= 2 => _Stacked(
+      tiles: _tiles(sources),
+      size: size,
+      standIn: standIn,
+    ),
+    StackedArt(:final sources) => ArtImage(
+      source: sources.firstOrNull,
+      size: size,
+      icon: collectionIcon,
+      standIn: standIn,
+      overlay: sources.isEmpty
+          ? null
+          : PlaylistMark(size: size, icon: collectionIcon),
+    ),
     FavoritesArt() => DecoratedBox(
       decoration: BoxDecoration(
         gradient: favoritesGradient,
@@ -205,6 +239,40 @@ class CollectionArtView extends StatelessWidget {
       ),
     ),
   };
+}
+
+/// Four covers in a square, a little apart.
+class _Stacked extends StatelessWidget {
+  const _Stacked({required this.tiles, required this.size, this.standIn});
+
+  final List<ArtSource> tiles;
+  final double size;
+  final double? standIn;
+
+  @override
+  Widget build(BuildContext context) {
+    final gap = (size * 0.03).clamp(1.0, 6.0);
+    final tile = (size - gap) / 2;
+    Widget at(int index) => ArtImage(
+      source: tiles[index],
+      size: tile,
+      radius: artCorner(tile),
+      standIn: standIn == null ? null : standIn! / 2,
+    );
+    return SizedBox.square(
+      dimension: size,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (final row in [0, 2])
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [at(row), at(row + 1)],
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The color behind a collection's page: its cover's, darkened, or a

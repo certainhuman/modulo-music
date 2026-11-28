@@ -422,6 +422,7 @@ class Playlist {
     this.isOwner = true,
     this.canEdit = true,
     this.covers = const [],
+    this.throughCollection = false,
   });
 
   factory Playlist.fromJson(Json json) => Playlist(
@@ -433,6 +434,7 @@ class Playlist {
     // when every playlist was the person's own.
     isOwner: json['is_owner'] as bool? ?? true,
     canEdit: json['can_edit'] as bool? ?? true,
+    throughCollection: json['through_collection'] as bool? ?? false,
     // Not from a server, or a saved copy, from before playlists had them.
     covers: [
       for (final cover in json['covers'] as List<dynamic>? ?? const [])
@@ -452,6 +454,10 @@ class Playlist {
 
   /// Whether the signed-in person may add, remove and move its tracks.
   final bool canEdit;
+
+  /// Whether the signed-in person sees it only for its being in a
+  /// collection they can see: it is not among their playlists.
+  final bool throughCollection;
 
   /// The covers of its first few albums, each once, in playing order: what
   /// it is pictured by wherever it is listed.

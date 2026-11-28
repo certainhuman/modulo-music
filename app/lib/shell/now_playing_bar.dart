@@ -64,13 +64,19 @@ class NowPlayingBar extends ConsumerWidget {
 class _PlayerBar extends StatelessWidget {
   const _PlayerBar();
 
+  static const _height = 88.0;
+  static const _foot = Space.sm;
+
+  /// The cover is as far from the bar's left edge as from its foot.
+  static const _left = (_height - _foot - _TrackSummary.cover) / 2 + _foot;
+
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: ModuloColors.of(context).canvas,
     child: const SizedBox(
-      height: 88,
+      height: _height,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(Space.sm, 0, Space.lg, Space.sm),
+        padding: EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
         child: Row(
           children: [
             Expanded(flex: 3, child: _TrackSummary()),
@@ -89,6 +95,8 @@ class _PlayerBar extends StatelessWidget {
 class _TrackSummary extends ConsumerWidget {
   const _TrackSummary();
 
+  static const cover = 56.0;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -99,7 +107,7 @@ class _TrackSummary extends ConsumerWidget {
     final error = ref.watch(playbackProvider.select((state) => state.error));
     final art = ArtImage(
       source: current?.art,
-      size: 56,
+      size: cover,
       icon: Icons.music_note,
     );
     return Row(

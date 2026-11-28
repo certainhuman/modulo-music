@@ -14,6 +14,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/linked_text.dart';
 
@@ -128,6 +129,23 @@ void main() {
       heart.left - math.max(title.right, byline.right),
       inInclusiveRange(0, Space.lg),
     );
+  });
+
+  testWidgets('in the bar, the cover is as far from the left as the foot', (
+    tester,
+  ) async {
+    await pumpApp(tester, const Size(2400, 900));
+    await _playOkComputer(tester);
+
+    final bar = tester.getRect(find.byType(NowPlayingBar));
+    final cover = tester.getRect(
+      find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.byType(ArtImage),
+      ),
+    );
+    expect(cover.left - bar.left, greaterThan(Space.sm));
+    expect(cover.left - bar.left, moreOrLessEquals(bar.bottom - cover.bottom));
   });
 
   testWidgets('offline, what is not on the device is not queued', (

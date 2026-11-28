@@ -52,7 +52,7 @@ Future<void> _follow(WidgetTester tester, String link, {Finder? where}) async {
 Future<void> _searchFor(WidgetTester tester, String words, String kind) async {
   await tester.tap(inNavigation('Search'));
   await tester.pumpAndSettle();
-  await tester.tap(chip(kind));
+  await tapChip(tester, kind);
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), words);
   await tester.testTextInput.receiveAction(TextInputAction.search);

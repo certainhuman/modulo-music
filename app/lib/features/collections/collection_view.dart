@@ -7,15 +7,15 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/collections/collection_sharing.dart';
 import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
+import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/list_actions.dart';
+import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
-import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/server/collection_models.dart';
-import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -25,14 +25,62 @@ import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
-/// One collection: its albums and playlists as rows, in its order. Tapping
-/// one opens it; whoever may change the collection drags them by their
-/// handles, takes them out from their menus, and adds more at the end. Its
-/// owner says who may see it, in place under its header.
+/// Whether collections show what is in them as covers, or as rows: as the
+/// person last chose on this device, covers until then.
+class CollectionGrid extends Notifier<bool> {
+  static const preference = 'collection_grid';
+
+  @override
+  bool build() =>
+      ref.read(sharedPreferencesProvider).getBool(preference) ?? true;
+
+  void show({required bool grid}) {
+    state = grid;
+    unawaited(ref.read(sharedPreferencesProvider).setBool(preference, grid));
+  }
+}
+
+final collectionGridProvider = NotifierProvider<CollectionGrid, bool>(
+  CollectionGrid.new,
+);
+
+/// What can be done with [item] where collection [collectionId] lists it:
+/// all that can be done with the album or the playlist anywhere, and, for
+/// whoever may change the collection, taking it out.
+List<MenuEntry> itemMenu(
+  BuildContext context,
+  WidgetRef ref, {
+  required String collectionId,
+  required CollectionItem item,
+  required bool canEdit,
+}) => [
+  ...switch (item) {
+    CollectionItem(:final album?) => albumMenu(context, ref, album),
+    CollectionItem(:final playlist?) => playlistMenu(context, ref, playlist),
+    _ => const <MenuEntry>[],
+  },
+  if (canEdit) ...[
+    const MenuDivider(),
+    MenuAction(
+      'Remove from this collection',
+      () => attemptCollectionChange(
+        ScaffoldMessenger.of(context),
+        () => ref.read(collectionEditorProvider).remove(collectionId, item.id),
+      ),
+      icon: Icons.remove_circle_outline,
+    ),
+  ],
+];
+
+/// One collection: its albums and playlists in its order, as covers or as
+/// rows. Tapping one opens it, and its menu has all its own menu has; in
+/// rows, whoever may change the collection drags them by their handles.
+/// Its owner says who may see it, in place under its header.
 class CollectionView extends ConsumerStatefulWidget {
   const CollectionView({super.key, required this.collectionId});
 
@@ -101,6 +149,7 @@ class _CollectionViewState extends ConsumerState<CollectionView> {
         ? detail.artOf(items)
         : listed?.art ?? const StackedArt([]);
     final canEdit = online && (collection?.canEdit ?? false);
+    final grid = ref.watch(collectionGridProvider);
     Widget filling(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
 
@@ -133,11 +182,21 @@ class _CollectionViewState extends ConsumerState<CollectionView> {
             ),
           ),
           null => const SliverToBoxAdapter(child: SkeletonRows()),
-          [] when !canEdit => filling(
+          [] => filling(
             const EmptyState(
               icon: collectionIcon,
               title: 'Nothing in this collection yet',
               message: "Add albums and playlists from their ⋯ menu.",
+            ),
+          ),
+          final items when grid => CoverGrid(
+            count: items.length,
+            titleLines: 1,
+            tile: (index) => _ItemCover(
+              key: ValueKey(items[index].id),
+              collectionId: _id,
+              item: items[index],
+              canEdit: canEdit,
             ),
           ),
           final items => SliverReorderableList(
@@ -158,10 +217,6 @@ class _CollectionViewState extends ConsumerState<CollectionView> {
             ),
           ),
         },
-        if (canEdit && items != null)
-          SliverToBoxAdapter(
-            child: _AddInPlace(collectionId: _id, items: items),
-          ),
         const SliverToBoxAdapter(child: SizedBox(height: Space.xxl)),
       ],
     );
@@ -191,6 +246,7 @@ class _Header extends ConsumerWidget {
     final online = ref.watch(onlineProvider);
     final place = CollectionPlace(collectionId);
     final canPlay = detail?.items.isNotEmpty ?? false;
+    final grid = ref.watch(collectionGridProvider);
     Future<void> play({bool shuffle = false}) => playCollection(
       actingOf(context),
       collectionId,
@@ -290,6 +346,12 @@ class _Header extends ConsumerWidget {
                     enabled: online,
                   ),
               ],
+            ),
+            status: IconButton(
+              tooltip: grid ? 'Show as a list' : 'Show as covers',
+              onPressed: () =>
+                  ref.read(collectionGridProvider.notifier).show(grid: !grid),
+              icon: Icon(grid ? Icons.view_list : Icons.grid_view),
             ),
           ),
       ],
@@ -481,24 +543,13 @@ class _ItemRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    List<MenuEntry> entries(BuildContext context) => [
-      MenuAction(
-        'Open',
-        () => openPlace(ref, itemPlace(item)),
-        icon: Icons.open_in_new,
-      ),
-      if (canEdit)
-        MenuAction(
-          'Remove from this collection',
-          () => attemptCollectionChange(
-            ScaffoldMessenger.of(context),
-            () => ref
-                .read(collectionEditorProvider)
-                .remove(collectionId, item.id),
-          ),
-          icon: Icons.remove_circle_outline,
-        ),
-    ];
+    List<MenuEntry> entries(BuildContext context) => itemMenu(
+      context,
+      ref,
+      collectionId: collectionId,
+      item: item,
+      canEdit: canEdit,
+    );
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -550,173 +601,61 @@ class _ItemRow extends ConsumerWidget {
   }
 }
 
-/// At the end of a collection the person may change: a field that finds
-/// among their albums and playlists, and what it finds under it, each
-/// with a way to add it.
-class _AddInPlace extends ConsumerStatefulWidget {
-  const _AddInPlace({required this.collectionId, required this.items});
+/// One of a collection's albums or playlists, as a cover with a button to
+/// play it.
+class _ItemCover extends ConsumerWidget {
+  const _ItemCover({
+    super.key,
+    required this.collectionId,
+    required this.item,
+    required this.canEdit,
+  });
 
   final String collectionId;
-
-  /// What is in the collection already, which is not offered again.
-  final List<CollectionItem> items;
-
-  /// The most that is offered at once.
-  static const most = 6;
+  final CollectionItem item;
+  final bool canEdit;
 
   @override
-  ConsumerState<_AddInPlace> createState() => _AddInPlaceState();
-}
-
-class _AddInPlaceState extends ConsumerState<_AddInPlace> {
-  final _text = TextEditingController();
-
-  /// Those being added, by album or playlist ID.
-  final _adding = <String>{};
-
-  @override
-  void initState() {
-    super.initState();
-    _text.addListener(() => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  Future<void> _add({String? albumId, String? playlistId}) async {
-    final id = albumId ?? playlistId!;
-    setState(() => _adding.add(id));
-    await attemptCollectionChange(
-      ScaffoldMessenger.of(context),
-      () => ref
-          .read(collectionEditorProvider)
-          .add(widget.collectionId, albumId: albumId, playlistId: playlistId),
-    );
-    if (mounted) setState(() => _adding.remove(id));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final words = _text.text.trim().toLowerCase().split(RegExp(r'\s+'))
-      ..removeWhere((word) => word.isEmpty);
-    bool matches(Iterable<String?> text) {
-      final haystack = text.whereType<String>().join(' ').toLowerCase();
-      return words.every(haystack.contains);
-    }
-
-    final inIt = {
-      for (final item in widget.items) item.album?.id ?? item.playlist?.id,
-    };
-    final found = words.isEmpty
-        ? const <CollectionItem>[]
-        : [
-            for (final album in ref.watch(albumsProvider).value ?? <Album>[])
-              if (!inIt.contains(album.id) &&
-                  matches([album.title, album.artist]))
-                CollectionItem(id: album.id, album: album),
-            for (final playlist
-                in ref.watch(playlistsProvider).value ?? <Playlist>[])
-              if (!inIt.contains(playlist.id) &&
-                  matches([playlist.name, playlist.owner]))
-                CollectionItem(id: playlist.id, playlist: playlist),
-          ].take(_AddInPlace.most).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Space.lg,
-            Space.sm,
-            Space.lg,
-            Space.xs,
-          ),
-          child: TextField(
-            controller: _text,
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Add an album or playlist',
-              prefixIcon: const Icon(Icons.add, size: 20),
-              suffixIcon: _text.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Clear',
-                      icon: const Icon(Icons.close),
-                      onPressed: _text.clear,
-                    ),
-            ),
-          ),
-        ),
-        if (words.isNotEmpty && found.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Space.xl,
-              Space.sm,
-              Space.lg,
-              Space.sm,
-            ),
-            child: Text(
-              'Nothing in your library matches.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-        for (final item in found)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Space.lg,
-              Space.xs,
-              Space.lg,
-              Space.xs,
-            ),
-            child: Row(
-              children: [
-                itemArt(item, 40),
-                const SizedBox(width: Space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                      Text(
-                        itemDetail(item),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: Space.sm),
-                if (_adding.contains(item.id))
-                  const Padding(
-                    padding: EdgeInsets.all(Space.sm),
-                    child: SmallSpinner(),
-                  )
-                else
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: () => _add(
-                      albumId: item.album?.id,
-                      playlistId: item.playlist?.id,
-                    ),
-                    child: Text('Add', semanticsLabel: 'Add "${item.title}"'),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context, WidgetRef ref) => switch (item) {
+    CollectionItem(:final album?) => CoverTile(
+      art: ArtSource.album(album.id),
+      title: album.title,
+      detail: album.artist,
+      titleLines: 1,
+      menu: (context) => itemMenu(
+        context,
+        ref,
+        collectionId: collectionId,
+        item: item,
+        canEdit: canEdit,
+      ),
+      menuTooltip: 'Album options',
+      onPlay: () => playAlbum(context, ref, album),
+      onTap: () => openPlace(ref, itemPlace(item)),
+    ),
+    CollectionItem(:final playlist?) => CoverTile(
+      art: null,
+      picture: (size, standIn) =>
+          CollectionArtView(art: playlist.art, size: size, standIn: standIn),
+      title: playlist.name,
+      detail: playlist.isOwner ? 'Playlist' : 'From ${playlist.owner}',
+      titleLines: 1,
+      menu: (context) => itemMenu(
+        context,
+        ref,
+        collectionId: collectionId,
+        item: item,
+        canEdit: canEdit,
+      ),
+      menuTooltip: 'Playlist options',
+      onPlay: () => playPlaylist(
+        context,
+        ref,
+        PlaylistPlace(playlist.id),
+        name: playlist.name,
+      ),
+      onTap: () => openPlace(ref, itemPlace(item)),
+    ),
+    _ => const SizedBox.shrink(),
+  };
 }

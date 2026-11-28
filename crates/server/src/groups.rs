@@ -129,6 +129,11 @@ pub struct Group {
     pub album_count: u32,
     /// How many playlists are in it that the account may listen to.
     pub playlist_count: u32,
+    /// The albums in it, by ID: what the app goes by not to offer to put
+    /// one in again.
+    pub album_ids: Vec<Uuid>,
+    /// The playlists in it the account may listen to, by ID.
+    pub playlist_ids: Vec<Uuid>,
     /// The covers of its first few albums and playlists, in its order: an
     /// album's own, a playlist's first.
     pub covers: Vec<Cover>,
@@ -402,6 +407,8 @@ async fn assemble(
             people: count(row.people),
             album_count: count(entries.iter().filter(|e| e.1.is_some()).count()),
             playlist_count: count(entries.iter().filter(|e| e.2.is_some()).count()),
+            album_ids: entries.iter().filter_map(|e| e.1).collect(),
+            playlist_ids: entries.iter().filter_map(|e| e.2).collect(),
             covers,
         };
         let items = if full {

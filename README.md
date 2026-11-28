@@ -349,7 +349,7 @@ from the music folder has no `musicbrainz_id`.
 | `PUT /playlists/{id}/shares/{account_id}`, `DELETE /playlists/{id}/shares/{account_id}` | Share your playlist with someone (`{"can_edit"}`), or stop. Someone it is shared with can delete their own share, to stop seeing it. Refusals answer 403 with the code `not_allowed`. |
 | `POST /playlists/{id}/copy` | Make your own copy of a playlist you can see. Body: `{"name"}`, optional. |
 | `POST /playlists/{id}/tracks/{entry_id}/move` | Move one entry. Body: `{"position"}`, counted from zero. |
-| `GET /collections`, `POST /collections` | The collections you can see, yours by name, then those shared with you; make one (`{"name"}`, 409 `collection_exists` for one of yours of that name). Each is `{"id", "name", "owner", "is_owner", "can_edit", "everyone", "people", "album_count", "playlist_count", "covers"}`: `everyone` is what everyone may do (`"none"`, `"listen"` or `"change"`), `people` how many have a level of their own other than none, the counts and `covers` of only what you can see, the covers of its first four items as playlists' are (an album's own, a playlist's first). See Sharing collections. |
+| `GET /collections`, `POST /collections` | The collections you can see, yours by name, then those shared with you; make one (`{"name"}`, 409 `collection_exists` for one of yours of that name). Each is `{"id", "name", "owner", "is_owner", "can_edit", "everyone", "people", "album_count", "playlist_count", "album_ids", "playlist_ids", "covers"}`: `everyone` is what everyone may do (`"none"`, `"listen"` or `"change"`), `people` how many have a level of their own other than none, the counts, IDs and `covers` of only what you can see, the covers of its first four items as playlists' are (an album's own, a playlist's first). See Sharing collections. |
 | `GET /collections/{id}` | One collection with its `items` in order, each `{"id", "added_at"}` and either an `album` (as `GET /me/albums` lists one, without `added_at`) or a `playlist` (as `GET /playlists` lists one). A playlist you see only for its being in a collection says `"through_collection": true`; it opens with `GET /playlists/{id}`, is not among yours, and has no share of yours to delete. Playlists you may not listen to are left out. |
 | `PATCH /collections/{id}`, `DELETE /collections/{id}` | Rename your collection or change what everyone may do with it (`{"name", "everyone"}`, either); delete it, leaving what was in it as it was. Owner only: 403 `not_allowed`. |
 | `POST /collections/{id}/items` | Put an album or a playlist you can see at the end: `{"album_id"}` or `{"playlist_id"}`. Answers `{"id"}`, the item's. One already in it stays where it is; a playlist's owner putting it in again makes it theirs to share by the collection. Needs `change`. An album in a collection is kept on the server, with its audio, as one in a library is. |
@@ -1732,10 +1732,15 @@ The Library has six lists:
 Pointed at, an album's or a playlist's cover shows a button that plays it
 without opening it.
 
-Chips at the top choose the list. The filter under them keeps what matches
-every word typed, in its title, artist, album or name, and the **Downloaded**
-chip only what is downloaded to the device, as the Library always does
-without the server. In a wide window, lists of songs show each song's album in a
+One line at the top holds it all. Chips choose the list, scrolling
+sideways where they do not fit. The search button opens a filter in their
+place, which keeps what matches every word typed, in its title, artist,
+album or name; its **✕** or Escape clears it and gives the line back to
+the chips, as leaving it empty does. At the end, **Only downloads** keeps
+only what is downloaded to the device, as the Library always does without
+the server, then the order and covers or rows, where the list has them.
+On a phone those three are under one button, lit while only downloads
+show. In a wide window, lists of songs show each song's album in a
 column, under the heads of the columns.
 
 Ctrl+K searches the whole library from anywhere, over the page: up to a
@@ -1984,12 +1989,16 @@ trip, Sunday mornings, the children's music.
 - **Adding.** The menu of an album or a playlist (its cover, row or page)
   has **Add to collection**: in a window, a chooser beside the menu, to
   find a collection or name a new one; on a phone, a sheet with the new
-  one last, nearest the thumb. Only the collections you can change are
-  offered. The sidebar's **+** makes one, too.
-- **Its page.** Its albums and playlists as rows, in its order, each
-  opening its own page. Play and Shuffle play all of them, in its order. Whoever can change it drags rows by their handles, takes one
-  out from its menu, and finds more to add at the end of the list, among
-  your albums and playlists, each with **Add**.
+  one last, nearest the thumb. Only the collections you can change, and
+  that do not have it already, are offered. The sidebar's **+** makes one,
+  too.
+- **Its page.** Its albums and playlists in its order, as covers or as
+  rows (the last button of the row under its name; remembered), each
+  opening its own page. Play and Shuffle play all of them, in its order.
+  Each one's menu, from its **⋯**, a right click or a long press, is the
+  album's or the playlist's own, with **Remove from this collection** at
+  its end for whoever can change the collection. As rows, they are moved
+  by dragging their handles.
 - **Sharing.** Its owner's menu has **Share**, which opens **Who can see
   it** in place under the header: Not shared, Listen or Change for
   everyone, and each person under that, their own level in the accent. A

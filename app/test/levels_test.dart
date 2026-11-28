@@ -90,7 +90,7 @@ Future<TestApp> _play(
       if (!visualizer) await app.preferences.setBool('visualizer', false);
     },
   );
-  await tester.tap(chip('Playlists'));
+  await tapChip(tester, 'Playlists');
   await tester.pumpAndSettle();
   await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();

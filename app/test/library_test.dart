@@ -3,6 +3,7 @@
 // it; and following artists.
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -36,9 +37,7 @@ List<String> _shown(WidgetTester tester) {
 }
 
 Future<void> _show(WidgetTester tester, String view) async {
-  await tester.tap(
-    find.descendant(of: find.byType(ChoiceChip), matching: find.text(view)),
-  );
+  await tapChip(tester, view);
   await tester.pumpAndSettle();
 }
 
@@ -56,11 +55,8 @@ Future<void> _fromMenu(WidgetTester tester, String title, String item) async {
 }
 
 Future<void> _order(WidgetTester tester, String order) async {
-  await tester.tap(find.byTooltip('Sort'));
-  await tester.pumpAndSettle();
-  await tester.tap(
-    find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, order),
-  );
+  await openLibraryOrder(tester);
+  await tester.tap(find.text(order).last);
   await tester.pumpAndSettle();
 }
 
@@ -91,7 +87,7 @@ List<String?> _offsetsAsked(FakeServer server) => [
 ];
 
 Future<void> _filter(WidgetTester tester, String words) async {
-  await tester.enterText(find.byType(TextField), words);
+  await filterLibrary(tester, words);
   // Songs are found by the server once typing pauses.
   await tester.pump(const Duration(seconds: 1));
   await tester.pumpAndSettle();
@@ -132,7 +128,7 @@ void main() {
       );
 
       // The songs further down, built once scrolled to.
-      expect(_parts(tester), ['Playlists', 'Albums', 'Artists']);
+      expect(_parts(tester).take(3), ['Playlists', 'Albums', 'Artists']);
       expect(_shelf(tester, 'Playlists'), ['Favorite songs', 'Mix']);
       expect(_shelf(tester, 'Albums'), ['Fixtures', 'OK Computer']);
       expect(_shelf(tester, 'Artists'), contains('Radiohead'));
@@ -248,10 +244,9 @@ void main() {
       await scrollTo(tester, find.widgetWithText(SectionTitle, 'Songs'));
       expect(_parts(tester).last, 'Songs');
 
-      await tester.tap(chip('Songs'));
+      await tapChip(tester, 'Songs');
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Sort'));
-      await tester.pumpAndSettle();
+      await openLibraryOrder(tester);
       expect(find.text('Recently added'), findsOneWidget);
       expect(find.text('Most played'), findsNothing);
     });
@@ -312,8 +307,7 @@ void main() {
       await tester.tapAt(const Offset(4, 4));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Show as a list'));
-      await tester.pumpAndSettle();
+      await useLibraryButton(tester, 'Show as a list');
       expect(find.byTooltip('Album options'), findsNothing);
       expect(
         tester.getSemantics(find.text('OK Computer')),
@@ -354,7 +348,7 @@ void main() {
       await pumpApp(tester, desktop);
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
-      await tester.tap(chip('Albums'));
+      await tapChip(tester, 'Albums');
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -797,7 +791,7 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
-      await tester.tap(chip('Albums'));
+      await tapChip(tester, 'Albums');
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -828,7 +822,7 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
-      await tester.tap(chip('Albums'));
+      await tapChip(tester, 'Albums');
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -856,12 +850,12 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
-      await tester.tap(chip('Albums'));
+      await tapChip(tester, 'Albums');
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
-      await tester.tap(chip('Artists'));
+      await tapChip(tester, 'Artists');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Radiohead'));
       await tester.pumpAndSettle();
@@ -985,6 +979,90 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('New playlist'), findsOneWidget);
+  });
+
+  group('the line over the lists', () {
+    testWidgets('holds the lists, and the filter opens in their place', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop);
+      final filter = find.descendant(
+        of: find.byType(LibraryPage),
+        matching: find.byType(TextField),
+      );
+      Finder button(String tooltip) => find.descendant(
+        of: find.byType(LibraryPage),
+        matching: find.byTooltip(tooltip),
+      );
+      // One line: the lists, then the buttons.
+      final albums = tester.getRect(chip('Albums'));
+      for (final tooltip in [
+        'Filter',
+        'Only downloads',
+        'Sort',
+        'Show as a list',
+      ]) {
+        expect(
+          (tester.getRect(button(tooltip)).center.dy - albums.center.dy).abs(),
+          lessThan(4),
+          reason: tooltip,
+        );
+      }
+      expect(filter, findsNothing);
+
+      await tester.tap(button('Filter'));
+      await tester.pumpAndSettle();
+      expect(chip('Albums'), findsNothing);
+      expect(tester.widget<TextField>(filter).focusNode!.hasFocus, isTrue);
+      await tester.enterText(filter, 'radio');
+      await tester.pumpAndSettle();
+      expect(_shown(tester), ['OK Computer']);
+
+      // Escape clears it and gives the line back to the lists.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(filter, findsNothing);
+      expect(_shown(tester), ['Fixtures', 'OK Computer']);
+
+      // Left with nothing typed, it closes too.
+      await tester.tap(button('Filter'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fixtures'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(filter, findsNothing);
+      expect(chip('Albums'), findsOneWidget);
+    });
+
+    testWidgets('on a phone, has the order, the view and only downloads '
+        'under one button, lit while only downloads show', (tester) async {
+      final app = await pumpApp(tester, phone);
+      final more = find.byTooltip('Order and show');
+      expect(find.byTooltip('Sort'), findsNothing);
+      expect(find.byTooltip('Only downloads'), findsNothing);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      for (final entry in [
+        'Recently added',
+        'Year',
+        'Show as a list',
+        'Only downloads',
+      ]) {
+        expect(find.text(entry), findsOneWidget, reason: entry);
+      }
+      await tester.tap(find.text('Year'));
+      await tester.pumpAndSettle();
+      expect(app.preferences.getString('library_album_order'), 'year');
+
+      await useLibraryButton(tester, 'Only downloads');
+      expect(find.text('No downloads'), findsOneWidget);
+      final lit = tester.widget<Icon>(
+        find.descendant(of: more, matching: find.byIcon(Icons.tune)),
+      );
+      expect(lit.color, isNotNull);
+    });
   });
 
   testWidgets('on a phone, the library and its tools fit', (tester) async {

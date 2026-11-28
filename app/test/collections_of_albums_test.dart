@@ -12,6 +12,7 @@ import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/collection_models.dart';
+import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/shelf.dart';
 
 import 'support/app_harness.dart';
@@ -70,12 +71,15 @@ Future<void> _showList(WidgetTester tester, String label) async {
 Future<void> _openCollection(WidgetTester tester, String name) async {
   await _showList(tester, 'Collections');
   // Found by name, as there may be more than the window holds.
-  await tester.enterText(
-    find.widgetWithText(TextField, 'Filter collections'),
-    name,
-  );
+  await filterLibrary(tester, name);
   await tester.pumpAndSettle();
   await tester.tap(find.bySemanticsLabel('Open "$name"'));
+  await tester.pumpAndSettle();
+}
+
+/// Shows a collection's page as rows rather than covers.
+Future<void> _asList(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Show as a list'));
   await tester.pumpAndSettle();
 }
 
@@ -194,10 +198,7 @@ void main() {
       expect(find.text('New collection'), findsOneWidget);
 
       // The filter finds them by name.
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Filter collections'),
-        'sunday',
-      );
+      await filterLibrary(tester, 'sunday');
       await tester.pumpAndSettle();
       expect(find.widgetWithText(Shelf, 'Sunday morning'), findsOneWidget);
       expect(roadTrip, findsNothing);
@@ -217,15 +218,68 @@ void main() {
 
       expect(_named(server, 'Rainy').owner, 'admin');
       expect(find.text('Rainy'), findsWidgets);
-      expect(find.text('Add an album or playlist'), findsOneWidget);
+      expect(find.text('Nothing in this collection yet'), findsOneWidget);
     });
   });
 
   group('a collection', () {
+    testWidgets('shows its albums and playlists as covers, or as rows, as '
+        'chosen', (tester) async {
+      await pumpApp(tester, desktop, server: _world());
+      await _openCollection(tester, 'Road trip');
+
+      // Covers, until rows are chosen.
+      for (final title in ['OK Computer', 'Fixtures', 'Late night drives']) {
+        expect(find.widgetWithText(CoverTile, title), findsOneWidget);
+      }
+      expect(find.byTooltip('Drag to reorder'), findsNothing);
+      await _asList(tester);
+      expect(find.byType(CoverTile), findsNothing);
+      expect(find.byTooltip('Drag to reorder'), findsNWidgets(3));
+
+      // Remembered for the next one opened.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Open "Road trip"'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Show as covers'), findsOneWidget);
+    });
+
+    testWidgets("each one's menu is its own, and takes it out of the "
+        'collection', (tester) async {
+      final server = _world();
+      await pumpApp(tester, desktop, server: server);
+      await _openCollection(tester, 'Road trip');
+      final mouse = await _Mouse.plugIn(tester);
+
+      await mouse.rightClick(find.text('OK Computer').last);
+      for (final entry in [
+        'Play next',
+        'Add to playlist',
+        'Add to collection',
+        'Go to artist',
+        'Remove from this collection',
+      ]) {
+        expect(_item(entry), findsOneWidget, reason: entry);
+      }
+      await mouse.click(_item('Remove from this collection'));
+      expect(
+        [for (final item in _named(server, 'Road trip').items) item.album],
+        [fixturesAlbumId, null],
+      );
+      expect(find.widgetWithText(CoverTile, 'OK Computer'), findsNothing);
+
+      // A playlist's menu is a playlist's.
+      await mouse.rightClick(find.text('Late night drives').last);
+      expect(_item('Rename'), findsOneWidget);
+      expect(_item('Remove from this collection'), findsOneWidget);
+    });
+
     testWidgets('lists its albums and playlists in its order, and plays all '
         'of them', (tester) async {
       await pumpApp(tester, desktop, server: _world());
       await _openCollection(tester, 'Road trip');
+      await _asList(tester);
 
       expect(_rows(tester), ['OK Computer', 'Fixtures', 'Late night drives']);
       expect(find.text('Album · Radiohead · 1997'), findsOneWidget);
@@ -246,26 +300,20 @@ void main() {
       });
     });
 
-    testWidgets('takes albums and playlists in at the end, moves them and '
-        'takes them out', (tester) async {
+    testWidgets('as rows, they are moved by dragging and taken out from '
+        'their menus', (tester) async {
       final server = _world();
       final sunday = _named(server, 'Sunday morning');
+      sunday.items.add((
+        id: 'item-ok',
+        album: okComputerAlbumId,
+        playlist: null,
+        by: 'admin',
+      ));
       await pumpApp(tester, desktop, server: server);
       await _openCollection(tester, 'Sunday morning');
-
-      // Found among the library's albums and playlists, and added in place.
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Add an album or playlist'),
-        'ok',
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Late night drives'), findsNothing);
-      await tester.tap(find.bySemanticsLabel('Add "OK Computer"'));
-      await tester.pumpAndSettle();
-      expect(
-        [for (final item in sunday.items) item.album],
-        [fixturesAlbumId, okComputerAlbumId],
-      );
+      await _asList(tester);
+      expect(find.text('Add an album or playlist'), findsNothing);
       expect(_rows(tester), ['Fixtures', 'OK Computer']);
 
       // Dragged first.
@@ -356,13 +404,13 @@ void main() {
       final server = _world();
       await pumpApp(tester, desktop, server: server);
       await _openCollection(tester, 'Kids');
+      await _asList(tester);
 
       expect(
         find.textContaining('From alex', findRichText: true),
         findsWidgets,
       );
       expect(find.byTooltip('Drag to reorder'), findsNothing);
-      expect(find.text('Add an album or playlist'), findsNothing);
 
       // A playlist alex put in it is theirs to share: it opens, to listen.
       expect(find.text('Playlist · From alex · 1 track'), findsOneWidget);
@@ -456,9 +504,12 @@ void main() {
         find.widgetWithText(TextField, 'Find a collection'),
         findsOneWidget,
       );
-      // Only those that can be changed: not alex's "Kids".
+      // Only those that can be changed, not alex's "Kids", and that do not
+      // have it already: not "Road trip" or alex's "Christmas".
       expect(_item('Kids'), findsNothing);
-      expect(_item('Christmas'), findsOneWidget);
+      expect(_item('Road trip'), findsNothing);
+      expect(_item('Christmas'), findsNothing);
+      expect(_item('Sunday morning'), findsOneWidget);
 
       await mouse.click(_item('Sunday morning'));
       expect(
@@ -486,10 +537,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Add to collection'));
       await tester.pumpAndSettle();
-      // The new one last, under the thumb.
+      // Not "Road trip", which has it already; the new one last, under the
+      // thumb.
+      expect(find.text('Road trip'), findsNothing);
       expect(
         tester.getTopLeft(find.text('New collection')).dy,
-        greaterThan(tester.getTopLeft(find.text('Road trip')).dy),
+        greaterThan(tester.getTopLeft(find.text('Sunday morning')).dy),
       );
       await tester.tap(find.text('New collection'));
       await tester.pumpAndSettle();

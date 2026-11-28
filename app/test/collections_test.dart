@@ -33,12 +33,7 @@ Future<void> _show(WidgetTester tester, String view) async {
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
   }
-  await tester.tap(
-    find.descendant(
-      of: find.byType(ChoiceChip),
-      matching: find.text(view == 'Favorites' ? 'Playlists' : view),
-    ),
-  );
+  await tapChip(tester, view == 'Favorites' ? 'Playlists' : view);
   await tester.pumpAndSettle();
   if (view == 'Favorites') {
     await tester.tap(find.text('Favorite songs'));
@@ -619,7 +614,7 @@ void main() {
 
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
-      await tester.tap(chip('Albums'));
+      await tapChip(tester, 'Albums');
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'radiohead');
       await tester.testTextInput.receiveAction(TextInputAction.search);

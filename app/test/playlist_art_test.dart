@@ -108,15 +108,16 @@ Finder _libraryRow(String name) => find.descendant(
 );
 
 Future<void> _showPlaylists(WidgetTester tester) async {
-  await tester.tap(
-    find.descendant(
-      of: find.byType(LibraryPage),
-      matching: find.descendant(
-        of: find.byType(ChoiceChip),
-        matching: find.text('Playlists'),
-      ),
+  final playlists = find.descendant(
+    of: find.byType(LibraryPage),
+    matching: find.descendant(
+      of: find.byType(ChoiceChip),
+      matching: find.text('Playlists'),
     ),
   );
+  await tester.ensureVisible(playlists);
+  await tester.pumpAndSettle();
+  await tester.tap(playlists);
   await tester.pumpAndSettle();
 }
 

@@ -22,7 +22,7 @@ Future<void> _searchFor(
   String text, {
   String kind = 'Albums',
 }) async {
-  await tester.tap(chip(kind));
+  await tapChip(tester, kind);
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), text);
   await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -285,7 +285,7 @@ void main() {
     await _openSearch(tester);
     await _searchFor(tester, 'karma police');
 
-    await tester.tap(chip('Songs'));
+    await tapChip(tester, 'Songs');
     await tester.pumpAndSettle();
 
     expect(app.server.searches, [
@@ -317,7 +317,7 @@ void main() {
   ) async {
     final app = await pumpApp(tester, desktop);
     await _openSearch(tester);
-    await tester.tap(chip('Albums'));
+    await tapChip(tester, 'Albums');
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'radio');
@@ -358,7 +358,7 @@ void main() {
   ) async {
     final app = await pumpApp(tester, desktop);
     await _openSearch(tester);
-    await tester.tap(chip('Albums'));
+    await tapChip(tester, 'Albums');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'radiohead');
     await tester.pump(const Duration(seconds: 1));

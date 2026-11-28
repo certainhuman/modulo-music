@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
@@ -300,30 +301,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       (_, view) => _bring(view, sliding: swiped && !Motion.reduced(context)),
     );
     final view = ref.watch(libraryViewProvider);
-    // On its side, the chips, the filter and the buttons share one line.
-    // (In a wide window the account button is over its end.)
-    final oneLine = onItsSide(MediaQuery.sizeOf(context));
+    // The lists on one line, scrolling sideways where they do not fit, with
+    // the filter and the rest at its end.
     final chips = FilterChips<LibraryView>(
       values: LibraryView.values,
       selected: view,
       label: (view) => view.label,
       onSelected: ref.read(libraryViewProvider.notifier).show,
-      padding: oneLine
-          ? EdgeInsets.zero
-          : const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      oneLine: oneLine,
-      more: [if (ref.watch(downloadsAvailableProvider)) const _SavedChip()],
+      padding: EdgeInsets.zero,
+      oneLine: true,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const PageTitle('Your library'),
-        if (oneLine)
-          _Toolbar(view: view, chips: chips)
-        else ...[
-          chips,
-          _Toolbar(view: view),
-        ],
+        _Toolbar(view: view, chips: chips),
         Expanded(
           child: PageView(
             controller: _lists,
@@ -373,28 +365,34 @@ class _KeptState extends State<_Kept> with AutomaticKeepAliveClientMixin {
   }
 }
 
-/// Filtering, ordering and how the list is shown; with [chips] before
-/// them on one line, in a window on its side.
+/// The lists to choose from, and on the same line a way to filter them,
+/// which opens in their place, and the rest: only what is downloaded, the
+/// order and covers or rows, as buttons, or, as narrow as a phone, under
+/// one.
 class _Toolbar extends ConsumerStatefulWidget {
-  const _Toolbar({required this.view, this.chips});
+  const _Toolbar({required this.view, required this.chips});
 
   final LibraryView view;
 
-  /// The lists to choose from, on the same line.
-  final Widget? chips;
+  /// The lists to choose from.
+  final Widget chips;
 
-  /// The least the filter is given beside the chips, at the text's usual
-  /// size: room for what it asks for.
-  static const _fieldAtLeast = 192.0;
+  /// Narrower than this, the buttons but the filter's are under one.
+  static const _narrow = 600.0;
 
   @override
   ConsumerState<_Toolbar> createState() => _ToolbarState();
 }
 
 class _ToolbarState extends ConsumerState<_Toolbar> {
-  // Made at once: on its side the toolbar stands over a list that is not
-  // filtered, too, and may go without ever showing the field.
   late final TextEditingController _filter;
+  final _field = FocusNode();
+
+  /// Whether the filter is open in place of the lists, though nothing is
+  /// typed in it yet. With words typed, it stays open.
+  bool _finding = false;
+
+  bool get _open => _finding || _filter.text.isNotEmpty;
 
   @override
   void initState() {
@@ -402,12 +400,31 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
     _filter = TextEditingController(
       text: ref.read(libraryOptionsProvider).filter,
     );
+    // Left with nothing typed, it closes again.
+    _field.addListener(() {
+      if (!_field.hasFocus && _filter.text.isEmpty && _finding) {
+        setState(() => _finding = false);
+      }
+    });
   }
 
   @override
   void dispose() {
     _filter.dispose();
+    _field.dispose();
     super.dispose();
+  }
+
+  void _find() {
+    setState(() => _finding = true);
+    _field.requestFocus();
+  }
+
+  /// Clears the filter and gives the line back to the lists.
+  void _close() {
+    _filter.clear();
+    ref.read(libraryOptionsProvider.notifier).filter('');
+    setState(() => _finding = false);
   }
 
   @override
@@ -417,19 +434,48 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
       _,
       filter,
     ) {
-      if (_filter.text != filter) _filter.text = filter;
+      if (_filter.text != filter) setState(() => _filter.text = filter);
     });
     final options = ref.watch(libraryOptionsProvider);
     final change = ref.read(libraryOptionsProvider.notifier);
     final view = widget.view;
-    final chips = widget.chips;
+    final online = ref.watch(onlineProvider);
+    // Without the server, only what is downloaded is there to list.
+    final savedOnly = options.savedOnly || !online;
+    final downloads = ref.watch(downloadsAvailableProvider);
+    final narrow = MediaQuery.sizeOf(context).width < _Toolbar._narrow;
+    final colors = ModuloColors.of(context);
     // All of them together go as each list does, and playlists as they
     // were made.
-    final ordered = switch (view) {
-      LibraryView.albums || LibraryView.artists || LibraryView.songs => true,
+    final orders = switch (view) {
+      LibraryView.albums => [
+        for (final order in AlbumOrder.values)
+          (
+            order.label,
+            options.albumOrder == order,
+            () => change.orderAlbums(order),
+          ),
+      ],
+      LibraryView.artists => [
+        for (final order in ArtistOrder.values)
+          (
+            order.label,
+            options.artistOrder == order,
+            () => change.orderArtists(order),
+          ),
+      ],
+      LibraryView.songs => [
+        for (final order in SongOrder.values)
+          if (order != SongOrder.plays || ref.read(_topSongsProvider))
+            (
+              order.label,
+              options.songOrder == order,
+              () => change.orderSongs(order),
+            ),
+      ],
       LibraryView.all ||
       LibraryView.playlists ||
-      LibraryView.collections => false,
+      LibraryView.collections => const <(String, bool, VoidCallback)>[],
     };
     // As covers or as a list.
     final grid = switch (view) {
@@ -437,105 +483,137 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
       LibraryView.playlists => options.playlistGrid,
       _ => null,
     };
-    final buttons = (ordered ? 1 : 0) + (grid == null ? 0 : 1);
-    return Padding(
-      padding: chips == null
-          ? const EdgeInsets.fromLTRB(16, 0, 8, 8)
-          : EdgeInsets.fromLTRB(16, 4, PageTitle.endRoom(context, 8), 4),
-      child: LayoutBuilder(
-        builder: (context, constraints) => Row(
-          children: [
-            if (chips != null) ...[
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: math.max(
-                    0,
-                    constraints.maxWidth -
-                        MediaQuery.textScalerOf(context)
-                            .scale(_Toolbar._fieldAtLeast) -
-                        Space.sm -
-                        buttons * kMinInteractiveDimension,
-                  ),
-                ),
-                child: chips,
-              ),
-              const SizedBox(width: Space.sm),
-            ],
-            Flexible(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: TextField(
-                  controller: _filter,
-                  onChanged: change.filter,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: view.filterHint,
-                    prefixIcon: const Icon(Icons.search, size: 20),
-                    suffixIcon: ListenableBuilder(
-                      listenable: _filter,
-                      builder: (context, _) => _filter.text.isEmpty
-                          ? const SizedBox.shrink()
-                          : IconButton(
-                              tooltip: 'Clear filter',
-                              icon: const Icon(Icons.close),
-                              onPressed: () {
-                                _filter.clear();
-                                change.filter('');
-                              },
-                            ),
-                    ),
-                  ),
-                ),
-              ),
+    void showGrid() => view == LibraryView.albums
+        ? change.showAlbumsAsGrid(grid: !grid!)
+        : change.showPlaylistsAsGrid(grid: !grid!);
+    void onlySaved() => change.onlySaved(only: !options.savedOnly);
+
+    final field = Shortcuts(
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+      },
+      child: Actions(
+        actions: {
+          DismissIntent: CallbackAction<DismissIntent>(
+            onInvoke: (_) {
+              _close();
+              return null;
+            },
+          ),
+        },
+        child: TextField(
+          controller: _filter,
+          focusNode: _field,
+          onChanged: (words) {
+            change.filter(words);
+            setState(() {});
+          },
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: view.filterHint,
+            prefixIcon: const Icon(Icons.search, size: 20),
+            suffixIcon: IconButton(
+              tooltip: 'Clear filter',
+              icon: const Icon(Icons.close),
+              onPressed: _close,
             ),
-            const SizedBox(width: 4),
-            if (ordered)
-              PopupMenuButton<VoidCallback>(
-                tooltip: 'Sort',
-                icon: const Icon(Icons.sort),
-                onSelected: (run) => run(),
-                itemBuilder: (context) => switch (view) {
-                  LibraryView.albums => [
-                    for (final order in AlbumOrder.values)
-                      CheckedPopupMenuItem(
-                        checked: options.albumOrder == order,
-                        value: () => change.orderAlbums(order),
-                        child: Text(order.label),
-                      ),
-                  ],
-                  LibraryView.artists => [
-                    for (final order in ArtistOrder.values)
-                      CheckedPopupMenuItem(
-                        checked: options.artistOrder == order,
-                        value: () => change.orderArtists(order),
-                        child: Text(order.label),
-                      ),
-                  ],
-                  LibraryView.songs => [
-                    for (final order in SongOrder.values)
-                      if (order != SongOrder.plays ||
-                          ref.read(_topSongsProvider))
-                        CheckedPopupMenuItem(
-                          checked: options.songOrder == order,
-                          value: () => change.orderSongs(order),
-                          child: Text(order.label),
-                        ),
-                  ],
-                  LibraryView.all ||
-                  LibraryView.playlists ||
-                  LibraryView.collections => const [],
-                },
-              ),
-            if (grid != null)
-              IconButton(
-                tooltip: grid ? 'Show as a list' : 'Show as covers',
-                icon: Icon(grid ? Icons.view_list : Icons.grid_view),
-                onPressed: () => view == LibraryView.albums
-                    ? change.showAlbumsAsGrid(grid: !grid)
-                    : change.showPlaylistsAsGrid(grid: !grid),
-              ),
-          ],
+          ),
         ),
+      ),
+    );
+
+    final List<Widget> rest;
+    if (narrow) {
+      final entries = <MenuEntry>[
+        if (orders.isNotEmpty) const MenuHeading('Sort'),
+        for (final (label, chosen, run) in orders)
+          MenuAction(label, run, icon: chosen ? Icons.check : null),
+        if (grid != null) ...[
+          if (orders.isNotEmpty) const MenuDivider(),
+          MenuAction(
+            grid ? 'Show as a list' : 'Show as covers',
+            showGrid,
+            icon: grid ? Icons.view_list : Icons.grid_view,
+          ),
+        ],
+        if (downloads) ...[
+          if (orders.isNotEmpty || grid != null) const MenuDivider(),
+          MenuAction(
+            'Only downloads',
+            onlySaved,
+            icon: savedOnly ? Icons.check_box : Icons.check_box_outline_blank,
+            enabled: online,
+          ),
+        ],
+      ];
+      rest = [
+        if (entries.isNotEmpty)
+          MoreButton(
+            tooltip: 'Order and show',
+            entries: (context) => entries,
+            // Lit while only downloads are listed, which the menu hides.
+            child: Icon(Icons.tune, color: savedOnly ? colors.accent : null),
+          ),
+      ];
+    } else {
+      rest = [
+        if (downloads)
+          IconButton(
+            tooltip: 'Only downloads',
+            isSelected: savedOnly,
+            onPressed: online ? onlySaved : null,
+            icon: Icon(Availability.downloaded.icon),
+            selectedIcon: Icon(
+              Availability.downloaded.icon,
+              color: colors.accent,
+            ),
+          ),
+        if (orders.isNotEmpty)
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'Sort',
+            icon: const Icon(Icons.sort),
+            onSelected: (run) => run(),
+            itemBuilder: (context) => [
+              for (final (label, chosen, run) in orders)
+                CheckedPopupMenuItem(
+                  checked: chosen,
+                  value: run,
+                  child: Text(label),
+                ),
+            ],
+          ),
+        if (grid != null)
+          IconButton(
+            tooltip: grid ? 'Show as a list' : 'Show as covers',
+            icon: Icon(grid ? Icons.view_list : Icons.grid_view),
+            onPressed: showGrid,
+          ),
+      ];
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 4, PageTitle.endRoom(context, 8), 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: _open
+                ? Align(
+                    alignment: Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: field,
+                    ),
+                  )
+                : Align(alignment: Alignment.centerLeft, child: widget.chips),
+          ),
+          const SizedBox(width: Space.xs),
+          if (!_open)
+            IconButton(
+              tooltip: 'Filter',
+              icon: const Icon(Icons.search),
+              onPressed: _find,
+            ),
+          ...rest,
+        ],
       ),
     );
   }
@@ -1511,8 +1589,7 @@ List<LibraryArtist> _artistsShown(WidgetRef ref, List<LibraryArtist> artists) {
 /// theirs it has.
 Widget _artistCover(WidgetRef ref, LibraryArtist artist) => CoverTile(
   key: ValueKey(artist.id),
-  // A right click or a long press, and no button, so the name stays under
-  // the middle of the photo.
+  menuTooltip: 'Artist options',
   menu: (context) => artistMenu(
     context,
     ref,
@@ -1523,7 +1600,6 @@ Widget _artistCover(WidgetRef ref, LibraryArtist artist) => CoverTile(
     ),
     following: artist.following,
   ),
-  menuButton: false,
   // By the catalog's ID for one MusicBrainz does not know.
   art: ArtSource.artist(artist.musicbrainzId ?? artist.id),
   icon: Icons.person,
@@ -1824,39 +1900,6 @@ class _Songs extends ConsumerWidget {
                 ], startAt: index - 1),
               ),
       ),
-    );
-  }
-}
-
-/// Shows only what is downloaded to this device; without the server, that is
-/// all there is to show anyway.
-class _SavedChip extends ConsumerWidget {
-  const _SavedChip();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final options = ref.watch(libraryOptionsProvider);
-    final online = ref.watch(onlineProvider);
-    final selected = options.savedOnly || !online;
-    return FilterChip(
-      tooltip: 'Only downloads',
-      avatar: Icon(
-        Availability.downloaded.icon,
-        size: 18,
-        color: selected ? Palette.panel : Palette.textSecondary,
-      ),
-      label: const Text('Downloaded'),
-      selected: selected,
-      labelStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
-        fontSize: 13,
-        color: selected ? Palette.panel : Palette.text,
-      ),
-      selectedColor: Palette.text,
-      backgroundColor: Palette.selected,
-      onSelected: online
-          ? (only) =>
-                ref.read(libraryOptionsProvider.notifier).onlySaved(only: only)
-          : null,
     );
   }
 }

@@ -24,7 +24,7 @@ Future<TestApp> _playFavorites(WidgetTester tester) async {
   final server = FakeServer()
     ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
   final app = await pumpApp(tester, desktop, server: server);
-  await tester.tap(chip('Playlists'));
+  await tapChip(tester, 'Playlists');
   await tester.pumpAndSettle();
   await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();

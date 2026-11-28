@@ -182,7 +182,7 @@ void main() {
       'photo asked for by their ID in the catalog', (tester) async {
     final server = FakeServer()..addLongAlbum(count: 3);
     await pumpApp(tester, desktop, server: server);
-    await tester.tap(chip('Artists'));
+    await tapChip(tester, 'Artists');
     await tester.pumpAndSettle();
     await scrollTo(tester, find.text('The Long Band'));
 

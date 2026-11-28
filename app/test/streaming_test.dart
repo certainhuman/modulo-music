@@ -49,7 +49,7 @@ Future<TestApp> _searchForSongs(
   final app = await pumpApp(tester, desktop, server: server);
   await tester.tap(inNavigation('Search'));
   await tester.pumpAndSettle();
-  await tester.tap(chip('Songs'));
+  await tapChip(tester, 'Songs');
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), 'karma police');
   await tester.testTextInput.receiveAction(TextInputAction.search);

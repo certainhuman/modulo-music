@@ -312,6 +312,12 @@ async fn albums_and_playlists_go_in_once_each_in_their_order() {
         ),
         (Some(1), Some(2))
     );
+    // What is in it, by ID, in the list of collections too.
+    let (_, listed) = s
+        .call(ADMIN_TOKEN, Method::GET, "/api/v1/collections", None)
+        .await;
+    assert_eq!(listed["items"][0]["album_ids"], json!([s.album]));
+    assert_eq!(listed["items"][0]["playlist_ids"], json!([s.mix, other]));
     // The covers: the album's, once, from the playlist's first and itself.
     assert_eq!(detail["covers"], json!([{ "album": s.album }]));
 
@@ -516,6 +522,7 @@ async fn someone_elses_playlist_is_heard_only_by_those_it_is_shared_with() {
     let (_, seen) = s.get("sam", &kims).await;
     assert_eq!(seen["playlist_count"], 0);
     assert!(seen["items"].as_array().unwrap().is_empty());
+    assert_eq!(seen["playlist_ids"], json!([]));
     let (status, _) = s
         .call(
             "sam",

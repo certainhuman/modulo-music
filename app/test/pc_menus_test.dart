@@ -800,7 +800,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
 
-      await tester.tap(find.text('Artists').first);
+      await tapChip(tester, 'Artists');
       await tester.pumpAndSettle();
       await tester.longPress(
         find

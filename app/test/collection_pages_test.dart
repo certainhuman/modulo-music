@@ -123,7 +123,7 @@ void main() {
       matching: find.byTooltip(tooltip),
     );
     Future<void> open(String name) async {
-      await tester.tap(chip('Playlists'));
+      await tapChip(tester, 'Playlists');
       await tester.pumpAndSettle();
       await tester.tap(find.text(name));
       await tester.pumpAndSettle();
@@ -177,7 +177,7 @@ void main() {
       final server = FakeServer()
         ..addPlaylist('Mix', [airbagTrackId, karmaPoliceTrackId]);
       await pumpApp(tester, desktop, server: server);
-      await tester.tap(chip('Playlists'));
+      await tapChip(tester, 'Playlists');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Mix'));
       await tester.pumpAndSettle();
@@ -203,7 +203,7 @@ void main() {
       final server = FakeServer()
         ..addPlaylist('Mix', [airbagTrackId, karmaPoliceTrackId]);
       await pumpApp(tester, phone, server: server);
-      await tester.tap(chip('Playlists'));
+      await tapChip(tester, 'Playlists');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Mix'));
       await tester.pumpAndSettle();

@@ -51,6 +51,7 @@ MenuChooser addToCollectionEntry(
     enabled: ref.read(onlineProvider),
     run: () => showAddToCollection(context, collecting),
     chooser: (chooserContext, close) => CollectionChooser(
+      collecting: collecting,
       onChosen: (choice) {
         close();
         unawaited(_add(acting, context, collecting, choice));
@@ -69,7 +70,7 @@ Future<void> showAddToCollection(
   final choice = await showModalBottomSheet<CollectionChoice>(
     context: context,
     showDragHandle: true,
-    builder: (context) => _CollectionPicker(what: collecting.what),
+    builder: (context) => _CollectionPicker(collecting: collecting),
   );
   if (choice == null || !context.mounted) return;
   await _add(acting, context, collecting, choice);
@@ -114,17 +115,31 @@ Future<void> _add(
   }
 }
 
-/// Those of [collections] the person may put things in.
-List<Collection> _changeable(List<Collection>? collections) => [
+/// Those of [collections] the person may put what is [collecting] in:
+/// those they may change, and that do not have it already.
+List<Collection> _changeable(
+  List<Collection>? collections,
+  Collecting collecting,
+) => [
   for (final collection in collections ?? const <Collection>[])
-    if (collection.canEdit) collection,
+    if (collection.canEdit &&
+        !collection.holds(
+          albumId: collecting.albumId,
+          playlistId: collecting.playlistId,
+        ))
+      collection,
 ];
 
 /// The collections that can be added to, under a field that finds one by
 /// its name, with a new one first: beside a desktop's menu.
 class CollectionChooser extends ConsumerStatefulWidget {
-  const CollectionChooser({super.key, required this.onChosen});
+  const CollectionChooser({
+    super.key,
+    required this.collecting,
+    required this.onChosen,
+  });
 
+  final Collecting collecting;
   final ValueChanged<CollectionChoice> onChosen;
 
   @override
@@ -164,7 +179,7 @@ class _CollectionChooserState extends ConsumerState<CollectionChooser> {
     final typed = _text.text.trim();
     if (typed.isEmpty) return;
     final found = _found(
-      _changeable(ref.read(collectionsProvider).value),
+      _changeable(ref.read(collectionsProvider).value, widget.collecting),
       typed,
     );
     widget.onChosen(
@@ -187,7 +202,7 @@ class _CollectionChooserState extends ConsumerState<CollectionChooser> {
     final colors = ModuloColors.of(context);
     final typed = _text.text.trim();
     final collections = ref.watch(collectionsProvider);
-    final mine = _changeable(collections.value);
+    final mine = _changeable(collections.value, widget.collecting);
     final found = _found(mine, typed);
     final taken = mine.any(
       (collection) =>
@@ -331,9 +346,9 @@ class _CollectionChooserState extends ConsumerState<CollectionChooser> {
 
 /// On a phone: the collections, and a new one last, nearest the thumb.
 class _CollectionPicker extends ConsumerWidget {
-  const _CollectionPicker({required this.what});
+  const _CollectionPicker({required this.collecting});
 
-  final String what;
+  final Collecting collecting;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -347,7 +362,7 @@ class _CollectionPicker extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
             child: Text(
-              'Add "$what" to',
+              'Add "${collecting.what}" to',
               style: theme.textTheme.titleMedium,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -359,7 +374,10 @@ class _CollectionPicker extends ConsumerWidget {
               children: [
                 ...switch (collections) {
                   AsyncValue(value: final collections?) => [
-                    for (final collection in _changeable(collections))
+                    for (final collection in _changeable(
+                      collections,
+                      collecting,
+                    ))
                       ListTile(
                         leading: CollectionArtView(
                           art: collection.art,

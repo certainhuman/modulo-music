@@ -67,7 +67,7 @@ Future<TestApp> _playFavorites(
   // Fetched since the recordings were made, so it has audio to queue.
   if (three) server.fetched.add(karmaPoliceTrackId);
   final app = await pumpApp(tester, phone, server: server, motion: motion);
-  await tester.tap(chip('Playlists'));
+  await tapChip(tester, 'Playlists');
   await tester.pumpAndSettle();
   await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();
@@ -431,7 +431,7 @@ void main() {
     testWidgets('are still chosen by their chips, any of them', (tester) async {
       await pumpApp(tester, phone);
 
-      await tester.tap(chip('Playlists'));
+      await tapChip(tester, 'Playlists');
       await tester.pumpAndSettle();
       expect(_chosen(tester, 'Playlists'), isTrue);
       expect(find.text('OK Computer'), findsNothing);
@@ -457,7 +457,7 @@ void main() {
     ) async {
       await pumpApp(tester, phone, motion: true);
 
-      await tester.tap(chip('Artists'));
+      await tapChip(tester, 'Artists');
       await tester.pump();
       await _run(tester, const Duration(milliseconds: 80));
       // Both on screen, one leaving as the other arrives.
@@ -1529,10 +1529,7 @@ void main() {
           'its shadow coming round on the way, from '
           '${rows ? 'a row' : 'a cover'}', (tester) async {
         await pumpApp(tester, phone, motion: true);
-        if (rows) {
-          await tester.tap(find.byTooltip('Show as a list'));
-          await tester.pumpAndSettle();
-        }
+        if (rows) await useLibraryButton(tester, 'Show as a list');
         final tapped = tester.widget<ArtTakeoff>(
           find.descendant(
             of: find

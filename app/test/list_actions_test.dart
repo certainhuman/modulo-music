@@ -37,7 +37,7 @@ Future<void> _open(
   String title, {
   String view = 'Albums',
 }) async {
-  await tester.tap(chip(view));
+  await tapChip(tester, view);
   await tester.pumpAndSettle();
   await tester.tap(
     find
@@ -124,7 +124,7 @@ void main() {
     await pumpApp(tester, desktop, server: server);
     await tester.tap(inNavigation('Search'));
     await tester.pumpAndSettle();
-    await tester.tap(chip('Albums'));
+    await tapChip(tester, 'Albums');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'radiohead');
     await tester.testTextInput.receiveAction(TextInputAction.search);

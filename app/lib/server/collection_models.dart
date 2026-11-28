@@ -33,6 +33,8 @@ class Collection {
     this.people = 0,
     this.albumCount = 0,
     this.playlistCount = 0,
+    this.albumIds = const {},
+    this.playlistIds = const {},
     this.covers = const [],
   });
 
@@ -46,6 +48,15 @@ class Collection {
     people: json['people'] as int? ?? 0,
     albumCount: json['album_count'] as int? ?? 0,
     playlistCount: json['playlist_count'] as int? ?? 0,
+    // A server from before it said what is in each: nothing known.
+    albumIds: {
+      for (final id in json['album_ids'] as List<dynamic>? ?? const [])
+        id as String,
+    },
+    playlistIds: {
+      for (final id in json['playlist_ids'] as List<dynamic>? ?? const [])
+        id as String,
+    },
     covers: [
       for (final cover in json['covers'] as List<dynamic>? ?? const [])
         ?PlaylistCover.fromJson(cover as Json),
@@ -76,6 +87,15 @@ class Collection {
 
   /// The playlists in it the signed-in person may listen to.
   final int playlistCount;
+
+  /// The albums in it, and the playlists the signed-in person may listen
+  /// to, by ID.
+  final Set<String> albumIds;
+  final Set<String> playlistIds;
+
+  /// Whether it has the album or the playlist already.
+  bool holds({String? albumId, String? playlistId}) =>
+      albumIds.contains(albumId) || playlistIds.contains(playlistId);
 
   /// The covers of its first few albums and playlists, in its order.
   final List<PlaylistCover> covers;

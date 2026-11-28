@@ -280,7 +280,7 @@ void main() {
     await tester.tap(find.text('Download'));
     await tester.pumpAndSettle();
     // Which keeps a copy of the songs on the device.
-    await tester.tap(chip('Songs'));
+    await tapChip(tester, 'Songs');
     await tester.pumpAndSettle();
     server.unreachable = true;
     _container(tester).read(onlineProvider.notifier).set(online: false);

@@ -40,7 +40,7 @@ Future<TestApp> _playFavorites(WidgetTester tester, Size size) async {
   final server = FakeServer()
     ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
   final app = await pumpApp(tester, size, server: server);
-  await tester.tap(chip('Playlists'));
+  await tapChip(tester, 'Playlists');
   await tester.pumpAndSettle();
   await tester.tap(find.text('Favorite songs'));
   await tester.pumpAndSettle();
@@ -77,7 +77,7 @@ Future<TestApp> _playMoving(WidgetTester tester) async {
   final server = FakeServer()
     ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
   final app = await pumpApp(tester, desktop, server: server, motion: true);
-  await tester.tap(chip('Playlists'));
+  await tapChip(tester, 'Playlists');
   await _run(tester);
   await tester.tap(find.text('Favorite songs'));
   await _run(tester);
@@ -318,7 +318,7 @@ void main() {
         }
       }
 
-      await tester.tap(chip('Playlists'));
+      await tapChip(tester, 'Playlists');
       await wait();
       await tester.tap(find.text('Favorite songs'));
       await wait();

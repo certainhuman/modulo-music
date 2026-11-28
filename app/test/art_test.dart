@@ -129,7 +129,7 @@ void main() {
     final app = await pumpApp(tester, desktop, server: _withCovers());
     await tester.tap(inNavigation('Search'));
     await tester.pumpAndSettle();
-    await tester.tap(chip('Albums'));
+    await tapChip(tester, 'Albums');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'radiohead');
     await tester.testTextInput.receiveAction(TextInputAction.search);

@@ -87,7 +87,7 @@ Future<void> _control(WidgetTester tester) async {
 Future<void> _choose(WidgetTester tester, String label) async {
   await tester.ensureVisible(chip(label));
   await tester.pumpAndSettle();
-  await tester.tap(chip(label));
+  await tapChip(tester, label);
   await tester.pumpAndSettle();
 }
 
@@ -210,7 +210,7 @@ void main() {
           await _search(tester, 'radiohead');
           await _scrollThrough(tester);
           for (final kind in ['Albums', 'Songs', 'Artists']) {
-            await tester.tap(chip(kind));
+            await tapChip(tester, kind);
             await tester.pumpAndSettle();
             await _scrollThrough(tester);
           }
@@ -219,7 +219,7 @@ void main() {
         testWidgets('the library fits, in each of its lists', (tester) async {
           await _start(tester, size);
           for (final view in ['Albums', 'Artists', 'Songs', 'Playlists']) {
-            await tester.tap(chip(view));
+            await tapChip(tester, view);
             await tester.pumpAndSettle();
             await _scrollThrough(tester);
           }
@@ -232,7 +232,7 @@ void main() {
           await _scrollThrough(tester);
 
           await _tapSection(tester, 'Search');
-          await tester.tap(chip('Artists'));
+          await tapChip(tester, 'Artists');
           await tester.pumpAndSettle();
           await _search(tester, 'radiohead');
           await tester.tap(find.text('Radiohead').first);
@@ -242,7 +242,7 @@ void main() {
           // Twice: once to go there, and again for its own page.
           await _tapSection(tester, 'Library');
           await _tapSection(tester, 'Library');
-          await tester.tap(chip('Playlists'));
+          await tapChip(tester, 'Playlists');
           await tester.pumpAndSettle();
           await tester.tap(find.text('Favorite songs'));
           await tester.pumpAndSettle();
@@ -299,7 +299,7 @@ void main() {
           tester,
         ) async {
           await _start(tester, size);
-          await tester.tap(chip('Playlists'));
+          await tapChip(tester, 'Playlists');
           await tester.pumpAndSettle();
           await tester.tap(find.text('Favorite songs'));
           await tester.pumpAndSettle();
@@ -651,9 +651,9 @@ void main() {
         );
       }
 
-      // The chips, the filter and the buttons on one line; the list has
-      // the rest, with room for three songs and more.
-      final filter = tester.getRect(find.byType(TextField));
+      // The chips, the filter's button and the rest on one line; the list
+      // has the rest, with room for three songs and more.
+      final filter = tester.getRect(find.byTooltip('Filter'));
       expect(
         (tester.getRect(chip('Songs')).center.dy - filter.center.dy).abs(),
         lessThan(4),
@@ -686,7 +686,7 @@ void main() {
           'Songs',
           find.ancestor(of: chip('Songs'), matching: find.byType(ChoiceChip)),
         ),
-        ('filter', find.byType(TextField)),
+        ('filter', find.byTooltip('Filter')),
         ('order', find.byTooltip('Sort')),
       ]) {
         final box = tester.getSemantics(target).rect.size;
@@ -712,13 +712,21 @@ void main() {
           matching: find.byType(SingleChildScrollView),
         ),
       );
-      expect(tester.getRect(chip('Songs')).right, greaterThan(line().right));
-      for (var i = 0; i < 2; i++) {
+      expect(
+        tester.getRect(chip('Collections')).right,
+        greaterThan(line().right),
+      );
+      for (var i = 0; i < 4; i++) {
         await tester.drag(find.byType(PageView), const Offset(-500, 0));
         await tester.pumpAndSettle();
       }
-      expect(find.widgetWithText(TextField, 'Filter songs'), findsOneWidget);
-      final shown = tester.getRect(chip('Songs'));
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Collections'))
+            .selected,
+        isTrue,
+      );
+      final shown = tester.getRect(chip('Collections'));
       expect(shown.left, greaterThanOrEqualTo(line().left));
       expect(shown.right, lessThanOrEqualTo(line().right));
     });
@@ -779,7 +787,7 @@ void main() {
           ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]),
       );
       await _choose(tester, 'Songs');
-      await tester.enterText(find.byType(TextField), 'night');
+      await filterLibrary(tester, 'night');
       // The songs are asked for once typing pauses.
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();

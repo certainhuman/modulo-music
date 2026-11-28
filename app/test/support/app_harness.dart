@@ -234,6 +234,64 @@ Finder devicesSaying(String words) => find.descendant(
 Finder chip(String label) =>
     find.descendant(of: find.byType(ChoiceChip), matching: find.text(label));
 
+/// Taps the chip saying [label], brought into view first where its line
+/// scrolls, as the library's does on a phone. What it does next is for the
+/// caller to pump.
+Future<void> tapChip(WidgetTester tester, String label) async {
+  final found = chip(label);
+  await tester.ensureVisible(found);
+  await tester.pumpAndSettle();
+  await tester.tap(found);
+}
+
+/// Opens the menu that orders the library's list: its own, or, as narrow
+/// as a phone, the one it shares with the library's other buttons.
+Future<void> openLibraryOrder(WidgetTester tester) async {
+  final sort = find.byTooltip('Sort');
+  await tester.tap(
+    sort.evaluate().isNotEmpty ? sort : find.byTooltip('Order and show'),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// Does what the library's button saying [tooltip] does ("Show as a list",
+/// "Show as covers", "Only downloads"): by the button, or, as narrow as a
+/// phone, from the menu it shares with the others.
+Future<void> useLibraryButton(WidgetTester tester, String tooltip) async {
+  final button = find.descendant(
+    of: find.byType(LibraryPage),
+    matching: find.byTooltip(tooltip),
+  );
+  if (button.evaluate().isEmpty) {
+    await tester.tap(find.byTooltip('Order and show'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tooltip).last);
+  } else {
+    await tester.tap(button);
+  }
+  await tester.pumpAndSettle();
+}
+
+/// Types [words] into the library's filter, opening it first, in place of
+/// the lists.
+Future<void> filterLibrary(WidgetTester tester, String words) async {
+  final open = find.descendant(
+    of: find.byType(LibraryPage),
+    matching: find.byTooltip('Filter'),
+  );
+  if (open.evaluate().isNotEmpty) {
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+  }
+  await tester.enterText(
+    find.descendant(
+      of: find.byType(LibraryPage),
+      matching: find.byType(TextField),
+    ),
+    words,
+  );
+}
+
 /// The track rows that say [shown] at their end: what their audio is, or
 /// why there is none, then how long they are, as in "FLAC  6:24". On a
 /// phone the format is left to the row's availability mark.

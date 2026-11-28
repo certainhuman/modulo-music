@@ -88,7 +88,7 @@ void main() {
       expect(find.text('Albums'), findsWidgets);
 
       // Each kind shows whole from its chip, without asking again.
-      await tester.tap(chip('Albums'));
+      await tapChip(tester, 'Albums');
       await tester.pumpAndSettle();
       expect(find.text('Top result'), findsNothing);
       expect(app.server.searches, hasLength(3));
@@ -201,11 +201,13 @@ void main() {
   });
 
   group('the library', () {
-    testWidgets('shows only what is downloaded from its chip', (tester) async {
+    testWidgets('shows only what is downloaded from its button', (
+      tester,
+    ) async {
       await pumpApp(tester, desktop);
 
       expect(find.byTooltip('Only downloads'), findsOne);
-      await tester.tap(find.widgetWithText(FilterChip, 'Downloaded'));
+      await tester.tap(find.byTooltip('Only downloads'));
       await tester.pumpAndSettle();
       expect(find.text('No downloads'), findsOneWidget);
     });
@@ -213,7 +215,7 @@ void main() {
     testWidgets('lists songs with their albums in a column, on a wide '
         'screen', (tester) async {
       await pumpApp(tester, desktop);
-      await tester.tap(chip('Songs'));
+      await tapChip(tester, 'Songs');
       await tester.pumpAndSettle();
 
       expect(find.text('Album'), findsOneWidget);

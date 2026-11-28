@@ -72,7 +72,7 @@ Future<void> _searchFor(WidgetTester tester, String text) async {
 }
 
 Future<void> _show(WidgetTester tester, String kind) async {
-  await tester.tap(chip(kind));
+  await tapChip(tester, kind);
   await tester.pumpAndSettle();
 }
 

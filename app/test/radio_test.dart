@@ -79,7 +79,7 @@ void main() {
     final server = FakeServer();
     final playlist = server.addPlaylist('Late', [nightDriveTrackId]).id;
     final app = await pumpApp(tester, desktop, server: server);
-    await tester.tap(chip('Playlists'));
+    await tapChip(tester, 'Playlists');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Late'));
     await tester.pumpAndSettle();

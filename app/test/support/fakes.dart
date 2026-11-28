@@ -1922,6 +1922,8 @@ class FakeServer {
       'people': collection.people.values.where((l) => l != 'none').length,
       'album_count': seen.where((item) => item.album != null).length,
       'playlist_count': seen.where((item) => item.playlist != null).length,
+      'album_ids': [for (final item in seen) ?item.album],
+      'playlist_ids': [for (final item in seen) ?item.playlist],
       'covers': covers,
     };
   }

@@ -71,7 +71,7 @@ void main() {
       tester,
     ) async {
       await pumpApp(tester, desktop);
-      await tester.enterText(field('Filter albums'), 'zzz');
+      await filterLibrary(tester, 'zzz');
       await tester.pumpAndSettle();
       expect(find.text('Nothing matches "zzz"'), findsOneWidget);
 

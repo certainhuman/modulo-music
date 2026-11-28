@@ -206,7 +206,7 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       final mouse = await _mouse(tester);
       await _openRadiohead(tester);
-      await tester.tap(chip('Singles and EPs'));
+      await tapChip(tester, 'Singles and EPs');
       await tester.pumpAndSettle();
 
       await _pointAt(tester, mouse, 'Man of War');

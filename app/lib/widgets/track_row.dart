@@ -32,19 +32,17 @@ final class TrackCover extends TrackLeading {
   static const size = 44.0;
 }
 
-/// What is over a row's cover while its track plays or is readied: the
-/// cover dimmed, with [child] on it. Given to the cover as its overlay, so
-/// it is the cover's size and shape.
+/// What is on a row's cover while its track plays or is readied: [child],
+/// in its middle. Given to the cover as its overlay, so it is the cover's
+/// size and shape; the cover itself is darkened under it, by
+/// [CoverShade].
 class CoverMark extends StatelessWidget {
   const CoverMark({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: const Color(0x99000000),
-    child: Center(child: child),
-  );
+  Widget build(BuildContext context) => Center(child: child);
 }
 
 /// Whether the pointer is over the row a widget is in. Rows hide what is
@@ -260,6 +258,7 @@ class _TrackRowState extends State<TrackRow> {
         source: art,
         size: TrackCover.size,
         icon: Icons.music_note,
+        shaded: widget.busy || current,
         overlay: widget.busy
             ? CoverMark(child: SmallSpinner(size: 18, label: widget.busyLabel))
             : current

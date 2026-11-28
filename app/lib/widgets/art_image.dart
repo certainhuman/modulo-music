@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
@@ -117,6 +118,7 @@ class ArtImage extends ConsumerStatefulWidget {
     this.radius,
     this.standIn,
     this.overlay,
+    this.shaded = false,
   });
 
   /// `null` for something with no picture to look for.
@@ -140,6 +142,10 @@ class ArtImage extends ConsumerStatefulWidget {
   /// the cover of the track playing. Its own corners, rounded apart from
   /// the picture's, let the picture's show round them.
   final Widget? overlay;
+
+  /// Darkened, as under the mark on the cover of the track playing: see
+  /// [CoverShade].
+  final bool shaded;
 
   @override
   ConsumerState<ArtImage> createState() => _ArtImageState();
@@ -295,9 +301,67 @@ class _ArtImageState extends ConsumerState<ArtImage> {
         // where it is in the tree as one comes and goes.
         child: Stack(
           fit: StackFit.expand,
-          children: [picture, ?widget.overlay],
+          children: [
+            CoverShade(shaded: widget.shaded, child: picture),
+            ?widget.overlay,
+          ],
         ),
       ),
+    );
+  }
+}
+
+/// Darkens [child] while [shaded], as a cover is under the mark of the
+/// track playing: the picture itself, by a color filter, rather than a box
+/// laid over it. Off the pixel grid, as at 125%, the picture and a box over
+/// it each covered the pixels along the edges by a little more or less,
+/// and a strip of picture showed undarkened above and below the box. Not
+/// shaded, it paints as its child alone.
+class CoverShade extends SingleChildRenderObjectWidget {
+  const CoverShade({super.key, required this.shaded, super.child});
+
+  final bool shaded;
+
+  /// Black at 60%: white comes out at 40%.
+  static const color = Color(0x99000000);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderCoverShade(shaded);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) =>
+      (renderObject as _RenderCoverShade).shaded = shaded;
+}
+
+class _RenderCoverShade extends RenderProxyBox {
+  _RenderCoverShade(this._shaded);
+
+  bool _shaded;
+  set shaded(bool value) {
+    if (value == _shaded) return;
+    _shaded = value;
+    markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
+  }
+
+  static const _filter = ColorFilter.mode(CoverShade.color, BlendMode.srcATop);
+
+  @override
+  bool get alwaysNeedsCompositing => _shaded && child != null;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_shaded || child == null) {
+      layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    layer = context.pushColorFilter(
+      offset,
+      _filter,
+      super.paint,
+      oldLayer: layer is ColorFilterLayer ? layer! as ColorFilterLayer : null,
     );
   }
 }

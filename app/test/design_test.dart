@@ -76,13 +76,41 @@ Future<void> _open(WidgetTester tester, String album) async {
 /// The gray a lone row is shown on by [_pumpLoneRow].
 const _tile = Color(0xFF404040);
 
+/// An art cache with [bytes] for every picture asked of it.
+class _Pictured extends ArtCache {
+  _Pictured(super.ref, this.bytes);
+
+  final Uint8List bytes;
+
+  @override
+  ({Uint8List? bytes})? peek(ArtSource source, int size) => (bytes: bytes);
+}
+
+/// Nobody signed in, without asking anything for it.
+class _NoSession extends SessionController {
+  @override
+  Future<Session?> build() async => null;
+}
+
 /// A row for the track playing, or being readied if [busy], on its own:
 /// its cover is plain white, and it is on [_tile], so wherever the mark on
-/// the cover misses it shows, as white or as a darkened tile.
-Future<void> _pumpLoneRow(WidgetTester tester, {bool busy = false}) async {
+/// the cover misses it shows, as white or as a darkened tile. The cover is
+/// the placeholder, or [picture] if given; [nudge] moves the row down.
+Future<void> _pumpLoneRow(
+  WidgetTester tester, {
+  bool busy = false,
+  Uint8List? picture,
+  double nudge = 0,
+}) async {
   final theme = moduloTheme();
   await tester.pumpWidget(
     ProviderScope(
+      overrides: [
+        if (picture != null) ...[
+          artCacheProvider.overrideWith((ref) => _Pictured(ref, picture)),
+          sessionProvider.overrideWith(_NoSession.new),
+        ],
+      ],
       child: MaterialApp(
         // The placeholder a cover is until its picture comes, all white.
         theme: theme.copyWith(
@@ -95,15 +123,20 @@ Future<void> _pumpLoneRow(WidgetTester tester, {bool busy = false}) async {
           child: RepaintBoundary(
             child: Material(
               color: _tile,
-              child: SizedBox(
-                width: 600,
-                child: TrackRow(
-                  title: 'Airbag',
-                  leading: const TrackCover(null),
-                  current: true,
-                  playing: true,
-                  busy: busy,
-                  onTap: () {},
+              child: Padding(
+                padding: EdgeInsets.only(top: nudge),
+                child: SizedBox(
+                  width: 600,
+                  child: TrackRow(
+                    title: 'Airbag',
+                    leading: TrackCover(
+                      picture == null ? null : const ArtSource.album('lone'),
+                    ),
+                    current: true,
+                    playing: true,
+                    busy: busy,
+                    onTap: () {},
+                  ),
                 ),
               ),
             ),
@@ -386,6 +419,70 @@ void main() {
         expect(await _markMisses(tester), isEmpty);
       });
     }
+
+    // At 125%, a row can sit between pixels. The mark was a box over the
+    // picture, and the two covered the pixels along their top and bottom
+    // edges by different amounts: a strip of picture showed, undarkened.
+    testWidgets('darken all of the playing cover, between pixels too', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1.25;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final white = (await tester.runAsync(
+        () => _picture(const Color(0xFFFFFFFF), const Color(0xFFFFFFFF)),
+      ))!;
+      await _pumpLoneRow(tester, picture: white, nudge: 0.3);
+      // The picture decoded, as it is between frames on a device.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<RawImage>(
+              find.descendant(
+                of: find.byType(ArtImage),
+                matching: find.byType(RawImage),
+              ),
+            )
+            .image,
+        isNotNull,
+        reason: 'the picture, not the placeholder',
+      );
+
+      const scale = 1.25;
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byType(RepaintBoundary).first,
+      );
+      final origin = boundary.localToGlobal(Offset.zero);
+      final cover = tester.getRect(find.byType(ArtImage)).shift(-origin);
+      final (rgba, width) = (await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: scale);
+        try {
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          return (bytes!, image.width);
+        } finally {
+          image.dispose();
+        }
+      }))!;
+      // Down a column clear of the bars and of the rounded corners, from
+      // above the cover to below it.
+      final x = ((cover.left + 6) * scale).floor();
+      final grays = [
+        for (
+          var y = (cover.top * scale).floor() - 1;
+          y <= (cover.bottom * scale).ceil();
+          y++
+        )
+          rgba.getUint8((y * width + x) * 4),
+      ];
+      // White under the shade is 102; at the edges it blends with the
+      // tile, 64, so lies between. Bare white is 255.
+      expect(grays.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(104));
+      expect(grays[grays.length ~/ 2], closeTo(102, 2));
+    });
   });
 
   testWidgets('a cover plays its album from the button that comes up on it', (

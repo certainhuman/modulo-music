@@ -25,7 +25,7 @@ import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/wordmark.dart';
-import 'package:modulo/widgets/art_image.dart' show artCorner;
+import 'package:modulo/widgets/art_image.dart' show CoverShade;
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/settling_width.dart';
@@ -1254,21 +1254,21 @@ class _MarkedArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cover = CollectionArtView(art: art, size: _size);
     final playing = this.playing;
-    if (playing == null) return cover;
-    final mark = CoverMark(child: PlayingBars(playing: playing));
+    // The picture itself darkened, rather than a box laid over it, which
+    // left a strip of it bare along its edges off the pixel grid. One
+    // stack either way, so the picture keeps its place as the mark comes
+    // and goes.
     return Stack(
       children: [
-        cover,
-        Positioned.fill(
-          child: art is PhotoArt
-              ? ClipOval(child: mark)
-              : ClipRRect(
-                  borderRadius: BorderRadius.circular(artCorner(_size)),
-                  child: mark,
-                ),
+        CoverShade(
+          shaded: playing != null,
+          child: CollectionArtView(art: art, size: _size),
         ),
+        if (playing != null)
+          Positioned.fill(
+            child: CoverMark(child: PlayingBars(playing: playing)),
+          ),
       ],
     );
   }

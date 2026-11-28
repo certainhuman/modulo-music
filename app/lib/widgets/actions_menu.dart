@@ -157,6 +157,10 @@ abstract final class DesktopMenu {
     final style = item(context);
     final rows = <Widget>[];
     var divide = false;
+    // Every row keeps room for an icon where any has one, so the words line
+    // up; where none has, there is no room kept.
+    final icons = entries.any(_hasIcon);
+    Widget? leading(IconData? icon) => icons ? _icon(icon) : null;
     for (final entry in entries) {
       switch (entry) {
         case MenuDivider():
@@ -177,7 +181,7 @@ abstract final class DesktopMenu {
           divide = false;
           rows.add(
             DesktopMenuItem(
-              leadingIcon: _icon(icon),
+              leadingIcon: leading(icon),
               trailing: brief == null
                   ? null
                   : Padding(
@@ -200,7 +204,7 @@ abstract final class DesktopMenu {
             SubmenuButton(
               style: style,
               menuStyle: DesktopMenu.style,
-              leadingIcon: _icon(icon),
+              leadingIcon: leading(icon),
               // Grayed out as a row that cannot be used is.
               menuChildren: enabled
                   ? [Builder(builder: (context) => chooser(context, close))]
@@ -213,7 +217,12 @@ abstract final class DesktopMenu {
     return rows;
   }
 
-  // Every row keeps room for one, so the words line up.
+  static bool _hasIcon(MenuEntry entry) => switch (entry) {
+    MenuAction(:final icon) => icon != null,
+    MenuChooser() => true,
+    _ => false,
+  };
+
   static Widget _icon(IconData? icon) => SizedBox.square(
     dimension: iconSize,
     child: icon == null ? null : Icon(icon),
@@ -598,6 +607,7 @@ class _PhoneMenu extends StatelessWidget {
     final subject = this.subject;
     final rows = <Widget>[];
     var divide = false;
+    final icons = items.any(DesktopMenu._hasIcon);
     Widget row({
       required String label,
       required IconData? icon,
@@ -610,12 +620,14 @@ class _PhoneMenu extends StatelessWidget {
         child: Row(
           children: [
             const SizedBox(width: Space.xl),
-            Icon(
-              icon,
-              size: 22,
-              color: onTap == null ? colors.textMuted : colors.textSecondary,
-            ),
-            const SizedBox(width: Space.lg),
+            if (icons) ...[
+              Icon(
+                icon,
+                size: 22,
+                color: onTap == null ? colors.textMuted : colors.textSecondary,
+              ),
+              const SizedBox(width: Space.lg),
+            ],
             Expanded(
               child: Text(
                 label,

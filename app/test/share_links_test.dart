@@ -192,9 +192,8 @@ void main() {
     expect(find.text('Turn off'), findsNothing);
   });
 
-  testWidgets('on a phone, Share link makes a link lasting a week', (
-    tester,
-  ) async {
+  testWidgets('on a phone, Share link asks how long, and makes a link for '
+      'that long', (tester) async {
     final server = _server(tester)
       ..shareTitles[okComputerAlbumId] = 'OK Computer';
     await pumpApp(tester, phone, server: server);
@@ -205,6 +204,10 @@ void main() {
     await tester.tap(find.byTooltip('Album options'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Share link'));
+    await tester.pumpAndSettle();
+    // As its arrow says, it goes on to how long the link lasts.
+    expect(server.shareLinks, isEmpty);
+    await tester.tap(find.text('7 days'));
     await tester.pumpAndSettle();
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 100));

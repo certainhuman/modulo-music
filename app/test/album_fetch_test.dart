@@ -190,7 +190,8 @@ void main() {
     expect(await _offered(tester), isTrue);
     await scrollTo(tester, find.text(reason));
     expect(find.text(reason), findsOneWidget);
-    await scrollTo(tester, find.byTooltip('Album options'), up: true);
+    // The header's: the covers of more by the artist have their own.
+    await scrollTo(tester, find.byTooltip('Album options').first, up: true);
     final looks = _looks(app);
 
     // With nothing waiting, the server is left alone.

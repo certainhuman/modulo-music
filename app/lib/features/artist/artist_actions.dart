@@ -10,6 +10,7 @@ import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/shell/sidebar_pins.dart';
 
 /// The popular songs of [artist], as their page has them, as the queue
 /// holds them.
@@ -86,6 +87,9 @@ List<MenuEntry> artistMenu(
         ArtistSeed(musicbrainzId: musicbrainzId),
         title: artist.name,
       ),
+    // One the catalog has: those the sidebar can list.
+    if (catalogId != null)
+      ...pinEntries(context, ref, Pin(PinKind.artist, catalogId)),
     if (following != null && (catalogId != null || musicbrainzId != null)) ...[
       const MenuDivider(),
       MenuAction(

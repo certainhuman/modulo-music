@@ -526,7 +526,7 @@ void main() {
       expect(inHeader('OK Computer'), findsOneWidget);
       expect(inBar, findsNothing);
 
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+      await tester.drag(pageList, const Offset(0, -500));
       await tester.pumpAndSettle();
       expect(inBar, findsOneWidget);
     },

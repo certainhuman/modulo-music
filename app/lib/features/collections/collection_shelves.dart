@@ -19,6 +19,7 @@ import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
+import 'package:modulo/shell/sidebar_pins.dart';
 
 /// What can be done with a collection where it is listed, without opening
 /// it.
@@ -76,6 +77,7 @@ List<MenuEntry> collectionMenu(
           enabled: online,
         ),
     ],
+    ...pinEntries(context, ref, Pin(PinKind.collection, id)),
     const MenuDivider(),
     if (collection.isOwner) ...[
       MenuAction(

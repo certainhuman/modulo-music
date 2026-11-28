@@ -244,6 +244,18 @@ class LibraryRepository {
         ),
       );
 
+  /// What is pinned to the sidebar, as the server sent it, or as it was
+  /// last seen.
+  Future<Json> pins() => _document(pinsDocument, _api.pinsDocument);
+
+  /// Pins [pins] on the server, and keeps the copy seen without it.
+  Future<void> setPins(List<Json> pins) async {
+    await _api.setPins(pins);
+    await _store.writeDocument(pinsDocument, {'items': pins});
+  }
+
+  static const pinsDocument = 'pins';
+
   /// A track's lyrics, or `null` if there are none. That there are none is
   /// saved too, so it is known offline.
   Future<Lyrics?> lyrics(String trackId) async {

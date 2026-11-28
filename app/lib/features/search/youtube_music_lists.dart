@@ -35,6 +35,7 @@ import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/widgets/toasts.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/features/search/album_cover.dart';
 
 /// Where adding an album or saving a playlist from YouTube Music has got
 /// to.
@@ -336,6 +337,32 @@ class YoutubeMusicAlbumCover extends ConsumerWidget {
           album.kind,
       ].join(' · '),
       badge: added != null || inLibrary ? inLibraryBadge : null,
+      // As the catalog has it, once it is there; until then, playing it
+      // where the server streams, and adding it.
+      menu: (context) => albumId != null
+          ? releaseMenu(context, ref, title: album.title, catalogId: albumId)
+          : [
+              MenuAction(
+                'Play',
+                () => playYoutubeMusicAlbum(actingOf(context), album),
+                icon: Icons.play_arrow_outlined,
+                enabled:
+                    ref.read(onlineProvider) && ref.read(canStreamProvider),
+              ),
+              const MenuDivider(),
+              MenuAction(
+                'Add to library',
+                () => addAlbumFromLink(
+                  context,
+                  ref,
+                  link: album.link,
+                  title: album.title,
+                ),
+                icon: Icons.add_circle_outline,
+                enabled: ref.read(onlineProvider),
+              ),
+            ],
+      menuTooltip: 'Album options',
       onPlay: canPlay
           ? () => playYoutubeMusicAlbum(
               actingOf(context),

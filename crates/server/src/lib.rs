@@ -29,6 +29,7 @@ pub mod metadata_sources;
 pub mod music_search;
 pub mod musicbrainz;
 pub mod names;
+pub mod pins;
 pub mod plays;
 pub mod proxy;
 pub mod radio;

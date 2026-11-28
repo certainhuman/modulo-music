@@ -128,7 +128,11 @@ void main() {
   testWidgets('tapping a track plays it and shows it in the player', (
     tester,
   ) async {
-    final app = await pumpApp(tester, desktop);
+    final app = await pumpApp(
+      tester,
+      desktop,
+      server: FakeServer()..pinEverything = true,
+    );
 
     await _playParanoidAndroid(tester);
 

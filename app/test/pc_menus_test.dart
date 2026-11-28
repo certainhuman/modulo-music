@@ -12,14 +12,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
+import 'support/menus.dart';
 
 Finder _row(String title) =>
     find.ancestor(of: find.text(title), matching: find.byType(ListTile)).first;
@@ -634,8 +637,8 @@ void main() {
       expect(_item('Rename'), findsNothing);
     });
 
-    testWidgets('an artist has a menu by a right click, with no … on their '
-        'photo', (tester) async {
+    testWidgets('an artist has a menu by its …, or a right click, with the '
+        'name still under the middle of the photo', (tester) async {
       final server = FakeServer()..playCounts[paranoidAndroidTrackId] = 3;
       await pumpApp(
         tester,
@@ -650,10 +653,27 @@ void main() {
             matching: find.byType(CoverTile),
           )
           .first;
-      expect(
-        find.descendant(of: photo, matching: find.byTooltip('More')),
-        findsNothing,
+      final more = find.descendant(
+        of: photo,
+        matching: find.byTooltip('Artist options'),
       );
+      expect(more, findsOneWidget);
+      final name = find.descendant(of: photo, matching: find.text('Radiohead'));
+      expect(
+        tester.getCenter(name).dx,
+        moreOrLessEquals(
+          tester
+              .getCenter(
+                find.descendant(of: photo, matching: find.byType(ArtImage)),
+              )
+              .dx,
+          epsilon: 1,
+        ),
+      );
+      await mouse.click(more);
+      expect(_item('Play their popular songs'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
 
       await mouse.rightClick(tester.getCenter(photo));
       _expectInOrder(tester, [
@@ -673,10 +693,151 @@ void main() {
       expect(_item('Unfollow'), findsOneWidget);
     });
 
+    testWidgets("Home's covers below the albums added have menus too", (
+      tester,
+    ) async {
+      final server = FakeServer()
+        ..recommendations = {
+          'sections': [
+            {
+              'kind': 'new_releases',
+              'title': 'New from artists you follow',
+              'albums': [
+                {
+                  'catalog_id': null,
+                  'musicbrainz_id': pabloHoneyMusicbrainzId,
+                  'title': 'Pablo Honey',
+                  'artist': 'Radiohead',
+                  'year': '1993',
+                  'playable': false,
+                },
+              ],
+            },
+            {
+              'kind': 'artists_to_try',
+              'title': 'Artists you might like',
+              'albums': <Object>[],
+              'artists': [
+                {
+                  'musicbrainz_id': radioheadMusicbrainzId,
+                  'name': 'Radiohead',
+                  'catalog_id': null,
+                },
+              ],
+            },
+          ],
+        };
+      await pumpApp(tester, desktop, server: server, start: Destination.home);
+      final mouse = await _Mouse.plugIn(tester);
+      Finder cover(String title) => find.byWidgetPredicate(
+        (widget) => widget is CoverTile && widget.title == title,
+      );
+
+      expect(
+        find.descendant(
+          of: cover('Pablo Honey'),
+          matching: find.byTooltip('Album options'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: cover('Radiohead'),
+          matching: find.byTooltip('Artist options'),
+        ),
+        findsOneWidget,
+      );
+
+      // One not in the catalog: played where the server streams, and added.
+      await mouse.rightClick(tester.getCenter(cover('Pablo Honey')));
+      _expectInOrder(tester, [
+        'Play',
+        'Play next',
+        'Add to queue',
+        'Add to '
+            'library',
+      ]);
+      expect(menuEntryEnabled(tester, 'Play'), isFalse);
+      await mouse.click(_item('Add to library'));
+      expect(server.imports, [pabloHoneyMusicbrainzId]);
+    });
+
+    testWidgets("an artist's page has menus on its releases", (tester) async {
+      final server = FakeServer();
+      await pumpApp(
+        tester,
+        desktop,
+        server: server,
+        libraryView: LibraryView.artists,
+      );
+      await tester.tap(find.text('Radiohead'));
+      await tester.pumpAndSettle();
+      final mouse = await _Mouse.plugIn(tester);
+      final release = find
+          .ancestor(
+            of: find.text('Pablo Honey'),
+            matching: find.byType(CoverTile),
+          )
+          .first;
+      await tester.ensureVisible(release);
+      await tester.pumpAndSettle();
+
+      await mouse.rightClick(tester.getCenter(release));
+      expect(_item('Add to library'), findsOneWidget);
+      await mouse.click(_item('Add to library'));
+      expect(server.imports, [pabloHoneyMusicbrainzId]);
+    });
+
+    testWidgets("a share link's lengths keep no room for icons they lack", (
+      tester,
+    ) async {
+      final server = _withPlaylists();
+      await pumpApp(tester, desktop, server: server);
+      await _openOkComputer(tester);
+      final mouse = await _Mouse.plugIn(tester);
+
+      await mouse.click(_more('Paranoid Android'));
+      await mouse.pointAt(_item('Share link'));
+      expect(_item('7 days'), findsOneWidget);
+      expect(
+        tester.widget<MenuItemButton>(_item('7 days')).leadingIcon,
+        isNull,
+      );
+      // The menu's own rows keep theirs.
+      expect(
+        tester.widget<MenuItemButton>(_item('Play next')).leadingIcon,
+        isNotNull,
+      );
+      await mouse.click(_item('7 days'));
+      expect(server.shareLinks, hasLength(1));
+    });
+
+    testWidgets('Home is always its own page when chosen', (tester) async {
+      await pumpApp(tester, desktop, start: Destination.home);
+      await tester.tap(
+        find
+            .ancestor(
+              of: find.text('OK Computer'),
+              matching: find.byType(CoverTile),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Back'), findsOneWidget);
+
+      await tester.tap(inNavigation('Library'));
+      await tester.pumpAndSettle();
+      await tester.tap(inNavigation('Home'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Back'), findsNothing);
+      expect(find.text('Recently added'), findsOneWidget);
+    });
+
     testWidgets("the sidebar's rows open their menus: a right click, or the "
         'menu key', (tester) async {
       final server = FakeServer()
-        ..addPlaylist('Dinner', [paranoidAndroidTrackId]);
+        ..addPlaylist('Dinner', [paranoidAndroidTrackId])
+        ..pinEverything = true;
       server.followingOf('admin').add(radioheadArtistId);
       await pumpApp(tester, desktop, server: server, sidebarFolded: false);
       final mouse = await _Mouse.plugIn(tester);
@@ -813,6 +974,26 @@ void main() {
       await tester.pumpAndSettle();
       expect(inSheet(find.text('Radiohead')), findsOneWidget);
       expect(sheetRow('Play their popular songs'), findsOneWidget);
+    });
+
+    testWidgets('Share link asks how long in a sheet of its own', (
+      tester,
+    ) async {
+      final server = _withPlaylists();
+      await pumpApp(tester, phone, server: server);
+      await _openOkComputer(tester);
+
+      await tester.longPress(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      await tester.tap(sheetRow('Share link'));
+      await tester.pumpAndSettle();
+
+      expect(inSheet(find.text('How long it lasts')), findsOneWidget);
+      expect(server.shareLinks, isEmpty);
+      await tester.tap(sheetRow('1 day'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(server.shareLinks, hasLength(1));
     });
 
     testWidgets("the account button's menu is a sheet, with whose it is", (

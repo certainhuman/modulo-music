@@ -4,7 +4,6 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/search/from_links.dart';
@@ -14,7 +13,6 @@ import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/offline/connection.dart';
-import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/played_from.dart';
@@ -36,40 +34,12 @@ import 'package:modulo/features/artist/artist_actions.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/widgets/actions_menu.dart';
-
-/// Which of the library the sidebar lists; everything when none is chosen.
-enum SidebarShows {
-  playlists('Playlists'),
-  albums('Albums'),
-  artists('Artists'),
-  collections('Collections'),
-
-  /// Albums downloaded to this device.
-  downloaded('Downloaded');
-
-  const SidebarShows(this.label);
-
-  final String label;
-}
-
-/// How the sidebar's list is put in order.
-enum SidebarOrder {
-  recent('Recently added'),
-  alphabetical('Alphabetical');
-
-  const SidebarOrder(this.label);
-
-  final String label;
-}
+import 'package:modulo/shell/sidebar_pins.dart';
 
 /// How the sidebar is laid out, as the person left it on this device.
 @immutable
 class SidebarLayout {
-  const SidebarLayout({
-    this.width = defaultWidth,
-    this.collapsed = false,
-    this.order = SidebarOrder.recent,
-  });
+  const SidebarLayout({this.width = defaultWidth, this.collapsed = false});
 
   static const defaultWidth = 300.0;
   static const narrowest = 240.0;
@@ -85,23 +55,16 @@ class SidebarLayout {
 
   final double width;
   final bool collapsed;
-  final SidebarOrder order;
 
-  SidebarLayout copyWith({
-    double? width,
-    bool? collapsed,
-    SidebarOrder? order,
-  }) => SidebarLayout(
+  SidebarLayout copyWith({double? width, bool? collapsed}) => SidebarLayout(
     width: width ?? this.width,
     collapsed: collapsed ?? this.collapsed,
-    order: order ?? this.order,
   );
 }
 
 class SidebarLayoutNotifier extends Notifier<SidebarLayout> {
   static const _width = 'sidebar_width';
   static const _collapsed = 'sidebar_collapsed';
-  static const _order = 'sidebar_order';
 
   @override
   SidebarLayout build() {
@@ -110,9 +73,6 @@ class SidebarLayoutNotifier extends Notifier<SidebarLayout> {
       width: (preferences.getDouble(_width) ?? SidebarLayout.defaultWidth)
           .clamp(SidebarLayout.narrowest, SidebarLayout.widest),
       collapsed: preferences.getBool(_collapsed) ?? false,
-      order:
-          SidebarOrder.values.asNameMap()[preferences.getString(_order)] ??
-          SidebarOrder.recent,
     );
   }
 
@@ -141,13 +101,6 @@ class SidebarLayoutNotifier extends Notifier<SidebarLayout> {
       ref.read(sharedPreferencesProvider).setBool(_collapsed, collapsed),
     );
   }
-
-  void order(SidebarOrder order) {
-    state = state.copyWith(order: order);
-    unawaited(
-      ref.read(sharedPreferencesProvider).setString(_order, order.name),
-    );
-  }
 }
 
 final sidebarLayoutProvider =
@@ -163,18 +116,18 @@ final sidebarFoldingProvider = Provider<ValueNotifier<WidthChange>>((ref) {
   return folding;
 });
 
-/// One thing in the library, as the sidebar lists it.
+/// One thing pinned, as the sidebar lists it.
 class _Item {
   const _Item({
+    required this.pin,
     required this.title,
     required this.detail,
     required this.art,
     required this.place,
-    required this.kind,
     this.menu,
-    this.added,
-    this.pinned = false,
   });
+
+  final Pin pin;
 
   /// What a right click or the menu key on its row offers.
   final MenuEntries? menu;
@@ -183,15 +136,10 @@ class _Item {
   final String detail;
   final CollectionArt art;
   final Place place;
-  final SidebarShows kind;
-  final DateTime? added;
-
-  /// Favorite songs, which stay at the top.
-  final bool pinned;
 }
 
-/// The desktop's left side: where to go, and the library itself, always at
-/// hand.
+/// The desktop's left side: where to go, and what of the library the
+/// person has pinned there, always at hand.
 class Sidebar extends ConsumerStatefulWidget {
   const Sidebar({
     super.key,
@@ -215,10 +163,6 @@ class Sidebar extends ConsumerStatefulWidget {
 }
 
 class _SidebarState extends ConsumerState<Sidebar> {
-  SidebarShows? _shows;
-  final _filter = TextEditingController();
-  bool _filtering = false;
-
   /// While its edge is dragged: where the pointer would be with the sidebar
   /// at no width, so that the edge keeps to the point grabbed. Worked out
   /// from where the pointer is rather than added up from its moves, which
@@ -249,148 +193,91 @@ class _SidebarState extends ConsumerState<Sidebar> {
     ref.read(sidebarLayoutProvider.notifier).save(widthBefore: _widthBefore);
   }
 
-  @override
-  void dispose() {
-    _filter.dispose();
-    super.dispose();
-  }
-
+  /// What is pinned, in its order, as far as the library has loaded. What
+  /// a pin is of that is not there, as an album taken out of the library,
+  /// is left out.
   List<_Item> _items() {
     final favorites = ref.watch(favoritesProvider).value;
     final playlists = ref.watch(playlistsProvider).value ?? const [];
     final collections = ref.watch(collectionsProvider).value ?? const [];
     final albums = ref.watch(albumsProvider).value ?? const [];
     final artists = ref.watch(libraryArtistsProvider).value ?? const [];
-    final shows = _shows;
-    // What is saved, not how a download is coming along, which would make
-    // the whole list again each time it moved on.
-    final saved = shows == SidebarShows.downloaded
-        ? ref.watch(
-            downloadsProvider.select((downloads) => downloads.savedAudio),
-          )
-        : null;
-    bool showing(SidebarShows kind) => shows == null || shows == kind;
-    final keptCollections = shows == SidebarShows.downloaded
-        ? ref.watch(
-            downloadsProvider.select(
-              (downloads) => downloads.collections.keys.toSet(),
-            ),
-          )
-        : const <String>{};
-
     final items = <_Item>[
-      if (showing(SidebarShows.playlists))
-        _Item(
-          title: 'Favorite songs',
-          detail: favorites == null
-              ? 'Playlist'
-              : 'Playlist · ${trackCount(favorites.length)}',
-          art: const FavoritesArt(),
-          place: const FavoritesPlace(),
-          kind: SidebarShows.playlists,
-          menu: (context) => favoritesMenu(context, ref),
-          pinned: true,
-        ),
+      _Item(
+        pin: const Pin.favorites(),
+        title: 'Favorite songs',
+        detail: favorites == null
+            ? 'Playlist'
+            : 'Playlist · ${trackCount(favorites.length)}',
+        art: const FavoritesArt(),
+        place: const FavoritesPlace(),
+        menu: (context) => favoritesMenu(context, ref),
+      ),
       for (final collection in collections)
-        if (showing(SidebarShows.collections) ||
-            keptCollections.contains(collection.id))
-          _Item(
-            title: collection.name,
-            detail: collection.isOwner
-                ? 'Collection'
-                : 'Collection · ${collection.owner}',
-            art: collection.art,
-            place: CollectionPlace(collection.id),
-            kind: SidebarShows.collections,
-            menu: (context) => collectionMenu(context, ref, collection),
-          ),
+        _Item(
+          pin: Pin(PinKind.collection, collection.id),
+          title: collection.name,
+          detail: collection.isOwner
+              ? 'Collection'
+              : 'Collection · ${collection.owner}',
+          art: collection.art,
+          place: CollectionPlace(collection.id),
+          menu: (context) => collectionMenu(context, ref, collection),
+        ),
       for (final playlist in playlists)
-        if (showing(SidebarShows.playlists) ||
-            (saved != null && saved.hasAllOfPlaylist(playlist.id)))
-          _Item(
-            title: playlist.name,
-            detail: playlist.isOwner
-                ? 'Playlist'
-                : 'Playlist · ${playlist.owner}',
-            art: playlist.art,
-            place: PlaylistPlace(playlist.id),
-            kind: SidebarShows.playlists,
-            menu: (context) => playlistMenu(context, ref, playlist),
-          ),
+        _Item(
+          pin: Pin(PinKind.playlist, playlist.id),
+          title: playlist.name,
+          detail: playlist.isOwner
+              ? 'Playlist'
+              : 'Playlist · ${playlist.owner}',
+          art: playlist.art,
+          place: PlaylistPlace(playlist.id),
+          menu: (context) => playlistMenu(context, ref, playlist),
+        ),
       for (final album in albums)
-        if (showing(SidebarShows.albums) ||
-            (saved != null && saved.hasAllOf(album.id)))
-          _Item(
-            title: album.title,
-            detail: 'Album · ${album.artist}',
-            art: CoverArt(ArtSource.album(album.id)),
-            place: AlbumPlace(
-              catalogId: album.id,
-              musicbrainzId: album.musicbrainzId,
-            ),
-            kind: SidebarShows.albums,
-            menu: (context) => albumMenu(context, ref, album),
-            added: album.addedAt,
+        _Item(
+          pin: Pin(PinKind.album, album.id),
+          title: album.title,
+          detail: 'Album · ${album.artist}',
+          art: CoverArt(ArtSource.album(album.id)),
+          place: AlbumPlace(
+            catalogId: album.id,
+            musicbrainzId: album.musicbrainzId,
           ),
-      if (showing(SidebarShows.artists))
-        for (final artist in artists)
-          if (artist.following)
-            _Item(
-              title: artist.name,
-              detail: 'Artist',
-              art: PhotoArt(switch (artist.musicbrainzId) {
-                final id? => ArtSource.artist(id),
-                null => null,
-              }),
-              place: ArtistPlace(
-                name: artist.name,
-                catalogId: artist.id,
-                musicbrainzId: artist.musicbrainzId,
-              ),
-              kind: SidebarShows.artists,
-              menu: (context) => artistMenu(
-                context,
-                ref,
-                ArtistPlace(
-                  name: artist.name,
-                  catalogId: artist.id,
-                  musicbrainzId: artist.musicbrainzId,
-                ),
-                following: artist.following,
-              ),
+          menu: (context) => albumMenu(context, ref, album),
+        ),
+      for (final artist in artists)
+        _Item(
+          pin: Pin(PinKind.artist, artist.id),
+          title: artist.name,
+          detail: 'Artist',
+          art: PhotoArt(switch (artist.musicbrainzId) {
+            final id? => ArtSource.artist(id),
+            null => null,
+          }),
+          place: ArtistPlace(
+            name: artist.name,
+            catalogId: artist.id,
+            musicbrainzId: artist.musicbrainzId,
+          ),
+          menu: (context) => artistMenu(
+            context,
+            ref,
+            ArtistPlace(
+              name: artist.name,
+              catalogId: artist.id,
+              musicbrainzId: artist.musicbrainzId,
             ),
+            following: artist.following,
+          ),
+        ),
     ];
 
-    final words = _filter.text.trim().toLowerCase();
-    final shown = [
-      for (final item in items)
-        if (words.isEmpty ||
-            item.title.toLowerCase().contains(words) ||
-            item.detail.toLowerCase().contains(words))
-          item,
-    ];
-    final pinned = [
-      for (final item in shown)
-        if (item.pinned) item,
-    ];
-    final rest = [
-      for (final item in shown)
-        if (!item.pinned) item,
-    ];
-    switch (ref.watch(sidebarLayoutProvider).order) {
-      case SidebarOrder.alphabetical:
-        rest.sort(
-          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        );
-      case SidebarOrder.recent:
-        // Playlists as the server lists them, then albums newest first,
-        // then artists.
-        rest.sort((a, b) {
-          if (a.kind != b.kind) return a.kind.index.compareTo(b.kind.index);
-          return (b.added ?? DateTime(0)).compareTo(a.added ?? DateTime(0));
-        });
-    }
-    return [...pinned, ...rest];
+    final byPin = {for (final item in items) item.pin: item};
+    final pins =
+        ref.watch(sidebarPinsProvider).value ?? const [Pin.favorites()];
+    return [for (final pin in pins) ?byPin[pin]];
   }
 
   @override
@@ -502,17 +389,6 @@ class _SidebarState extends ConsumerState<Sidebar> {
                         onCollapse: narrow
                             ? null
                             : () => change.collapse(collapsed: !collapsed),
-                        shows: _shows,
-                        onShows: (shows) => setState(
-                          () => _shows = shows == _shows ? null : shows,
-                        ),
-                        filter: _filter,
-                        filtering: _filtering,
-                        onFiltering: () => setState(() {
-                          _filtering = !_filtering;
-                          if (!_filtering) _filter.clear();
-                        }),
-                        onFilterChanged: () => setState(() {}),
                         items: items,
                       ),
                     ),
@@ -856,12 +732,6 @@ class _Library extends ConsumerWidget {
     required this.selected,
     required this.onLibrary,
     required this.onCollapse,
-    required this.shows,
-    required this.onShows,
-    required this.filter,
-    required this.filtering,
-    required this.onFiltering,
-    required this.onFilterChanged,
     required this.items,
   });
 
@@ -874,12 +744,8 @@ class _Library extends ConsumerWidget {
   /// Folds the library away or back; `null` where the window is too
   /// narrow to unfold it.
   final VoidCallback? onCollapse;
-  final SidebarShows? shows;
-  final ValueChanged<SidebarShows> onShows;
-  final TextEditingController filter;
-  final bool filtering;
-  final VoidCallback onFiltering;
-  final VoidCallback onFilterChanged;
+
+  /// What is pinned, in its order.
   final List<_Item> items;
 
   Future<void> _newCollection(BuildContext context, WidgetRef ref) async {
@@ -925,9 +791,6 @@ class _Library extends ConsumerWidget {
     // or is paused.
     bool? markOf(_Item item) =>
         current != null && isPlayedFrom(current, item.place) ? playing : null;
-    // Nothing is saved where nothing can be, as in a web browser.
-    final downloadsAvailable = ref.watch(downloadsAvailableProvider);
-    final order = ref.watch(sidebarLayoutProvider).order;
     // The icon leads to the library's page, folded or not, as Home's and
     // Search's do to theirs; the chevron folds and unfolds. Folded, it is
     // across the whole column and rounded, as the covers below are, and the
@@ -1025,123 +888,11 @@ class _Library extends ConsumerWidget {
         ],
       ),
     );
-    final chips = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(
-        horizontal: Space.lg,
-        vertical: Space.sm,
-      ),
-      child: Row(
-        children: [
-          for (final kind in SidebarShows.values)
-            if (kind != SidebarShows.downloaded || downloadsAvailable) ...[
-              ChoiceChip(
-                label: Text(kind.label),
-                selected: shows == kind,
-                labelStyle: theme.textTheme.labelMedium?.copyWith(
-                  fontSize: 13,
-                  color: shows == kind ? Palette.panel : Palette.text,
-                ),
-                selectedColor: Palette.text,
-                backgroundColor: Palette.selected,
-                onSelected: (_) => onShows(kind),
-              ),
-              const SizedBox(width: Space.sm),
-            ],
-        ],
-      ),
-    );
-    final filtered = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          IconButton(
-            tooltip: filtering ? 'Clear filter' : 'Filter your library',
-            isSelected: filtering,
-            iconSize: 20,
-            onPressed: onFiltering,
-            icon: const Icon(Icons.search),
-            selectedIcon: const Icon(Icons.search_off),
-          ),
-          if (filtering)
-            Expanded(
-              child: Shortcuts(
-                shortcuts: const {
-                  SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-                },
-                child: Actions(
-                  actions: {
-                    DismissIntent: CallbackAction<DismissIntent>(
-                      onInvoke: (_) {
-                        onFiltering();
-                        return null;
-                      },
-                    ),
-                  },
-                  child: TextField(
-                    controller: filter,
-                    autofocus: true,
-                    onChanged: (_) => onFilterChanged(),
-                    style: theme.textTheme.bodyMedium,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      hintText: 'Filter your library',
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: Space.md,
-                        vertical: Space.sm,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          // Beside the filter, only its icon; otherwise its words give
-          // way, in a narrow sidebar or large text.
-          Flexible(
-            flex: filtering ? 0 : 1,
-            child: PopupMenuButton<SidebarOrder>(
-              tooltip: 'Sort library',
-              initialValue: order,
-              onSelected: ref.read(sidebarLayoutProvider.notifier).order,
-              itemBuilder: (context) => [
-                for (final option in SidebarOrder.values)
-                  CheckedPopupMenuItem(
-                    value: option,
-                    checked: option == order,
-                    child: Text(option.label),
-                  ),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!filtering)
-                      Flexible(
-                        child: Text(
-                          order.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
-                    const SizedBox(width: Space.xs),
-                    Icon(Icons.sort, size: 18, color: colors.textSecondary),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         heading,
-        fold.unfoldedOnly(chips, collapses: true),
-        fold.unfoldedOnly(filtered, collapses: true),
+        const SizedBox(height: Space.sm),
         // Under the library's icon, as wide as the folded column.
         if (onCollapse case final unfold?)
           fold.foldedOnly(
@@ -1173,14 +924,16 @@ class _Library extends ConsumerWidget {
         Expanded(
           child: items.isEmpty
               ? fold.unfoldedOnly(
-                  Padding(
-                    padding: const EdgeInsets.all(Space.lg),
-                    child: Text(
-                      filter.text.isEmpty
-                          ? 'Nothing yet. Albums, playlists and artists you '
-                                'add show up here.'
-                          : 'No matches.',
-                      style: theme.textTheme.bodySmall,
+                  // Under the heading, where the pins would be.
+                  Align(
+                    alignment: AlignmentDirectional.topStart,
+                    child: Padding(
+                      padding: const EdgeInsets.all(Space.lg),
+                      child: Text(
+                        'Pin albums, playlists, artists and collections here '
+                        'from their menus.',
+                        style: theme.textTheme.bodySmall,
+                      ),
                     ),
                   ),
                 )
@@ -1191,24 +944,62 @@ class _Library extends ConsumerWidget {
               : ScrollConfiguration(
                   behavior: ScrollConfiguration.of(context)
                       .copyWith(scrollbars: fold.at == 0),
-                  child: ListView.builder(
+                  // A row is dragged up or down to another place among the
+                  // pins; clicked, it opens.
+                  child: ReorderableListView.builder(
                     padding: EdgeInsets.fromLTRB(
                       fold.lerp(Space.sm, 0),
                       0,
                       fold.lerp(Space.sm, 0),
                       Space.sm,
                     ),
+                    buildDefaultDragHandles: false,
+                    proxyDecorator: (child, _, _) =>
+                        Material(color: Colors.transparent, child: child),
+                    onReorderItem: (from, to) => _move(context, ref, from, to),
                     itemCount: items.length,
-                    itemBuilder: (context, index) => _LibraryRow(
-                      item: items[index],
-                      playing: markOf(items[index]),
-                      fold: fold,
-                    ),
+                    itemBuilder: (context, index) =>
+                        ReorderableDragStartListener(
+                          key: ValueKey(items[index].pin),
+                          index: index,
+                          child: _LibraryRow(
+                            item: items[index],
+                            playing: markOf(items[index]),
+                            fold: fold,
+                          ),
+                        ),
                   ),
                 ),
         ),
       ],
     );
+  }
+
+  /// Moves the row at [from] to [to], where a drag left it, among the
+  /// pins: what is pinned but not listed, not loaded yet, keeps its place.
+  Future<void> _move(
+    BuildContext context,
+    WidgetRef ref,
+    int from,
+    int to,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final moved = items[from].pin;
+    final listed = [for (final item in items) item.pin]..removeAt(from);
+    final pins = [...?ref.read(sidebarPinsProvider).value]..remove(moved);
+    final at = to < listed.length
+        ? pins.indexOf(listed[to])
+        : listed.isEmpty
+        ? 0
+        : pins.indexOf(listed.last) + 1;
+    pins.insert(at.clamp(0, pins.length), moved);
+    try {
+      await ref.read(sidebarPinsProvider.notifier).change(pins);
+    } on ServerException catch (error) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error.message)));
+    }
   }
 
   static const _iconSize = 24.0;

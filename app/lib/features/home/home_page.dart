@@ -263,7 +263,7 @@ class _ArtistRow extends ConsumerWidget {
           title: artist.name,
           titleLines: 1,
           menu: (context) => artistMenu(context, ref, place),
-          menuButton: false,
+          menuTooltip: 'Artist options',
           onTap: () => openPlace(ref, place),
         );
       },

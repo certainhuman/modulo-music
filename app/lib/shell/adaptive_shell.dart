@@ -122,6 +122,10 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
         ref.read(pageStacksProvider.notifier).popToRoot(destination);
         return;
       }
+      // Home is always its own page, not wherever it was left.
+      if (destination == Destination.home) {
+        ref.read(pageStacksProvider.notifier).popToRoot(destination);
+      }
       ref.read(selectedDestinationProvider.notifier).select(destination);
       // Search is ready to type in on arrival, unless there are results
       // the keyboard would cover.

@@ -28,7 +28,7 @@ import 'support/fakes.dart';
 (FakeServer, List<String>) _server({
   List<String> titles = const ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'],
 }) {
-  final server = FakeServer();
+  final server = FakeServer()..pinEverything = true;
   final albums = [
     for (final title in titles) server.addLongAlbum(title: title, count: 2),
   ];

@@ -21,7 +21,7 @@ void main() {
     'folded, the sidebar lists everything, scrolled by the wheel with no '
     'scroll bar',
     (tester) async {
-      final server = FakeServer();
+      final server = FakeServer()..pinEverything = true;
       for (var count = 0; count < 20; count++) {
         server.addPlaylist('Mix $count');
       }

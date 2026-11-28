@@ -484,6 +484,14 @@ class ServerApi {
   Future<void> unfollow(String artistId) =>
       _send('DELETE', ['api', 'v1', 'me', 'artists', artistId]);
 
+  /// What the signed-in person has pinned to the sidebar, in order, as the
+  /// server sent it.
+  Future<Json> pinsDocument() => _get(['api', 'v1', 'me', 'pins']);
+
+  /// Pins [pins], in their order, in place of what was pinned.
+  Future<void> setPins(List<Json> pins) =>
+      _send('PUT', ['api', 'v1', 'me', 'pins'], body: {'items': pins});
+
   // --- Catalog -------------------------------------------------------------
 
   /// Every album in the catalog, ordered by title.

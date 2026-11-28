@@ -20,6 +20,7 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/shell/sidebar_pins.dart';
 
 /// The songs of a playlist, or of the favorite songs at [place], as the
 /// queue holds them.
@@ -270,6 +271,7 @@ List<MenuEntry> playlistMenu(
       playlistId: id,
     )),
     shareLinkMenuItem(context, ref, ShareKind.playlist, id),
+    ...pinEntries(context, ref, Pin(PinKind.playlist, id)),
     if (ref.read(downloadsAvailableProvider))
       if (download.isWanted)
         MenuAction(
@@ -357,5 +359,7 @@ List<MenuEntry> favoritesMenu(BuildContext context, WidgetRef ref) {
       what: 'favorite songs',
       items: () => _songsOf(container, place),
     ),
+    const MenuDivider(),
+    ...pinEntries(context, ref, const Pin.favorites()),
   ];
 }

@@ -322,7 +322,7 @@ void main() {
   testWidgets("the app's lists glide, the folded sidebar's covers among them", (
     tester,
   ) async {
-    final server = FakeServer();
+    final server = FakeServer()..pinEverything = true;
     for (var count = 0; count < 20; count++) {
       server.addPlaylist('Mix $count');
     }

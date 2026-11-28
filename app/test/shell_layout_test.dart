@@ -54,10 +54,10 @@ Future<void> _play(WidgetTester tester) async {
 
 void main() {
   group('the sidebar', () {
-    testWidgets('lists the library, favorites first, and opens it', (
-      tester,
-    ) async {
-      final server = FakeServer()..addPlaylist('Mix');
+    testWidgets('lists what is pinned, and opens it', (tester) async {
+      final server = FakeServer()
+        ..addPlaylist('Mix')
+        ..pinEverything = true;
       await pumpApp(tester, desktop, server: server, sidebarFolded: false);
 
       final listed = _listed(tester);
@@ -73,31 +73,15 @@ void main() {
       expect(find.text('Paranoid Android'), findsOneWidget);
     });
 
-    testWidgets('shows one kind at a time, filtered by words', (tester) async {
-      final server = FakeServer()..addPlaylist('Mix');
-      await pumpApp(tester, desktop, server: server, sidebarFolded: false);
-
-      await tester.tap(_inSidebar(find.text('Albums')));
-      await tester.pumpAndSettle();
-      expect(_listed(tester), isNot(contains('Mix')));
-      expect(_listed(tester), contains('OK Computer'));
-
-      // The chip again shows everything.
-      await tester.tap(_inSidebar(find.text('Albums')));
-      await tester.pumpAndSettle();
-      expect(_listed(tester), contains('Mix'));
-
-      await tester.tap(find.byTooltip('Filter your library'));
-      await tester.pumpAndSettle();
-      await tester.enterText(_inSidebar(find.byType(TextField)), 'computer');
-      await tester.pumpAndSettle();
-      expect(_listed(tester), ['OK Computer']);
-    });
-
     testWidgets('marks the album playing, as its rows are, and paused', (
       tester,
     ) async {
-      await pumpApp(tester, desktop, sidebarFolded: false);
+      await pumpApp(
+        tester,
+        desktop,
+        server: FakeServer()..pinEverything = true,
+        sidebarFolded: false,
+      );
       await _play(tester);
 
       final mark = _inSidebar(find.byType(PlayingBars));
@@ -129,7 +113,12 @@ void main() {
     });
 
     testWidgets('folded, marks the cover of what is playing', (tester) async {
-      await pumpApp(tester, desktop, sidebarFolded: true);
+      await pumpApp(
+        tester,
+        desktop,
+        server: FakeServer()..pinEverything = true,
+        sidebarFolded: true,
+      );
       await _play(tester);
 
       expect(_inSidebar(find.byType(PlayingBars)), findsOneWidget);

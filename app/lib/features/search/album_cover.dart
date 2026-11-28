@@ -9,6 +9,127 @@ import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/features/library/add_to_playlist.dart';
+import 'package:modulo/features/share/share_links.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/start_radio.dart';
+import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
+import 'package:modulo/features/search/search.dart';
+import 'package:modulo/widgets/actions_menu.dart';
+
+/// What can be done with an album that may not be in the catalog, where it
+/// is a cover: all the library's menu has, where it is in the library;
+/// otherwise playing it, queueing it and adding it, and, where the catalog
+/// has it, radio, playlists and a link. [catalogId] or [musicbrainzId] is
+/// given.
+List<MenuEntry> releaseMenu(
+  BuildContext context,
+  WidgetRef ref, {
+  required String title,
+  String? catalogId,
+  String? musicbrainzId,
+}) {
+  final inLibrary =
+      catalogId != null && ref.read(inLibraryProvider).contains(catalogId);
+  if (inLibrary) {
+    final album = ref
+        .read(albumsProvider)
+        .value
+        ?.where((album) => album.id == catalogId)
+        .firstOrNull;
+    if (album != null) return albumMenu(context, ref, album);
+  }
+  final online = ref.read(onlineProvider);
+  // One the catalog does not have plays only where the server can stream.
+  final streams = online && ref.read(canStreamProvider);
+  final container = ProviderScope.containerOf(context, listen: false);
+  Future<void> add() async {
+    final acting = actingOf(context);
+    try {
+      if (musicbrainzId != null) {
+        await container
+            .read(albumImportsProvider.notifier)
+            .add(musicbrainzId, catalogId: catalogId);
+      } else {
+        await container.read(libraryEditorProvider).save(catalogId!);
+      }
+    } on ServerException catch (error) {
+      sayRefusal(acting.messenger, error);
+    }
+  }
+
+  final addEntry = [
+    const MenuDivider(),
+    if (!inLibrary)
+      MenuAction(
+        'Add to library',
+        add,
+        icon: Icons.add_circle_outline,
+        enabled: online,
+      ),
+  ];
+  if (catalogId != null) {
+    Future<AlbumDetail> detail() =>
+        container.read(albumProvider(catalogId).future);
+    return [
+      MenuAction(
+        'Play',
+        () => playCatalogAlbum(actingOf(context), catalogId, title: title),
+        icon: Icons.play_arrow_outlined,
+      ),
+      MenuAction(
+        'Shuffle',
+        () => playCatalogAlbum(
+          actingOf(context),
+          catalogId,
+          title: title,
+          shuffle: true,
+        ),
+        icon: Icons.shuffle,
+      ),
+      const MenuDivider(),
+      ...queueEntries(
+        context,
+        ref,
+        what: title,
+        items: () async => albumItems(await detail()),
+      ),
+      radioMenuItem(context, ref, AlbumSeed(catalogId), title: title),
+      const MenuDivider(),
+      addToPlaylistEntry(context, ref, (
+        what: title,
+        trackIds: () async => [
+          for (final entry in (await detail()).tracks) entry.track.id,
+        ],
+      )),
+      shareLinkMenuItem(context, ref, ShareKind.album, catalogId),
+      ...addEntry,
+    ];
+  }
+  final id = musicbrainzId!;
+  return [
+    MenuAction(
+      'Play',
+      () => playReleaseGroup(actingOf(context), id, title: title),
+      icon: Icons.play_arrow_outlined,
+      enabled: streams,
+    ),
+    const MenuDivider(),
+    ...queueEntries(
+      context,
+      ref,
+      what: title,
+      items: () async => PlaybackController.previewItems(
+        await container.read(albumPreviewProvider(id).future),
+      ),
+      enabled: streams,
+    ),
+    ...addEntry,
+  ];
+}
 
 /// An album that may not be in the catalog, as a cover: one of an artist's
 /// releases, one suggested, one found. Marked if it is in the library, it
@@ -72,6 +193,16 @@ class AlbumCover extends ConsumerWidget {
         ),
         _ => null,
       },
+      menu: catalogId == null && musicbrainzId == null
+          ? null
+          : (context) => releaseMenu(
+              context,
+              ref,
+              title: title,
+              catalogId: catalogId,
+              musicbrainzId: musicbrainzId,
+            ),
+      menuTooltip: 'Album options',
       onTap: catalogId == null && musicbrainzId == null
           ? () {}
           : () => openPlace(

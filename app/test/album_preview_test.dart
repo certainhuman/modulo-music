@@ -225,16 +225,14 @@ void main() {
 
       expect(server.previews, [pabloHoneyMusicbrainzId]);
       expect(find.text('Creep'), findsOneWidget);
-      // Still in Discover, and other sections are as they were.
+      // Other sections are as they were; Home, chosen again, is its own
+      // page.
       await tester.tap(inNavigation('Search'));
       await tester.pumpAndSettle();
       expect(find.text('Find music to add'), findsOneWidget);
       await tester.tap(inNavigation('Home'));
       await tester.pumpAndSettle();
-      expect(find.text('Creep'), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Back'));
-      await tester.pumpAndSettle();
+      expect(find.text('Creep'), findsNothing);
       expect(find.text('Artists like Radiohead'), findsOneWidget);
       expect(server.imports, isEmpty);
     });

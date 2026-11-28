@@ -1072,6 +1072,25 @@ class FakeServer {
   Set<String> followingOf(String username) =>
       _followed.putIfAbsent(username.toLowerCase(), () => {});
 
+  /// What each person has pinned to the sidebar, by lower-cased username,
+  /// as the server sends it; the favorite songs until they choose.
+  final _pins = <String, List<Map<String, dynamic>>>{};
+
+  List<Map<String, dynamic>> pinsOf(String username) => _pins.putIfAbsent(
+    username.toLowerCase(),
+    () => [
+      {'kind': 'favorites'},
+    ],
+  );
+
+  /// When set, changing pins fails as the server's database would.
+  bool pinsBroken = false;
+
+  /// When set, everyone's sidebar starts with all of their library pinned:
+  /// favorites, then playlists, albums newest first, and artists followed,
+  /// for tests of the sidebar itself rather than of pins.
+  bool pinEverything = false;
+
   /// Changes made to libraries, in order: `save <album>`, `remove <album>`,
   /// `follow <artist>` and `unfollow <artist>`.
   final libraryChanges = <String>[];
@@ -1271,6 +1290,33 @@ class FakeServer {
       case ('DELETE', ['api', 'v1', 'me', 'artists', final id]):
         libraryChanges.add('unfollow $id');
         following.remove(id);
+        return http.Response('', 204);
+      case ('GET', ['api', 'v1', 'me', 'pins'])
+          when pinEverything && !_pins.containsKey(me.username.toLowerCase()):
+        return _json({
+          'items': [
+            {'kind': 'favorites'},
+            for (final playlist in playlists)
+              {'kind': 'playlist', 'id': playlist.id},
+            for (final (id, _) in library)
+              if (_albumSummary(id) != null) {'kind': 'album', 'id': id},
+            for (final id in following) {'kind': 'artist', 'id': id},
+          ],
+        });
+      case ('GET', ['api', 'v1', 'me', 'pins']):
+        return _json({'items': pinsOf(me.username)});
+      case ('PUT', ['api', 'v1', 'me', 'pins']):
+        if (pinsBroken) return _error(500, 'internal', 'internal error');
+        final pins = pinsOf(me.username)..clear();
+        for (final item in body['items'] as List<dynamic>) {
+          final pin = Map<String, dynamic>.from(item as Map);
+          if (!pins.any(
+            (pinned) =>
+                pinned['kind'] == pin['kind'] && pinned['id'] == pin['id'],
+          )) {
+            pins.add(pin);
+          }
+        }
         return http.Response('', 204);
     }
     return null;

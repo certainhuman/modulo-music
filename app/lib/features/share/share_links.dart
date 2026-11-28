@@ -121,7 +121,22 @@ MenuEntry shareLinkMenuItem(
     icon: Icons.link,
     // Links are the server's doing.
     enabled: ref.read(onlineProvider),
-    run: () => makeShareLink(acting, kind, id),
+    // A phone asks how long it lasts in a sheet of its own, as its row's
+    // arrow says it will.
+    run: () => showPhoneMenu(
+      context,
+      (context) => [
+        for (final length in shareLengths(isAdmin: isAdmin))
+          MenuAction(
+            length.label,
+            () => makeShareLink(acting, kind, id, length: length),
+          ),
+      ],
+      subject: const MenuSubject(
+        title: 'Share link',
+        detail: Text('How long it lasts'),
+      ),
+    ),
     chooser: (context, close) => ShareLengthChooser(
       lengths: shareLengths(isAdmin: isAdmin),
       onChosen: (length) {
@@ -154,12 +169,14 @@ class ShareLengthChooser extends StatelessWidget {
       for (final length in lengths)
         Semantics(
           selected: length == current,
-          child: MenuItemButton(
-            style: DesktopMenu.item(context),
-            leadingIcon: SizedBox.square(
-              dimension: DesktopMenu.iconSize,
-              child: length == current ? const Icon(Icons.check) : null,
-            ),
+          child: DesktopMenuItem(
+            // Room for the tick only where one is ticked.
+            leadingIcon: current == null
+                ? null
+                : SizedBox.square(
+                    dimension: DesktopMenu.iconSize,
+                    child: length == current ? const Icon(Icons.check) : null,
+                  ),
             onPressed: () => onChosen(length),
             child: Text(length.label),
           ),

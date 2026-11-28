@@ -17,6 +17,7 @@ mod listen;
 mod me;
 mod metadata;
 mod metadata_sources;
+mod pins;
 mod plays;
 mod radio;
 mod recommend;
@@ -185,6 +186,7 @@ pub fn router(state: AppState) -> Router {
         .route("/me/songs/page", get(me::song_page))
         .route("/me/artists", get(me::artists).post(me::follow_musicbrainz))
         .route("/me/artists/{id}", put(me::follow).delete(me::unfollow))
+        .route("/me/pins", get(pins::list).put(pins::replace))
         .route("/accounts", get(collections::people))
         .route("/playlists/{id}/copy", post(collections::copy_playlist))
         .route(

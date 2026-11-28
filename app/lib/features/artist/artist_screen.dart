@@ -759,6 +759,8 @@ class _AlbumTile extends ConsumerWidget {
       art: ArtSource.album(album.id),
       title: album.title,
       detail: [?album.year, ?album.kind].join(' · '),
+      menu: (context) => albumMenu(context, ref, album),
+      menuTooltip: 'Album options',
       onPlay: () => playAlbum(context, ref, album),
       onTap: () => openPlace(
         ref,

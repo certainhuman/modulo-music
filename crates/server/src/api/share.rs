@@ -1,6 +1,6 @@
 //! Share links over HTTP: making, listing, changing and taking back one's
 //! links, for the signed in; and, for anyone with a link, its page, the
-//! small player for other sites, its pictures, audio and video, and oEmbed.
+//! small player for other sites, its pictures and audio, and oEmbed.
 //! See [`crate::share`].
 
 use std::net::IpAddr;
@@ -18,8 +18,6 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Router, middleware};
 use serde::Deserialize;
 use serde_json::json;
-use tower::ServiceExt;
-use tower_http::services::ServeFile;
 use uuid::Uuid;
 
 use super::Items;
@@ -28,11 +26,9 @@ use super::error::ApiError;
 use super::library::{Keeping, stream_by_id};
 use crate::AppState;
 use crate::auth::{CurrentSession, unix_now};
-use crate::catalog::store;
 use crate::share::address::{AddressError, AddressView};
 use crate::share::page::{self, Context};
-use crate::share::{self, Cover, Kind, Lasts, Link, LinkView, ShareError, Shared};
-use crate::storage::rendition_file;
+use crate::share::{self, Cover, Kind, Lasts, Link, LinkView, Picture, ShareError, Shared};
 use crate::transcode::HIGH_KBPS;
 
 const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
@@ -120,17 +116,23 @@ pub async fn create(
 }
 
 /// Readies what other sites will ask for as soon as the link is shared:
-/// the cover and its colors, and a song's video. A site gives a page only a
-/// few seconds to show all of it.
+/// the cover, as large as they take it and as a song's card shows it, and
+/// its colors. A site gives a page only a few seconds to show all of it.
 fn prepare(state: AppState, link: Link) {
     tokio::spawn(async move {
         let Ok(Some(shared)) = share::contents(&state.db, &link).await else {
             return;
         };
         let _ = state.shares.colors(&state.art, &shared.cover).await;
-        let _ = state.shares.picture(&state.art, &shared.cover, false).await;
+        let _ = state
+            .shares
+            .picture(&state.art, &shared.cover, Picture::Large)
+            .await;
         if shared.kind == Kind::Song {
-            let _ = song_video(&state, &shared).await;
+            let _ = state
+                .shares
+                .picture(&state.art, &shared.cover, Picture::Card)
+                .await;
         }
     });
 }
@@ -326,7 +328,6 @@ pub fn public_routes() -> Router<AppState> {
         .route("/s/{token}/tracks/{track}/cover.jpg", get(track_cover))
         .route("/s/{token}/tracks/{track}/audio", get(audio))
         .route("/s/{token}/tracks/{track}/lyrics", get(lyrics))
-        .route("/s/{token}/tracks/{track}/video.mp4", get(video))
         .route("/oembed", get(oembed))
         .layer(middleware::from_fn(shared_headers))
 }
@@ -407,41 +408,6 @@ fn by_a_person(headers: &HeaderMap) -> bool {
     .any(|word| agent.contains(word))
 }
 
-/// The video of a shared song, if its audio is on the server: ready, or
-/// begun now. Says which rendition it is of, once ready.
-async fn song_video(state: &AppState, shared: &Shared) -> Result<Option<Uuid>, ApiError> {
-    let track = &shared.tracks[0];
-    let Some((rendition, source)) = store::best_rendition(&state.db, track.id).await? else {
-        return Ok(None);
-    };
-    if state.shares.videos.ready(rendition.id) {
-        return Ok(Some(rendition.id));
-    }
-    let Some(audio) = rendition_file(
-        state.local.as_deref(),
-        &state.audio,
-        &source.provider,
-        &source.provider_ref,
-    ) else {
-        return Ok(None);
-    };
-    let Some(ms) = rendition
-        .duration_ms
-        .or(track.duration_ms)
-        .filter(|ms| *ms > 0)
-    else {
-        return Ok(None);
-    };
-    if let Some(cover) = share::art::load(&state.art, &shared.cover, crate::art::Size::Medium).await
-    {
-        state
-            .shares
-            .videos
-            .make(rendition.id, audio, cover, ms as f64 / 1000.0);
-    }
-    Ok(None)
-}
-
 /// The colors of what is shared, and whether it has a picture at all.
 async fn colors(state: &AppState, shared: &Shared) -> (share::art::Colors, bool) {
     match state.shares.colors(&state.art, &shared.cover).await {
@@ -466,11 +432,6 @@ async fn page_of(
         share::opened(&state.db, link.id, unix_now()).await?;
     }
     let (colors, cover) = colors(&state, &shared).await;
-    let video = if shared.kind == Kind::Song {
-        song_video(&state, &shared).await?
-    } else {
-        None
-    };
     let base = base_url(&state, &headers);
     let nonce = nonce();
     let html = page::page(&Context {
@@ -480,7 +441,6 @@ async fn page_of(
         colors: &colors,
         cover,
         expires_at: link.expires_at,
-        video,
         nonce: &nonce,
     });
     Ok((
@@ -513,7 +473,6 @@ async fn embed_of(
         colors: &colors,
         cover,
         expires_at: link.expires_at,
-        video: None,
         nonce: &nonce,
     });
     Ok((
@@ -535,10 +494,9 @@ pub struct CoverQuery {
 }
 
 async fn picture(state: &AppState, cover: &Cover, query: &CoverQuery) -> Result<Response, Refused> {
-    let small = query.size.as_deref() == Some("small");
     let bytes = state
         .shares
-        .picture(&state.art, cover, small)
+        .picture(&state.art, cover, Picture::asked(query.size.as_deref()))
         .await
         .ok_or(Refused::Failed(ApiError::NoArt))?;
     Ok((
@@ -562,8 +520,8 @@ async fn cover(
     // A listen party's: what it plays now.
     if let Some(party) = state.devices.shared_party(&token) {
         allow(&state, address)?;
-        let small = query.size.as_deref() == Some("small");
-        return super::share_party::current_cover(&state, &party, None, small).await;
+        let size = Picture::asked(query.size.as_deref());
+        return super::share_party::current_cover(&state, &party, None, size).await;
     }
     let (_, shared) = open(&state, address, &token).await?;
     picture(&state, &shared.cover, &query).await
@@ -660,8 +618,8 @@ async fn lyrics(
 }
 
 /// A song's lyrics as a page takes them: each line with its time when they
-/// are timed, the words alone, or that it has none. 404 for a song without,
-/// or whose lyrics cannot be found now.
+/// are timed, the words alone, or that it has none. 404 for a song without;
+/// 503 while they cannot be looked up, so the page asks again later.
 pub(super) async fn lyrics_of(state: &AppState, id: Uuid) -> Response {
     match state.lyrics.for_track(id).await {
         Ok(Some(found)) => Json(json!({
@@ -671,9 +629,11 @@ pub(super) async fn lyrics_of(state: &AppState, id: Uuid) -> Response {
         }))
         .into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, "no lyrics").into_response(),
+        // Not known yet (LRCLIB could not be asked, say): the page asks
+        // again later, as it does not after a 404.
         Err(error) => {
             tracing::debug!(?error, "a shared song's lyrics could not be had");
-            (StatusCode::NOT_FOUND, "no lyrics").into_response()
+            (StatusCode::SERVICE_UNAVAILABLE, "lyrics not known yet").into_response()
         }
     }
 }
@@ -704,33 +664,6 @@ async fn audio(
             .insert(CONTENT_DISPOSITION, disposition(&name));
     }
     Ok(response)
-}
-
-/// A shared song's video, once made.
-async fn video(
-    State(state): State<AppState>,
-    ClientAddress(address): ClientAddress,
-    Path((token, track)): Path<(String, Uuid)>,
-    request: Request,
-) -> Result<Response, Refused> {
-    let (_, shared) = open(&state, address, &token).await?;
-    if shared.kind != Kind::Song || shared.tracks[0].id != track {
-        return Err(Refused::Ended);
-    }
-    let Some(rendition) = song_video(&state, &shared).await? else {
-        return Err(Refused::Failed(ApiError::NotFound("video")));
-    };
-    let path = state.shares.videos.path(rendition);
-    let response = ServeFile::new_with_mime(
-        &path,
-        &"video/mp4"
-            .parse()
-            .unwrap_or(mime::APPLICATION_OCTET_STREAM),
-    )
-    .oneshot(request)
-    .await
-    .map_err(|error| Refused::Failed(ApiError::Internal(error.to_string())))?;
-    Ok(response.map(Body::new))
 }
 
 #[derive(Debug, Deserialize)]
@@ -784,7 +717,6 @@ async fn oembed(
             colors: &colors,
             cover,
             expires_at: link.expires_at,
-            video: None,
             nonce: "",
         },
         query.maxwidth,

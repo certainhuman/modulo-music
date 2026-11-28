@@ -165,10 +165,6 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         modulo_server::share::address::PublicAddress::load(db.clone(), None)
             .await
             .unwrap(),
-        modulo_server::share::video::Videos::new(
-            std::env::temp_dir().join(format!("modulo-test-share-video-{}", uuid::Uuid::now_v7())),
-            "ffmpeg".into(),
-        ),
     ));
     let limits = Arc::new(modulo_server::limits::Limits::with(
         db.clone(),

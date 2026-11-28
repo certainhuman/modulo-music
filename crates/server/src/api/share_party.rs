@@ -25,9 +25,9 @@ use super::share::{Refused, allow, base_url, nonce, policy};
 use crate::AppState;
 use crate::collections;
 use crate::devices::{GUEST_SONGS, GuestRefused, Outgoing, SharedParty};
-use crate::share::Cover;
 use crate::share::art::Colors;
 use crate::share::page::{self, PartyContext, PartySong};
+use crate::share::{Cover, Picture};
 
 /// How the live connection closes when the party or its link has ended:
 /// the page says so, and does not try again.
@@ -338,8 +338,14 @@ pub(super) async fn lyrics(
     let Some(entry) = entry(&party, query.id.as_deref(), COVERS_AHEAD) else {
         return Ok((StatusCode::NOT_FOUND, "not playing now").into_response());
     };
-    let id = super::listen::track_of_entry(&state, entry).await?;
-    Ok(super::share::lyrics_of(&state, id).await)
+    // A song not yet added may be in a moment: the page asks again.
+    match super::listen::track_of_entry(&state, entry).await {
+        Ok(id) => Ok(super::share::lyrics_of(&state, id).await),
+        Err(error) => {
+            tracing::debug!(?error, "a party song's lyrics could not be had");
+            Ok((StatusCode::SERVICE_UNAVAILABLE, "lyrics not known yet").into_response())
+        }
+    }
 }
 
 /// The cover of a song the party plays now or next.
@@ -357,7 +363,7 @@ pub(super) async fn cover(
         &state,
         &party,
         query.id.as_deref(),
-        query.size.as_deref() == Some("small"),
+        Picture::asked(query.size.as_deref()),
     )
     .await
 }
@@ -368,13 +374,13 @@ pub(super) async fn current_cover(
     state: &AppState,
     party: &SharedParty,
     id: Option<&str>,
-    small: bool,
+    size: Picture,
 ) -> Result<Response, Refused> {
     let Some(entry) = entry(party, id, COVERS_AHEAD) else {
         return Err(Refused::Failed(ApiError::NoArt));
     };
     let cover = cover_of(state, entry).await;
-    if let Some(bytes) = state.shares.picture(&state.art, &cover, small).await {
+    if let Some(bytes) = state.shares.picture(&state.art, &cover, size).await {
         return Ok(jpeg(bytes.as_ref().clone()));
     }
     // A song from a link has the picture its page had.

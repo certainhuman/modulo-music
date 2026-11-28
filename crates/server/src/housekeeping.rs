@@ -45,9 +45,8 @@ pub struct Report {
     pub picture_bytes: u64,
     pub jobs: u64,
     pub sessions: u64,
-    /// Share links that ended, and videos of songs no longer shared.
+    /// Share links that ended.
     pub share_links: u64,
-    pub share_videos: u64,
     /// Songs converted to lower bitrates and not played lately.
     pub transcodes: u64,
     pub transcode_bytes: u64,
@@ -66,8 +65,6 @@ pub struct Housekeeping {
     art: Arc<Art>,
     limits: Arc<Limits>,
     wake: Notify,
-    /// Shared songs' videos, kept while their links last.
-    share_videos: Option<Arc<crate::share::video::Videos>>,
     /// Songs converted to lower bitrates.
     transcodes: Option<Arc<crate::transcode::Transcodes>>,
 }
@@ -80,15 +77,8 @@ impl Housekeeping {
             art,
             limits,
             wake: Notify::new(),
-            share_videos: None,
             transcodes: None,
         }
-    }
-
-    /// Also clears away shared songs' videos whose links have gone.
-    pub fn with_share_videos(mut self, videos: Arc<crate::share::video::Videos>) -> Self {
-        self.share_videos = Some(videos);
-        self
     }
 
     /// Also clears away songs converted to lower bitrates that have not
@@ -158,15 +148,6 @@ impl Housekeeping {
             .execute(&self.db)
             .await?
             .rows_affected();
-        if let Some(videos) = &self.share_videos {
-            // A shared song's video is of its best audio; others are stale.
-            let wanted: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT r.id FROM share_link l JOIN rendition r ON r.track_id = l.track_id",
-            )
-            .fetch_all(&self.db)
-            .await?;
-            report.share_videos = videos.keep_only(&wanted.into_iter().collect()).await;
-        }
         if let Some(transcodes) = &self.transcodes {
             // After audio was let go, so that its conversions go with it.
             let renditions: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM rendition")

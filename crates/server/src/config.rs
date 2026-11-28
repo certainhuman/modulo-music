@@ -227,7 +227,8 @@ impl Config {
         self.data_dir.join("streaming")
     }
 
-    /// Where shared songs' videos are kept while their links last.
+    /// Where shared songs' videos were kept, before their cards showed
+    /// covers instead; removed at startup.
     pub fn share_video_dir(&self) -> PathBuf {
         self.data_dir.join("share-video")
     }

@@ -9,15 +9,13 @@
 //! working answers alike, so nobody learns from a link why it stopped.
 //!
 //! The page itself, the card Discord draws from it and the oEmbed answer
-//! are in [`page`]; a song's cover-and-audio video for that card in
-//! [`video`]; the address links are made with in [`address`]; and how often
-//! anyone may ask in [`limit`].
+//! are in [`page`]; the address links are made with in [`address`]; and
+//! how often anyone may ask in [`limit`].
 
 pub mod address;
 pub mod art;
 pub mod limit;
 pub mod page;
-pub mod video;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -36,44 +34,76 @@ use crate::collections;
 pub struct Shares {
     pub limiter: limit::ShareLimiter,
     pub address: address::PublicAddress,
-    pub videos: Arc<video::Videos>,
     pub colors: art::ColorCache,
-    /// Covers lately made into JPEGs, by cover and whether small.
-    pictures: Mutex<HashMap<(Cover, bool), Arc<Vec<u8>>>>,
+    /// Covers lately made into JPEGs, by cover and size.
+    pictures: Mutex<HashMap<(Cover, Picture), Arc<Vec<u8>>>>,
+}
+
+/// How large a cover is made into a JPEG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Picture {
+    /// A row's, 300 pixels square.
+    Small,
+    /// A song's in a Discord card: as wide as the card, so it fills it.
+    Card,
+    /// The page's, and what other sites show: 1200 pixels square.
+    Large,
+}
+
+impl Picture {
+    /// The size `?size=` asks for: `small`, `card`, or else large.
+    pub fn asked(size: Option<&str>) -> Self {
+        match size {
+            Some("small") => Self::Small,
+            Some("card") => Self::Card,
+            _ => Self::Large,
+        }
+    }
+
+    fn pixels(self) -> u32 {
+        match self {
+            Self::Small => 300,
+            Self::Card => page::CARD_WIDTH,
+            Self::Large => 1200,
+        }
+    }
+
+    /// The size of the art it is made from.
+    fn art(self) -> crate::art::Size {
+        match self {
+            Self::Small => crate::art::Size::Small,
+            Self::Card => crate::art::Size::Medium,
+            Self::Large => crate::art::Size::Large,
+        }
+    }
 }
 
 /// Covers kept made into JPEGs at most.
 const MOST_PICTURES: usize = 64;
 
 impl Shares {
-    pub fn new(address: address::PublicAddress, videos: video::Videos) -> Self {
+    pub fn new(address: address::PublicAddress) -> Self {
         Self {
             limiter: limit::ShareLimiter::new(),
             address,
-            videos: Arc::new(videos),
             colors: art::ColorCache::default(),
             pictures: Mutex::new(HashMap::new()),
         }
     }
 
-    /// `cover` as a JPEG, large or small, as lately made or made now.
+    /// `cover` as a JPEG of `size`, as lately made or made now.
     pub async fn picture(
         &self,
         art: &crate::art::Art,
         cover: &Cover,
-        small: bool,
+        size: Picture,
     ) -> Option<Arc<Vec<u8>>> {
-        let key = (cover.clone(), small);
+        let key = (cover.clone(), size);
         if let Some(bytes) = self.lock_pictures().get(&key) {
             return Some(Arc::clone(bytes));
         }
-        let size = if small {
-            crate::art::Size::Small
-        } else {
-            crate::art::Size::Large
-        };
-        let image = art::load(art, cover, size).await?;
-        let pixels = if small { 300 } else { 1200 };
+        let image = art::load(art, cover, size.art()).await?;
+        let pixels = size.pixels();
         let bytes = Arc::new(
             tokio::task::spawn_blocking(move || art::jpeg(&image, pixels))
                 .await
@@ -103,7 +133,7 @@ impl Shares {
         colors
     }
 
-    fn lock_pictures(&self) -> std::sync::MutexGuard<'_, HashMap<(Cover, bool), Arc<Vec<u8>>>> {
+    fn lock_pictures(&self) -> std::sync::MutexGuard<'_, HashMap<(Cover, Picture), Arc<Vec<u8>>>> {
         self.pictures
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

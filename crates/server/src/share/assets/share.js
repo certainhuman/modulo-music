@@ -14,7 +14,18 @@
   const audio = $("audio");
   const tracks = data.tracks;
   let index = -1;
-  const lyrics = window.modulo?.lyrics ? window.modulo.lyrics(() => audio.currentTime * 1000) : { show() {} };
+  const lyrics = window.modulo?.lyrics ? window.modulo.lyrics(() => audio.currentTime * 1000, seekTo) : { show() {} };
+
+  /// Plays the song whose lyrics show (the first, before any has played)
+  /// from `ms` in, as a line of them pressed asks.
+  function seekTo(ms) {
+    if (index < 0) playAt(0);
+    const at = ms / 1000;
+    if (audio.readyState >= 1) audio.currentTime = at;
+    else audio.addEventListener("loadedmetadata", () => { audio.currentTime = at; }, { once: true });
+    if (audio.paused) audio.play().catch(() => {});
+    update();
+  }
 
   function playAt(i) {
     if (i < 0 || i >= tracks.length) return;

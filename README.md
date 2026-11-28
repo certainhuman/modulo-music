@@ -1001,8 +1001,8 @@ menu, lists your links, changes how long each lasts, and takes them back:
 on a phone a link unfolds where it is, and on a desktop it has a menu, from
 its "…", a click or a right click, as the app's other rows do.
 Where the song playing has lyrics, **Lyrics** shows them in place of the
-cover, the line sung now bright when they are timed; pressed again, the
-cover is back. Every page names the app's icon, under `/s/_/` as all a
+cover, the line sung now bright when they are timed, and any line
+pressed plays the song from there; pressed again, the cover is back. Every page names the app's icon, under `/s/_/` as all a
 link needs is.
 
 A link is `/s/` and 24 random characters: 144 bits, which cannot be
@@ -1026,26 +1026,18 @@ opened.
 |---|---|
 | `GET /s/{token}` | The page: a song's is its player; an album's or playlist's lists its songs above a player bar, with lock-screen controls. `?play=3` opens it with the third song ready. |
 | `GET /s/{token}/embed` | A small player for other sites to frame, 152 pixels tall for a song and 352 for a list. Only this may be framed. |
-| `GET /s/{token}/cover.jpg`, `/s/{token}/tracks/{track}/cover.jpg` | The cover, 1200 pixels, or 300 with `?size=small`; a playlist's is its first four albums' covers. |
+| `GET /s/{token}/cover.jpg`, `/s/{token}/tracks/{track}/cover.jpg` | The cover, 1200 pixels, or 300 with `?size=small`, or 352 with `?size=card`, as wide as a Discord card; a playlist's is its first four albums' covers. |
 | `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked: the server, not the visitor, holds shared songs to High (see Lower bitrates). `?download=1` sends it as it is and names it "Artist - Title". |
-| `GET /s/{token}/tracks/{track}/video.mp4` | A shared song as a video: its cover, still, with the song as sound, for Discord to play in the chat. |
-| `GET /s/{token}/tracks/{track}/lyrics` | A shared song's lyrics as `GET /catalog/tracks/{id}/lyrics` finds them: `lines` (each `{time_ms, text}`) when they are timed, `plain`, and `instrumental`, but not where they came from. 404 for a song without. |
+| `GET /s/{token}/tracks/{track}/lyrics` | A shared song's lyrics as `GET /catalog/tracks/{id}/lyrics` finds them: `lines` (each `{time_ms, text}`) when they are timed, `plain`, and `instrumental`, but not where they came from. 404 for a song without; 503 while they cannot be looked up, which the page asks again after a while. |
 | `GET /oembed?url=...` | oEmbed for a link of this server, as JSON only (anything else 501): a `rich` answer whose `html` frames the small player. `maxwidth` and `maxheight` are kept to. A party's link has a `link` answer: "Listen party" and the cover of what plays. |
 
 What other sites show comes from the page itself: Open Graph and Twitter's
 tags, the cover's color as `theme-color`, and oEmbed. Discord draws a card
 from a `discord:component-embed` the page carries: the name, who and from
 where, and for a list its songs a row each, with each song's length on a
-button that opens the page at that song; for a song, its video, which plays
-in the chat, and Download. Discord reads only the first 3000 bytes, so a
-long list shows its first songs and how many more.
-
-The song's video is written by the server itself as H.264 that needs no
-encoder (the picture as it is, once, then that picture again), which the
-image's ffmpeg, with ffmpeg's own codecs only, then puts in an MP4 with the
-song as AAC. It is made when the link is, for a song whose audio is on the
-server, and kept in `share-video/` under the data folder while the link
-lasts.
+button that opens the page at that song; for a song, its cover, as wide as
+the card, then Open player and Download. Discord reads only the first 3000
+bytes, so a long list shows its first songs and how many more.
 
 A listen party's link (see Listen parties) is a link like these, kept only
 in memory with its party, and under the same allowance. Its page says
@@ -1064,7 +1056,7 @@ hear it (the server restarted, say) finds out as it connects again.
 | `GET /s/{token}/live` | A WebSocket. First `hello {key}`; then `live` whenever the host plays something else, pauses, seeks or goes away: `now` (the server's clock), `host_online`, `playing`, `position_ms` as of `position_at`, and up to six `tracks` from the one playing, each `n` (its place in the queue), `id`, `title`, `artist`, `album`, `duration_ms`. `ended` when the party or its link does, then it closes with code 4000; `full` when 20 already listen (4002). Closed with 4001, it is to be opened again: whoever fell behind is let go. Anything sent to it is ignored. |
 | `GET /s/{token}/now/audio?id={track}&g={key}` | A song of the party's as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked, with `Range`: 403 without a key, 404 for a song not playing now or next. |
 | `GET /s/{token}/cover.jpg`, `/s/{token}/now/cover.jpg?id={track}` | The cover of what plays, or of a song playing or up next; `?size=small` as above. |
-| `GET /s/{token}/now/lyrics?id={track}&g={key}` | The lyrics of a song playing or up next, as for a shared song: 403 without a key. |
+| `GET /s/{token}/now/lyrics?id={track}&g={key}` | The lyrics of a song playing or up next, as for a shared song: 403 without a key, 503 for a song not yet added. The page asks again after either, at once with a new key. |
 
 ### Upgrades
 

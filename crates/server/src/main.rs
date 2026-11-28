@@ -192,12 +192,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // What is cached, and for how long, as the Administration page says;
     // what need not be kept is cleared away every hour.
     let limits = Arc::new(modulo_server::limits::Limits::load(db.clone()).await?);
-    // Share links: the address they are made with, and shared songs' videos.
+    // Share links: the address they are made with.
     let shares = Arc::new(modulo_server::share::Shares::new(
         modulo_server::share::address::PublicAddress::load(db.clone(), config.public_url.clone())
             .await?,
-        modulo_server::share::video::Videos::new(config.share_video_dir(), config.ffmpeg.clone()),
     ));
+    // Shared songs' cards once played videos; those made then are let go.
+    let _ = tokio::fs::remove_dir_all(config.share_video_dir()).await;
     let transcodes = Arc::new(modulo_server::transcode::Transcodes::new(
         config.transcode_dir(),
         config.ffmpeg.clone(),
@@ -209,7 +210,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Arc::clone(&art),
             Arc::clone(&limits),
         )
-        .with_share_videos(Arc::clone(&shares.videos))
         .with_transcodes(Arc::clone(&transcodes)),
     );
     housekeeping.start();

@@ -11,7 +11,6 @@ use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use uuid::Uuid;
 
 use super::art::Colors;
 use super::{Kind, Shared, SharedTrack};
@@ -45,6 +44,9 @@ static ASSETS: LazyLock<String> = LazyLock::new(|| {
 pub const TYPEFACE: &[u8] = include_bytes!("../../../../app/assets/fonts/Figtree-Variable.ttf");
 /// A clear picture as wide as a card should be: see [`card`].
 pub const SPACER: &[u8] = include_bytes!("assets/spacer.png");
+/// How wide a card is, in pixels: its clear picture's width, and a song's
+/// cover's in it.
+pub const CARD_WIDTH: u32 = 352;
 
 /// Discord reads no more of a card than this, in bytes.
 const MOST_CARD_BYTES: usize = 3000;
@@ -59,8 +61,9 @@ const LYRICS: &str = "M14 17H4v2h10v-2zm6-8H4v2h16V9zM4 15h16v-2H4v2zM4 5v2h16V5
 const ICONS: &str = r#"<link rel="icon" type="image/svg+xml" href="/s/_/icon.svg"><link rel="icon" type="image/png" href="/s/_/icon.png"><link rel="apple-touch-icon" href="/s/_/touch-icon.png">"#;
 
 /// Where the lyrics of what plays take the cover's place, its size, once
-/// Lyrics is pressed.
-const LYRICS_BOX: &str = r#"<div class="cover lyrics" id="lyrics" aria-label="Lyrics"></div>"#;
+/// Lyrics is pressed. The box keeps still; the lines scroll inside it.
+const LYRICS_BOX: &str =
+    r#"<div class="cover lyrics" id="lyrics" aria-label="Lyrics"><div class="lines"></div></div>"#;
 
 /// Lyrics, shown once the song playing is found to have them.
 fn lyrics_button() -> String {
@@ -85,8 +88,6 @@ pub struct Context<'a> {
     pub cover: bool,
     /// When the link ends, in Unix seconds; `None` if it does not.
     pub expires_at: Option<i64>,
-    /// For a song, the rendition its video was made from, once it is made.
-    pub video: Option<Uuid>,
     /// For the page's own `<style>`, which its policy lets run.
     pub nonce: &'a str,
 }
@@ -672,12 +673,14 @@ pub fn ended() -> &'static str {
 /// Discord's card for the link, as the JSON its page carries.
 ///
 /// One layout for each kind. A song: its name as a link to the page, who and
-/// from where, then its video (once made), then Open player and Download.
+/// from where, then its cover, then Open player and Download.
 /// An album or a playlist: the same header with the cover beside it and how
 /// many songs and how long, a line, then a row a song with its length on a
 /// button at the right that opens the page at that song. Last, when the link
-/// ends. A clear picture at the very end makes every card as wide as a song's
-/// video, as a card is otherwise as wide as what is in it.
+/// ends. A clear picture at the very end makes every card [`CARD_WIDTH`]
+/// wide, as a card is otherwise as wide as what is in it. Discord shows a
+/// picture at its own size from the card's left, so a song's cover is made
+/// that wide, to fill the card, and the words kept from widening it.
 pub fn card(ctx: &Context<'_>) -> String {
     let mut rows = MOST_CARD_ROWS;
     loop {
@@ -697,11 +700,24 @@ fn card_with(ctx: &Context<'_>, most_rows: usize) -> Value {
     match shared.kind {
         Kind::Song => {
             let track = &shared.tracks[0];
-            parts.push(json!({ "type": 10, "content": format!("{title}\n{}", markdown(&summary(shared))) }));
-            if let Some(rendition) = ctx.video {
+            // Who and from where, short enough not to widen the card, then
+            // how long.
+            let from = [Some(track.artist.clone()), track.album.clone()]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let line = [clip(&from, 40), minutes(track.duration_ms)]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            parts.push(json!({ "type": 10, "content": format!("{title}\n{}", markdown(&line)) }));
+            if ctx.cover {
                 parts.push(json!({ "type": 12, "items": [{
-                    "media": { "url": ctx.absolute(&format!("tracks/{}/video.mp4?r={rendition}", track.id)) },
-                    "description": clip(&format!("{} by {}", track.title, track.artist), 200),
+                    "media": { "url": ctx.absolute("cover.jpg?size=card") },
+                    "description": clip(&format!("Cover of {} by {}", track.title, track.artist), 200),
                 }]}));
             }
             parts.push(json!({ "type": 1, "components": [
@@ -1080,6 +1096,7 @@ pub fn party_card(ctx: &PartyContext<'_>) -> String {
 mod tests {
     use super::*;
     use crate::share::Cover;
+    use uuid::Uuid;
 
     fn track(n: usize, title: &str, artist: &str) -> SharedTrack {
         SharedTrack {
@@ -1112,7 +1129,6 @@ mod tests {
             colors,
             cover: true,
             expires_at: Some(1_764_720_000), // 3 Dec 2025
-            video: None,
             nonce: "abc",
         }
     }
@@ -1263,6 +1279,52 @@ mod tests {
                 + if c.get("accessory").is_some() { 1 } else { 0 }
         }
         assert!(count(&card["component"]) <= 40);
+    }
+
+    #[test]
+    fn a_songs_card_shows_its_cover_across_the_card_and_keeps_its_words_short() {
+        let colors = Colors::plain();
+        let mut shared = playlist(vec![track(
+            1,
+            "Halflight",
+            "Someone With A Very Long Name feat. Another",
+        )]);
+        shared.kind = Kind::Song;
+        shared.title = "Halflight".to_owned();
+        let shown: Value = serde_json::from_str(&card(&context(&shared, &colors))).unwrap();
+        let parts = shown["component"]["components"].as_array().unwrap();
+        // Who and from where cut short, so the card is no wider; how long kept.
+        let line = parts[0]["content"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .nth(1)
+            .unwrap();
+        assert_eq!(line, r"Someone With A Very Long Name feat. Ano… · 1\:34");
+        // The cover, made as wide as the card, then the buttons; no video.
+        assert_eq!(
+            parts[1]["items"][0]["media"]["url"],
+            "https://music.example.org/s/q3XbV9fLk2RmT8wZpA4sNe7J/cover.jpg?size=card"
+        );
+        assert_eq!(parts[2]["components"][0]["label"], "Open player");
+        assert!(!shown.to_string().contains("video"));
+        // The clear picture that sets the card's width is as wide.
+        let width = u32::from_be_bytes(SPACER[16..20].try_into().unwrap());
+        assert_eq!(width, CARD_WIDTH);
+
+        // Without a cover, no picture but that one.
+        let bare = Context {
+            cover: false,
+            ..context(&shared, &colors)
+        };
+        let shown: Value = serde_json::from_str(&card(&bare)).unwrap();
+        let pictures = shown["component"]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|part| part["type"] == 12)
+            .count();
+        assert_eq!(pictures, 1);
     }
 
     #[test]

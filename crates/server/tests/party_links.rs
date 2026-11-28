@@ -383,6 +383,30 @@ async fn guests_read_the_lyrics_of_what_plays() {
     // A song without, and one the party does not play.
     assert_eq!(get(&lyrics(h.tracks[0], &key), None).await.0, 404);
     assert_eq!(get(&lyrics(Uuid::now_v7(), &key), None).await.0, 404);
+
+    // One the server has not added: not known yet, which the page asks
+    // after again, rather than none.
+    let unknown = Uuid::now_v7();
+    send(
+        &mut host,
+        json!({"type": "state", "state": {
+            "queue": [{
+                "track": { "id": unknown, "title": "New", "duration_ms": 1000, "artists": [] },
+                "album_title": "",
+            }],
+            "queue_version": 2, "index": 0, "position_ms": 0, "duration_ms": 1000, "playing": true,
+        }}),
+    )
+    .await;
+    let mut status = 404;
+    for _ in 0..40 {
+        status = get(&lyrics(unknown, &key), None).await.0;
+        if status != 404 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(status, 503);
 }
 
 #[tokio::test]

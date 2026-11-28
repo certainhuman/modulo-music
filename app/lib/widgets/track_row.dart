@@ -273,9 +273,27 @@ class _TrackRowState extends State<TrackRow> {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final contextMenu = widget.contextMenu;
+    // Made as a menu opens.
+    MenuSubject subject() => MenuSubject(
+      title: widget.title,
+      detail: widget.subtitle,
+      art: switch (widget.leading) {
+        TrackCover(:final art) => ArtImage(
+          source: art,
+          size: 44,
+          icon: Icons.music_note,
+        ),
+        TrackNumber() => null,
+      },
+    );
     final openMenu = contextMenu == null
         ? null
-        : () => showMenuAt(context, centerOf(context), contextMenu);
+        : () => showMenuAt(
+            context,
+            centerOf(context),
+            contextMenu,
+            subject: subject(),
+          );
     final meta = theme.textTheme.bodySmall?.copyWith(
       color: widget.enabled ? colors.textSecondary : colors.textMuted,
       fontFeatures: tabularFigures,
@@ -296,8 +314,12 @@ class _TrackRowState extends State<TrackRow> {
           child: GestureDetector(
             onSecondaryTapUp: contextMenu == null
                 ? null
-                : (details) =>
-                      showMenuAt(context, details.globalPosition, contextMenu),
+                : (details) => showMenuAt(
+                    context,
+                    details.globalPosition,
+                    contextMenu,
+                    subject: subject(),
+                  ),
             // Held, a row that can be played is the tile's to answer, so that
             // assistive technology hears of it with the rest of the row: on a
             // phone it has no button for its menu.

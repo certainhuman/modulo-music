@@ -20,6 +20,7 @@ import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/features/artist/artist_actions.dart';
 
 /// What the server suggests to the signed-in person. From the server when
 /// it can be reached, and otherwise as it last said.
@@ -63,6 +64,8 @@ class HomePage extends ConsumerWidget {
               title: album.title,
               detail: album.artist,
               titleLines: 1,
+              menu: (context) => albumMenu(context, ref, album),
+              menuTooltip: 'Album options',
               onPlay: () => playAlbum(context, ref, album),
               onTap: () => openPlace(
                 ref,
@@ -248,20 +251,20 @@ class _ArtistRow extends ConsumerWidget {
       count: artists.length,
       tile: (index) {
         final artist = artists[index];
+        final place = ArtistPlace(
+          name: artist.name,
+          catalogId: artist.catalogId,
+          musicbrainzId: artist.musicbrainzId,
+        );
         return CoverTile(
           art: ArtSource.artist(artist.musicbrainzId),
           icon: Icons.person,
           circle: true,
           title: artist.name,
           titleLines: 1,
-          onTap: () => openPlace(
-            ref,
-            ArtistPlace(
-              name: artist.name,
-              catalogId: artist.catalogId,
-              musicbrainzId: artist.musicbrainzId,
-            ),
-          ),
+          menu: (context) => artistMenu(context, ref, place),
+          menuButton: false,
+          onTap: () => openPlace(ref, place),
         );
       },
     );

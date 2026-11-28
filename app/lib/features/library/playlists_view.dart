@@ -8,14 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/shell/page_stack.dart';
-import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/playlist_sharing.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
-import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
@@ -23,24 +21,10 @@ import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
-import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/features/share/share_links.dart';
 import 'package:modulo/widgets/actions_menu.dart';
-
-/// Runs a change to a playlist and says so if the server refuses it.
-Future<void> _attempt(
-  BuildContext context,
-  Future<void> Function() change,
-) async {
-  final messenger = ScaffoldMessenger.of(context);
-  try {
-    await change();
-  } on ServerException catch (error) {
-    messenger.showSnackBar(SnackBar(content: Text(error.message)));
-  }
-}
 
 /// One playlist's tracks. Tapping a track plays the playlist from there;
 /// dragging a track by its handle moves it.
@@ -81,7 +65,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
         ..removeAt(from)
         ..insert(to, moved);
     });
-    await _attempt(
+    await attemptPlaylistChange(
       context,
       () => ref.read(playlistEditorProvider).move(_id, moved.entryId, to),
     );
@@ -180,7 +164,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                       if (canEdit)
                         TrackAction(
                           'Remove from this playlist',
-                          () => _attempt(
+                          () => attemptPlaylistChange(
                             context,
                             () => ref
                                 .read(playlistEditorProvider)
@@ -221,104 +205,6 @@ class _Header extends ConsumerWidget {
   /// it is loading.
   final List<QueueItem>? items;
 
-  Future<void> _rename(BuildContext context, WidgetRef ref, String now) async {
-    final name = await askPlaylistName(
-      context,
-      title: 'Rename playlist',
-      action: 'Rename',
-      initial: now,
-    );
-    if (name == null || name == now || !context.mounted) return;
-    await _attempt(
-      context,
-      () => ref.read(playlistEditorProvider).rename(playlistId, name),
-    );
-  }
-
-  Future<void> _delete(BuildContext context, WidgetRef ref, String name) async {
-    final sure = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Delete "$name"?'),
-        content: const Text(
-          "This can't be undone. Its songs stay in your library.",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: dangerButton(context),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (sure != true || !context.mounted) return;
-    await _attempt(context, () async {
-      await ref.read(playlistEditorProvider).delete(playlistId);
-      ref.read(pageStacksProvider.notifier).forget(PlaylistPlace(playlistId));
-    });
-  }
-
-  Future<void> _copy(BuildContext context, WidgetRef ref, String now) async {
-    final name = await askPlaylistName(
-      context,
-      title: 'Save a copy',
-      action: 'Save',
-      initial: now,
-    );
-    if (name == null || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    await _attempt(context, () async {
-      await ref.read(playlistEditorProvider).copy(playlistId, name: name);
-      messenger.showSnackBar(
-        SnackBar(content: Text('Saved "$name" to your playlists.')),
-      );
-    });
-  }
-
-  /// Stops seeing a playlist shared with the person: asking first when
-  /// [ask], as its tick does, which is easily touched.
-  Future<void> _leave(
-    BuildContext context,
-    WidgetRef ref,
-    String name, {
-    bool ask = false,
-  }) async {
-    final me = ref.read(sessionProvider).value?.user.id;
-    if (me == null) return;
-    if (ask) {
-      final sure = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text('Remove "$name"?'),
-          content: const Text(
-            "It's removed from your playlists until it's shared with you "
-            'again.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Remove'),
-            ),
-          ],
-        ),
-      );
-      if (sure != true || !context.mounted) return;
-    }
-    await _attempt(context, () async {
-      await ref.read(playlistEditorProvider).leave(playlistId, me);
-      ref.read(pageStacksProvider.notifier).forget(PlaylistPlace(playlistId));
-    });
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detail = this.detail;
@@ -358,8 +244,15 @@ class _Header extends ConsumerWidget {
               onPressed: !online
                   ? null
                   : playlist.isOwner
-                  ? () => _delete(context, ref, playlist.name)
-                  : () => _leave(context, ref, playlist.name, ask: true),
+                  ? () =>
+                        deletePlaylist(context, ref, playlistId, playlist.name)
+                  : () => leavePlaylist(
+                      context,
+                      ref,
+                      playlistId,
+                      playlist.name,
+                      ask: true,
+                    ),
             ),
             download: DownloadButton(
               status: ref.watch(
@@ -412,7 +305,8 @@ class _Header extends ConsumerWidget {
                 if (playlist.isOwner) ...[
                   MenuAction(
                     'Rename',
-                    () => _rename(context, ref, playlist.name),
+                    () =>
+                        renamePlaylist(context, ref, playlistId, playlist.name),
                     icon: Icons.edit_outlined,
                     enabled: online,
                   ),
@@ -424,20 +318,22 @@ class _Header extends ConsumerWidget {
                   ),
                   MenuAction(
                     'Delete',
-                    () => _delete(context, ref, playlist.name),
+                    () =>
+                        deletePlaylist(context, ref, playlistId, playlist.name),
                     icon: Icons.delete_outline,
                     enabled: online,
                   ),
                 ] else ...[
                   MenuAction(
                     'Save a copy',
-                    () => _copy(context, ref, playlist.name),
+                    () => copyPlaylist(context, ref, playlistId, playlist.name),
                     icon: Icons.copy_all_outlined,
                     enabled: online,
                   ),
                   MenuAction(
                     'Remove',
-                    () => _leave(context, ref, playlist.name),
+                    () =>
+                        leavePlaylist(context, ref, playlistId, playlist.name),
                     icon: Icons.visibility_off_outlined,
                     enabled: online,
                   ),

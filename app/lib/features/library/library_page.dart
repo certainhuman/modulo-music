@@ -35,6 +35,7 @@ import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/features/artist/artist_actions.dart';
 
 /// Where the library is looking stays put through switching sections and
 /// resizing between the desktop and mobile shells, which is why it is held
@@ -876,6 +877,7 @@ Widget _collectionCover(
   required String detail,
   required CollectionArt art,
   required Place place,
+  required MenuEntries menu,
 }) => CoverTile(
   key: ValueKey(place),
   art: null,
@@ -884,6 +886,8 @@ Widget _collectionCover(
   title: title,
   detail: detail,
   titleLines: 1,
+  menu: menu,
+  menuTooltip: 'Playlist options',
   onPlay: () => playPlaylist(context, ref, place, name: title),
   onTap: () => openPlace(ref, place),
 );
@@ -896,6 +900,7 @@ Widget _favoritesCover(BuildContext context, WidgetRef ref, int? count) =>
       detail: count == null ? '' : trackCount(count),
       art: const FavoritesArt(),
       place: const FavoritesPlace(),
+      menu: (context) => favoritesMenu(context, ref),
     );
 
 Widget _playlistCover(BuildContext context, WidgetRef ref, Playlist playlist) =>
@@ -908,6 +913,7 @@ Widget _playlistCover(BuildContext context, WidgetRef ref, Playlist playlist) =>
           : 'From ${playlist.owner}',
       art: playlist.art,
       place: PlaylistPlace(playlist.id),
+      menu: (context) => playlistMenu(context, ref, playlist),
     );
 
 /// Asks for a name and makes a playlist of it.
@@ -1027,11 +1033,31 @@ class _PlaylistsView extends ConsumerWidget {
       child: ListView(
         children: [
           if (shown.favorites)
-            ListTile(
-              leading: const ArtPlaceholder(icon: Icons.favorite),
-              title: const Text('Favorite songs'),
-              subtitle: favorites == null ? null : Text(trackCount(favorites)),
-              onTap: () => openPlace(ref, const FavoritesPlace()),
+            ContextMenuArea(
+              entries: (context) => favoritesMenu(context, ref),
+              subject: _favoritesSubject,
+              longPress: false,
+              child: ListTile(
+                leading: const ArtPlaceholder(icon: Icons.favorite),
+                title: const Text('Favorite songs'),
+                subtitle: favorites == null
+                    ? null
+                    : Text(trackCount(favorites)),
+                // On a phone the row opens the same menu when held.
+                trailing: isPhone(context)
+                    ? null
+                    : MoreButton(
+                        tooltip: 'Playlist options',
+                        entries: (context) => favoritesMenu(context, ref),
+                      ),
+                onTap: () => openPlace(ref, const FavoritesPlace()),
+                onLongPress: () => showMenuAt(
+                  context,
+                  centerOf(context),
+                  (context) => favoritesMenu(context, ref),
+                  subject: _favoritesSubject,
+                ),
+              ),
             ),
           if (canMake)
             ListTile(
@@ -1054,6 +1080,12 @@ class _PlaylistsView extends ConsumerWidget {
     );
   }
 }
+
+/// What the favorites' menu is of, on a phone.
+const _favoritesSubject = MenuSubject(
+  title: 'Favorite songs',
+  art: CollectionArtView(art: FavoritesArt(), size: 44),
+);
 
 /// Where a cover would be, on the cover that makes a new playlist.
 class _NewPlaylistArt extends StatelessWidget {
@@ -1083,16 +1115,37 @@ class _PlaylistRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return ListTile(
-      leading: CollectionArtView(art: playlist.art, size: 48),
-      title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        [
-          if (!playlist.isOwner) 'From ${playlist.owner}',
-          trackCount(playlist.trackCount),
-        ].join(' · '),
+    List<MenuEntry> menu(BuildContext context) =>
+        playlistMenu(context, ref, playlist);
+    final detail = [
+      if (!playlist.isOwner) 'From ${playlist.owner}',
+      trackCount(playlist.trackCount),
+    ].join(' · ');
+    final subject = MenuSubject(
+      title: playlist.name,
+      detail: Text(detail),
+      art: CollectionArtView(art: playlist.art, size: 44),
+    );
+    return ContextMenuArea(
+      entries: menu,
+      subject: subject,
+      longPress: false,
+      child: ListTile(
+        leading: CollectionArtView(art: playlist.art, size: 48),
+        title: Text(
+          playlist.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(detail),
+        // On a phone the row opens the same menu when held.
+        trailing: isPhone(context)
+            ? null
+            : MoreButton(tooltip: 'Playlist options', entries: menu),
+        onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
+        onLongPress: () =>
+            showMenuAt(context, centerOf(context), menu, subject: subject),
       ),
-      onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
     );
   }
 }
@@ -1256,16 +1309,16 @@ class _AlbumRow extends ConsumerWidget {
     List<MenuEntry> menu(BuildContext context) =>
         albumMenu(context, ref, album);
     // Its menu also from a right click, or from the keyboard as on Windows.
-    return CallbackShortcuts(
-      bindings: {
-        for (final key in contextMenuKeys)
-          key: () => showMenuAt(context, centerOf(context), menu),
-      },
-      child: GestureDetector(
-        onSecondaryTapUp: (details) =>
-            showMenuAt(context, details.globalPosition, menu),
-        child: _tile(context, ref, theme, menu),
-      ),
+    final subject = MenuSubject(
+      title: album.title,
+      detail: Text(album.artist),
+      art: ArtImage(source: ArtSource.album(album.id), size: 44),
+    );
+    return ContextMenuArea(
+      entries: menu,
+      subject: subject,
+      longPress: false,
+      child: _tile(context, ref, theme, menu, subject),
     );
   }
 
@@ -1274,6 +1327,7 @@ class _AlbumRow extends ConsumerWidget {
     WidgetRef ref,
     ThemeData theme,
     MenuEntries menu,
+    MenuSubject subject,
   ) {
     return ListTile(
       leading: ArtTakeoff(
@@ -1324,7 +1378,10 @@ class _AlbumRow extends ConsumerWidget {
         ArtTakeoff.from(context);
         onTap();
       },
-      onLongPress: () => showMenuAt(context, centerOf(context), menu),
+      // Held, as a phone opens a menu: with the row, for assistive
+      // technology.
+      onLongPress: () =>
+          showMenuAt(context, centerOf(context), menu, subject: subject),
     );
   }
 }
@@ -1374,6 +1431,19 @@ List<LibraryArtist> _artistsShown(WidgetRef ref, List<LibraryArtist> artists) {
 /// theirs it has.
 Widget _artistCover(WidgetRef ref, LibraryArtist artist) => CoverTile(
   key: ValueKey(artist.id),
+  // A right click or a long press, and no button, so the name stays under
+  // the middle of the photo.
+  menu: (context) => artistMenu(
+    context,
+    ref,
+    ArtistPlace(
+      name: artist.name,
+      catalogId: artist.id,
+      musicbrainzId: artist.musicbrainzId,
+    ),
+    following: artist.following,
+  ),
+  menuButton: false,
   // By the catalog's ID for one MusicBrainz does not know.
   art: ArtSource.artist(artist.musicbrainzId ?? artist.id),
   icon: Icons.person,

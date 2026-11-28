@@ -10,7 +10,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
-import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/features/share/share_links.dart';
 
 /// What a desktop page leaves free at its top right corner, for what sits
@@ -52,100 +52,65 @@ class AccountButton extends ConsumerWidget {
     final user = ref.watch(sessionProvider).value?.user;
     final name = user?.username ?? '';
     final shell = context;
-    // On a screen as short as a phone on its side, the rows are a little
-    // shorter, so that every one of them is on screen at once.
-    final rowHeight = MediaQuery.sizeOf(context).height < 480
-        ? 40.0
-        : kMinInteractiveDimension;
-    // A way somewhere, and how things are going there, in a few words.
-    Widget withBrief(String label, String? brief) => switch (brief) {
-      null => Text(label),
-      final brief => Row(
-        children: [
-          Text(label),
-          const SizedBox(width: Space.lg),
-          Flexible(
-            child: Text(
-              brief,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: theme.colorScheme.primary,
-              ),
-            ),
-          ),
-        ],
-      ),
-    };
-    return PopupMenuButton<VoidCallback>(
+    final isAdmin = user?.isAdmin ?? false;
+    return MoreButton(
       tooltip: 'Account',
-      position: PopupMenuPosition.under,
-      onSelected: (run) => run(),
       // So that someone made an administrator, or no longer one, is soon
       // offered what they now may do.
-      onOpened: () => ref.read(sessionProvider.notifier).refreshUser(),
-      itemBuilder: (context) => [
-        // Only a name, so no taller than its words: room for the rest on a
-        // phone on its side.
-        if (user != null)
-          PopupMenuItem(
-            enabled: false,
-            height: 32,
-            child: Text(
-              user.isAdmin ? '$name, administrator' : name,
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
+      onOpen: () => ref.read(sessionProvider.notifier).refreshUser(),
+      entries: (context) => [
+        if (user != null) MenuHeading(isAdmin ? '$name, administrator' : name),
+        const MenuDivider(),
         // Here as well as by the player, which a phone shows only while
         // something plays here.
-        PopupMenuItem(
-          height: rowHeight,
-          value: () => showDevices(shell),
-          child: const Text('Devices'),
+        MenuAction(
+          'Devices',
+          () => showDevices(shell),
+          icon: Icons.devices_outlined,
         ),
         // With whose it is, or how many listen.
-        PopupMenuItem(
-          height: rowHeight,
-          value: () => showParty(shell),
-          child: withBrief(
-            'Listen party',
-            partyInWords(ref.read(partyProvider)),
-          ),
+        MenuAction(
+          'Listen party',
+          () => showParty(shell),
+          icon: Icons.groups_outlined,
+          brief: partyInWords(ref.read(partyProvider)),
         ),
+        const MenuDivider(),
         // With, while any waits or is under way, how they are going, and
         // once they ended, how, until they are looked at.
-        PopupMenuItem(
-          height: rowHeight,
-          value: () => openUpgrades(ref),
-          child: withBrief(
-            'Upgrades',
-            ref.read(upgradesSummaryProvider)?.brief ??
-                switch (ref.read(endedUnseenProvider)) {
-                  final ended when ended.isNotEmpty => endedBrief(ended),
-                  _ => null,
-                },
+        MenuAction(
+          'Upgrades',
+          () => openUpgrades(ref),
+          icon: Icons.auto_awesome_outlined,
+          brief:
+              ref.read(upgradesSummaryProvider)?.brief ??
+              switch (ref.read(endedUnseenProvider)) {
+                final ended when ended.isNotEmpty => endedBrief(ended),
+                _ => null,
+              },
+        ),
+        MenuAction(
+          'Shared links',
+          () => openSharedLinks(ref),
+          icon: Icons.link,
+        ),
+        const MenuDivider(),
+        if (isAdmin)
+          MenuAction(
+            'Administration',
+            () => openPlace(ref, const AdminPlace()),
+            icon: Icons.admin_panel_settings_outlined,
           ),
+        MenuAction(
+          'Settings',
+          () => openPlace(ref, const SettingsPlace()),
+          icon: Icons.settings_outlined,
         ),
-        PopupMenuItem(
-          height: rowHeight,
-          value: () => openSharedLinks(ref),
-          child: const Text('Shared links'),
-        ),
-        if (user?.isAdmin ?? false)
-          PopupMenuItem(
-            height: rowHeight,
-            value: () => openPlace(ref, const AdminPlace()),
-            child: const Text('Administration'),
-          ),
-        PopupMenuItem(
-          height: rowHeight,
-          value: () => openPlace(ref, const SettingsPlace()),
-          child: const Text('Settings'),
-        ),
-        PopupMenuItem(
-          height: rowHeight,
-          value: () => signOutHere(shell, ref),
-          child: const Text('Sign out'),
+        const MenuDivider(),
+        MenuAction(
+          'Sign out',
+          () => signOutHere(shell, ref),
+          icon: Icons.logout,
         ),
       ],
       child: UpgradesMark(

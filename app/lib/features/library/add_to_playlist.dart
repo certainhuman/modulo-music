@@ -327,7 +327,6 @@ class _PlaylistChooserState extends ConsumerState<PlaylistChooser> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
-    final style = DesktopMenu.item(context);
     final typed = _text.text.trim();
     final playlists = ref.watch(playlistsProvider);
     final mine = _mine(playlists.value);
@@ -401,8 +400,7 @@ class _PlaylistChooserState extends ConsumerState<PlaylistChooser> {
 
     final rows = [
       for (final playlist in found)
-        MenuItemButton(
-          style: style,
+        DesktopMenuItem(
           leadingIcon: CollectionArtView(
             art: playlist.art,
             size: DesktopMenu.iconSize + 4,
@@ -423,8 +421,7 @@ class _PlaylistChooserState extends ConsumerState<PlaylistChooser> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           field,
-          MenuItemButton(
-            style: style,
+          DesktopMenuItem(
             leadingIcon: const Icon(Icons.add),
             closeOnActivate: false,
             onPressed: _naming && typed.isEmpty

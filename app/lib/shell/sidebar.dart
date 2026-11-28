@@ -30,6 +30,10 @@ import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/settling_width.dart';
 import 'package:modulo/widgets/track_row.dart' show CoverMark;
+import 'package:modulo/features/artist/artist_actions.dart';
+import 'package:modulo/features/library/playlist_actions.dart';
+import 'package:modulo/features/library/album_actions.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// Which of the library the sidebar lists; everything when none is chosen.
 enum SidebarShows {
@@ -164,9 +168,13 @@ class _Item {
     required this.art,
     required this.place,
     required this.kind,
+    this.menu,
     this.added,
     this.pinned = false,
   });
+
+  /// What a right click or the menu key on its row offers.
+  final MenuEntries? menu;
 
   final String title;
   final String detail;
@@ -269,6 +277,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
           art: const FavoritesArt(),
           place: const FavoritesPlace(),
           kind: SidebarShows.playlists,
+          menu: (context) => favoritesMenu(context, ref),
           pinned: true,
         ),
       for (final playlist in playlists)
@@ -282,6 +291,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
             art: playlist.art,
             place: PlaylistPlace(playlist.id),
             kind: SidebarShows.playlists,
+            menu: (context) => playlistMenu(context, ref, playlist),
           ),
       for (final album in albums)
         if (showing(SidebarShows.albums) ||
@@ -295,6 +305,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
               musicbrainzId: album.musicbrainzId,
             ),
             kind: SidebarShows.albums,
+            menu: (context) => albumMenu(context, ref, album),
             added: album.addedAt,
           ),
       if (showing(SidebarShows.artists))
@@ -313,6 +324,16 @@ class _SidebarState extends ConsumerState<Sidebar> {
                 musicbrainzId: artist.musicbrainzId,
               ),
               kind: SidebarShows.artists,
+              menu: (context) => artistMenu(
+                context,
+                ref,
+                ArtistPlace(
+                  name: artist.name,
+                  catalogId: artist.id,
+                  musicbrainzId: artist.musicbrainzId,
+                ),
+                following: artist.following,
+              ),
             ),
     ];
 
@@ -1191,49 +1212,52 @@ class _LibraryRow extends ConsumerWidget {
     return _FoldedTooltip(
       fold: fold,
       message: item.title,
-      child: InkWell(
-        onTap: () => openInLibrary(ref, item.place),
-        borderRadius: BorderRadius.circular(Radii.cover),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            fold.lerp(
+      child: ContextMenuArea(
+        entries: item.menu,
+        child: InkWell(
+          onTap: () => openInLibrary(ref, item.place),
+          borderRadius: BorderRadius.circular(Radii.cover),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              fold.lerp(
+                Space.sm,
+                (SidebarLayout.collapsedWidth - _MarkedArt._size) / 2,
+              ),
               Space.sm,
-              (SidebarLayout.collapsedWidth - _MarkedArt._size) / 2,
+              Space.sm,
+              Space.sm,
             ),
-            Space.sm,
-            Space.sm,
-            Space.sm,
-          ),
-          child: Row(
-            children: [
-              _MarkedArt(art: item.art, playing: playing),
-              Expanded(
-                child: fold.unfoldedOnly(
-                  Padding(
-                    padding: const EdgeInsets.only(left: Space.md),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            color: playing != null ? colors.accent : null,
+            child: Row(
+              children: [
+                _MarkedArt(art: item.art, playing: playing),
+                Expanded(
+                  child: fold.unfoldedOnly(
+                    Padding(
+                      padding: const EdgeInsets.only(left: Space.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: playing != null ? colors.accent : null,
+                            ),
                           ),
-                        ),
-                        Text(
-                          item.detail,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
+                          Text(
+                            item.detail,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

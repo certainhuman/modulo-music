@@ -232,12 +232,14 @@ class ListMenuButton extends StatelessWidget {
 }
 
 /// "Play next" and "Add to queue", for [what]: its songs, as [items] gives
-/// them once asked for. Either says if none of it can be played now.
+/// them once asked for. Either says if none of it can be played now. Not
+/// [enabled], they are grayed out, as where the songs are the server's.
 List<MenuEntry> queueEntries(
   BuildContext context,
   WidgetRef ref, {
   required String what,
   required FutureOr<List<QueueItem>> Function() items,
+  bool enabled = true,
 }) {
   Future<void> queue({required bool next}) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -261,11 +263,13 @@ List<MenuEntry> queueEntries(
       'Play next',
       () => unawaited(queue(next: true)),
       icon: playNextIcon,
+      enabled: enabled,
     ),
     MenuAction(
       'Add to queue',
       () => unawaited(queue(next: false)),
       icon: addToQueueIcon,
+      enabled: enabled,
     ),
   ];
 }

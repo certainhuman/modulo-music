@@ -37,6 +37,8 @@ import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/widgets/settling_width.dart';
+import 'package:modulo/features/artist/artist_actions.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// The least the search field is given beside the chips, in a window on its
 /// side, at the text's usual size: room for a few words.
@@ -630,29 +632,49 @@ class _ArtistTile extends ConsumerWidget {
         (results) => results.value?.items.take(3).contains(artist) ?? false,
       ),
     );
-    return ListTile(
-      leading: ArtTakeoff(
-        size: 52,
+    final place = ArtistPlace(
+      name: artist.name,
+      musicbrainzId: artist.musicbrainzId,
+    );
+    List<MenuEntry> menu(BuildContext context) =>
+        artistMenu(context, ref, place);
+    final subject = MenuSubject(
+      title: artist.name,
+      detail: about.isEmpty ? null : Text(about),
+      art: ArtImage(
+        source: likely ? ArtSource.artist(artist.musicbrainzId) : null,
+        size: 44,
+        icon: Icons.person,
         circle: true,
-        picture: (size, standIn) => ArtImage(
-          source: likely ? ArtSource.artist(artist.musicbrainzId) : null,
-          size: size,
-          icon: Icons.person,
-          circle: true,
-          standIn: standIn,
-        ),
       ),
-      title: Text(artist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: about.isEmpty
-          ? null
-          : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
-      onTap: () {
-        ArtTakeoff.from(context);
-        openPlace(
-          ref,
-          ArtistPlace(name: artist.name, musicbrainzId: artist.musicbrainzId),
-        );
-      },
+    );
+    return ContextMenuArea(
+      entries: menu,
+      subject: subject,
+      longPress: false,
+      child: ListTile(
+        leading: ArtTakeoff(
+          size: 52,
+          circle: true,
+          picture: (size, standIn) => ArtImage(
+            source: likely ? ArtSource.artist(artist.musicbrainzId) : null,
+            size: size,
+            icon: Icons.person,
+            circle: true,
+            standIn: standIn,
+          ),
+        ),
+        title: Text(artist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: about.isEmpty
+            ? null
+            : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
+        onTap: () {
+          ArtTakeoff.from(context);
+          openPlace(ref, place);
+        },
+        onLongPress: () =>
+            showMenuAt(context, centerOf(context), menu, subject: subject),
+      ),
     );
   }
 }

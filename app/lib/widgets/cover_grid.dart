@@ -201,6 +201,7 @@ class CoverTile extends StatefulWidget {
     this.titleLines = 2,
     this.menu,
     this.menuTooltip = 'More',
+    this.menuButton = true,
     this.onPlay,
     this.picture,
   });
@@ -225,6 +226,10 @@ class CoverTile extends StatefulWidget {
   final int titleLines;
   final CoverMenu? menu;
   final String menuTooltip;
+
+  /// Whether its [menu] has a button beside the title, as well as a right
+  /// click and a long press. Without, a round cover's title stays centered.
+  final bool menuButton;
 
   /// Plays what it is of without opening it.
   final VoidCallback? onPlay;
@@ -251,9 +256,22 @@ class _CoverTileState extends State<CoverTile> {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final menu = widget.menu;
-    final centered = widget.circle && menu == null;
+    final centered = widget.circle && (menu == null || !widget.menuButton);
     final onPlay = widget.onPlay;
     final quick = Motion.reduced(context) ? Duration.zero : Motion.hover;
+    // Made as a menu opens.
+    MenuSubject subject() => MenuSubject(
+      title: widget.title,
+      detail: widget.detail.isEmpty ? null : Text(widget.detail),
+      art:
+          widget.picture?.call(44, null) ??
+          ArtImage(
+            source: widget.art,
+            size: 44,
+            icon: widget.icon,
+            circle: widget.circle,
+          ),
+    );
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -263,7 +281,12 @@ class _CoverTileState extends State<CoverTile> {
         bindings: {
           if (menu != null)
             for (final key in contextMenuKeys)
-              key: () => showMenuAt(context, centerOf(context), menu),
+              key: () => showMenuAt(
+                context,
+                centerOf(context),
+                menu,
+                subject: subject(),
+              ),
         },
         child: AnimatedContainer(
           duration: quick,
@@ -279,11 +302,20 @@ class _CoverTileState extends State<CoverTile> {
             },
             onLongPress: menu == null
                 ? null
-                : () => showMenuAt(context, centerOf(context), menu),
+                : () => showMenuAt(
+                    context,
+                    centerOf(context),
+                    menu,
+                    subject: subject(),
+                  ),
             onSecondaryTapUp: menu == null
                 ? null
-                : (details) =>
-                      showMenuAt(context, details.globalPosition, menu),
+                : (details) => showMenuAt(
+                    context,
+                    details.globalPosition,
+                    menu,
+                    subject: subject(),
+                  ),
             borderRadius: BorderRadius.circular(Radii.card),
             child: Padding(
               padding: const EdgeInsets.all(CoverTile.padding),
@@ -387,7 +419,9 @@ class _CoverTileState extends State<CoverTile> {
                         ),
                       ),
                       // On a phone the cover opens the same menu when held.
-                      if (menu != null && !isPhone(context))
+                      if (menu != null &&
+                          widget.menuButton &&
+                          !isPhone(context))
                         SizedBox.square(
                           dimension: 28,
                           child: MoreButton(

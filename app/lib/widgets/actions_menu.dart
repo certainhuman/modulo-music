@@ -18,7 +18,13 @@ sealed class MenuEntry {
 
 /// Something to do.
 class MenuAction extends MenuEntry {
-  const MenuAction(this.label, this.run, {this.icon, this.enabled = true});
+  const MenuAction(
+    this.label,
+    this.run, {
+    this.icon,
+    this.enabled = true,
+    this.brief,
+  });
 
   final String label;
   final VoidCallback run;
@@ -26,6 +32,16 @@ class MenuAction extends MenuEntry {
 
   /// Offered but grayed out, as what needs the server is while it is away.
   final bool enabled;
+
+  /// How things are going where it leads, in a few words, at its end.
+  final String? brief;
+}
+
+/// A line that only says something, as whose the account menu is.
+class MenuHeading extends MenuEntry {
+  const MenuHeading(this.label);
+
+  final String label;
 }
 
 /// Where one group ends and the next begins, on a desktop.
@@ -54,24 +70,38 @@ class MenuChooser extends MenuEntry {
   final bool enabled;
 }
 
+/// What a menu is of, shown over it on a phone: a song's, an album's or a
+/// playlist's name, what more there is to say, and its picture.
+class MenuSubject {
+  const MenuSubject({required this.title, this.detail, this.art});
+
+  final String title;
+  final Widget? detail;
+  final Widget? art;
+}
+
 /// A menu's entries, built as it opens, so each says what is so then.
 typedef MenuEntries = List<MenuEntry> Function(BuildContext context);
 
-/// [entries] as a phone shows them: words, no icons or lines.
-List<PopupMenuEntry<VoidCallback>> phoneMenuEntries(List<MenuEntry> entries) =>
-    [
-      for (final entry in entries)
-        ?switch (entry) {
-          MenuAction(:final label, :final run, :final enabled) => PopupMenuItem(
-            enabled: enabled,
-            value: run,
-            child: Text(label),
-          ),
-          MenuChooser(:final label, :final run, :final enabled) =>
-            PopupMenuItem(enabled: enabled, value: run, child: Text(label)),
-          MenuDivider() => null,
-        },
-    ];
+/// How things are going, in the accent, as the account menu says it.
+class _Brief extends StatelessWidget {
+  const _Brief(this.brief);
+
+  final String brief;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Text(
+      brief,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.labelMedium?.copyWith(
+        color: theme.colorScheme.primary,
+      ),
+    );
+  }
+}
 
 /// How a desktop menu looks: as dense as the system's own, on the color
 /// of the app's menus.
@@ -113,7 +143,9 @@ abstract final class DesktopMenu {
       textStyle: theme.textTheme.bodyMedium?.copyWith(
         fontWeight: FontWeight.w500,
       ),
-    );
+      // No ring, as the app's text buttons have where the keyboard is: a
+      // row is lit where it is, and one pointed at has the focus too.
+    ).copyWith(side: const WidgetStatePropertyAll(BorderSide.none));
   }
 
   /// [entries] as a desktop's menu rows. [close] closes the whole menu.
@@ -130,13 +162,28 @@ abstract final class DesktopMenu {
         case MenuDivider():
           // Only between groups: never first, last, or twice.
           divide = rows.isNotEmpty;
-        case MenuAction(:final label, :final run, :final icon, :final enabled):
+        case MenuHeading(:final label):
+          if (divide) rows.add(const _Divider());
+          divide = false;
+          rows.add(_Heading(label));
+        case MenuAction(
+          :final label,
+          :final run,
+          :final icon,
+          :final enabled,
+          :final brief,
+        ):
           if (divide) rows.add(const _Divider());
           divide = false;
           rows.add(
-            MenuItemButton(
-              style: style,
+            DesktopMenuItem(
               leadingIcon: _icon(icon),
+              trailing: brief == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(left: Space.lg),
+                      child: _Brief(brief),
+                    ),
               onPressed: enabled ? run : null,
               child: Text(label),
             ),
@@ -173,6 +220,91 @@ abstract final class DesktopMenu {
   );
 }
 
+/// A row of a desktop menu, or of a chooser beside one.
+///
+/// Pointed at, it takes the keyboard's focus, as a menu's rows do, so the
+/// arrow keys go on from it. When the pointer leaves it gives the focus
+/// back to its menu, as a desktop's own menus do, rather than staying lit
+/// after the pointer has gone elsewhere.
+class DesktopMenuItem extends StatefulWidget {
+  const DesktopMenuItem({
+    super.key,
+    required this.child,
+    this.leadingIcon,
+    this.trailing,
+    this.onPressed,
+    this.closeOnActivate = true,
+  });
+
+  final Widget child;
+  final Widget? leadingIcon;
+
+  /// At its end, as how things are going where it leads.
+  final Widget? trailing;
+
+  /// `null` while it cannot be chosen.
+  final VoidCallback? onPressed;
+  final bool closeOnActivate;
+
+  @override
+  State<DesktopMenuItem> createState() => _DesktopMenuItemState();
+}
+
+class _DesktopMenuItemState extends State<DesktopMenuItem> {
+  final _focus = FocusNode();
+
+  /// What it shows: pointed at, focused, and so on. Watched by tests.
+  final _states = WidgetStatesController();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _states.dispose();
+    super.dispose();
+  }
+
+  void _pointedAt(bool pointedAt) {
+    if (!pointedAt && _focus.hasPrimaryFocus) {
+      _focus.unfocus(disposition: UnfocusDisposition.scope);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => MenuItemButton(
+    style: DesktopMenu.item(context),
+    focusNode: _focus,
+    statesController: _states,
+    leadingIcon: widget.leadingIcon,
+    trailingIcon: widget.trailing,
+    closeOnActivate: widget.closeOnActivate,
+    onHover: _pointedAt,
+    onPressed: widget.onPressed,
+    child: widget.child,
+  );
+}
+
+/// A line of a desktop menu that only says something.
+class _Heading extends StatelessWidget {
+  const _Heading(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(
+      horizontal: Space.md,
+      vertical: Space.xs,
+    ),
+    child: Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodySmall
+          ?.copyWith(color: ModuloColors.of(context).textSecondary),
+    ),
+  );
+}
+
 class _Divider extends StatelessWidget {
   const _Divider();
 
@@ -184,7 +316,7 @@ class _Divider extends StatelessWidget {
 /// The "…" button: the rest of what can be done with what it is beside.
 ///
 /// On a desktop its menu hangs under it, and the keyboard moves about it;
-/// on a phone it is the menu a phone shows.
+/// on a phone it comes up from the foot of the screen.
 class MoreButton extends StatefulWidget {
   const MoreButton({
     super.key,
@@ -194,7 +326,19 @@ class MoreButton extends StatefulWidget {
     this.compact = false,
     this.enabled = true,
     this.onOpenChanged,
+    this.onOpen,
+    this.child,
+    this.subject,
   });
+
+  /// What the menu is of, over it on a phone.
+  final MenuSubject? subject;
+
+  /// Shown in place of the "…", as the account button's initial is.
+  final Widget? child;
+
+  /// Done as it opens, before its entries are made.
+  final VoidCallback? onOpen;
 
   final MenuEntries entries;
   final String tooltip;
@@ -225,16 +369,33 @@ class _MoreButtonState extends State<MoreButton> {
           )
         : null;
     const icon = Icon(Icons.more_horiz);
+    final child = widget.child;
+    // A phone's menu is a sheet from the foot of the screen.
     if (isPhone(context)) {
-      return PopupMenuButton<VoidCallback>(
+      void open() {
+        widget.onOpen?.call();
+        showPhoneMenu(context, widget.entries, subject: widget.subject);
+      }
+
+      if (child != null) {
+        return Semantics(
+          container: true,
+          child: Tooltip(
+            message: widget.tooltip,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: widget.enabled ? open : null,
+              child: child,
+            ),
+          ),
+        );
+      }
+      return IconButton(
         tooltip: widget.tooltip,
-        enabled: widget.enabled,
-        padding: widget.compact ? EdgeInsets.zero : const EdgeInsets.all(8),
-        icon: icon,
         iconSize: widget.iconSize,
         style: style,
-        onSelected: (run) => run(),
-        itemBuilder: (context) => phoneMenuEntries(widget.entries(context)),
+        icon: icon,
+        onPressed: widget.enabled ? open : null,
       );
     }
     return Semantics(
@@ -245,48 +406,59 @@ class _MoreButtonState extends State<MoreButton> {
         onOpen: () => widget.onOpenChanged?.call(true),
         onClose: () => widget.onOpenChanged?.call(false),
         menuChildren: DesktopMenu.rows(context, _entries, _menu.close),
-        builder: (context, menu, _) => IconButton(
-          tooltip: widget.tooltip,
-          iconSize: widget.iconSize,
-          style: style,
-          isSelected: menu.isOpen,
-          icon: icon,
-          onPressed: widget.enabled
-              ? () {
-                  if (menu.isOpen) {
-                    menu.close();
-                    return;
-                  }
-                  setState(() => _entries = widget.entries(context));
-                  menu.open();
-                }
-              : null,
-        ),
+        builder: (context, menu, _) {
+          void toggle() {
+            if (menu.isOpen) {
+              menu.close();
+              return;
+            }
+            widget.onOpen?.call();
+            setState(() => _entries = widget.entries(context));
+            menu.open();
+          }
+
+          if (child != null) {
+            // A node of its own for the tooltip, which is read after it as
+            // the menu is after the button: two such in one node leave one
+            // out of what the desktop engines are told.
+            return Semantics(
+              container: true,
+              child: Tooltip(
+                message: widget.tooltip,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: widget.enabled ? toggle : null,
+                  child: child,
+                ),
+              ),
+            );
+          }
+          return IconButton(
+            tooltip: widget.tooltip,
+            iconSize: widget.iconSize,
+            style: style,
+            isSelected: menu.isOpen,
+            icon: icon,
+            onPressed: widget.enabled ? toggle : null,
+          );
+        },
       ),
     );
   }
 }
 
 /// Shows a menu where the pointer is, or at the middle of what was long
-/// pressed: the same entries a row's or a cover's "…" offers.
+/// pressed: the same entries a row's or a cover's "…" offers. On a phone it
+/// comes up from the foot of the screen, saying what it is of: [subject].
 Future<void> showMenuAt(
   BuildContext context,
   Offset at,
-  MenuEntries entries,
-) async {
+  MenuEntries entries, {
+  MenuSubject? subject,
+}) async {
+  // On a phone, a sheet from the foot of the screen, under the thumb.
   if (isPhone(context)) {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final run = await showMenu<VoidCallback>(
-      context: context,
-      position: RelativeRect.fromRect(
-        at & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
-      items: phoneMenuEntries(entries(context)),
-    );
-    run?.call();
-    return;
+    return showPhoneMenu(context, entries, subject: subject);
   }
   final overlay = Overlay.of(context, rootOverlay: true);
   final box = overlay.context.findRenderObject()! as RenderBox;
@@ -321,6 +493,252 @@ Future<void> showMenuAt(
   overlay.insert(entry);
   WidgetsBinding.instance.addPostFrameCallback((_) => menu.open());
   return closed.future;
+}
+
+/// Opens [entries] where [child] is right-clicked or held, and from the
+/// keyboard, as on Windows, while something in it has the focus: the same
+/// menu its "…" opens, for what has none.
+class ContextMenuArea extends StatelessWidget {
+  const ContextMenuArea({
+    super.key,
+    required this.entries,
+    required this.child,
+    this.subject,
+    this.longPress = true,
+  });
+
+  /// `null` for no menu.
+  final MenuEntries? entries;
+  final Widget child;
+
+  /// Whether holding it opens the menu. Off where [child] does that itself,
+  /// as a [ListTile] should, so assistive technology hears of it with the
+  /// rest of the row.
+  final bool longPress;
+
+  /// What the menu is of, over it on a phone.
+  final MenuSubject? subject;
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = this.entries;
+    if (entries == null) return child;
+    return CallbackShortcuts(
+      bindings: {
+        for (final key in contextMenuKeys)
+          key: () =>
+              showMenuAt(context, centerOf(context), entries, subject: subject),
+      },
+      child: GestureDetector(
+        onSecondaryTapUp: (details) => showMenuAt(
+          context,
+          details.globalPosition,
+          entries,
+          subject: subject,
+        ),
+        onLongPress: longPress
+            ? () => showMenuAt(
+                context,
+                centerOf(context),
+                entries,
+                subject: subject,
+              )
+            : null,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Shows [entries] as a phone does: a sheet from the foot of the screen,
+/// under the thumb, saying what it is of, with a row for each.
+Future<void> showPhoneMenu(
+  BuildContext context,
+  MenuEntries entries, {
+  MenuSubject? subject,
+}) async {
+  final items = entries(context);
+  final media = MediaQuery.of(context);
+  // On a screen as short as a phone on its side, the rows are a little
+  // shorter and the sheet may reach the top, so that every row of the
+  // longest menus is on screen at once.
+  final short = media.size.height < 480;
+  final run = await showModalBottomSheet<VoidCallback>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: !short,
+    // No wider than a sheet usually is, on a phone on its side.
+    constraints: BoxConstraints(
+      maxWidth: 640,
+      maxHeight: short
+          ? media.size.height - media.padding.top
+          : media.size.height * 0.85,
+    ),
+    builder: (context) =>
+        _PhoneMenu(items: items, subject: subject, short: short),
+  );
+  run?.call();
+}
+
+class _PhoneMenu extends StatelessWidget {
+  const _PhoneMenu({required this.items, this.subject, this.short = false});
+
+  final List<MenuEntry> items;
+  final MenuSubject? subject;
+
+  /// On a short screen: shorter rows, thinner lines, and no handle.
+  final bool short;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final subject = this.subject;
+    final rows = <Widget>[];
+    var divide = false;
+    Widget row({
+      required String label,
+      required IconData? icon,
+      required VoidCallback? onTap,
+      Widget? trailing,
+    }) => InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        height: short ? 40 : 48,
+        child: Row(
+          children: [
+            const SizedBox(width: Space.xl),
+            Icon(
+              icon,
+              size: 22,
+              color: onTap == null ? colors.textMuted : colors.textSecondary,
+            ),
+            const SizedBox(width: Space.lg),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  color: onTap == null ? colors.textMuted : null,
+                ),
+              ),
+            ),
+            ?trailing,
+            const SizedBox(width: Space.lg),
+          ],
+        ),
+      ),
+    );
+    for (final entry in items) {
+      switch (entry) {
+        case MenuDivider():
+          divide = rows.isNotEmpty;
+        case MenuHeading(:final label):
+          if (subject == null && rows.isEmpty) {
+            rows.add(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.xl,
+                  0,
+                  Space.xl,
+                  Space.sm,
+                ),
+                child: Text(label, style: theme.textTheme.titleSmall),
+              ),
+            );
+            divide = true;
+          }
+        case MenuAction(
+          :final label,
+          :final run,
+          :final icon,
+          :final enabled,
+          :final brief,
+        ):
+          if (divide) rows.add(Divider(height: short ? 1 : Space.sm + 1));
+          divide = false;
+          rows.add(
+            row(
+              label: label,
+              icon: icon,
+              onTap: enabled ? () => Navigator.of(context).pop(run) : null,
+              trailing: brief == null ? null : Flexible(child: _Brief(brief)),
+            ),
+          );
+        case MenuChooser(:final label, :final icon, :final run, :final enabled):
+          if (divide) rows.add(Divider(height: short ? 1 : Space.sm + 1));
+          divide = false;
+          rows.add(
+            row(
+              label: label,
+              icon: icon,
+              onTap: enabled ? () => Navigator.of(context).pop(run) : null,
+              trailing: Icon(Icons.chevron_right, color: colors.textSecondary),
+            ),
+          );
+      }
+    }
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Where the handle would be.
+          if (short) const SizedBox(height: Space.md),
+          if (subject != null) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Space.xl,
+                0,
+                Space.xl,
+                Space.md,
+              ),
+              child: Row(
+                children: [
+                  if (subject.art case final art?) ...[
+                    art,
+                    const SizedBox(width: Space.md),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          subject.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (subject.detail case final detail?)
+                          DefaultTextStyle.merge(
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            child: detail,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+          ],
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.only(bottom: Space.sm),
+              children: rows,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The keys that open the menu of what has the keyboard's focus, as on

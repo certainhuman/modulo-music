@@ -10,8 +10,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -51,18 +53,29 @@ double _shown(WidgetTester tester, String title) => tester
     )
     .opacity;
 
-/// What is labelled in the row of a menu that has the keyboard's focus.
+/// The label of the menu row that has the keyboard's focus, if one has.
 String? _focused(WidgetTester tester) {
   final context = FocusManager.instance.primaryFocus?.context;
-  if (context == null) return null;
-  final texts = find.descendant(
-    of: find.byElementPredicate((element) => element == context),
-    matching: find.byType(Text),
-  );
-  return texts.evaluate().isEmpty
-      ? null
-      : (texts.evaluate().first.widget as Text).data;
+  final row = context?.findAncestorWidgetOfExactType<MenuItemButton>();
+  return switch (row?.child) {
+    Text(:final data) => data,
+    _ => null,
+  };
 }
+
+/// The labels of the menu rows that are lit, pointed at or focused.
+List<String?> _lit(WidgetTester tester) => [
+  for (final row in tester.widgetList<MenuItemButton>(
+    find.byType(MenuItemButton),
+  ))
+    if (row.statesController?.value case final states?
+        when states.contains(WidgetState.hovered) ||
+            states.contains(WidgetState.focused))
+      switch (row.child) {
+        Text(:final data) => data,
+        _ => null,
+      },
+];
 
 /// A mouse, pointing at things and clicking them as a person would: it
 /// comes to rest first, so what shows on hover has shown.
@@ -396,6 +409,32 @@ void main() {
       expect(_queued(tester), ['Paranoid Android']);
     });
 
+    testWidgets('no row stays lit once the pointer leaves the menu', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, server: _withPlaylists());
+      await _openOkComputer(tester);
+      final mouse = await _Mouse.plugIn(tester);
+
+      await mouse.click(_more('Paranoid Android'));
+      await mouse.pointAt(_item('Add to queue'));
+      expect(_focused(tester), 'Add to queue');
+      expect(_lit(tester), ['Add to queue']);
+      await mouse.pointAt(_item('Start radio'));
+      expect(_lit(tester), ['Start radio']);
+
+      // Off the menu, onto the page.
+      await mouse.moveTo(tester.getCenter(find.text('OK Computer').first));
+      expect(_item('Add to queue'), findsOneWidget);
+      expect(_lit(tester), isEmpty);
+      expect(_focused(tester), isNull);
+
+      // The keyboard still moves about it, from the top.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(_focused(tester), 'Play next');
+    });
+
     testWidgets("a track's … shows when the keyboard gets to it", (
       tester,
     ) async {
@@ -484,9 +523,200 @@ void main() {
     });
   });
 
+  group('beyond tracks and albums, on a desktop', () {
+    testWidgets("the account button's menu is a desktop menu like the rest", (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop);
+      final mouse = await _Mouse.plugIn(tester);
+
+      // Its ink is round, as the button is.
+      final account = find.byTooltip('Account').first;
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(of: account, matching: find.byType(InkWell)),
+            )
+            .customBorder,
+        isA<CircleBorder>(),
+      );
+      // Open the frame after the click, all at once.
+      await mouse.pointAt(account);
+      await tester.tap(account);
+      await tester.pump();
+      expect(_item('Settings'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: _item('Settings'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is FadeTransition && widget.opacity.value < 1,
+          ),
+        ),
+        findsNothing,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('admin, administrator'), findsOneWidget);
+      _expectInOrder(tester, [
+        'Devices',
+        'Listen party',
+        'Upgrades',
+        'Shared links',
+        'Administration',
+        'Settings',
+        'Sign out',
+      ]);
+      expect(tester.getSize(_item('Settings')).height, DesktopMenu.rowHeight);
+      expect(
+        find.descendant(
+          of: _item('Settings'),
+          matching: find.byIcon(Icons.settings_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(PopupMenuItem<VoidCallback>), findsNothing);
+
+      // Left for the page, it lights nothing.
+      await mouse.pointAt(_item('Upgrades'));
+      await mouse.moveTo(const Offset(400, 400));
+      expect(_lit(tester), isEmpty);
+
+      await mouse.click(_item('Settings'));
+      expect(_item('Sign out'), findsNothing);
+      expect(find.text('Core version'), findsOneWidget);
+    });
+
+    testWidgets("a playlist's row has its menu: by its …, or a right click", (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final running = server.addPlaylist('Running');
+      server.addPlaylist('Dinner', [paranoidAndroidTrackId]);
+      await pumpApp(
+        tester,
+        desktop,
+        server: server,
+        libraryView: LibraryView.playlists,
+      );
+      final mouse = await _Mouse.plugIn(tester);
+
+      await mouse.rightClick(tester.getCenter(find.text('Dinner')));
+      _expectInOrder(tester, [
+        'Play',
+        'Shuffle',
+        'Play next',
+        'Add to queue',
+        'Start radio',
+        'Share link',
+        'Download',
+        'Rename',
+        'Share…',
+        'Delete',
+      ]);
+      await mouse.click(_item('Add to queue'));
+      expect(_queued(tester), ['Paranoid Android']);
+
+      await mouse.click(
+        find.descendant(
+          of: _row('Running'),
+          matching: find.byTooltip('Playlist options'),
+        ),
+      );
+      await mouse.click(_item('Rename'));
+      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Jog');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+      await tester.pumpAndSettle();
+      expect(running.name, 'Jog');
+
+      // The favorites too, with what can be done with them.
+      await mouse.rightClick(tester.getCenter(find.text('Favorite songs')));
+      _expectInOrder(tester, ['Play', 'Shuffle', 'Play next', 'Add to queue']);
+      expect(_item('Rename'), findsNothing);
+    });
+
+    testWidgets('an artist has a menu by a right click, with no … on their '
+        'photo', (tester) async {
+      final server = FakeServer()..playCounts[paranoidAndroidTrackId] = 3;
+      await pumpApp(
+        tester,
+        desktop,
+        server: server,
+        libraryView: LibraryView.artists,
+      );
+      final mouse = await _Mouse.plugIn(tester);
+      final photo = find
+          .ancestor(
+            of: find.text('Radiohead'),
+            matching: find.byType(CoverTile),
+          )
+          .first;
+      expect(
+        find.descendant(of: photo, matching: find.byTooltip('More')),
+        findsNothing,
+      );
+
+      await mouse.rightClick(tester.getCenter(photo));
+      _expectInOrder(tester, [
+        'Play their popular songs',
+        'Play next',
+        'Add to queue',
+        'Start radio',
+        'Follow',
+      ]);
+      await mouse.click(_item('Play their popular songs'));
+      expect(_queued(tester), ['Paranoid Android']);
+
+      await mouse.rightClick(tester.getCenter(photo));
+      await mouse.click(_item('Follow'));
+      expect(server.followingOf('admin'), contains(radioheadArtistId));
+      await mouse.rightClick(tester.getCenter(photo));
+      expect(_item('Unfollow'), findsOneWidget);
+    });
+
+    testWidgets("the sidebar's rows open their menus: a right click, or the "
+        'menu key', (tester) async {
+      final server = FakeServer()
+        ..addPlaylist('Dinner', [paranoidAndroidTrackId]);
+      server.followingOf('admin').add(radioheadArtistId);
+      await pumpApp(tester, desktop, server: server, sidebarFolded: false);
+      final mouse = await _Mouse.plugIn(tester);
+      Finder inSidebar(String name) => find
+          .descendant(of: find.byType(Sidebar), matching: find.text(name))
+          .first;
+
+      await mouse.rightClick(tester.getCenter(inSidebar('Dinner')));
+      expect(_item('Rename'), findsOneWidget);
+      await mouse.click(_item('Add to queue'));
+      expect(_queued(tester), ['Paranoid Android']);
+
+      // An album, from the keyboard.
+      Focus.of(tester.element(inSidebar('OK Computer'))).requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+      expect(_item('Remove from library'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(_item('Remove from library'), findsNothing);
+
+      // An artist followed.
+      await mouse.rightClick(tester.getCenter(inSidebar('Radiohead')));
+      expect(_item('Unfollow'), findsOneWidget);
+    });
+  });
+
   group('on a phone', () {
-    testWidgets('a held row shows the menu a phone shows, and Add to '
-        'playlist is the sheet under the thumb', (tester) async {
+    /// The sheet a phone's menu comes up in.
+    Finder inSheet(Finder what) =>
+        find.descendant(of: find.byType(BottomSheet), matching: what);
+
+    /// A row of the sheet, by its label.
+    Finder sheetRow(String label) => find
+        .ancestor(of: inSheet(find.text(label)), matching: find.byType(InkWell))
+        .first;
+
+    testWidgets('a held row brings its menu up from the foot of the screen, '
+        'saying what it is of', (tester) async {
       final server = _withPlaylists();
       final running = server.playlists.firstWhere((p) => p.name == 'Running');
       await pumpApp(tester, phone, server: server);
@@ -494,13 +724,35 @@ void main() {
 
       await tester.longPress(find.text('Paranoid Android'));
       await tester.pumpAndSettle();
-      // Words alone, as before.
-      expect(find.byType(MenuItemButton), findsNothing);
-      expect(find.byType(PopupMenuItem<VoidCallback>), findsWidgets);
-      expect(find.byIcon(Icons.playlist_add), findsNothing);
-      expect(find.byType(Divider), findsNothing);
 
-      await tester.tap(find.text('Add to playlist'));
+      // Under the thumb: over the tabs, down to the foot of the screen.
+      final sheet = find.byType(BottomSheet);
+      expect(sheet, findsOneWidget);
+      expect(tester.getBottomLeft(sheet).dy, phone.height);
+      // What it is of, over the rows.
+      expect(inSheet(find.text('Paranoid Android')), findsOneWidget);
+      expect(
+        tester.getTopLeft(inSheet(find.text('Paranoid Android'))).dy,
+        lessThan(tester.getTopLeft(sheetRow('Play next')).dy),
+      );
+      // Rows a finger can hit, with icons, in the order a desktop has.
+      expect(tester.getSize(sheetRow('Play next')).height, 48);
+      expect(inSheet(find.byIcon(Icons.playlist_add)), findsOneWidget);
+      for (final (above, below) in [
+        ('Play next', 'Add to queue'),
+        ('Start radio', 'Add to playlist'),
+        ('Add to playlist', 'Go to artist'),
+      ]) {
+        expect(
+          tester.getTopLeft(sheetRow(above)).dy,
+          lessThan(tester.getTopLeft(sheetRow(below)).dy),
+        );
+      }
+      expect(find.byType(MenuItemButton), findsNothing);
+      expect(find.byType(PopupMenuItem<VoidCallback>), findsNothing);
+
+      // Add to playlist goes on to the playlists.
+      await tester.tap(sheetRow('Add to playlist'));
       await tester.pumpAndSettle();
       expect(find.text('Add "Paranoid Android" to'), findsOneWidget);
       expect(tester.getBottomLeft(find.byType(BottomSheet)).dy, phone.height);
@@ -512,6 +764,71 @@ void main() {
         find.text('Added "Paranoid Android" to "Running".'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a row of the sheet does what it says, and the sheet goes', (
+      tester,
+    ) async {
+      await pumpApp(tester, phone, server: _withPlaylists());
+      await _openOkComputer(tester);
+
+      await tester.longPress(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      await tester.tap(sheetRow('Add to queue'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(_queued(tester), ['Paranoid Android']);
+    });
+
+    testWidgets("a playlist's and an artist's menus are sheets too", (
+      tester,
+    ) async {
+      await pumpApp(
+        tester,
+        phone,
+        server: _withPlaylists(),
+        libraryView: LibraryView.playlists,
+      );
+
+      await tester.longPress(find.text('Dinner'));
+      await tester.pumpAndSettle();
+      expect(inSheet(find.text('Dinner')), findsOneWidget);
+      expect(inSheet(find.text('1 track')), findsOneWidget);
+      expect(sheetRow('Rename'), findsOneWidget);
+      await tester.tapAt(const Offset(200, 20));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+
+      await tester.tap(find.text('Artists').first);
+      await tester.pumpAndSettle();
+      await tester.longPress(
+        find
+            .ancestor(
+              of: find.text('Radiohead'),
+              matching: find.byType(CoverTile),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(inSheet(find.text('Radiohead')), findsOneWidget);
+      expect(sheetRow('Play their popular songs'), findsOneWidget);
+    });
+
+    testWidgets("the account button's menu is a sheet, with whose it is", (
+      tester,
+    ) async {
+      await pumpApp(tester, phone);
+      await tester.tap(find.byTooltip('Account').first);
+      await tester.pumpAndSettle();
+
+      expect(inSheet(find.text('admin, administrator')), findsOneWidget);
+      expect(inSheet(find.byIcon(Icons.settings_outlined)), findsOneWidget);
+      expect(find.byType(PopupMenuItem<VoidCallback>), findsNothing);
+      await tester.tap(sheetRow('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('Playback'), findsWidgets);
     });
   });
 }

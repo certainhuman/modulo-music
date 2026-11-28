@@ -1045,10 +1045,13 @@ in memory with its party, and under the same allowance. Its page says
 says whose party it is. The page keeps a live connection, which gives it
 a key, and only with that key is any audio sent, once **Listen** is
 pressed: the song playing, the one before it and the next two, nothing else
-of the host's queue. Up to 20 listen by one link at once; the 21st is told
-it is full. When the link ends, whether the host takes it back or the
-party ends, pages open on it say so at once and stop; one that could not
-hear it (the server restarted, say) finds out as it connects again.
+of the host's queue. Beside **Listen**, how loud: a slider and mute, kept
+in the browser for the next party. A phone has none: its own buttons do
+it, and an iPhone lets no page set it. Up to 20 listen by one link at
+once; the 21st is told it is full. When the link ends, whether the host
+takes it back or the party ends, pages open on it say so at once and
+stop; one that could not hear it (the server restarted, say) finds out
+as it connects again.
 
 | Route | |
 |---|---|

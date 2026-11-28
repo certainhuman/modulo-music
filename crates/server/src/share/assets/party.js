@@ -5,6 +5,10 @@
   const data = JSON.parse(document.getElementById("party-data").textContent);
   const LISTEN = "M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z";
   const STOP = "M6 6h12v12H6z";
+  const VOL_ON = "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z";
+  const VOL_OFF = "M16.5 12A4.5 4.5 0 0 0 14 8v2.18l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12a9 9 0 0 0-7-8.77v2.06A7 7 0 0 1 19 12zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z";
+  // Where this browser keeps how loud, for this party and the next.
+  const VOLUME_KEY = "modulo.volume";
   // Further from the host than this, and the song is moved to where the
   // host is.
   const DRIFT_MS = 1500;
@@ -63,7 +67,9 @@
   function setButton(on) {
     join.classList.toggle("on", on);
     join.querySelector("path").setAttribute("d", on ? STOP : LISTEN);
-    join.querySelector(".label").textContent = on ? "Stop listening" : "Listen";
+    // "Stop", short, so Lyrics and the volume still fit beside it.
+    join.querySelector(".label").textContent = on ? "Stop" : "Listen";
+    join.setAttribute("aria-label", on ? "Stop listening" : "Listen");
   }
 
   function say(text) {
@@ -106,7 +112,7 @@
     if (!frame.host_online) say("Waiting for the host");
     else if (!song) say("Nothing playing yet");
     else if (!listening) say(key ? "" : "Connecting…");
-    // Listening needs no saying: the button says Stop listening.
+    // Listening needs no saying: the button says Stop.
     else say(frame.playing ? "" : "The host has paused");
     if ("mediaSession" in navigator && song) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -204,6 +210,52 @@
     render();
   }
 
+  /// How loud, where the browser lets a page say: not on an iPhone, whose
+  /// own buttons are the only volume, so none is shown there.
+  function volume() {
+    const slider = $("vol");
+    const mute = $("mute");
+    if (!slider || !mute) return;
+    audio.volume = 0.5;
+    const settable = audio.volume === 0.5;
+    audio.volume = 1;
+    if (!settable) return;
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem(VOLUME_KEY)); } catch { kept = null; }
+    if (kept && Number.isFinite(kept.level)) audio.volume = Math.min(1, Math.max(0, kept.level));
+    audio.muted = Boolean(kept && kept.muted);
+    const draw = () => {
+      const silent = audio.muted || audio.volume === 0;
+      const level = silent ? 0 : Math.round(audio.volume * 100);
+      slider.value = level;
+      slider.style.setProperty("--p", level + "%");
+      mute.querySelector("path").setAttribute("d", silent ? VOL_OFF : VOL_ON);
+      mute.setAttribute("aria-label", silent ? "Unmute" : "Mute");
+    };
+    const keep = () => {
+      try { localStorage.setItem(VOLUME_KEY, JSON.stringify({ level: audio.volume, muted: audio.muted })); } catch { /* not kept */ }
+    };
+    slider.addEventListener("input", () => {
+      audio.volume = Number(slider.value) / 100;
+      audio.muted = false;
+      draw();
+      keep();
+    });
+    // Muted, the slider shows nothing; unmuted, it is back where it was.
+    mute.addEventListener("click", () => {
+      if (audio.muted || audio.volume === 0) {
+        audio.muted = false;
+        if (audio.volume === 0) audio.volume = 0.5;
+      } else {
+        audio.muted = true;
+      }
+      draw();
+      keep();
+    });
+    draw();
+    $("volume").hidden = false;
+  }
+
   join.addEventListener("click", () => listen(!listening));
   audio.addEventListener("ended", () => { playingId = null; });
   // Paused from elsewhere (headphones, the lock screen, the browser's own
@@ -231,6 +283,7 @@
   setInterval(follow, 2000);
 
   setButton(false);
+  volume();
   thumbs();
   connect();
 })();

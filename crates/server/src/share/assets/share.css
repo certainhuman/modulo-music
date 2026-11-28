@@ -408,7 +408,19 @@ button svg, a svg { pointer-events: none; }
 .party .progress { flex: 1; height: 5px; border-radius: 3px; background: #4d4d4d; overflow: hidden; }
 .party .progress .fill { height: 100%; width: 0; background: var(--text); }
 .party .status { color: var(--text2); font-size: 13px; margin-left: 4px; }
-/* Listen, and once listening, Stop listening: not a player's play. */
+/* How loud: mute and a short slider at the end of the Listen row, what is
+   said moving under it. A phone has none: its own buttons do it. */
+.party .volume { display: inline-flex; align-items: center; flex: none; margin-left: auto; }
+.party .volume .icon-btn { width: 32px; height: 32px; }
+.party .volume .icon { width: 20px; height: 20px; }
+.party .volume .vol { width: 72px; }
+@media (min-width: 721px) {
+  .party .actions { flex-wrap: wrap; row-gap: 6px; }
+  .party .status { order: 1; flex-basis: 100%; margin-left: 2px; }
+  .party .status:empty { display: none; }
+}
+@media (max-width: 720px) { .party .volume { display: none !important; } }
+/* Listen, and once listening, Stop: not a player's play. */
 .listen {
   height: 48px; padding: 0 22px 0 16px; border-radius: 999px; flex: none;
   display: inline-flex; align-items: center; gap: 8px;

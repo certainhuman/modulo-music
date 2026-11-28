@@ -1019,7 +1019,7 @@ pub fn party_page(ctx: &PartyContext<'_>) -> String {
 <h1 class="title" id="party-title">{title}</h1>
 <div class="byline"><b id="party-artist">{artist}</b><span class="from" id="party-album">{album}</span></div>
 <div class="seek"><span class="time now">0:00</span><div class="progress" role="progressbar" aria-label="Position"><div class="fill"></div></div><span class="time all">{length}</span></div>
-<div class="actions"><button class="listen" id="join" disabled>{listen}<span class="label">Listen</span></button>{lyrics}<span class="status" id="party-status">Connecting…</span></div>
+<div class="actions"><button class="listen" id="join" disabled>{listen}<span class="label">Listen</span></button>{lyrics}<span class="status" id="party-status">Connecting…</span>{volume}</div>
 </div>
 </main>
 <section class="upnext"{hide_next}><div class="label">Up next</div><ol class="tracks" id="upnext" data-ids="{ids}">{next}</ol></section>
@@ -1041,9 +1041,19 @@ pub fn party_page(ctx: &PartyContext<'_>) -> String {
         listen = icon(HEADPHONES),
         lyrics_box = LYRICS_BOX,
         lyrics = lyrics_button(),
+        volume = party_volume(),
         icons = ICONS,
         hide_next = if ctx.songs.len() > 1 { "" } else { " hidden" },
         ids = escape(&ids),
+    )
+}
+
+/// A party page's volume: mute, and a slider, shown by its script where
+/// the browser lets a page set it (an iPhone does not).
+fn party_volume() -> String {
+    format!(
+        r#"<span class="volume" id="volume" hidden><button class="icon-btn" id="mute" aria-label="Mute">{}</button><input type="range" class="vol" id="vol" min="0" max="100" value="100" aria-label="Volume"></span>"#,
+        icon(VOLUME)
     )
 }
 
@@ -1193,6 +1203,11 @@ mod tests {
         assert!(html.contains(&format!("/s/_/lyrics.js?v={}", *ASSETS)));
         assert!(html.contains(r#"id="lyrics-btn""#) && html.contains(r#"id="lyrics""#));
         assert!(html.contains(r#""lyrics":"/s/q3XbV9fLk2RmT8wZpA4sNe7J/now/lyrics""#));
+        // Its volume, at the end of the Listen row, for the script to show.
+        assert!(html.contains(
+            r#"id="party-status">Connecting…</span><span class="volume" id="volume" hidden>"#
+        ));
+        assert!(html.contains(r#"id="vol" min="0" max="100""#) && html.contains(r#"id="mute""#));
         assert!(html.contains(r#"href="/s/_/icon.svg""#));
     }
 

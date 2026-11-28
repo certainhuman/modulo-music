@@ -255,13 +255,7 @@ void main() {
     await pumpApp(tester, desktop, server: server, sidebarFolded: false);
 
     // The sidebar's +.
-    await tester.tap(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is PopupMenuButton &&
-            widget.tooltip == 'Add to your library',
-      ),
-    );
+    await tester.tap(find.byTooltip('Add to your library'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add from a link'));
     await tester.pumpAndSettle();

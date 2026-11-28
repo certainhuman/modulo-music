@@ -338,7 +338,12 @@ class MoreButton extends StatefulWidget {
     this.onOpen,
     this.child,
     this.subject,
+    this.icon = Icons.more_horiz,
   });
+
+  /// What it shows: the "…" unless another icon says better what its menu
+  /// has, as a "+" for what can be added.
+  final IconData icon;
 
   /// What the menu is of, over it on a phone.
   final MenuSubject? subject;
@@ -377,7 +382,7 @@ class _MoreButtonState extends State<MoreButton> {
             padding: EdgeInsets.zero,
           )
         : null;
-    const icon = Icon(Icons.more_horiz);
+    final icon = Icon(widget.icon);
     final child = widget.child;
     // A phone's menu is a sheet from the foot of the screen.
     if (isPhone(context)) {

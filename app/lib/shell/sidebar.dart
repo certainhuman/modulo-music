@@ -856,23 +856,26 @@ class _Library extends ConsumerWidget {
           ),
           // Playlists and music from links are kept on the server.
           fold.unfoldedOnly(
-            PopupMenuButton<VoidCallback>(
+            MoreButton(
               tooltip: 'Add to your library',
+              icon: Icons.add,
               enabled: ref.watch(onlineProvider),
-              icon: const Icon(Icons.add),
-              onSelected: (run) => run(),
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: () => _newPlaylist(context, ref),
-                  child: const Text('New playlist'),
+              entries: (context) => [
+                MenuAction(
+                  'New playlist',
+                  () => _newPlaylist(context, ref),
+                  icon: Icons.playlist_add,
                 ),
-                PopupMenuItem(
-                  value: () => _newCollection(context, ref),
-                  child: const Text('New collection'),
+                MenuAction(
+                  'New collection',
+                  () => _newCollection(context, ref),
+                  icon: Icons.library_add_outlined,
                 ),
-                PopupMenuItem(
-                  value: () => showAddFromLink(context),
-                  child: const Text('Add from a link'),
+                const MenuDivider(),
+                MenuAction(
+                  'Add from a link',
+                  () => showAddFromLink(context),
+                  icon: Icons.add_link,
                 ),
               ],
             ),

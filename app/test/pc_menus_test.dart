@@ -833,6 +833,44 @@ void main() {
       expect(find.text('Recently added'), findsOneWidget);
     });
 
+    testWidgets("the sidebar's + opens a desktop menu like the rest, and "
+        'makes a playlist', (tester) async {
+      final server = FakeServer();
+      await pumpApp(tester, desktop, server: server, sidebarFolded: false);
+      final mouse = await _Mouse.plugIn(tester);
+
+      await mouse.click(find.byTooltip('Add to your library'));
+      _expectInOrder(tester, [
+        'New playlist',
+        'New collection',
+        'Add from a link',
+      ]);
+      expect(
+        tester.getSize(_item('New playlist')).height,
+        DesktopMenu.rowHeight,
+      );
+      expect(
+        find.descendant(
+          of: _item('New playlist'),
+          matching: find.byIcon(Icons.playlist_add),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(PopupMenuItem<VoidCallback>), findsNothing);
+
+      // Left for the page, it lights nothing.
+      await mouse.pointAt(_item('New collection'));
+      await mouse.moveTo(const Offset(700, 500));
+      expect(_lit(tester), isEmpty);
+
+      await mouse.click(_item('New playlist'));
+      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Slow');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+      expect(server.playlists.single.name, 'Slow');
+    });
+
     testWidgets("the sidebar's rows open their menus: a right click, or the "
         'menu key', (tester) async {
       final server = FakeServer()

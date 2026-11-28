@@ -103,8 +103,8 @@ class DesktopShell extends ConsumerWidget {
             child: _Sliding(
               panel: panel,
               page: ref.read(sidePanelSlidingProvider),
-              builder: (context, shown, open) {
-                final taken = _Sliding._all * open;
+              builder: (context, shown, at) {
+                final taken = _Sliding._all * Motion.leave.transform(at);
                 // What the top of the page keeps free at its end: for the
                 // account button, or for the window's buttons as far as
                 // they are over the page and not over the panel.
@@ -152,7 +152,7 @@ class DesktopShell extends ConsumerWidget {
                             minWidth: _Sliding.width,
                             maxWidth: _Sliding.width,
                             child: Opacity(
-                              opacity: _Sliding.shows.transform(open),
+                              opacity: _Sliding.shows.transform(at),
                               child: ownTitleBar
                                   ? NowPlayingPanel(
                                       panel: shown,
@@ -202,8 +202,9 @@ class _Sliding extends StatefulWidget {
   final RightPanel? panel;
   final ValueNotifier<WidthChange> page;
 
-  /// Given how far open it is, eased, from 0 to 1.
-  final Widget Function(BuildContext context, RightPanel? shown, double open)
+  /// Given how far along it is from closed, at 0, to open, at 1: in time,
+  /// not eased.
+  final Widget Function(BuildContext context, RightPanel? shown, double at)
   builder;
 
   /// How wide the panel is open.
@@ -212,9 +213,10 @@ class _Sliding extends StatefulWidget {
   /// What it takes of the row open, with the gap before it.
   static const _all = width + Space.sm;
 
-  /// How much of what is in it shows, by how far open it is: none while
-  /// only a sliver of it is.
-  static const shows = Interval(0.3, 1, curve: Curves.easeInOut);
+  /// How much of what is in it shows, by how far along it is: none while
+  /// only a sliver of it is open, and fading over most of the way, slowly
+  /// enough to be seen to.
+  static const shows = Interval(0.15, 0.8, curve: Curves.easeInOut);
 
   @override
   State<_Sliding> createState() => _SlidingState();
@@ -225,7 +227,7 @@ class _SlidingState extends State<_Sliding>
   // As long as the sidebar's movement, and eased as it is.
   late final _open = AnimationController(
     vsync: this,
-    duration: Motion.sheet,
+    duration: const Duration(milliseconds: 220),
     value: widget.panel == null ? 0 : 1,
   )..addListener(_tellPage);
 
@@ -293,6 +295,6 @@ class _SlidingState extends State<_Sliding>
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _open,
     builder: (context, _) =>
-        widget.builder(context, _open.value == 0 ? null : _shown, _eased),
+        widget.builder(context, _open.value == 0 ? null : _shown, _open.value),
   );
 }

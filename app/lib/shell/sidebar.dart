@@ -452,7 +452,7 @@ class _Folding extends StatefulWidget {
   final Widget Function(BuildContext context, _Fold fold) builder;
 
   /// How long the whole of it takes.
-  static const duration = Duration(milliseconds: 400);
+  static const duration = Duration(milliseconds: 280);
 
   @override
   State<_Folding> createState() => _FoldingState();
@@ -552,14 +552,14 @@ class _Fold {
   final bool folded;
 
   /// It sets off gently as the words go, and settles gently.
-  static const _moves = Interval(0.15, 1, curve: Curves.easeInOutCubic);
+  static const _moves = Interval(0.22, 1, curve: Curves.easeInOutCubic);
 
   /// The unfolded sidebar's words fade, slowly enough to be seen to, and
   /// are as good as gone by the time its edge reaches any of them; the
   /// folded one's chevron fades in as it settles. The other way about as
   /// it unfolds.
-  static const _unfoldedGoes = Interval(0, 0.4, curve: Curves.easeInOut);
-  static const _foldedComes = Interval(0.6, 1, curve: Curves.easeInOut);
+  static const _unfoldedGoes = Interval(0, 0.48, curve: Curves.easeInOut);
+  static const _foldedComes = Interval(0.52, 1, curve: Curves.easeInOut);
 
   bool get atRest => at == 0 || at == 1;
   bool get restsFolded => at == 1;

@@ -441,6 +441,7 @@ void main() {
       ];
       final page = find.byType(CurrentPage);
       final unfolded = width();
+      final way = unfolded - SidebarLayout.collapsedWidth;
       final iconsAt = icons();
       final pageBeside = tester.getSize(page).width;
       final pageEnd = tester.getRect(page).right;
@@ -491,7 +492,8 @@ void main() {
       expect(folding.last, SidebarLayout.collapsedWidth);
       for (var frame = 1; frame < folding.length; frame++) {
         expect(folding[frame], lessThanOrEqualTo(folding[frame - 1]));
-        expect(folding[frame - 1] - folding[frame], lessThan(32));
+        // No more than a quarter of the way in a frame.
+        expect(folding[frame - 1] - folding[frame], lessThan(way / 4));
       }
       // What goes, and what comes, fades over frames, rather than going at
       // once.
@@ -511,7 +513,7 @@ void main() {
       expect(unfolding.last, unfolded);
       for (var frame = 1; frame < unfolding.length; frame++) {
         expect(unfolding[frame], greaterThanOrEqualTo(unfolding[frame - 1]));
-        expect(unfolding[frame] - unfolding[frame - 1], lessThan(32));
+        expect(unfolding[frame] - unfolding[frame - 1], lessThan(way / 4));
       }
       expect(wordsFading, greaterThanOrEqualTo(6));
       expect(chevronFading, greaterThanOrEqualTo(6));
@@ -581,8 +583,9 @@ void main() {
           for (final MapEntry(key: title, value: (rect, shown))
               in now.entries) {
             final (was, wasShown) = before[title] ?? (rect, shown);
-            // Never a different size from one frame to the next.
-            expect(rect.width - was.width, lessThan(1), reason: title);
+            // Never a different size from one frame to the next, beyond
+            // the little a frame of the easing between them takes.
+            expect((rect.width - was.width).abs(), lessThan(2), reason: title);
             // One that moves far on the page is one faded out to move.
             if ((rect.center - was.center).distance > 40) {
               expect(math.min(shown, wasShown), lessThan(0.05), reason: title);
@@ -846,7 +849,9 @@ void main() {
               )
               .fold(1.0, (shown, opacity) => shown * opacity.opacity);
           // Nothing of it shows while only a sliver of it is open.
-          if ((pageEnd - end) / taken < 0.3) expect(shown, 0);
+          if ((pageEnd - end) / taken < 0.02) {
+            expect(shown, lessThan(0.01));
+          }
           if (shown > 0.02 && shown < 0.98) fading++;
         }
         return ends;
@@ -857,8 +862,8 @@ void main() {
       var onTheWay = 0;
       for (var frame = 1; frame < opening.length; frame++) {
         expect(opening[frame], lessThanOrEqualTo(opening[frame - 1]));
-        // No more than a sixth of the way in a frame.
-        expect(opening[frame - 1] - opening[frame], lessThan(taken / 6));
+        // No more than a quarter of the way in a frame.
+        expect(opening[frame - 1] - opening[frame], lessThan(taken / 4));
         if (opening[frame] < opening.first && opening[frame] > opening.last) {
           onTheWay++;
         }
@@ -874,7 +879,7 @@ void main() {
       onTheWay = 0;
       for (var frame = 1; frame < closing.length; frame++) {
         expect(closing[frame], greaterThanOrEqualTo(closing[frame - 1]));
-        expect(closing[frame] - closing[frame - 1], lessThan(taken / 6));
+        expect(closing[frame] - closing[frame - 1], lessThan(taken / 4));
         if (closing[frame] > closing.first && closing[frame] < closing.last) {
           onTheWay++;
         }

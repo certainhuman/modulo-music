@@ -2568,6 +2568,26 @@ class FakeServer {
         }
         devices.thisName = name;
         return _json({'id': FakeDeviceHub.thisDevice, 'name': name});
+      case ('DELETE', ['api', 'v1', 'devices', final id]) when devices.removes:
+        final device = devices.others[id];
+        if (device == null) {
+          return _error(404, 'not_found', 'no such device');
+        }
+        if (device['online'] == true || id == FakeDeviceHub.thisDevice) {
+          return _error(
+            409,
+            'device_online',
+            'the device is online, so it would come straight back',
+          );
+        }
+        devices.removed.add(id);
+        devices.others.remove(id);
+        devices.channel?.receive({
+          'type': 'device_removed',
+          'id': id,
+          'reason': 'removed',
+        });
+        return http.Response('', 204);
       case ('POST', ['api', 'v1', 'plays']):
         if (playsFailure case final status?) {
           return _error(status, 'unavailable', 'restarting');
@@ -3616,6 +3636,13 @@ class FakeDeviceHub {
     others[id] = device;
     channel?.receive({'type': 'device', 'device': device});
   }
+
+  /// Whether the server takes devices off the list, as servers before
+  /// 0.10 did not: they say there is no such address.
+  bool removes = true;
+
+  /// The devices the app took off the list, in order.
+  final removed = <String>[];
 
   /// The device was signed out.
   void remove(String id) {

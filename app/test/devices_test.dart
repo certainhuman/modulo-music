@@ -187,6 +187,175 @@ void main() {
     expect(find.textContaining(' ago'), findsNothing);
   });
 
+  testWidgets('a device gone can be removed in place, until it is back', (
+    tester,
+  ) async {
+    final server = FakeServer();
+    final hub = server.devices
+      ..setDevice(
+        'phone',
+        name: 'Galaxy S24',
+        platform: 'android',
+        state: fakePlayerState(),
+      )
+      ..setDevice(
+        'tablet',
+        name: 'Kitchen tablet',
+        platform: 'android',
+        online: false,
+        seenAgo: const Duration(days: 40),
+        state: fakePlayerState(playing: false),
+      )
+      ..setDevice(
+        'old-pc',
+        name: 'old-pc',
+        online: false,
+        seenAgo: const Duration(days: 90),
+        state: fakePlayerState(playing: false),
+      );
+    await pumpApp(tester, desktop, server: server);
+    await _openDevices(tester);
+    Finder removeOf(String id) => find.descendant(
+      of: find.byKey(ValueKey(id)),
+      matching: find.byTooltip("Remove until it's back"),
+    );
+    // Only those gone: one online would come straight back.
+    expect(find.byTooltip("Remove until it's back"), findsNWidgets(2));
+    expect(removeOf('phone'), findsNothing);
+
+    await tester.tap(removeOf('tablet'));
+    await tester.pump();
+    // At once, with nothing to confirm, and in no other words.
+    expect(find.text('Kitchen tablet'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(hub.removed, ['tablet']);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Kitchen tablet'), findsNothing);
+    expect(find.text('old-pc'), findsOneWidget);
+    expect(find.byTooltip("Remove until it's back"), findsOneWidget);
+
+    // Back as soon as it connects again, as any device online.
+    hub.setDevice(
+      'tablet',
+      name: 'Kitchen tablet',
+      platform: 'android',
+      state: fakePlayerState(),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kitchen tablet'), findsOneWidget);
+    expect(removeOf('tablet'), findsNothing);
+  });
+
+  testWidgets('a device the server will not remove is back, and why is said', (
+    tester,
+  ) async {
+    final server = FakeServer();
+    final hub = server.devices
+      ..removes = false
+      ..setDevice(
+        'tablet',
+        name: 'Kitchen tablet',
+        platform: 'android',
+        online: false,
+        seenAgo: const Duration(days: 40),
+        state: fakePlayerState(playing: false),
+      );
+    await pumpApp(tester, desktop, server: server);
+    await _openDevices(tester);
+    await tester.tap(find.byTooltip("Remove until it's back"));
+    await tester.pumpAndSettle();
+    expect(find.text('Kitchen tablet'), findsOneWidget);
+    expect(
+      find.text(
+        "Couldn't remove Kitchen tablet: this server is older than the app.",
+      ),
+      findsOneWidget,
+    );
+
+    // Online again by the time it is asked: that it is says why.
+    hub.removes = true;
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    hub.others['tablet']!['online'] = true;
+    await tester.tap(find.byTooltip("Remove until it's back"));
+    await tester.pumpAndSettle();
+    expect(hub.removed, isEmpty);
+    expect(find.text('Kitchen tablet'), findsOneWidget);
+    expect(find.textContaining("Couldn't remove"), findsNothing);
+  });
+
+  testWidgets('pointing at a device gone and its remove button keeps the '
+      'accessibility tree whole', (tester) async {
+    final server = FakeServer();
+    server.devices.setDevice(
+      'tablet',
+      name: 'Kitchen tablet',
+      platform: 'android',
+      online: false,
+      seenAgo: const Duration(days: 40),
+      state: fakePlayerState(playing: false),
+    );
+    await pumpApp(tester, desktop, server: server);
+    await _openDevices(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(640, 400));
+    addTearDown(mouse.removePointer);
+
+    for (final target in [
+      find.text('Kitchen tablet'),
+      find.byTooltip("Remove until it's back"),
+      find.byTooltip('Play "Lucky" here'),
+    ]) {
+      await mouse.moveTo(tester.getCenter(target.first));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.text("Remove until it's back"), findsNothing);
+    await mouse.moveTo(
+      tester.getCenter(find.byTooltip("Remove until it's back")),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(seconds: 1));
+    // Its tooltip says what it does, in full.
+    expect(find.text("Remove until it's back"), findsOneWidget);
+    await mouse.moveTo(const Offset(640, 400));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('on a phone, a device gone is removed from by the thumb', (
+    tester,
+  ) async {
+    final server = FakeServer();
+    server.devices.setDevice(
+      'tablet',
+      name: 'Kitchen tablet',
+      platform: 'android',
+      online: false,
+      seenAgo: const Duration(days: 40),
+      state: fakePlayerState(playing: false),
+    );
+    await pumpApp(tester, phone, server: server);
+    await tester.tap(find.byTooltip('Account').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Devices'));
+    await tester.pumpAndSettle();
+    final remove = find.descendant(
+      of: find.byType(FullPlayer),
+      matching: find.byTooltip("Remove until it's back"),
+    );
+    expect(remove, findsOneWidget);
+    // As large as a thumb needs, and at the foot, where a thumb reaches.
+    final button = find.ancestor(of: remove, matching: find.byType(IconButton));
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(button).width, greaterThanOrEqualTo(48));
+    expect(tester.getCenter(remove).dy, greaterThan(phone.height * 0.75));
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(server.devices.removed, ['tablet']);
+    expect(find.text('Kitchen tablet'), findsNothing);
+  });
+
   testWidgets('playing it here carries on from where the other device is, '
       'and pauses it there once it plays here', (tester) async {
     final server = FakeServer();

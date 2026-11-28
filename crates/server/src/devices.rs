@@ -283,6 +283,16 @@ pub enum Undelivered {
     NotAllowed,
 }
 
+/// What came of taking a device off its account's list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forgot {
+    Done,
+    /// The account has no device with that ID.
+    Unknown,
+    /// The device is connected, and would only come straight back.
+    Online,
+}
+
 impl Undelivered {
     pub fn code(self) -> &'static str {
         match self {
@@ -897,6 +907,58 @@ impl Devices {
         if hub.joined_by(account).is_some_and(|(_, on)| on == session) {
             hub.leave_party(account, None);
         }
+    }
+
+    /// Takes `session`, a device of `account` that is offline, off the
+    /// account's list: what it last played is forgotten, and the account's
+    /// other devices are told it has gone. It stays signed in, so it comes
+    /// back as usual if it connects again. A party it hosted ends, and one
+    /// the account listened to on it goes on without it.
+    pub async fn forget(&self, account: Uuid, session: Uuid) -> sqlx::Result<Forgot> {
+        let known: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM session WHERE id = ? AND account_id = ?")
+                .bind(session)
+                .bind(account)
+                .fetch_optional(&self.db)
+                .await?;
+        if known.is_none() {
+            return Ok(Forgot::Unknown);
+        }
+        self.load(account).await?;
+        {
+            let mut hub = self.lock();
+            let found = hub.accounts.entry(account).or_default();
+            if found
+                .devices
+                .get(&session)
+                .is_some_and(|device| device.connection.is_some())
+            {
+                return Ok(Forgot::Online);
+            }
+            if found.devices.remove(&session).is_some() {
+                let frame = json!({ "type": "device_removed", "id": session, "reason": "removed" })
+                    .to_string();
+                found.broadcast(&frame, None);
+            }
+            if let Some(id) = hub.hosted_by(session) {
+                hub.end_party(id, "host_gone");
+            }
+            if hub.joined_by(account).is_some_and(|(_, on)| on == session) {
+                hub.leave_party(account, None);
+            }
+        }
+        let mut tx = self.db.begin().await?;
+        for forget in [
+            "DELETE FROM playback_queue WHERE session_id = ?",
+            "DELETE FROM playback_state WHERE session_id = ?",
+        ] {
+            sqlx::query(forget)
+                .bind(session)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(Forgot::Done)
     }
 
     /// Forgets every session of `account` but `keep`, as after a password

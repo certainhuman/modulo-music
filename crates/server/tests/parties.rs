@@ -456,6 +456,24 @@ async fn a_party_waits_a_while_for_its_host_and_then_ends() {
 }
 
 #[tokio::test]
+async fn removing_a_hosts_device_ends_its_party_at_once() {
+    let h = Harness::start().await;
+    let (pc, pc_id, _, _, mut sam, _) = party_with_sam(&h, "host").await;
+    drop(pc);
+    receive_a(&mut sam, "party").await; // the host away
+    let (_phone, _, _) = h.connect(PHONE_TOKEN).await;
+    let response = reqwest::Client::new()
+        .delete(format!("http://{}/api/v1/devices/{pc_id}", h.address))
+        .bearer_auth(PHONE_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+    let ended = receive_a(&mut sam, "party_ended").await;
+    assert_eq!(ended["reason"], "host_gone");
+}
+
+#[tokio::test]
 async fn a_device_connecting_again_is_told_its_party() {
     let h = Harness::start().await;
     let (mut pc, _, party, code, sam, _) = party_with_sam(&h, "everyone").await;

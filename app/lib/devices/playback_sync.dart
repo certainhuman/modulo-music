@@ -685,12 +685,14 @@ class PlaybackSync {
         _devices = _devices.copyWith(
           devices: {..._devices.devices}..remove(id),
         );
+        // Taken off the list while offline, or else signed out.
+        final how = frame['reason'] == 'removed' ? 'removed' : 'signed out';
         if (_move case final move? when move.to?.id == id) {
-          _failed(move, 'It was signed out.');
+          _failed(move, 'It was $how.');
         }
         if (gone != null && _ref.read(playbackProvider).remote?.id == id) {
           _controller.controlThisDevice();
-          _say('${gone.name} was signed out. Back to this device.');
+          _say('${gone.name} was $how. Back to this device.');
         }
       case 'command':
         if (frame['action'] == _answerAction) {
@@ -1852,6 +1854,32 @@ class PlaybackSync {
           self.id: self.copyWith(name: renamed),
         },
       );
+    }
+  }
+
+  /// Takes [device], offline, off the account's list until it connects
+  /// again, as of now: should the server not take it, it is back, and
+  /// why is said.
+  Future<void> forget(RemoteDevice device) async {
+    final id = device.id;
+    final was = _devices.devices[id];
+    if (was == null || was.online) return;
+    _devices = _devices.copyWith(devices: {..._devices.devices}..remove(id));
+    try {
+      await _ref.read(serverApiProvider).removeDevice(id);
+    } on Object catch (error) {
+      // Heard of since, it stands as the server said.
+      if (_disposed || _devices.devices.containsKey(id)) return;
+      _devices = _devices.copyWith(devices: {..._devices.devices, id: was});
+      final name = was.name;
+      final said = switch (error) {
+        // Online again: that it is shows why.
+        ServerException(code: 'device_online') => null,
+        ServerException(code: 'not_found') =>
+          "Couldn't remove $name: this server is older than the app.",
+        _ => "Couldn't remove $name. $error",
+      };
+      if (said != null) _say(said);
     }
   }
 

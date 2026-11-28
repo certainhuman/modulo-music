@@ -214,6 +214,11 @@ class ServerApi {
     return renamed['name'] as String? ?? name;
   }
 
+  /// Takes another of the account's devices, one that is offline, off its
+  /// list until it connects again. It stays signed in.
+  Future<void> removeDevice(String id) =>
+      _send('DELETE', ['api', 'v1', 'devices', id]);
+
   // --- Accounts (administrators only) --------------------------------------
 
   Future<List<ManagedAccount>> accounts() async {

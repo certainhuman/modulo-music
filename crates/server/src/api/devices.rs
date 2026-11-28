@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
 use axum::http::header::{HOST, ORIGIN};
-use axum::http::{HeaderMap, HeaderName};
+use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,9 @@ use super::auth::SignedInByCookie;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::{self, CurrentSession};
-use crate::devices::{self, ConnectionId, DeviceView, Outgoing, PartyMode, PlayerState, Refused};
+use crate::devices::{
+    self, ConnectionId, DeviceView, Forgot, Outgoing, PartyMode, PlayerState, Refused,
+};
 
 /// The largest frame a device may send: a long queue, with room to spare.
 const MAX_FRAME: usize = 1 << 20;
@@ -95,6 +97,29 @@ pub async fn rename(
         id: session.id,
         name,
     }))
+}
+
+/// Takes one of the account's devices off its list until it connects
+/// again: what it last played is forgotten, and it stays signed in. Only
+/// for a device that is offline, as one online would come straight back.
+pub async fn remove(
+    State(state): State<AppState>,
+    Extension(session): Extension<CurrentSession>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let forgot = if id == session.id {
+        Forgot::Online
+    } else {
+        state.devices.forget(session.user.id, id).await?
+    };
+    match forgot {
+        Forgot::Done => Ok(StatusCode::NO_CONTENT),
+        Forgot::Unknown => Err(ApiError::NotFound("device")),
+        Forgot::Online => Err(ApiError::Conflict {
+            code: "device_online",
+            message: "the device is online, so it would come straight back",
+        }),
+    }
 }
 
 /// Opens the WebSocket a device keeps open while it runs.

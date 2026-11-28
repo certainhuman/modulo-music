@@ -570,6 +570,142 @@ async fn signing_out_closes_the_connection_and_tells_the_others() {
 }
 
 #[tokio::test]
+async fn an_offline_device_can_be_removed_until_it_connects_again() {
+    let h = Harness::start().await;
+    let (mut pc, _) = h.connect(ADMIN_TOKEN, "windows").await;
+    let (mut phone, welcome) = h.connect(PHONE_TOKEN, "android").await;
+    let phone_id = welcome["device_id"].as_str().unwrap().to_owned();
+    receive(&mut pc).await;
+    send(
+        &mut phone,
+        json!({"type": "state", "state": {"queue": [queue_entry("One")], "playing": true}}),
+    )
+    .await;
+    receive(&mut pc).await;
+    phone.close(None).await.unwrap();
+    assert_eq!(receive(&mut pc).await["device"]["online"], false);
+
+    let (status, body) = h
+        .http(
+            reqwest::Method::DELETE,
+            &format!("/devices/{phone_id}"),
+            ADMIN_TOKEN,
+            None,
+        )
+        .await;
+    assert_eq!(status, 204, "{body}");
+    let removed = receive(&mut pc).await;
+    assert_eq!(removed["type"], "device_removed");
+    assert_eq!(removed["id"], phone_id.as_str());
+    assert_eq!(removed["reason"], "removed");
+    let (_, list) = h
+        .http(reqwest::Method::GET, "/devices", ADMIN_TOKEN, None)
+        .await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+
+    // What it played is forgotten, so it stays off the list after a
+    // restart; but it is still signed in.
+    let saved: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM playback_state), (SELECT COUNT(*) FROM playback_queue)",
+    )
+    .fetch_one(&h.state.db)
+    .await
+    .unwrap();
+    assert_eq!(saved, (0, 0));
+    let restarted = AppState {
+        devices: std::sync::Arc::new(Devices::new(h.state.db.clone())),
+        ..h.state.clone()
+    };
+    let h2 = Harness::serve(restarted, MockServer::start().await).await;
+    let (_, list) = h2
+        .http(reqwest::Method::GET, "/devices", ADMIN_TOKEN, None)
+        .await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 0, "{list}");
+    let (status, _) = h
+        .http(reqwest::Method::GET, "/auth/me", PHONE_TOKEN, None)
+        .await;
+    assert_eq!(status, 200);
+
+    // Connecting again, it is back as usual.
+    let (mut phone, _) = h.connect(PHONE_TOKEN, "android").await;
+    let back = receive(&mut pc).await;
+    assert_eq!(back["type"], "device");
+    assert_eq!(back["device"]["id"], phone_id.as_str());
+    assert_eq!(back["device"]["online"], true);
+    send(
+        &mut phone,
+        json!({"type": "state", "state": {"queue": [queue_entry("Two")], "playing": false}}),
+    )
+    .await;
+    receive(&mut pc).await;
+    let (_, list) = h
+        .http(reqwest::Method::GET, "/devices", ADMIN_TOKEN, None)
+        .await;
+    let phone_now = device(&list["items"], &phone_id);
+    assert_eq!(phone_now["state"]["queue"][0]["track"]["title"], "Two");
+}
+
+#[tokio::test]
+async fn only_an_offline_device_of_ones_own_can_be_removed() {
+    let h = Harness::start().await;
+    let (_pc, welcome) = h.connect(ADMIN_TOKEN, "windows").await;
+    let pc_id = welcome["device_id"].as_str().unwrap().to_owned();
+    let (phone, welcome) = h.connect(PHONE_TOKEN, "android").await;
+    let phone_id = welcome["device_id"].as_str().unwrap().to_owned();
+    let delete = |token: &'static str, id: String| {
+        let h = &h;
+        async move {
+            h.http(
+                reqwest::Method::DELETE,
+                &format!("/devices/{id}"),
+                token,
+                None,
+            )
+            .await
+        }
+    };
+
+    // Online, it would come straight back; so would the device asking.
+    for id in [&phone_id, &pc_id] {
+        let (status, body) = delete(ADMIN_TOKEN, id.clone()).await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["error"]["code"], "device_online");
+    }
+    drop(phone);
+
+    // Someone else's device is not there to remove, online or not.
+    let (mut sam, welcome) = h.connect(OTHER_TOKEN, "web").await;
+    let sam_id = welcome["device_id"].as_str().unwrap().to_owned();
+    send(
+        &mut sam,
+        json!({"type": "state", "state": {"queue": [queue_entry("One")], "playing": true}}),
+    )
+    .await;
+    quiet(&mut sam).await;
+    sam.close(None).await.unwrap();
+    let (status, body) = delete(ADMIN_TOKEN, sam_id.clone()).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body) = delete(ADMIN_TOKEN, Uuid::nil().to_string()).await;
+    assert_eq!(status, 404, "{body}");
+    let (_, list) = h
+        .http(reqwest::Method::GET, "/devices", OTHER_TOKEN, None)
+        .await;
+    assert_eq!(device(&list["items"], &sam_id)["state"]["queue"][0]["track"]["title"], "One");
+
+    // Signed out, nothing is removed.
+    let response = reqwest::Client::new()
+        .delete(h.url(&format!("/devices/{phone_id}")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 401);
+    let (status, _) = delete("not-a-token", phone_id.clone()).await;
+    assert_eq!(status, 401);
+    let (status, _) = delete(ADMIN_TOKEN, phone_id).await;
+    assert_eq!(status, 204);
+}
+
+#[tokio::test]
 async fn a_device_can_be_renamed() {
     let h = Harness::start().await;
     let (mut pc, _) = h.connect(ADMIN_TOKEN, "windows").await;

@@ -331,6 +331,10 @@ class DevicesList extends ConsumerWidget {
           ].join(': '),
         ),
       };
+      // Gone, it can be taken off the list until it is back: an old one,
+      // say, signed in again since under another name.
+      final removable =
+          !device.online && !chosen && online && devices.connected;
       return _DeviceTile(
         key: ValueKey(device.id),
         icon: platformIcon(device.platform),
@@ -349,6 +353,7 @@ class DevicesList extends ConsumerWidget {
         waitingFor: 'Moving music to it',
         onTap: tap,
         offer: offer,
+        onRemove: removable ? () => sync.forget(device) : null,
         controls: volume && chosen ? const DeviceVolume() : null,
       );
     }
@@ -445,6 +450,7 @@ class _DeviceTile extends StatelessWidget {
     this.waiting = false,
     this.onTap,
     this.offer,
+    this.onRemove,
     this.controls,
   });
 
@@ -474,6 +480,9 @@ class _DeviceTile extends StatelessWidget {
   /// `null` where tapping makes no sense.
   final VoidCallback? onTap;
   final _Offer? offer;
+
+  /// Takes it off the list, at the row's end, where it can be.
+  final VoidCallback? onRemove;
 
   /// The device's own controls, for the one the app controls.
   final Widget? controls;
@@ -525,7 +534,9 @@ class _DeviceTile extends StatelessWidget {
     final what = this.what;
     final mark = this.mark;
     final offer = this.offer;
+    final onRemove = this.onRemove;
     final controls = this.controls;
+    final beside = offer != null || onRemove != null;
 
     /// No wider than [share] of a row [width] wide: smaller, if need be.
     Widget fitted(Widget child, double width, double share) => ConstrainedBox(
@@ -553,7 +564,7 @@ class _DeviceTile extends StatelessWidget {
                     padding: EdgeInsets.fromLTRB(
                       Space.sm,
                       6,
-                      offer == null ? Space.sm : 6,
+                      beside ? 6 : Space.sm,
                       6,
                     ),
                     child: Row(
@@ -615,32 +626,47 @@ class _DeviceTile extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (offer == null)
+            if (!beside)
               device
             else
               Row(
                 children: [
                   Expanded(child: device),
-                  fitted(
-                    Tooltip(
-                      message: offer.says,
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 28),
-                          padding: const EdgeInsets.symmetric(horizontal: 9),
-                          // Still as high as a thumb needs to press.
-                          tapTargetSize: MaterialTapTargetSize.padded,
-                          visualDensity: VisualDensity.standard,
-                          textStyle: theme.textTheme.labelMedium,
+                  if (offer != null)
+                    fitted(
+                      Tooltip(
+                        message: offer.says,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 28),
+                            padding: const EdgeInsets.symmetric(horizontal: 9),
+                            // Still as high as a thumb needs to press.
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                            visualDensity: VisualDensity.standard,
+                            textStyle: theme.textTheme.labelMedium,
+                          ),
+                          onPressed: offer.run,
+                          child: Text(offer.label, maxLines: 1),
                         ),
-                        onPressed: offer.run,
-                        child: Text(offer.label, maxLines: 1),
                       ),
+                      width,
+                      _offerShare,
                     ),
-                    width,
-                    _offerShare,
-                  ),
-                  const SizedBox(width: Space.xs),
+                  if (onRemove != null)
+                    IconButton(
+                      tooltip: "Remove until it's back",
+                      icon: const Icon(Icons.close),
+                      iconSize: 18,
+                      color: colors.textMuted,
+                      // As large as a thumb needs to press.
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.padded,
+                      ),
+                      visualDensity: VisualDensity.standard,
+                      onPressed: onRemove,
+                    )
+                  else
+                    const SizedBox(width: Space.xs),
                 ],
               ),
             if (controls != null)

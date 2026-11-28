@@ -246,6 +246,7 @@ under `/api/v1`:
 | `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing`, `error` while it could not play, and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
 | `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
 | `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. It also carries listen parties (see Listen parties). |
+| `DELETE /devices/{id}` | Take one of your devices that is offline off the list until it connects again: what it last played is forgotten, and it stays signed in. Your other devices are told (`device_removed`, with `"reason": "removed"`), and a party it hosted ends. 409 `device_online` for a device that is online, the one asking included; 404 for one that is not yours. |
 | Listen party frames | On the same WebSocket. `clock {t}` is answered `clock {t, now}`, to compare clocks. A device starts a party with `party_start {mode}` (`host`, `add` or `everyone`: who besides the host may change the music), and as its host sends `party_mode {mode}` and `party_end`; any device on the server joins one with `party_join {code}` (its six letters and digits, in either case, spaces and dashes left out) and leaves with `party_leave`. The server sends `party` (the party: its `code`, host, mode, those listening as `people`, and what the host plays) to the host and those listening whenever it changes, `party_state` to those listening whenever the host says what it plays (its `position_at` is when, by the server's clock), `party_ended {reason}` and `party_refused {reason}` (`no_party` for a code no party has). The host sends `party_share` to give the party a link and `party_unshare` to take it back (`not_host` from anyone else); the party the host is sent then has `link` (`{url, guests}`, `guests` being how many listen by it), and what those listening are sent never has. A listener's commands reach the host's device as far as the mode allows (`command_failed` `not_allowed` otherwise); the host's answers reach them back. The welcome carries the device's `party`. Parties are kept in memory only. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Each listed is `{"id", "username", "is_admin", "disabled", "created_at", "last_seen_at", "devices"}`: when a signed-in device of it was last heard from, to within five minutes, and how many there are. Your own cannot be deleted (409 `cannot_delete_self`). Administrators only. |
 | `PATCH /users/{id}` | Make an account an administrator or no longer one, and disable or enable it. Body: `{"is_admin", "disabled"}`, either or both; what is left out stays. Disabling signs it out everywhere. Answers the account as `GET /users` lists it. Not your own (409 `cannot_change_self`). Administrators only. |
@@ -1594,7 +1595,10 @@ Some limits:
 This needs the server. Offline, the list shows only this device and
 whichever it was controlling, and nothing is tried until the server is
 back. The server keeps what each device last played, even through a
-restart, until the device signs out.
+restart, until the device signs out. A device that is off, such as an old
+one signed in again under another name, can be taken off the list with the
+**×** at the end of its row. It stays signed in, and is listed again once
+it connects.
 
 ### Listen parties
 

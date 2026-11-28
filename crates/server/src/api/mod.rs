@@ -82,6 +82,7 @@ pub fn router(state: AppState) -> Router {
         .route("/devices", get(devices::list))
         .route("/devices/this", put(devices::rename))
         .route("/devices/connect", get(devices::connect))
+        .route("/devices/{id}", delete(devices::remove))
         .route("/admin/status", get(admin::status))
         .route("/admin/tools", get(admin::tools))
         .route("/admin/storage", get(admin::storage))

@@ -26,7 +26,7 @@ use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use super::downloaded::{arrived, copy_into, last_part, quality_of};
-use super::progress::{self, Report};
+use super::progress::{self, Patience, Report};
 use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted, words};
 
 /// The provider key of audio fetched from Soulseek.
@@ -43,8 +43,15 @@ const MOST_FILES: u32 = 1000;
 /// How long what an album's search found is used again for its other
 /// tracks.
 const ALBUM_SEARCH_KEPT: Duration = Duration::from_secs(10 * 60);
-/// How long a download may take unless the administrator says otherwise.
+/// How long a download may go with nothing arriving from whoever shares
+/// it, unless the administrator says otherwise.
 pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
+/// How many people are downloaded from at once, unless the administrator
+/// says otherwise. Each sends one file at a time.
+pub const DEFAULT_DOWNLOADS_AT_ONCE: usize = 4;
+/// The most people downloaded from at once, whatever the administrator
+/// says: slskd's connections go through a VPN.
+pub const MOST_DOWNLOADS_AT_ONCE: usize = 10;
 /// The most downloads slskd queues at once, for everyone using it: it turns
 /// away more (HTTP 429) rather than have them wait.
 pub const MOST_QUEUED_AT_ONCE: usize = 2;
@@ -85,6 +92,7 @@ pub struct Slskd {
     api_key: String,
     downloads: PathBuf,
     time_limit: Duration,
+    downloads_at_once: usize,
     polling: Polling,
     /// slskd starts one search at a time, for everyone using it.
     searching: Semaphore,
@@ -125,6 +133,7 @@ impl Slskd {
             api_key: api_key.to_owned(),
             downloads,
             time_limit: time_limit.unwrap_or(DEFAULT_TIME_LIMIT),
+            downloads_at_once: DEFAULT_DOWNLOADS_AT_ONCE,
             polling: Polling::default(),
             searching: Semaphore::new(1),
             queuing: Semaphore::new(1),
@@ -143,6 +152,13 @@ impl Slskd {
     /// administrator says two, which is as many as slskd takes.
     pub fn queuing_at_once(mut self, at_once: usize) -> Self {
         self.queuing = Semaphore::new(at_once.clamp(1, MOST_QUEUED_AT_ONCE));
+        self
+    }
+
+    /// How many people are downloaded from at once, as the administrator
+    /// says.
+    pub fn downloading_at_once(mut self, at_once: usize) -> Self {
+        self.downloads_at_once = at_once.clamp(1, MOST_DOWNLOADS_AT_ONCE);
         self
     }
 
@@ -294,19 +310,18 @@ impl Slskd {
         Ok(found)
     }
 
-    /// Where slskd says a download of `file` from `user` stands, if it has
-    /// one.
-    async fn transfer(&self, file: &FileRef) -> Result<Option<Transfer>, SourceError> {
+    /// Every download slskd has from `user`.
+    async fn transfers_from(&self, user: &str) -> Result<Vec<Transfer>, SourceError> {
         let response = self
             .request(
                 reqwest::Method::GET,
-                &format!("api/v0/transfers/downloads/{}", encode(&file.user)),
+                &format!("api/v0/transfers/downloads/{}", encode(user)),
             )?
             .send()
             .await
             .map_err(unreachable)?;
         if response.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let user: UserTransfers = check_status(response)?.json().await.map_err(|_| {
             SourceError("slskd answered in a way the server did not understand.".into())
@@ -315,8 +330,13 @@ impl Slskd {
             .directories
             .into_iter()
             .flat_map(|directory| directory.files)
-            .filter(|transfer| transfer.filename == file.file)
-            .max_by(|a, b| a.requested_at.cmp(&b.requested_at)))
+            .collect())
+    }
+
+    /// Where slskd says a download of `file` from `user` stands, if it has
+    /// one.
+    async fn transfer(&self, file: &FileRef) -> Result<Option<Transfer>, SourceError> {
+        Ok(latest(self.transfers_from(&file.user).await?, file))
     }
 
     async fn cancel_transfer(&self, file: &FileRef, transfer: &Transfer) {
@@ -356,9 +376,20 @@ impl Slskd {
             .await?;
         }
 
-        let deadline = Instant::now() + self.time_limit;
+        // Given up on once nothing has arrived from whoever shares it for a
+        // while: waiting behind another file they are sending is no reason.
+        let mut patience = Patience::new(self.time_limit);
+        report.gives_up_at(patience.gives_up_at());
         loop {
-            let transfer = self.transfer(file).await?;
+            let transfers = self.transfers_from(&file.user).await?;
+            let mut more = false;
+            for transfer in &transfers {
+                more |= patience.arrived(&transfer.id, transfer.bytes_transferred.unwrap_or(0));
+            }
+            if more {
+                report.gives_up_at(patience.gives_up_at());
+            }
+            let transfer = latest(transfers, file);
             say_where(report, transfer.as_ref());
             match transfer {
                 Some(transfer) if transfer.succeeded() => break,
@@ -370,12 +401,12 @@ impl Slskd {
                     )));
                 }
                 transfer => {
-                    if Instant::now() >= deadline {
+                    if patience.run_out() {
                         if let Some(transfer) = transfer {
                             self.cancel_transfer(file, &transfer).await;
                         }
                         return Err(SourceError(format!(
-                            "The download from {} took too long and was stopped.",
+                            "Nothing arrived from {} for too long, so the download was stopped.",
                             file.user
                         )));
                     }
@@ -520,6 +551,15 @@ impl Source for Slskd {
             .map(|file| file.user)
     }
 
+    /// People on Soulseek send one file at a time each.
+    fn spreads(&self) -> bool {
+        true
+    }
+
+    fn downloads_at_once(&self) -> usize {
+        self.downloads_at_once
+    }
+
     fn cancel<'a>(&'a self, candidate: &'a Candidate) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let Ok(file) = serde_json::from_str::<FileRef>(&candidate.id) else {
@@ -536,6 +576,14 @@ impl Source for Slskd {
     fn time_limit(&self) -> Option<Duration> {
         Some(self.time_limit)
     }
+}
+
+/// The latest of `transfers` of `file`.
+fn latest(transfers: Vec<Transfer>, file: &FileRef) -> Option<Transfer> {
+    transfers
+        .into_iter()
+        .filter(|transfer| transfer.filename == file.file)
+        .max_by(|a, b| a.requested_at.cmp(&b.requested_at))
 }
 
 /// Tells `report` where slskd says a download stands.

@@ -199,7 +199,7 @@ class FakeMetadataService {
 
 /// A source of audio as the fake server's administrator sees it: YouTube,
 /// ready, and Soulseek, which needs an address and a secret API key, and
-/// may be told how many downloads to queue at once.
+/// may be told how many files to ask slskd for at once.
 class FakeSource {
   FakeSource(this.key, this.name, {this.lane = 'fill', this.fields = const []});
 
@@ -231,7 +231,7 @@ class FakeSource {
           'key': field,
           'label': switch (field) {
             'url' => 'Address',
-            _choice => 'Downloads queued at once',
+            _choice => 'Files asked for at once',
             _ => 'API key',
           },
           'help': field == _choice ? '1 if left empty.' : '',
@@ -878,8 +878,14 @@ class FakeServer {
   void fetchStarts(String trackId) =>
       fetching[trackId] = {'state': 'running', 'error': null};
 
-  void fetchFails(String trackId, String reason) =>
-      fetching[trackId] = {'state': 'failed', 'error': reason};
+  /// Has [trackId]'s fetch fail with [reason], [at] when, in Unix seconds,
+  /// if the server says: servers up to 0.8.1 do not.
+  void fetchFails(String trackId, String reason, {int? at}) =>
+      fetching[trackId] = {
+        'state': 'failed',
+        'error': reason,
+        'finished_at': ?at,
+      };
 
   void fetchSucceeds(String trackId) {
     fetching.remove(trackId);

@@ -131,6 +131,22 @@ void _downloading(FakeServer server, String trackId, double fraction) {
     ..upgradeDownloads(trackId, fraction);
 }
 
+/// Why YouTube Music had nothing for a track, as the server says.
+const _noMatch = 'Nothing on YouTube Music matches this track.';
+
+/// OK Computer's third track, which has no audio.
+const _alienTrackId = '01a1e33e-2c28-7561-8f7f-b91848eeedc8';
+const _alien = 'Subterranean Homesick Alien';
+
+/// Opens OK Computer, whose tracks but one have no audio. Its rows' marks
+/// move, so it is waited for a while rather than till all is still.
+Future<void> _openOkComputer(WidgetTester tester) async {
+  await tester.tap(find.text('OK Computer'));
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 void main() {
   testWidgets('better audio is asked for from a track\'s menu, there and '
       'then', (tester) async {
@@ -760,6 +776,99 @@ void main() {
       _onPage(find.textContaining('An administrator can turn on')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a track without audio shows its upgrade under way, not why '
+      'audio could not be fetched before', (tester) async {
+    final server = FakeServer()
+      ..fetchFails(airbagTrackId, _noMatch, at: 1700000000)
+      ..upgradeDownloads(airbagTrackId, 0, place: 3);
+    await pumpApp(tester, desktop, server: server);
+    await _openOkComputer(tester);
+
+    expect(_marked('Airbag', "In the sharer's queue · #3"), findsOneWidget);
+    expect(find.text(_noMatch), findsNothing);
+
+    server.upgradeDownloads(airbagTrackId, 0.55);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(_marked('Airbag', 'Downloading · 55% · 1.2 MB/s'), findsOneWidget);
+    expect(
+      find.descendant(of: _row('Airbag'), matching: find.text('1.2 MB/s')),
+      findsOneWidget,
+    );
+    expect(find.text(_noMatch), findsNothing);
+  });
+
+  testWidgets('a track without audio says why its latest try failed', (
+    tester,
+  ) async {
+    const upgradeFailed =
+        'Soulseek: The download from someone took too long and was stopped.';
+    const fetchFailed =
+        'YouTube Music: yt-dlp said: unable to download video data: '
+        'HTTP Error 403: Forbidden';
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final server = FakeServer()
+      // Fetched before its upgrade, which failed too.
+      ..fetchFails(airbagTrackId, _noMatch, at: 1700000000)
+      ..upgradeDownloads(airbagTrackId, 0.2)
+      ..upgradeEnds(airbagTrackId, error: upgradeFailed)
+      // Fetched again after its upgrade failed.
+      ..upgradeDownloads(karmaPoliceTrackId, 0.2)
+      ..upgradeEnds(karmaPoliceTrackId, error: upgradeFailed)
+      ..fetchFails(karmaPoliceTrackId, fetchFailed, at: now + 60)
+      // Stopped after a fetch failed: no failure of its own.
+      ..fetchFails(_alienTrackId, _noMatch, at: 1700000000)
+      ..upgradeDownloads(_alienTrackId, 0.2)
+      ..upgradeEnds(_alienTrackId, error: 'Stopped.')
+      ..upgrades[_alienTrackId]!['state'] = 'stopped';
+    await pumpApp(tester, desktop, server: server);
+    await _openOkComputer(tester);
+
+    Finder says(String title, String words) =>
+        find.descendant(of: _row(title), matching: find.text(words));
+    expect(says('Airbag', upgradeFailed), findsOneWidget);
+    expect(says('Airbag', _noMatch), findsNothing);
+    await scrollTo(tester, _row('Karma Police'));
+    expect(says('Karma Police', fetchFailed), findsOneWidget);
+    expect(says('Karma Police', upgradeFailed), findsNothing);
+    await scrollTo(tester, _row(_alien), up: true);
+    expect(says(_alien, _noMatch), findsOneWidget);
+    // Ended ones leave the row's mark as it was.
+    expect(find.byType(UpgradeMark), findsNothing);
+  });
+
+  testWidgets('a song without audio in a list shows its upgrade under way', (
+    tester,
+  ) async {
+    final server = FakeServer()..upgradeDownloads(airbagTrackId, 0, place: 3);
+    await pumpApp(tester, desktop, server: server);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ChoiceChip),
+        matching: find.text('Songs'),
+      ),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(_marked('Airbag', "In the sharer's queue · #3"), findsOneWidget);
+  });
+
+  testWidgets('an older server, not saying when a fetch failed, has the '
+      "upgrade's failure taken as later", (tester) async {
+    const upgradeFailed = 'Nothing was found for this track.';
+    final server = FakeServer()
+      ..fetchFails(airbagTrackId, _noMatch)
+      ..upgradeDownloads(airbagTrackId, 0.2)
+      ..upgradeEnds(airbagTrackId, error: upgradeFailed);
+    await pumpApp(tester, desktop, server: server);
+    await _openOkComputer(tester);
+
+    expect(find.text(upgradeFailed), findsOneWidget);
+    expect(find.text(_noMatch), findsNothing);
   });
 
   testWidgets('a whole album is upgraded from its menu', (tester) async {

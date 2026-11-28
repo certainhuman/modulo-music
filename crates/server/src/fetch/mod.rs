@@ -231,7 +231,20 @@ pub trait Source: Send + Sync {
         Box::pin(async {})
     }
 
-    /// How long one download may take before the source gives up on it.
+    /// Whether each of its batches sends one file at a time, as someone
+    /// sharing on Soulseek does: requests with copies as good in several
+    /// batches are then spread over them, rather than wait in one.
+    fn spreads(&self) -> bool {
+        false
+    }
+
+    /// How many of its batches download at once.
+    fn downloads_at_once(&self) -> usize {
+        upgrade::MOST_DOWNLOADS
+    }
+
+    /// How long one download may go with nothing arriving before the
+    /// source gives up on it.
     fn time_limit(&self) -> Option<Duration> {
         None
     }

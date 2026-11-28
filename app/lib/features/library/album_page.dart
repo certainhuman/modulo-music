@@ -414,15 +414,16 @@ class _TrackTile extends ConsumerWidget {
       },
       _ => null,
     };
-    final failure = fetch?.state == FetchState.failed ? fetch?.error : null;
+    final failure = best == null ? _whyNoAudio(fetch, upgrade) : null;
     // Where an upgrade has got to, or that it got better audio lately, in
-    // place of where its audio is.
-    final upgradeMark = upgrade == null || best == null
+    // place of where its audio is: for a track without any, too, as an
+    // upgrade gets it some.
+    final upgradeMark = upgrade == null
         ? null
         : rowUpgradeMark(
             upgrade,
             now: ref.read(clockProvider)(),
-            audio: mine?.audio ?? best.description,
+            audio: mine?.audio ?? best?.description,
           );
     // The track as favorites and playlists hold one: with its album.
     final listed = ListedTrack(
@@ -465,4 +466,30 @@ class _TrackTile extends ConsumerWidget {
           .playAlbum(album, startTrackId: track.id),
     );
   }
+}
+
+/// Why the server has no audio for a track, from the latest of its tries:
+/// a fetch, or an upgrade, which gets audio too. Nothing while either is
+/// under way, as that may yet get some. An upgrade someone stopped is no
+/// failure, so a fetch that failed before it still says why.
+String? _whyNoAudio(TrackFetch? fetch, UpgradeStatus? upgrade) {
+  if ((upgrade?.isBusy ?? false) || (fetch?.isWaiting ?? false)) return null;
+  final fetched = fetch?.state == FetchState.failed ? fetch : null;
+  final upgraded = upgrade?.state == UpgradeState.failed ? upgrade : null;
+  return switch ((fetched, upgraded)) {
+    (null, null) => null,
+    (final fetched?, null) => fetched.error,
+    (null, final upgraded?) => upgraded.error,
+    // Older servers do not say when a fetch failed. An upgrade is asked
+    // for by someone, after a fetch as a rule, so it is taken as later.
+    (final fetched?, final upgraded?) => switch ((
+      fetched.finishedAt,
+      upgraded.finishedAt,
+    )) {
+      (final fetchedAt?, final upgradedAt?)
+          when fetchedAt.isAfter(upgradedAt) =>
+        fetched.error,
+      _ => upgraded.error,
+    },
+  };
 }

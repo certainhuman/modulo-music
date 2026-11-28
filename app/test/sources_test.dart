@@ -121,7 +121,7 @@ void main() {
     await tester.tap(find.text('Soulseek'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Downloads queued at once (optional)'), findsOneWidget);
+    expect(find.text('Files asked for at once (optional)'), findsOneWidget);
     expect(find.text('1 if left empty.'), findsOneWidget);
     final choices = find.byType(SegmentedButton<String>);
     expect(tester.widget<SegmentedButton<String>>(choices).selected, isEmpty);

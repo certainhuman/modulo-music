@@ -669,12 +669,15 @@ enum FetchState {
 }
 
 class TrackFetch {
-  const TrackFetch({required this.state, this.error});
+  const TrackFetch({required this.state, this.error, this.finishedAt});
 
   final FetchState state;
 
   /// Why it failed, in the server's words.
   final String? error;
+
+  /// When it failed. Older servers do not say.
+  final DateTime? finishedAt;
 
   /// Whether audio may yet arrive without anyone asking again.
   bool get isWaiting => state != FetchState.failed;
@@ -694,6 +697,7 @@ class AlbumFetch {
       tracks[track['track_id'] as String] = TrackFetch(
         state: state,
         error: track['error'] as String?,
+        finishedAt: _unixTime(track['finished_at']),
       );
     }
     return AlbumFetch(isAvailable: json['available'] as bool, tracks: tracks);

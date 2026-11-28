@@ -121,21 +121,30 @@ pub const SOURCES: &[SourceSpec] = &[
             FieldSpec {
                 key: "time_limit",
                 label: "Longest wait, in minutes",
-                help: "How long one download may take before it is given up. \
-                       60 if left empty.",
+                help: "How long a download may go with nothing arriving from \
+                       whoever shares it before it is given up. 60 if left empty.",
                 kind: FieldKind::Minutes,
                 choices: &[],
                 secret: false,
                 required: false,
             },
             FieldSpec {
+                key: "downloads_at_once",
+                label: "People downloaded from at once",
+                help: "Each person sends one file at a time, so an album comes \
+                       sooner from several who share it. At most 10. 4 if left empty.",
+                kind: FieldKind::Count,
+                choices: &[],
+                secret: false,
+                required: false,
+            },
+            FieldSpec {
                 key: "queue_at_once",
-                label: "Downloads queued at once",
-                help: "How many downloads the server asks slskd to queue at the \
-                       same time. slskd takes two at a time from everyone using it \
-                       and turns away more, so 1 leaves room for queuing from \
-                       slskd's own page; 2 gets through an album sooner, and past \
-                       someone slow to answer. 1 if left empty.",
+                label: "Files asked for at once",
+                help: "How many files the server asks slskd for at the same \
+                       moment. slskd takes two such requests at a time from everyone \
+                       using it and turns away more, so 1 leaves room for its own \
+                       page; 2 gets past someone slow to answer. 1 if left empty.",
                 kind: FieldKind::Choice,
                 choices: &["1", "2"],
                 secret: false,
@@ -211,9 +220,20 @@ pub const SOURCES: &[SourceSpec] = &[
             FieldSpec {
                 key: "time_limit",
                 label: "Longest wait, in minutes",
-                help: "How long one download may take before it is given up. \
-                       180 if left empty.",
+                help: "How long a torrent may go with nothing of it arriving \
+                       before it is given up. 180 if left empty.",
                 kind: FieldKind::Minutes,
+                choices: &[],
+                secret: false,
+                required: false,
+            },
+            FieldSpec {
+                key: "downloads_at_once",
+                label: "Torrents at once",
+                help: "How many torrents download at the same time. The songs \
+                       wanted from one torrent download together. At most 10. 2 if \
+                       left empty.",
+                kind: FieldKind::Count,
                 choices: &[],
                 secret: false,
                 required: false,
@@ -460,6 +480,9 @@ impl SourceManager {
                     setting(values, "queue_at_once")
                         .and_then(|at_once| at_once.parse().ok())
                         .unwrap_or(1),
+                )
+                .downloading_at_once(
+                    count(values, "downloads_at_once").unwrap_or(slskd::DEFAULT_DOWNLOADS_AT_ONCE),
                 );
                 Ok(Arc::new(source))
             }
@@ -473,7 +496,11 @@ impl SourceManager {
                     qbittorrent_password: required("qbittorrent_password"),
                     downloads: PathBuf::from(required("downloads_folder")),
                     time_limit: minutes(values, "time_limit"),
-                })?;
+                })?
+                .downloading_at_once(
+                    count(values, "downloads_at_once")
+                        .unwrap_or(prowlarr::DEFAULT_DOWNLOADS_AT_ONCE),
+                );
                 Ok(Arc::new(source))
             }
             _ => Err("This server cannot use it.".to_owned()),
@@ -684,6 +711,11 @@ pub(crate) fn validate(field: &FieldSpec, text: &str) -> Result<String, Settings
 fn minutes(values: &Map<String, Value>, key: &str) -> Option<std::time::Duration> {
     let minutes: u64 = setting(values, key)?.parse().ok()?;
     Some(std::time::Duration::from_secs(minutes * 60))
+}
+
+/// A setting given as a whole number, if set.
+fn count(values: &Map<String, Value>, key: &str) -> Option<usize> {
+    setting(values, key)?.parse().ok()
 }
 
 /// A setting's value, if set.

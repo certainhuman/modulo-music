@@ -283,7 +283,7 @@ under `/api/v1`:
 | `GET /catalog/albums`, `GET /catalog/albums/{id}` | List albums; one album with its tracks. |
 | `POST /catalog/albums/{id}/fetch` | Queue a fetch of audio for each of the album's tracks that has none. |
 | `POST /catalog/albums/{id}/refresh` | Read the album again from wherever it came from: MusicBrainz, the music folder, the page it was added from. Answers `{"album", "refreshed", "problems", "added"}`. See Refreshing an album. |
-| `GET /catalog/albums/{id}/fetch` | Whether the server can fetch at all (`available`), and which of the album's tracks are `queued`, `running` or `failed`, with the reason. |
+| `GET /catalog/albums/{id}/fetch` | Whether the server can fetch at all (`available`), and which of the album's tracks are `queued`, `running` or `failed`, with the reason and when it failed (`finished_at`). |
 | `POST /playlists/{id}/fetch`, `GET /playlists/{id}/fetch` | The same for a playlist's tracks, in its order, for a playlist of yours or shared with you (404 `not_found` otherwise). |
 | `GET /catalog/artists`, `GET /catalog/artists/{id}` | List artists; one artist with their albums. |
 | `GET /catalog/artists/{id}/youtube-music` | A catalog artist's page from their page on YouTube Music, for an artist some of whose songs came from there, which the app shows when MusicBrainz does not know them or lists nothing of theirs: `catalog_id`, `name`, `page` (their page there), `picture` (the wide one at its top), whether you are `following` them, `releases` (their albums, then their singles and EPs, as album search offers YouTube Music's: `link`, `title`, `artist`, `kind`, `year`, `picture`, and `catalog_id` if it was added already) and `popular`, as on `GET /metadata/artists/{id}`. The artist is found through their songs that came from YouTube, which say which artist on YouTube Music they are; for an artist with none, `page` is `null` and `releases` empty. What YouTube Music says is kept for an hour. 503 `youtube_music_unavailable` when YouTube Music cannot be asked directly. |
@@ -504,10 +504,12 @@ with:
   Administrator keys;
 - slskd's downloads folder as the server sees it, which must be readable by
   the server: on the same machine, or a shared or mounted folder;
-- optionally, how long one download may take before it is given up (an
-  hour by default);
-- optionally, how many downloads it asks slskd to queue at once: 1 (the
-  default) or 2.
+- optionally, how long a download may go with nothing arriving from
+  whoever shares it before it is given up (an hour by default);
+- optionally, how many people are downloaded from at once (4 by default, at
+  most 10);
+- optionally, how many files it asks slskd for at once: 1 (the default) or
+  2.
 
 For a track on an album, the server searches Soulseek for the artist and
 album, and takes from each folder found the audio file whose name has every
@@ -531,13 +533,22 @@ a few seconds when the two folders are separate mounts, so the server keeps
 looking for up to two minutes, and takes the file once it is whole and has
 stopped changing.
 
-slskd starts one search at a time and queues two downloads at a time, for
-everyone using it, and turns away more (HTTP 429) rather than have them
-wait. So the server starts its searches one at a time, and queues one
-download at a time unless the administrator says two; 1 leaves room for
-someone queuing from slskd's own page, and 2 gets through an album from one
-person sooner, and past someone slow to answer. A request slskd turns away
-as busy all the same is sent again every three seconds for up to a minute.
+slskd starts one search at a time and takes two requests to queue a
+download at a time, for everyone using it, and turns away more (HTTP 429)
+rather than have them wait. So the server starts its searches one at a
+time, and asks for one file at a time unless the administrator says two;
+1 leaves room for someone queuing from slskd's own page, and 2 gets past
+someone slow to answer. A request slskd turns away as busy all the same is
+sent again every three seconds for up to a minute. Once queued, downloads
+run side by side.
+
+Someone sharing on Soulseek sends one file at a time to each person, and
+queues the rest. So the tracks of an album are spread over the people who
+share a copy as good (as many as the server downloads from at once), each
+track waiting in one person's queue, rather than all wait for one person.
+A download is given up once nothing has arrived from that person for the
+time limit: waiting behind another of the server's files they are sending
+does not count.
 
 The server's tests check this against stand-ins for slskd's API, written
 from its documentation and its source (version 0.26.2).
@@ -549,8 +560,9 @@ The Prowlarr source finds torrents through
 [qBittorrent](https://www.qbittorrent.org). It is an upgrade source, off
 until an administrator sets it up with Prowlarr's address and API key,
 qBittorrent's Web UI address, username and password, qBittorrent's
-downloads folder as the server sees it, and optionally how long one download
-may take (three hours by default).
+downloads folder as the server sees it, and optionally how long a torrent
+may go with nothing of it arriving (three hours by default) and how many
+torrents download at once (2 by default, at most 10).
 
 A torrent is usually a whole album, so for a track the server asks Prowlarr
 for the artist and the album the track is best known from, in the Audio
@@ -568,7 +580,8 @@ stays in qBittorrent and
 seeds under qBittorrent's own rules; give the `modulo` category a ratio or
 time limit there if it should not seed for ever. When another track of the
 same album is wanted later, that file of the same torrent is turned on. A
-download that takes too long is given up, but left in qBittorrent.
+download is given up, but left in qBittorrent, once nothing of its torrent
+has arrived for the time limit.
 
 Prowlarr's links may lead to a `.torrent` file or to a magnet link; either
 works. The server's tests check all this against stand-ins for both
@@ -1054,13 +1067,14 @@ long as the track.
 Asking the sources takes seconds and downloading can take hours, so the two
 are done apart. Requests are searched for three at a time as soon as they
 are made, so a track with nothing better hears so at once, and downloads run
-side by side, three at a time: a copy sitting in someone's Soulseek queue
-holds up nothing else. Downloads a source does together count as one: files
-of one torrent (the tracks of an album upgraded together usually pick the
-same torrent, and are added to qBittorrent once, each turning its own file
-on), or files one person shares on Soulseek. Prowlarr's answer to a search
-is used again for ten minutes, as each track of an album searches for the
-album.
+side by side, as many at a time as each source is set to: a copy sitting in
+someone's Soulseek queue holds up nothing else. Downloads a source does
+together count as one: files of one torrent (the tracks of an album
+upgraded together usually pick the same torrent, and are added to
+qBittorrent once, each turning its own file on), or files one person shares
+on Soulseek, where an album is spread over the people with a copy as good.
+Prowlarr's answer to a search is used again for ten minutes, as each track
+of an album searches for the album.
 
 Where an upgrade has got to is its `stage`, while it waits or is under way:
 
@@ -1079,6 +1093,7 @@ slots); `metadata`, a torrent finding out what it holds; `stalled`, nobody
 sharing it reachable, with `done_bytes` and `total_bytes`; or `downloading`,
 with `done_bytes`, `total_bytes`, `bytes_per_second` and, for torrents,
 `peers`. slskd is asked every three seconds and qBittorrent every five.
+`gives_up_at` moves later each time something arrives.
 These are held in memory only: after a restart an upgrade begins its step
 again, from where slskd or qBittorrent left it. A torrent qBittorrent says
 has an error or missing files fails that copy at once.

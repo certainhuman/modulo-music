@@ -355,6 +355,13 @@ async fn a_track_nothing_matches_fails_with_a_reason_and_can_be_asked_for_again(
         status["tracks"][0]["error"],
         "Nothing on The Fake Source matches this track."
     );
+    // When it failed, for telling it from an upgrade of the track.
+    assert!(
+        status["tracks"][0]["finished_at"]
+            .as_i64()
+            .is_some_and(|at| at > 0)
+    );
+    assert_eq!(status["tracks"][1]["finished_at"], Value::Null);
     assert_eq!(states(&status)[1..], ["queued"; 11]);
     assert_eq!(setup.album().await["tracks"][0]["renditions"], json!([]));
     assert_eq!(setup.stored_files(), Vec::<String>::new());
@@ -363,6 +370,7 @@ async fn a_track_nothing_matches_fails_with_a_reason_and_can_be_asked_for_again(
     let again = setup.request().await;
     assert_eq!(states(&again), ["queued"; 12]);
     assert_eq!(again["tracks"][0]["error"], Value::Null);
+    assert_eq!(again["tracks"][0]["finished_at"], Value::Null);
 }
 
 #[tokio::test]

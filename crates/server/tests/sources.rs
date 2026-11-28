@@ -345,7 +345,7 @@ async fn soulseek_needs_setting_up_and_keeps_its_key_secret() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         body["error"]["message"],
-        "Downloads queued at once must be one of 1, 2"
+        "Files asked for at once must be one of 1, 2"
     );
     let (status, body) = server
         .call(
@@ -363,6 +363,34 @@ async fn soulseek_needs_setting_up_and_keeps_its_key_secret() {
         .unwrap();
     assert_eq!(queue_at_once["value"], "2");
     assert_eq!(body["available"], true);
+
+    // How many people are downloaded from at once is a whole number.
+    assert_eq!(field("downloads_at_once")["kind"], "count");
+    assert_eq!(field("downloads_at_once")["required"], false);
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/soulseek",
+            Some(json!({ "settings": { "downloads_at_once": "0" } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"]["message"],
+        "People downloaded from at once must be a whole number, at least 1"
+    );
+    let (status, body) = server
+        .call(
+            Method::PUT,
+            "/api/v1/admin/sources/soulseek",
+            Some(json!({ "settings": { "downloads_at_once": "6" } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let upgrades = server
+        .fetcher
+        .sources_in(modulo_server::fetch::Lane::Upgrade);
+    assert_eq!(upgrades[0].downloads_at_once(), 6);
 
     let (_, body) = server
         .call(

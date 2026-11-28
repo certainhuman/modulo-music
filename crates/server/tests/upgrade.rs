@@ -756,6 +756,8 @@ async fn an_offer_is_chosen_without_anyone_being_sent_what_is_secret_in_it() {
 struct Slow {
     /// The batch each offer is fetched in, by its ID.
     batch: fn(&str) -> Option<String>,
+    /// How many of its batches download at once.
+    at_once: usize,
     let_through: Semaphore,
     under_way: AtomicUsize,
     most_at_once: AtomicUsize,
@@ -766,6 +768,7 @@ impl Slow {
     fn new(batch: fn(&str) -> Option<String>) -> Arc<Self> {
         Arc::new(Self {
             batch,
+            at_once: MOST_DOWNLOADS,
             let_through: Semaphore::new(0),
             under_way: AtomicUsize::new(0),
             most_at_once: AtomicUsize::new(0),
@@ -842,6 +845,9 @@ impl Source for Slow {
     }
     fn batch_key(&self, candidate: &Candidate) -> Option<String> {
         (self.batch)(&candidate.id)
+    }
+    fn downloads_at_once(&self) -> usize {
+        self.at_once
     }
     fn cancel<'a>(&'a self, candidate: &'a Candidate) -> BoxFuture<'a, ()> {
         Box::pin(async move { self.canceled.lock().unwrap().push(candidate.id.clone()) })
@@ -1227,4 +1233,183 @@ async fn someone_s_upgrades_are_listed_with_their_tracks() {
     assert_eq!(upgrade["state"], "done", "{mine}");
     assert_eq!(upgrade["replaced"]["codec"], "opus");
     assert_eq!(mine["items"][0]["renditions"][0]["lossless"], true);
+}
+
+// --- How many download at once -----------------------------------------------
+
+/// A source on which several people share a lossless copy of every track,
+/// and one an MP3, each sending one file at a time, as on Soulseek. Its
+/// downloads wait to be let through.
+struct Sharers {
+    at_once: usize,
+    let_through: Semaphore,
+    /// Who each download asked for is from, in order.
+    from: Mutex<Vec<String>>,
+}
+
+impl Sharers {
+    const LOSSLESS: [&'static str; 3] = ["alice", "bob", "carol"];
+
+    fn new(at_once: usize) -> Arc<Self> {
+        Arc::new(Self {
+            at_once,
+            let_through: Semaphore::new(0),
+            from: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// How many downloads were asked of each person.
+    fn asked_of(&self) -> Vec<(String, usize)> {
+        let mut counts = std::collections::BTreeMap::new();
+        for who in self.from.lock().unwrap().iter() {
+            *counts.entry(who.clone()).or_default() += 1;
+        }
+        counts.into_iter().collect()
+    }
+}
+
+impl Source for Sharers {
+    fn key(&self) -> &'static str {
+        "sharers"
+    }
+    fn name(&self) -> &'static str {
+        "Sharers"
+    }
+    fn lane(&self) -> Lane {
+        Lane::Upgrade
+    }
+    fn find<'a>(
+        &'a self,
+        wanted: &'a Wanted,
+    ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
+        Box::pin(async move {
+            let length = wanted.duration_ms.unwrap_or(0);
+            let copy = |who: &str, quality| Candidate {
+                id: format!("{who}|{}|{length}", wanted.title),
+                title: wanted.title.clone(),
+                duration_ms: wanted.duration_ms,
+                quality,
+                size_bytes: Some(30_000_000),
+                detail: Some(who.to_owned()),
+            };
+            // The MP3 first, as a source may list them: it is worse all
+            // the same.
+            let mut found = vec![copy("dave", mp3(320))];
+            found.extend(Self::LOSSLESS.iter().map(|who| copy(who, flac())));
+            Ok(found)
+        })
+    }
+    fn fetch<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+        into: &'a Path,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        Box::pin(async move {
+            let who = candidate.id.split('|').next().unwrap().to_owned();
+            self.from.lock().unwrap().push(who);
+            self.let_through.acquire().await.unwrap().forget();
+            let length: i64 = candidate.id.rsplit('|').next().unwrap().parse().unwrap();
+            let file = into.join("audio.wav");
+            std::fs::write(&file, wav(length)).unwrap();
+            Ok(file)
+        })
+    }
+    fn batch_key(&self, candidate: &Candidate) -> Option<String> {
+        candidate.id.split('|').next().map(str::to_owned)
+    }
+    fn spreads(&self) -> bool {
+        true
+    }
+    fn downloads_at_once(&self) -> usize {
+        self.at_once
+    }
+}
+
+#[tokio::test]
+async fn an_album_is_spread_over_as_many_people_as_the_source_takes_at_once() {
+    let source = Sharers::new(2);
+    let setup = setup(vec![source.clone()]).await;
+    setup.fill_album().await;
+    setup.fetcher.start();
+
+    setup.upgrade_album().await;
+
+    // Every track is asked of one of two of the people with a lossless
+    // copy, half of each; the rest wait in line there.
+    eventually("every track to be asked for", || async {
+        (source.from.lock().unwrap().len() == 12).then_some(())
+    })
+    .await;
+    assert_eq!(
+        source.asked_of(),
+        [("alice".to_owned(), 6), ("bob".to_owned(), 6)]
+    );
+
+    source.let_through.add_permits(12);
+    eventually("every upgrade to end", || async {
+        setup.album_upgrades().await.is_empty().then_some(())
+    })
+    .await;
+    let (_, album) = get(
+        &setup.app,
+        &format!("/api/v1/catalog/albums/{}", setup.album),
+    )
+    .await;
+    for track in album["tracks"].as_array().unwrap() {
+        assert_eq!(track["renditions"][0]["lossless"], true, "{track}");
+    }
+}
+
+#[tokio::test]
+async fn with_room_an_album_is_spread_over_everyone_with_a_copy_as_good() {
+    let source = Sharers::new(5);
+    let setup = setup(vec![source.clone()]).await;
+    setup.fill_album().await;
+    setup.fetcher.start();
+
+    setup.upgrade_album().await;
+
+    eventually("every track to be asked for", || async {
+        (source.from.lock().unwrap().len() == 12).then_some(())
+    })
+    .await;
+    // Not the one with only an MP3.
+    assert_eq!(
+        source.asked_of(),
+        [
+            ("alice".to_owned(), 4),
+            ("bob".to_owned(), 4),
+            ("carol".to_owned(), 4)
+        ]
+    );
+    source.let_through.add_permits(12);
+    eventually("every upgrade to end", || async {
+        setup.album_upgrades().await.is_empty().then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_source_says_how_many_of_its_downloads_run_at_once() {
+    let source = Slow::new(|_| None);
+    let source = Arc::new(Slow {
+        at_once: 5,
+        ..Arc::into_inner(source).unwrap()
+    });
+    let setup = setup(vec![source.clone()]).await;
+    setup.fill_album().await;
+    setup.fetcher.start();
+
+    setup.upgrade_album().await;
+
+    eventually("five to download at once", || async {
+        (source.under_way() == 5).then_some(())
+    })
+    .await;
+    source.let_through(12);
+    eventually("every upgrade to end", || async {
+        setup.album_upgrades().await.is_empty().then_some(())
+    })
+    .await;
+    assert_eq!(source.most_at_once(), 5);
 }

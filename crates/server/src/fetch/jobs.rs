@@ -24,6 +24,9 @@ pub struct TrackFetch {
     pub state: String,
     /// Why it failed, in words fit to show a person.
     pub error: Option<String>,
+    /// Unix seconds, once it failed: whether an upgrade of the track is
+    /// newer can be told by this.
+    pub finished_at: Option<i64>,
 }
 
 fn unix_now() -> i64 {
@@ -184,7 +187,7 @@ pub async fn requeue_interrupted(db: &SqlitePool) -> sqlx::Result<u64> {
 /// worked on, or failed and left the track without audio. In album order.
 pub async fn album_status(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Vec<TrackFetch>> {
     sqlx::query_as(
-        "SELECT j.track_id, j.state, j.error
+        "SELECT j.track_id, j.state, j.error, j.finished_at
          FROM fetch_job j
          JOIN album_track at ON at.track_id = j.track_id AND at.album_id = ?
          WHERE j.kind = 'fill'
@@ -205,7 +208,7 @@ pub async fn album_status(db: &SqlitePool, album_id: Uuid) -> sqlx::Result<Vec<T
 /// As [`album_status`], for the tracks of a playlist, in its order.
 pub async fn playlist_status(db: &SqlitePool, playlist_id: Uuid) -> sqlx::Result<Vec<TrackFetch>> {
     sqlx::query_as(
-        "SELECT j.track_id, j.state, j.error
+        "SELECT j.track_id, j.state, j.error, j.finished_at
          FROM fetch_job j
          JOIN playlist_entry e ON e.track_id = j.track_id AND e.playlist_id = ?
          WHERE j.kind = 'fill'

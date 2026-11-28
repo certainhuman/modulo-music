@@ -237,10 +237,11 @@ class ListedTrackTile extends ConsumerWidget {
     final streaming = ref.watch(canStreamProvider);
     final duration = track.duration;
     // Where an upgrade this person asked for has got to, or that it got
-    // better audio lately: marked in place of where its audio is. What
-    // audio it got is as the server has it now, as this row may be older.
+    // better audio lately: marked in place of where its audio is, for a
+    // track without any too, as an upgrade gets it some. What audio it got
+    // is as the server has it now, as this row may be older.
     final mine = online ? ref.watch(myUpgradeProvider(track.id)) : null;
-    final upgradeMark = mine == null || !track.isPlayable
+    final upgradeMark = mine == null
         ? null
         : rowUpgradeMark(
             mine.status,

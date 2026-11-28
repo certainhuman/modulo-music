@@ -10,11 +10,13 @@
 //! Asking the sources takes seconds and downloading can take hours, so the
 //! two are done apart. Requests are searched for a few at a time as soon as
 //! they are made, so a track with nothing better hears so at once. Downloads
-//! then run side by side, a few at a time, where they used to wait for each
-//! other: a copy sitting in someone's Soulseek queue holds up nothing else.
-//! Downloads a source does together, as the files of one torrent or files
-//! one person shares on Soulseek, count as one, so a whole album from one
-//! torrent downloads at once.
+//! then run side by side, as many at a time as each source says, where they
+//! used to wait for each other: a copy sitting in someone's Soulseek queue
+//! holds up nothing else. Downloads a source does together, as the files of
+//! one torrent or files one person shares on Soulseek, count as one, so a
+//! whole album from one torrent downloads at once. Someone on Soulseek sends
+//! one file at a time, though, so the tracks of an album are spread over the
+//! people who share copies as good, rather than all wait for one of them.
 //!
 //! Someone can also choose an offer themselves, which is then fetched and
 //! kept even if the server would not have ranked it best, or it is not as
@@ -45,8 +47,8 @@ use crate::catalog::{Rendition, Track};
 const MOST_TRIES: usize = 3;
 /// How many requests the sources are asked about at once.
 pub const MOST_SEARCHES: usize = 3;
-/// How many downloads run at once. Downloads a source does together count
-/// as one.
+/// How many downloads run at once, for a source that does not say.
+/// Downloads a source does together count as one.
 pub const MOST_DOWNLOADS: usize = 3;
 /// How many waiting requests are looked at each time downloads are started.
 const MOST_LOOKED_AT: u32 = 1000;
@@ -165,8 +167,20 @@ fn file_quality(audio: &modulo_core::file::AudioFile) -> Quality {
 }
 
 /// The offers worth fetching, best first: better than what the track has,
-/// and as long as the track when the source says how long they are.
+/// and as long as the track when the source says how long they are. Those
+/// tried are the first few.
 fn worth_trying<'a>(
+    offers: &'a [Offer],
+    wanted: &Wanted,
+    best: Option<&Rendition>,
+) -> Vec<&'a Offer> {
+    let mut worth = worth_fetching(offers, wanted, best);
+    worth.truncate(MOST_TRIES);
+    worth
+}
+
+/// As [`worth_trying`], all of them.
+fn worth_fetching<'a>(
     offers: &'a [Offer],
     wanted: &Wanted,
     best: Option<&Rendition>,
@@ -190,7 +204,6 @@ fn worth_trying<'a>(
     // Stable, so among equals each source's own order stands.
     worth
         .sort_by_key(|offer| std::cmp::Reverse(offer.candidate.quality.as_ref().map(quality_rank)));
-    worth.truncate(MOST_TRIES);
     worth
 }
 
@@ -246,6 +259,39 @@ fn plan(job: &UpgradeJob, best: Option<&Rendition>, wanted: &Wanted) -> Result<P
         tries: tries.into_iter().cloned().collect(),
         by_person,
     })
+}
+
+/// Where a waiting request can download: the batches its copies are in at
+/// their source, best first, each with the copy to choose for it there, if
+/// not the first planned.
+#[derive(Debug, Clone)]
+struct Options {
+    /// The source of the copy planned first.
+    source: String,
+    batches: Vec<(String, Option<Choice>)>,
+}
+
+/// How many downloads each batch has under way, and their source.
+type UnderWay = HashMap<String, (String, usize)>;
+
+/// Which of a waiting request's batches it downloads in now, if any: the
+/// best not under way, while its source has room for another; or else the
+/// one under way with the fewest downloads, to wait its turn there.
+fn pick(options: &Options, under_way: &UnderWay, room: bool) -> Option<(String, Option<Choice>)> {
+    if room
+        && let Some(fresh) = options
+            .batches
+            .iter()
+            .find(|(batch, _)| !under_way.contains_key(batch))
+    {
+        return Some(fresh.clone());
+    }
+    options
+        .batches
+        .iter()
+        .filter_map(|option| Some((option, under_way.get(&option.0)?.1)))
+        .min_by_key(|(_, downloads)| *downloads)
+        .map(|(option, _)| option.clone())
 }
 
 fn internal(error: &dyn std::fmt::Display) -> String {
@@ -516,29 +562,38 @@ impl Fetcher {
 
     async fn keep_downloading(self: Arc<Self>) {
         let mut under_way = JoinSet::new();
-        // What each download under way is fetched with, by task.
+        // The batch each download under way is fetched in, by task.
         let mut tasks: HashMap<tokio::task::Id, String> = HashMap::new();
-        // How many downloads each batch has under way.
-        let mut batches: HashMap<String, usize> = HashMap::new();
-        // Each waiting request's batch, worked out once.
-        let mut batch_of: HashMap<Uuid, String> = HashMap::new();
+        let mut batches = UnderWay::new();
+        // Each waiting request's options, worked out once.
+        let mut options_of: HashMap<Uuid, Options> = HashMap::new();
         loop {
             if self.can_upgrade() {
                 match jobs::searched_upgrades(&self.db, MOST_LOOKED_AT).await {
                     Ok(waiting) => {
-                        batch_of.retain(|id, _| waiting.iter().any(|row| row.id == *id));
+                        options_of.retain(|id, _| waiting.iter().any(|row| row.id == *id));
+                        let sources = self.sources_in(Lane::Upgrade);
                         for row in waiting {
-                            let batch = match batch_of.get(&row.id) {
-                                Some(batch) => batch.clone(),
+                            let options = match options_of.get(&row.id) {
+                                Some(options) => options.clone(),
                                 None => {
-                                    let batch = self.batch_of(&row).await;
-                                    batch_of.insert(row.id, batch.clone());
-                                    batch
+                                    let options = self.options_for(&row).await;
+                                    options_of.insert(row.id, options.clone());
+                                    options
                                 }
                             };
-                            if !batches.contains_key(&batch) && batches.len() >= MOST_DOWNLOADS {
+                            let most = sources
+                                .iter()
+                                .find(|source| source.key() == options.source)
+                                .map_or(MOST_DOWNLOADS, |source| source.downloads_at_once());
+                            let running = batches
+                                .values()
+                                .filter(|(source, _)| *source == options.source)
+                                .count();
+                            let Some((batch, choice)) = pick(&options, &batches, running < most)
+                            else {
                                 continue;
-                            }
+                            };
                             match jobs::claim(&self.db, row.id).await {
                                 Ok(true) => {}
                                 Ok(false) => continue,
@@ -547,8 +602,20 @@ impl Fetcher {
                                     continue;
                                 }
                             }
-                            batch_of.remove(&row.id);
-                            *batches.entry(batch.clone()).or_default() += 1;
+                            options_of.remove(&row.id);
+                            // Planned first from now on, as a copy chosen
+                            // before a restart is.
+                            if let Some(choice) = choice
+                                && let Ok(encoded) = serde_json::to_string(&choice)
+                                && let Err(error) =
+                                    jobs::record_chosen(&self.db, row.id, &encoded).await
+                            {
+                                tracing::error!(%error, "could not record the copy chosen");
+                            }
+                            batches
+                                .entry(batch.clone())
+                                .or_insert_with(|| (options.source.clone(), 0))
+                                .1 += 1;
                             let job = row.job();
                             let stop = self.stop_for(job.id);
                             let fetcher = Arc::clone(&self);
@@ -575,7 +642,7 @@ impl Fetcher {
                         Err(error) => error.id(),
                     };
                     if let Some(batch) = tasks.remove(&task)
-                        && let Some(count) = batches.get_mut(&batch)
+                        && let Some((_, count)) = batches.get_mut(&batch)
                     {
                         *count -= 1;
                         if *count == 0 {
@@ -588,27 +655,74 @@ impl Fetcher {
         }
     }
 
-    /// What a waiting request's download is done together with: its first
-    /// copy's batch at its source, or the request alone.
-    async fn batch_of(&self, row: &UpgradeJob) -> String {
-        let alone = row.id.to_string();
+    /// Where a waiting request can download: its first copy's batch at its
+    /// source, or the request alone; and, where the source [spreads], the
+    /// batches of the other copies as good there, unless a copy was chosen
+    /// already.
+    ///
+    /// [spreads]: super::Source::spreads
+    async fn options_for(&self, row: &UpgradeJob) -> Options {
+        let alone = |source: &str| Options {
+            source: source.to_owned(),
+            batches: vec![(row.id.to_string(), None)],
+        };
         let Ok(Some(track)) = store::get_track(&self.db, row.track_id).await else {
-            return alone;
+            return alone("");
         };
         let Ok(wanted) = self.wanted(track.clone()).await else {
-            return alone;
+            return alone("");
         };
-        let Ok(plan) = plan(row, track.renditions.first(), &wanted) else {
-            return alone;
+        let best = track.renditions.first();
+        let Ok(plan) = plan(row, best, &wanted) else {
+            return alone("");
         };
         let Some(first) = plan.tries.first() else {
-            return alone;
+            return alone("");
         };
-        self.sources_in(Lane::Upgrade)
-            .iter()
-            .find(|source| source.key() == first.source)
-            .and_then(|source| source.batch_key(&first.candidate))
-            .map_or(alone, |key| format!("{}:{key}", first.source))
+        let sources = self.sources_in(Lane::Upgrade);
+        let Some(source) = sources.iter().find(|source| source.key() == first.source) else {
+            return alone(&first.source);
+        };
+        let batch_of = |offer: &Offer| {
+            source
+                .batch_key(&offer.candidate)
+                .map(|key| format!("{}:{key}", offer.source))
+        };
+        let Some(batch) = batch_of(first) else {
+            return alone(&first.source);
+        };
+        let mut batches = vec![(batch, None)];
+        if source.spreads() && row.chosen.is_none() {
+            let offers: Vec<Offer> = row
+                .candidates
+                .as_deref()
+                .and_then(|offers| serde_json::from_str(offers).ok())
+                .unwrap_or_default();
+            let rank = first.candidate.quality.as_ref().map(quality_rank);
+            for offer in worth_fetching(&offers, &wanted, best) {
+                if offer.source != first.source
+                    || offer.candidate.quality.as_ref().map(quality_rank) != rank
+                {
+                    continue;
+                }
+                let Some(batch) = batch_of(offer) else {
+                    continue;
+                };
+                if batches.iter().any(|(other, _)| *other == batch) {
+                    continue;
+                }
+                let choice = Choice {
+                    source: offer.source.clone(),
+                    id: offer.candidate.id.clone(),
+                    by_person: false,
+                };
+                batches.push((batch, Some(choice)));
+            }
+        }
+        Options {
+            source: first.source.clone(),
+            batches,
+        }
     }
 
     /// Records how an upgrade ended, and tidies up after it.
@@ -775,8 +889,10 @@ impl Fetcher {
                 .map_err(|error| internal(&error))?;
             let report = {
                 let board = Arc::clone(&self.board);
+                let gives_up = Arc::clone(&self.board);
                 let id = job.id;
                 Report::new(move |transfer| board.change(id, |live| live.transfer = Some(transfer)))
+                    .and_gives_up(move |at| gives_up.change(id, |live| live.gives_up_at = Some(at)))
             };
             let fetched = tokio::select! {
                 biased;

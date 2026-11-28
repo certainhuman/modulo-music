@@ -299,7 +299,7 @@ async fn a_refused_download_says_so() {
 }
 
 #[tokio::test]
-async fn a_download_that_takes_too_long_is_stopped() {
+async fn a_download_nothing_arrives_for_is_stopped() {
     let downloads = tempfile::tempdir().unwrap();
     let (server, source) = slskd(downloads.path(), Some(Duration::from_millis(30))).await;
     let candidate = found_flac(&source, &server).await;
@@ -322,8 +322,86 @@ async fn a_download_that_takes_too_long_is_stopped() {
 
     assert_eq!(
         error.0,
-        "The download from lossless_lover took too long and was stopped."
+        "Nothing arrived from lossless_lover for too long, so the download was stopped."
     );
+}
+
+#[tokio::test]
+async fn a_download_waiting_behind_another_from_the_same_person_is_not_given_up_on() {
+    let downloads = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(downloads.path().join("OK Computer")).unwrap();
+    std::fs::write(
+        downloads
+            .path()
+            .join("OK Computer/02 Paranoid Android.flac"),
+        vec![7u8; 40_000],
+    )
+    .unwrap();
+    let limit = Duration::from_millis(150);
+    let (server, source) = slskd(downloads.path(), Some(limit)).await;
+    let candidate = found_flac(&source, &server).await;
+    // They send another file of ours for a while, longer than the limit,
+    // and then this one.
+    let started = std::time::Instant::now();
+    Mock::given(method("GET"))
+        .and(path("/api/v0/transfers/downloads/lossless_lover"))
+        .respond_with(move |_: &wiremock::Request| {
+            let elapsed = started.elapsed();
+            let ours = if elapsed < limit * 4 {
+                "Queued, Remotely"
+            } else {
+                "Completed, Succeeded"
+            };
+            ResponseTemplate::new(200).set_body_json(json!({
+                "username": "lossless_lover",
+                "directories": [{
+                    "directory": r"@@music\Radiohead\OK Computer",
+                    "files": [
+                        {
+                            "id": "transfer-0", "username": "lossless_lover",
+                            "filename": r"@@music\Radiohead\OK Computer\01 Airbag.flac",
+                            "size": 50_000_000, "state": "InProgress",
+                            "bytesTransferred": elapsed.as_micros() as u64,
+                            "requestedAt": "2026-11-17T19:59:00"
+                        },
+                        {
+                            "id": "transfer-1", "username": "lossless_lover",
+                            "filename": FLAC, "size": 40_000, "state": ours,
+                            "requestedAt": "2026-11-17T20:00:00"
+                        }
+                    ]
+                }]
+            }))
+        })
+        .mount(&server)
+        .await;
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let report = Report::none().and_gives_up({
+        let said = Arc::clone(&said);
+        move |at| said.lock().unwrap().push(at)
+    });
+
+    let work = tempfile::tempdir().unwrap();
+    let file = source
+        .fetch_reporting(&candidate, work.path(), &report)
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read(&file).unwrap().len(), 40_000);
+    // When it would give up was said as the other file arrived.
+    assert!(said.lock().unwrap().len() > 1);
+}
+
+#[tokio::test]
+async fn several_people_are_downloaded_from_at_once() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (_server, source) = slskd(downloads.path(), None).await;
+    assert!(source.spreads());
+    assert_eq!(source.downloads_at_once(), slskd::DEFAULT_DOWNLOADS_AT_ONCE);
+    let source = source.downloading_at_once(2);
+    assert_eq!(source.downloads_at_once(), 2);
+    let source = source.downloading_at_once(100);
+    assert_eq!(source.downloads_at_once(), slskd::MOST_DOWNLOADS_AT_ONCE);
 }
 
 #[tokio::test]

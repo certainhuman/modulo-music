@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use super::downloaded::{arrived, audio_kind, copy_into, last_part};
-use super::progress::{Report, Transfer};
+use super::progress::{Patience, Report, Transfer};
 use super::qbittorrent::{QBittorrent, Torrent, TorrentFile, TorrentInfo};
 use super::torrent::{info_hash, magnet_hash};
 use super::{BoxFuture, Candidate, Lane, Quality, Source, SourceError, Wanted, words};
@@ -33,7 +33,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const AUDIO: &str = "3000";
 /// Results looked at for one search.
 const MOST_RESULTS: &str = "100";
+/// How long a torrent may go with nothing of it arriving, unless the
+/// administrator says otherwise.
 pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(3 * 60 * 60);
+/// How many torrents download at once, unless the administrator says
+/// otherwise. They share qBittorrent's VPN with what it seeds.
+pub const DEFAULT_DOWNLOADS_AT_ONCE: usize = 2;
+/// The most torrents downloaded at once, whatever the administrator says.
+pub const MOST_DOWNLOADS_AT_ONCE: usize = 10;
 /// How many times qBittorrent is asked for a torrent it was just given
 /// before it counts as refused: a minute at the usual 5 s apart.
 const LOOKS_FOR_A_NEW_TORRENT: u32 = 12;
@@ -58,6 +65,7 @@ pub struct Prowlarr {
     qbittorrent: QBittorrent,
     downloads: PathBuf,
     time_limit: Duration,
+    downloads_at_once: usize,
     polling: Polling,
     /// What searches found lately, by what was searched for.
     searched: Mutex<HashMap<String, (Instant, Vec<Found>)>>,
@@ -108,6 +116,7 @@ impl Prowlarr {
             )?,
             downloads: settings.downloads,
             time_limit: settings.time_limit.unwrap_or(DEFAULT_TIME_LIMIT),
+            downloads_at_once: DEFAULT_DOWNLOADS_AT_ONCE,
             polling: Polling::default(),
             searched: Mutex::default(),
             setting_up: Mutex::default(),
@@ -116,6 +125,12 @@ impl Prowlarr {
 
     pub fn with_polling(mut self, polling: Polling) -> Self {
         self.polling = polling;
+        self
+    }
+
+    /// How many torrents download at once, as the administrator says.
+    pub fn downloading_at_once(mut self, at_once: usize) -> Self {
+        self.downloads_at_once = at_once.clamp(1, MOST_DOWNLOADS_AT_ONCE);
         self
     }
 
@@ -221,7 +236,10 @@ impl Prowlarr {
         into: &Path,
         report: &Report,
     ) -> Result<PathBuf, SourceError> {
-        let deadline = Instant::now() + self.time_limit;
+        // Given up on once nothing of the torrent has arrived for a while:
+        // its other files arriving keep this one waiting its turn.
+        let mut patience = Patience::new(self.time_limit);
+        report.gives_up_at(patience.gives_up_at());
         report.say(Transfer::Starting);
         let (hash, torrent) = self.torrent(release).await?;
         let qbittorrent = &self.qbittorrent;
@@ -255,7 +273,7 @@ impl Prowlarr {
                         ));
                     }
                 }
-                if Instant::now() >= deadline {
+                if patience.run_out() {
                     return Err(SourceError(
                         "qBittorrent could not find out what the torrent holds in time.".into(),
                     ));
@@ -290,6 +308,14 @@ impl Prowlarr {
                 .files(&hash)
                 .await?
                 .ok_or_else(|| SourceError("The torrent was removed from qBittorrent.".into()))?;
+            let mut more = false;
+            for (place, file) in files.iter().enumerate() {
+                let part = file.index.unwrap_or(place).to_string();
+                more |= patience.arrived(&part, done_bytes(file));
+            }
+            if more {
+                report.gives_up_at(patience.gives_up_at());
+            }
             let file = files
                 .iter()
                 .find(|file| file.index == Some(index))
@@ -307,9 +333,10 @@ impl Prowlarr {
                 )));
             }
             say_where(report, info.as_ref(), file);
-            if Instant::now() >= deadline {
+            if patience.run_out() {
                 return Err(SourceError(
-                    "The torrent took too long; it is left in qBittorrent.".into(),
+                    "Nothing of the torrent arrived for too long; it is left in qBittorrent."
+                        .into(),
                 ));
             }
             tokio::time::sleep(self.polling.0).await;
@@ -458,11 +485,20 @@ impl Source for Prowlarr {
     fn time_limit(&self) -> Option<Duration> {
         Some(self.time_limit)
     }
+
+    fn downloads_at_once(&self) -> usize {
+        self.downloads_at_once
+    }
 }
 
 /// Tells `report` where qBittorrent says the track's file stands.
+/// How much of `file` has arrived.
+fn done_bytes(file: &TorrentFile) -> u64 {
+    (file.progress.clamp(0.0, 1.0) * file.size as f64) as u64
+}
+
 fn say_where(report: &Report, torrent: Option<&TorrentInfo>, file: &TorrentFile) {
-    let done_bytes = (file.progress.clamp(0.0, 1.0) * file.size as f64) as u64;
+    let done_bytes = done_bytes(file);
     report.say(match torrent.map_or("", |torrent| torrent.state.as_str()) {
         "metaDL" | "forcedMetaDL" => Transfer::Metadata,
         "stalledDL" => Transfer::Stalled {

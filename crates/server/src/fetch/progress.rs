@@ -7,9 +7,10 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::Quality;
@@ -43,24 +44,44 @@ pub enum Transfer {
     },
 }
 
-/// How a source tells the server where a download stands. Cheap to clone
-/// and to call often.
-#[derive(Clone)]
-pub struct Report(Option<Arc<dyn Fn(Transfer) + Send + Sync>>);
+/// How a source tells the server where a download stands, and when it
+/// will give up on it. Cheap to clone and to call often.
+#[derive(Clone, Default)]
+pub struct Report {
+    transfer: Option<Arc<dyn Fn(Transfer) + Send + Sync>>,
+    gives_up_at: Option<Arc<dyn Fn(i64) + Send + Sync>>,
+}
 
 impl Report {
     /// A report nobody reads.
     pub fn none() -> Self {
-        Self(None)
+        Self::default()
     }
 
     pub fn new(to: impl Fn(Transfer) + Send + Sync + 'static) -> Self {
-        Self(Some(Arc::new(to)))
+        Self {
+            transfer: Some(Arc::new(to)),
+            gives_up_at: None,
+        }
+    }
+
+    /// Tells `to`, too, when the source will give up, in Unix seconds, each
+    /// time that moves.
+    #[must_use]
+    pub fn and_gives_up(mut self, to: impl Fn(i64) + Send + Sync + 'static) -> Self {
+        self.gives_up_at = Some(Arc::new(to));
+        self
     }
 
     pub fn say(&self, transfer: Transfer) {
-        if let Some(to) = &self.0 {
+        if let Some(to) = &self.transfer {
             to(transfer);
+        }
+    }
+
+    pub fn gives_up_at(&self, at: i64) {
+        if let Some(to) = &self.gives_up_at {
+            to(at);
         }
     }
 }
@@ -68,6 +89,51 @@ impl Report {
 impl std::fmt::Debug for Report {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("Report")
+    }
+}
+
+/// How long a download may go with nothing arriving before it is given up.
+/// The wait starts again whenever more has arrived of it, or of what it is
+/// fetched together with: a song waiting in a Soulseek queue behind
+/// another the same person is sending this server, or a file of a torrent
+/// whose other files are arriving, is not stuck.
+#[derive(Debug)]
+pub struct Patience {
+    limit: Duration,
+    since: Instant,
+    /// How much has arrived of each part, as last seen.
+    seen: HashMap<String, u64>,
+}
+
+impl Patience {
+    pub fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            since: Instant::now(),
+            seen: HashMap::new(),
+        }
+    }
+
+    /// Notes that `bytes` of `part` have arrived, and returns whether that
+    /// is more than before, which starts the wait again.
+    pub fn arrived(&mut self, part: &str, bytes: u64) -> bool {
+        let before = self.seen.insert(part.to_owned(), bytes);
+        let more = before.map_or(bytes > 0, |before| bytes > before);
+        if more {
+            self.since = Instant::now();
+        }
+        more
+    }
+
+    /// Whether nothing has arrived for as long as it may.
+    pub fn run_out(&self) -> bool {
+        self.since.elapsed() >= self.limit
+    }
+
+    /// When it runs out, in Unix seconds, unless more arrives first.
+    pub fn gives_up_at(&self) -> i64 {
+        let left = self.limit.saturating_sub(self.since.elapsed());
+        unix_now().saturating_add(i64::try_from(left.as_secs()).unwrap_or(i64::MAX))
     }
 }
 

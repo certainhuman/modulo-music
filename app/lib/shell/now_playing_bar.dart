@@ -26,6 +26,9 @@ import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/finger_drag.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/widgets/bits.dart';
 
 /// Who made what is playing and the album it is on, each opening its page.
 List<LinkPart> playingParts(QueueItem item) => joinParts([
@@ -110,7 +113,7 @@ class _TrackSummary extends ConsumerWidget {
       size: cover,
       icon: Icons.music_note,
     );
-    return Row(
+    final row = Row(
       children: [
         if (current != null)
           Tooltip(
@@ -175,9 +178,15 @@ class _TrackSummary extends ConsumerWidget {
         if (current != null) ...[
           const SizedBox(width: Space.xs),
           FavoriteButton(track: current.listed),
+          PlayingMoreButton(current: current, compact: true),
         ],
       ],
     );
+    // What is playing's menu, from a right click on its cover or names, or
+    // the "…" after its heart.
+    return current == null
+        ? row
+        : PlayingMenuArea(current: current, child: row);
   }
 }
 
@@ -602,6 +611,13 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
           ),
           child: InkWell(
             onTap: () => showFullPlayer(context),
+            // Held, what is playing's menu, from the foot of the screen.
+            onLongPress: () => showMenuAt(
+              context,
+              centerOf(context),
+              (context) => TrackMenu.forPlaying(context, ref, current),
+              subject: TrackMenu.playingSubject(current),
+            ),
             child: MiniPlayerFace(
               current: current,
               // What is playing is said once, by the card itself; the

@@ -33,7 +33,7 @@ import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/playback/start_radio.dart';
-import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/features/library/listed_track_tile.dart';
 
 /// Opens the full player over everything else.
 ///
@@ -670,7 +670,11 @@ class _Titles extends ConsumerWidget {
             ),
         ],
       );
-      return around?.call(names) ?? names;
+      return PlayingMenuArea(
+        current: current,
+        inPlayer: true,
+        child: around?.call(names) ?? names,
+      );
     }
     final title = Text(
       current.track.title,
@@ -707,7 +711,11 @@ class _Titles extends ConsumerWidget {
         if (failed != null) ...[const SizedBox(height: Space.sm), failed],
       ],
     );
-    return around?.call(names) ?? names;
+    return PlayingMenuArea(
+      current: current,
+      inPlayer: true,
+      child: around?.call(names) ?? names,
+    );
   }
 }
 
@@ -1193,28 +1201,8 @@ class _PlayerMenu extends ConsumerWidget {
     final current = ref.watch(
       playbackProvider.select((state) => state.current),
     );
-    final radio = ref.watch(playbackProvider.select((state) => state.radio));
     if (current == null) return const SizedBox(width: 48);
-    final recording = current.recording;
-    return MoreButton(
-      entries: (context) => [
-        radioMenuItem(
-          context,
-          ref,
-          recording != null
-              ? RecordingSeed(recording)
-              : TrackSeed(current.track.id),
-          title: current.track.title,
-          first: current,
-        ),
-        if (radio != null)
-          MenuAction(
-            'Stop radio',
-            ref.read(playbackProvider.notifier).stopRadio,
-            icon: Icons.stop_circle_outlined,
-          ),
-      ],
-    );
+    return PlayingMoreButton(current: current, inPlayer: true);
   }
 }
 

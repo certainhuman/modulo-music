@@ -1,11 +1,9 @@
-// The full player in a wide window. It is a stage over the player bar,
-// which stays where it is, every control in its place: the cover with the
-// track's names, the lyrics, and a panel with what is up next, side by
-// side, turned on and off by the bar's own buttons and by L, Q and D. One
-// step on, by the bar's first button or F, is the theater: only the cover
-// and the lyrics, larger, with one line of controls that comes with the
-// pointer and goes when it rests. Where the window can, F11 has the theater
-// over the whole screen.
+// The full player in a wide window: the cover with the track's names and
+// the lyrics, large, filling the window, with a panel for what is up next,
+// the devices or the listen party while one is asked for. One line of
+// controls comes with the pointer and goes when it rests; its buttons, and
+// L, Q and D, turn the lyrics and the panel on and off. Where the window
+// can, F11 has it over the whole screen.
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -20,7 +18,6 @@ import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_stage.dart';
-import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/social/party_list.dart';
@@ -119,590 +116,493 @@ Rect _cover(WidgetTester tester) {
   return tester.getRect(find.byWidget(big.widget));
 }
 
-/// How large the line of the lyrics saying [text] is set.
-double _lineHeight(WidgetTester tester, String text) =>
-    tester.getSize(_inPlayer(find.text(text))).height;
-
-/// The bar's controls that the player's own bar has too, by what each says
-/// when pointed at.
-const _shared = [
-  'Shuffle',
-  'Previous',
-  'Pause',
-  'Next',
-  'Repeat: off',
-  'Devices',
-  'Mute',
-];
-
 void main() {
-  group('the stage', () {
-    testWidgets('opens over the player bar, whose controls stay where they '
-        'are', (tester) async {
-      await _play(tester);
-      final before = {
-        for (final control in _shared)
-          control: tester.getRect(_inBar(find.byTooltip(control))),
-      };
-      final seek = tester.getRect(_inBar(find.byType(SeekBar)));
-      final volume = tester.getRect(_inBar(find.byType(Slider)).last);
-      // The buttons for the panels, and the one that opens the player.
-      final panels = [
-        for (final panel in ['Now playing view', 'Lyrics', 'Up next'])
-          tester.getRect(_inBar(find.byTooltip(panel))),
-      ];
-      final opens = tester.getRect(
-        _inBar(find.byTooltip('Full-screen player')),
-      );
+  testWidgets('fills the window: the cover with its names and the lyrics, '
+      'with no bar of its own, and Esc closes it', (tester) async {
+    await _play(tester);
+    final bar = tester.getRect(find.byType(NowPlayingBar));
+    await _open(tester);
 
-      await _open(tester);
-      for (final control in _shared) {
-        expect(
-          tester.getRect(_inPlayer(find.byTooltip(control))),
-          before[control],
-          reason: control,
-        );
-      }
-      expect(tester.getRect(_inPlayer(find.byType(SeekBar))), seek);
-      expect(tester.getRect(_inPlayer(find.byType(Slider)).last), volume);
-      // In the panels' buttons' places, the ones for the player's own; and
-      // where it was opened from, what closes it.
-      for (final (index, own) in ['Theater', 'Lyrics', 'Up next'].indexed) {
-        expect(
-          tester.getRect(_inPlayer(find.byTooltip(own))),
-          panels[index],
-          reason: own,
-        );
-      }
-      expect(
-        tester.getRect(_inPlayer(find.byTooltip('Collapse the player'))),
-        opens,
-      );
+    expect(_inPlayer(find.byType(NowPlayingBar)), findsNothing);
+    expect(_inPlayer(find.byType(QueueView)), findsNothing);
+    final cover = _cover(tester);
+    final names = tester.getRect(_inPlayer(find.text('Paranoid Android')));
+    final lyrics = tester.getRect(_inPlayer(find.byType(LyricsView)));
+    expect(names.top, greaterThan(cover.bottom));
+    expect(names.left, cover.left);
+    expect(lyrics.left, greaterThan(cover.right));
+    expect(cover.width, greaterThan(desktop.width / 3));
+    expect(_inPlayer(find.text('An invented first line')), findsOneWidget);
+    // The names once, with the album among them.
+    expect(_inPlayer(find.text('Paranoid Android')), findsOneWidget);
+    expect(
+      _inPlayer(find.textContaining('OK Computer', findRichText: true)),
+      findsWidgets,
+    );
 
-      await tester.tap(_inPlayer(find.byTooltip('Collapse the player')));
-      await tester.pumpAndSettle();
-      expect(find.byType(FullPlayer), findsNothing);
-    });
-
-    testWidgets('has the cover with its names, the lyrics and what is up '
-        'next side by side', (tester) async {
-      await _play(tester);
-      await _open(tester);
-
-      final cover = _cover(tester);
-      final names = tester.getRect(_inPlayer(find.text('Paranoid Android')));
-      final lyrics = tester.getRect(_inPlayer(find.byType(LyricsView)));
-      final queue = tester.getRect(_inPlayer(find.byType(QueueView)));
-      final bar = tester.getRect(_inPlayer(find.byType(NowPlayingBar)));
-      expect(names.top, greaterThan(cover.bottom));
-      expect(names.left, cover.left);
-      expect(lyrics.left, greaterThan(cover.right));
-      expect(queue.left, greaterThan(lyrics.right));
-      for (final part in [cover, names, lyrics, queue]) {
-        expect(part.bottom, lessThanOrEqualTo(bar.top));
-      }
-      // No tabs: all of it at once.
-      expect(_inPlayer(find.byType(TabBar)), findsNothing);
-      expect(_inPlayer(find.text('An invented first line')), findsOneWidget);
-      expect(
-        _inPlayer(find.text('Subterranean Homesick Alien')),
-        findsOneWidget,
-      );
-      // The names once, under the cover: where the bar had them, it says
-      // where the music is from.
-      expect(_inPlayer(find.text('Paranoid Android')), findsOneWidget);
-      final from = tester.getRect(_inPlayer(find.text('PLAYING FROM ALBUM')));
-      expect(bar.contains(from.center), isTrue);
-      expect(_inPlayer(find.text('OK Computer')), findsWidgets);
-      // Its buttons say what shows.
-      for (final lit in ['Lyrics', 'Up next']) {
-        expect(
-          tester
-              .widget<IconButton>(
-                find.ancestor(
-                  of: _inPlayer(find.byTooltip(lit)),
-                  matching: find.byType(IconButton),
-                ),
-              )
-              .isSelected,
-          isTrue,
-          reason: lit,
-        );
-      }
-    });
-
-    testWidgets("the bar's buttons turn the lyrics and what is up next off "
-        'and on, which is remembered', (tester) async {
-      final app = await _play(tester);
-      await _open(tester);
-      final both = _cover(tester);
-
-      await tester.tap(_inPlayer(find.byTooltip('Up next')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-      expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
-      // The cover and the lyrics have its room.
-      expect(_cover(tester).center.dx, greaterThan(both.center.dx));
-
-      await tester.tap(_inPlayer(find.byTooltip('Lyrics')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(LyricsView)), findsNothing);
-      // The cover alone, in the middle, as large as there is room for.
-      final alone = _cover(tester);
-      expect(alone.center.dx, closeTo(desktop.width / 2, 0.5));
-      expect(alone.width, greaterThan(both.width));
-      expect(app.preferences.getBool('player_lyrics'), isFalse);
-      expect(app.preferences.getBool('player_queue'), isFalse);
-
-      // As it was left, when it opens again.
-      await tester.tap(find.byTooltip('Close the player'));
-      await tester.pumpAndSettle();
-      await _open(tester);
-      expect(_inPlayer(find.byType(LyricsView)), findsNothing);
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-
-      await tester.tap(_inPlayer(find.byTooltip('Lyrics')));
-      await tester.tap(_inPlayer(find.byTooltip('Up next')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
-      expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
-      expect(_cover(tester), both);
-    });
-
-    testWidgets('the devices and the listen party take the panel, and give '
-        'it back', (tester) async {
-      await _play(tester);
-      await _open(tester);
-      final panel = tester.getRect(_inPlayer(find.byType(QueueView)));
-
-      await tester.tap(_inPlayer(find.byTooltip('Devices')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-      expect(tester.getRect(_inPlayer(find.byType(DevicesList))), panel);
-      expect(_inPlayer(find.text('Devices')), findsOneWidget);
-      // The lyrics stay beside the cover.
-      expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
-
-      await tester.tap(_inPlayer(find.byTooltip('Listen party')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(DevicesList)), findsNothing);
-      expect(tester.getRect(_inPlayer(find.byType(PartyList))), panel);
-
-      await tester.tap(_inPlayer(find.byTooltip('Listen party')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(PartyList)), findsNothing);
-      expect(tester.getRect(_inPlayer(find.byType(QueueView))), panel);
-
-      // With what is up next turned off, they have the panel to themselves
-      // and leave nothing behind.
-      await tester.tap(_inPlayer(find.byTooltip('Up next')));
-      await tester.pumpAndSettle();
-      await tester.tap(_inPlayer(find.byTooltip('Devices')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(DevicesList)), findsOneWidget);
-      await tester.tap(_inPlayer(find.byTooltip('Devices')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(DevicesList)), findsNothing);
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-    });
-
-    testWidgets('a song with no lyrics has the cover in the middle of the '
-        'room beside the panel', (tester) async {
-      await _play(tester, lyrics: null);
-      await _open(tester);
-
-      expect(_inPlayer(find.byType(LyricsView)), findsNothing);
-      final cover = _cover(tester);
-      final queue = tester.getRect(_inPlayer(find.byType(QueueView)));
-      expect(cover.center.dx, closeTo(queue.left / 2, 8));
-      expect(cover.right, lessThan(queue.left));
-    });
-
-    testWidgets('L, Q and D turn the lyrics, what is up next and the devices '
-        'off and on, but not while a field is typed in', (tester) async {
-      await _play(tester);
-      await _open(tester);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(LyricsView)), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(DevicesList)), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(DevicesList)), findsNothing);
-
-      // In the party's field, they are letters of its code.
-      await tester.tap(_inPlayer(find.byTooltip('Listen party')));
-      await tester.pumpAndSettle();
-      await tester.tap(_inPlayer(find.byType(TextField)));
-      await tester.pumpAndSettle();
-      for (final key in [
-        LogicalKeyboardKey.keyL,
-        LogicalKeyboardKey.keyQ,
-        LogicalKeyboardKey.keyD,
-        LogicalKeyboardKey.keyF,
-      ]) {
-        await tester.sendKeyEvent(key);
-      }
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(PartyList)), findsOneWidget);
-      expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
-      expect(_inPlayer(find.byType(NowPlayingBar)), findsOneWidget);
-    });
-
-    testWidgets('the arrows go along the song and change how loud it is', (
-      tester,
-    ) async {
-      final app = await _play(tester);
-      await _open(tester);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pumpAndSettle();
-      expect(app.engine.calls, contains('seek 27000'));
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await tester.pumpAndSettle();
-      expect(app.engine.calls.last, startsWith('seek '));
-
-      expect(app.engine.volume, 1);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
-      expect(app.engine.volume, closeTo(0.9, 0.001));
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await tester.pumpAndSettle();
-      expect(app.engine.volume, closeTo(0.95, 0.001));
-
-      // With Ctrl they are the app's: the next track.
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.text('Subterranean Homesick Alien')), findsWidgets);
-      expect(_inPlayer(find.text('Paranoid Android')), findsNothing);
-    });
-
-    testWidgets('in a window too narrow for all three, the panel has the '
-        "lyrics' room", (tester) async {
-      await _play(tester, size: const Size(1000, 700));
-      await _open(tester);
-      expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
-      expect(_inPlayer(find.byType(LyricsView)), findsNothing);
-
-      await tester.tap(_inPlayer(find.byTooltip('Up next')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-      expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
-      expect(
-        tester.getRect(_inPlayer(find.byType(LyricsView))).left,
-        greaterThan(_cover(tester).right),
-      );
-    });
-
-    testWidgets('moving: nothing in the bar moves as it opens, and where '
-        'the cover and names were it comes to say where the music is from', (
-      tester,
-    ) async {
-      await _play(tester, motion: true);
-      final pause = tester.getRect(_inBar(find.byTooltip('Pause')));
-      final seek = tester.getRect(_inBar(find.byType(SeekBar)));
-
-      await tester.tap(_inBar(find.byTooltip('Open the player')));
-      double from() => tester
-          .widget<FadeTransition>(
-            find
-                .ancestor(
-                  of: _inPlayer(find.text('PLAYING FROM ALBUM')),
-                  matching: find.byType(FadeTransition),
-                )
-                .first,
-          )
-          .opacity
-          .value;
-      // The frame it is asked for in, and then it is there.
-      await tester.pump(const Duration(milliseconds: 16));
-      var faint = false;
-      for (var frame = 0; frame < 30; frame++) {
-        await tester.pump(const Duration(milliseconds: 16));
-        expect(tester.getRect(_inPlayer(find.byTooltip('Pause'))), pause);
-        expect(tester.getRect(_inPlayer(find.byType(SeekBar))), seek);
-        // The controls are whole from the first frame: nothing over them
-        // fades them in.
-        expect(
+    // One line of controls, with what is done with the track in it.
+    for (final control in [
+      'Shuffle',
+      'Previous',
+      'Pause',
+      'Next',
+      'Repeat: off',
+      'Add to favorites',
+      'Add to playlist',
+      'More',
+      'Lyrics',
+      'Up next',
+      'Listen party',
+      'Devices',
+      'Mute',
+      'Collapse the player',
+    ]) {
+      final found = _inPlayer(find.byTooltip(control));
+      expect(found, findsOneWidget, reason: control);
+      expect(tester.getCenter(found).dy, greaterThan(bar.top), reason: control);
+    }
+    // Its buttons say what shows.
+    bool lit(String button) => tester
+        .widget<IconButton>(
           find.ancestor(
-            of: _inPlayer(find.byTooltip('Pause')),
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  (widget is Opacity && widget.opacity < 1) ||
-                  (widget is FadeTransition && widget.opacity.value < 1),
-            ),
+            of: _inPlayer(find.byTooltip(button)),
+            matching: find.byType(IconButton),
           ),
-          findsNothing,
-        );
-        if (from() < 1) faint = true;
-      }
-      expect(faint, isTrue);
-      expect(from(), 1);
-    });
+        )
+        .isSelected!;
+    expect(lit('Lyrics'), isTrue);
+    expect(lit('Up next'), isFalse);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(FullPlayer), findsNothing);
   });
 
-  group('the theater', () {
-    testWidgets("the bar's first button goes on to it, and Esc back: the bar "
-        'and the panel go, and the cover and the lyrics grow', (tester) async {
-      await _play(tester);
+  testWidgets('the arrow at its top left and the last of its controls close '
+      'it', (tester) async {
+    await _play(tester);
+    for (final closes in ['Close the player', 'Collapse the player']) {
       await _open(tester);
-      final stage = _cover(tester);
-      final line = _lineHeight(tester, 'An invented first line');
+      await tester.tap(_inPlayer(find.byTooltip(closes)));
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsNothing, reason: closes);
+    }
+  });
 
-      await tester.tap(_inPlayer(find.byTooltip('Theater')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(NowPlayingBar)), findsNothing);
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-      expect(_cover(tester).width, greaterThan(stage.width));
-      expect(_lineHeight(tester, 'An invented first line'), greaterThan(line));
-      // What is done with the track is in its line of controls there.
-      expect(_inPlayer(find.byTooltip('More')), findsNothing);
-      expect(_inPlayer(find.byTooltip('Pause')), findsOneWidget);
-      expect(_inPlayer(find.byTooltip('Leave the theater')), findsOneWidget);
+  testWidgets('its buttons turn the lyrics and what is up next on and off, '
+      'and the lyrics are as they were left', (tester) async {
+    final app = await _play(tester);
+    await _open(tester);
+    final beside = _cover(tester);
 
-      // Esc is back on the stage, as it was; and then out of the player.
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.byType(FullPlayer), findsOneWidget);
-      expect(_inPlayer(find.byType(NowPlayingBar)), findsOneWidget);
-      expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
-      expect(_cover(tester), stage);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.byType(FullPlayer), findsNothing);
-    });
+    // What is up next is beside the lyrics for as long as it is asked for,
+    // and the cover and the lyrics make room.
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+    final queue = tester.getRect(_inPlayer(find.byType(QueueView)));
+    final lyrics = tester.getRect(_inPlayer(find.byType(LyricsView)));
+    expect(queue.left, greaterThan(lyrics.right));
+    expect(_cover(tester).width, lessThan(beside.width));
+    expect(_inPlayer(find.text('Subterranean Homesick Alien')), findsOneWidget);
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(QueueView)), findsNothing);
+    expect(_cover(tester), beside);
 
-    testWidgets('F goes on to it and back, and its own button back', (
-      tester,
-    ) async {
-      await _play(tester);
-      await _open(tester);
+    await tester.tap(_inPlayer(find.byTooltip('Lyrics')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(LyricsView)), findsNothing);
+    // The cover alone, in the middle, as large as there is room for.
+    final alone = _cover(tester);
+    expect(alone.center.dx, closeTo(desktop.width / 2, 0.5));
+    expect(alone.width, greaterThan(beside.width));
+    expect(app.preferences.getBool('player_lyrics'), isFalse);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(NowPlayingBar)), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(NowPlayingBar)), findsOneWidget);
+    // As they were left, when it opens again.
+    await tester.tap(find.byTooltip('Close the player'));
+    await tester.pumpAndSettle();
+    await _open(tester);
+    expect(_inPlayer(find.byType(LyricsView)), findsNothing);
+    await tester.tap(_inPlayer(find.byTooltip('Lyrics')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
+    expect(_cover(tester), beside);
+    expect(app.preferences.getBool('player_lyrics'), isTrue);
+  });
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
-      await tester.tap(_inPlayer(find.byTooltip('Leave the theater')));
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(NowPlayingBar)), findsOneWidget);
-      expect(_inPlayer(find.byTooltip('Theater')), findsOneWidget);
-    });
+  testWidgets('the devices and the listen party have the panel when asked '
+      'for, one at a time', (tester) async {
+    await _play(tester);
+    await _open(tester);
 
-    testWidgets('its controls come with the pointer and go when it rests, '
-        'the pointer and the window\'s buttons with them', (tester) async {
-      await _play(tester, window: const WindowState());
-      await _open(tester);
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: const Offset(600, 300));
-      addTearDown(mouse.removePointer);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+    final panel = tester.getRect(_inPlayer(find.byType(QueueView)));
 
-      final leave = _inPlayer(find.byTooltip('Leave the theater'));
-      MouseCursor pointer() => tester
-          .widget<MouseRegion>(
-            _inPlayer(
-              find.byWidgetPredicate(
-                (widget) => widget is MouseRegion && widget.onHover != null,
-              ),
-            ).first,
-          )
-          .cursor;
-      double windowButtons() => tester
-          .widget<AnimatedOpacity>(
-            find.ancestor(
-              of: find.byTooltip('Minimize'),
-              matching: find.byType(AnimatedOpacity),
+    await tester.tap(_inPlayer(find.byTooltip('Devices')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(QueueView)), findsNothing);
+    expect(tester.getRect(_inPlayer(find.byType(DevicesList))), panel);
+    expect(_inPlayer(find.text('Devices')), findsOneWidget);
+    // The lyrics stay beside the cover.
+    expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
+
+    await tester.tap(_inPlayer(find.byTooltip('Listen party')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(DevicesList)), findsNothing);
+    expect(tester.getRect(_inPlayer(find.byType(PartyList))), panel);
+
+    // Asked for again, it goes, and nothing is left in its place.
+    await tester.tap(_inPlayer(find.byTooltip('Listen party')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(PartyList)), findsNothing);
+    expect(_inPlayer(find.byType(QueueView)), findsNothing);
+    expect(_inPlayer(find.byType(DevicesList)), findsNothing);
+  });
+
+  testWidgets('opened on the devices, as by the bar in a window with no '
+      'panel for them, it has them in its own', (tester) async {
+    await _play(tester, size: const Size(1000, 700));
+    await tester.tap(_inBar(find.byTooltip('Devices')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(DevicesList)), findsOneWidget);
+    expect(
+      tester.getRect(_inPlayer(find.byType(DevicesList))).left,
+      greaterThan(_cover(tester).right),
+    );
+    // Opened by itself the next time, it has no panel.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await _open(tester);
+    expect(_inPlayer(find.byType(DevicesList)), findsNothing);
+    expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
+  });
+
+  testWidgets('a song with no lyrics has its cover and names in the middle, '
+      'and its button says why', (tester) async {
+    await _play(tester, lyrics: null);
+    await _open(tester);
+
+    expect(_inPlayer(find.byType(LyricsView)), findsNothing);
+    final cover = _cover(tester);
+    expect(cover.center.dx, closeTo(desktop.width / 2, 0.5));
+    expect(
+      tester.getCenter(_inPlayer(find.text('Paranoid Android'))).dx,
+      closeTo(desktop.width / 2, 0.5),
+    );
+    expect(
+      _inPlayer(find.byTooltip('No lyrics for this song')),
+      findsOneWidget,
+    );
+    expect(_inPlayer(find.byTooltip('Lyrics')), findsNothing);
+
+    // Beside the panel, in the middle of what that leaves.
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+    final queue = tester.getRect(_inPlayer(find.byType(QueueView)));
+    expect(_cover(tester).right, lessThan(queue.left));
+    expect(_cover(tester).center.dx, lessThan(cover.center.dx));
+  });
+
+  testWidgets('L, Q and D turn the lyrics, what is up next and the devices '
+      'off and on, but not while a field is typed in', (tester) async {
+    await _play(tester);
+    await _open(tester);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(LyricsView)), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(QueueView)), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(DevicesList)), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(DevicesList)), findsNothing);
+
+    // In the party's field, they are letters of its code.
+    await tester.tap(_inPlayer(find.byTooltip('Listen party')));
+    await tester.pumpAndSettle();
+    await tester.tap(_inPlayer(find.byType(TextField)));
+    await tester.pumpAndSettle();
+    for (final key in [
+      LogicalKeyboardKey.keyL,
+      LogicalKeyboardKey.keyQ,
+      LogicalKeyboardKey.keyD,
+    ]) {
+      await tester.sendKeyEvent(key);
+    }
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(PartyList)), findsOneWidget);
+    expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
+  });
+
+  testWidgets('the arrows go along the song and change how loud it is', (
+    tester,
+  ) async {
+    final app = await _play(tester);
+    await _open(tester);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(app.engine.calls, contains('seek 27000'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(app.engine.calls.last, startsWith('seek '));
+
+    expect(app.engine.volume, 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(app.engine.volume, closeTo(0.9, 0.001));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(app.engine.volume, closeTo(0.95, 0.001));
+
+    // With Ctrl they are the app's: the next track.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.text('Subterranean Homesick Alien')), findsWidgets);
+    expect(_inPlayer(find.text('Paranoid Android')), findsNothing);
+  });
+
+  testWidgets('in a window too narrow for both, the panel has the lyrics\' '
+      'room, and the controls are fewer', (tester) async {
+    await _play(tester, size: const Size(1000, 700));
+    await _open(tester);
+    expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
+    expect(
+      tester.getRect(_inPlayer(find.byType(LyricsView))).left,
+      greaterThan(_cover(tester).right),
+    );
+    // Shuffle and repeat are the bar's there, and the party's button comes
+    // with a party.
+    for (final wider in ['Shuffle', 'Repeat: off', 'Listen party']) {
+      expect(_inPlayer(find.byTooltip(wider)), findsNothing, reason: wider);
+    }
+    expect(_inPlayer(find.byTooltip('More')), findsOneWidget);
+    expect(_inPlayer(find.byTooltip('Collapse the player')), findsOneWidget);
+
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
+    expect(_inPlayer(find.byType(LyricsView)), findsNothing);
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.byType(QueueView)), findsNothing);
+    expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
+  });
+
+  testWidgets('its controls are there as it opens, go when the pointer '
+      "rests, the pointer and the window's buttons with them, and come back "
+      'with it', (tester) async {
+    await _play(tester, window: const WindowState());
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(600, 300));
+    addTearDown(mouse.removePointer);
+    await _open(tester);
+
+    final collapse = _inPlayer(find.byTooltip('Collapse the player'));
+    final back = _inPlayer(find.byTooltip('Close the player'));
+    MouseCursor pointer() => tester
+        .widget<MouseRegion>(
+          _inPlayer(
+            find.byWidgetPredicate(
+              (widget) => widget is MouseRegion && widget.onHover != null,
             ),
-          )
-          .opacity;
-      // There as it comes, with nothing yet at rest.
-      expect(leave.hitTestable(), findsOneWidget);
-      expect(pointer(), MouseCursor.defer);
-      expect(windowButtons(), 1);
-      expect(_container(tester).read(windowButtonsAwayProvider), isFalse);
-
-      await tester.pump(DesktopPlayer.restAfter);
-      await tester.pumpAndSettle();
-      expect(leave.hitTestable(), findsNothing);
-      expect(pointer(), SystemMouseCursors.none);
-      expect(windowButtons(), 0);
-      // At rest: how far the song is, and what plays next.
-      expect(
-        _inPlayer(
-          find.textContaining(
-            'Subterranean Homesick Alien',
-            findRichText: true,
+          ).first,
+        )
+        .cursor;
+    double windowButtons() => tester
+        .widget<AnimatedOpacity>(
+          find.ancestor(
+            of: find.byTooltip('Minimize'),
+            matching: find.byType(AnimatedOpacity),
           ),
-        ),
-        findsOneWidget,
-      );
-      // Still there for the keyboard, and to be told of.
-      expect(leave, findsOneWidget);
+        )
+        .opacity;
+    double shown(Finder what) => tester
+        .widgetList<Opacity>(
+          find.ancestor(of: what, matching: find.byType(Opacity)),
+        )
+        .fold(1, (all, one) => all * one.opacity);
+    expect(collapse.hitTestable(), findsOneWidget);
+    expect(shown(back), 1);
+    expect(pointer(), MouseCursor.defer);
+    expect(windowButtons(), 1);
+    expect(_container(tester).read(windowButtonsAwayProvider), isFalse);
 
-      await mouse.moveTo(const Offset(640, 320));
-      await tester.pumpAndSettle();
-      expect(leave.hitTestable(), findsOneWidget);
-      expect(pointer(), MouseCursor.defer);
-      expect(windowButtons(), 1);
+    await tester.pump(DesktopPlayer.restAfter);
+    await tester.pumpAndSettle();
+    expect(collapse.hitTestable(), findsNothing);
+    expect(shown(back), 0);
+    expect(pointer(), SystemMouseCursors.none);
+    expect(windowButtons(), 0);
+    // At rest: how far the song is, and what plays next.
+    expect(
+      _inPlayer(
+        find.textContaining('Subterranean Homesick Alien', findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    // Still there for the keyboard, and to be told of.
+    expect(collapse, findsOneWidget);
 
-      // On them, they stay however long.
-      await mouse.moveTo(tester.getCenter(_inPlayer(find.byTooltip('Pause'))));
-      await tester.pump(DesktopPlayer.restAfter * 3);
-      await tester.pumpAndSettle();
-      expect(leave.hitTestable(), findsOneWidget);
-      // And go once it has left them and rested.
-      await mouse.moveTo(const Offset(640, 320));
-      await tester.pump(DesktopPlayer.restAfter);
-      await tester.pumpAndSettle();
-      expect(leave.hitTestable(), findsNothing);
+    await mouse.moveTo(const Offset(640, 320));
+    await tester.pumpAndSettle();
+    expect(collapse.hitTestable(), findsOneWidget);
+    expect(shown(back), 1);
+    expect(pointer(), MouseCursor.defer);
+    expect(windowButtons(), 1);
 
-      // Back on the stage, the window's buttons are back with it.
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(windowButtons(), 1);
-      expect(pointer(), MouseCursor.defer);
-    });
+    // On them, they stay however long.
+    await mouse.moveTo(tester.getCenter(_inPlayer(find.byTooltip('Pause'))));
+    await tester.pump(DesktopPlayer.restAfter * 3);
+    await tester.pumpAndSettle();
+    expect(collapse.hitTestable(), findsOneWidget);
+    // And go once it has left them and rested.
+    await mouse.moveTo(const Offset(640, 320));
+    await tester.pump(DesktopPlayer.restAfter);
+    await tester.pumpAndSettle();
+    expect(collapse.hitTestable(), findsNothing);
+    expect(windowButtons(), 0);
 
-    testWidgets('the keyboard brings its controls back, and keeps them while '
-        'it is in them', (tester) async {
-      await _play(tester);
-      await _open(tester);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
-      await tester.pump(DesktopPlayer.restAfter);
-      await tester.pumpAndSettle();
-      final leave = _inPlayer(find.byTooltip('Leave the theater'));
-      expect(leave.hitTestable(), findsNothing);
+    // Out of the player, the window's buttons are back.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(FullPlayer), findsNothing);
+    expect(windowButtons(), 1);
+    expect(_container(tester).read(windowButtonsAwayProvider), isFalse);
+  });
 
-      // Any key, for where its focus goes to be seen; and they go again
-      // with the focus elsewhere.
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pumpAndSettle();
-      expect(leave.hitTestable(), findsOneWidget);
-      await tester.pump(DesktopPlayer.restAfter);
-      await tester.pumpAndSettle();
-      expect(leave.hitTestable(), findsNothing);
+  testWidgets('its controls stay while a menu of theirs is open', (
+    tester,
+  ) async {
+    await _play(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(600, 300));
+    addTearDown(mouse.removePointer);
+    await _open(tester);
+    final collapse = _inPlayer(find.byTooltip('Collapse the player'));
 
-      // Tab on, as far as the controls: there they stay.
-      bool inControls() =>
-          primaryFocus?.context
-              ?.findAncestorWidgetOfExactType<TransportControls>() !=
-          null;
-      for (var presses = 0; presses < 60 && !inControls(); presses++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-        await tester.pumpAndSettle();
-      }
-      expect(inControls(), isTrue);
-      expect(leave.hitTestable(), findsOneWidget);
+    for (final menu in ['More', 'Add to playlist']) {
+      await mouse.moveTo(tester.getCenter(_inPlayer(find.byTooltip(menu))));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPlayer(find.byTooltip(menu)));
+      await tester.pumpAndSettle();
+      // The pointer goes to the menu, off the controls, and rests there.
+      await mouse.moveTo(const Offset(640, 300));
       await tester.pump(DesktopPlayer.restAfter * 2);
       await tester.pumpAndSettle();
-      expect(leave.hitTestable(), findsOneWidget);
-    });
-
-    testWidgets('Q has what is up next beside the lyrics there for as long '
-        'as it is asked for, and the stage is as it was left', (tester) async {
-      await _play(tester);
-      await _open(tester);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
-      await tester.pumpAndSettle();
-      final queue = tester.getRect(_inPlayer(find.byType(QueueView)));
-      final lyrics = tester.getRect(_inPlayer(find.byType(LyricsView)));
-      expect(queue.left, greaterThan(lyrics.right));
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
-      await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(QueueView)), findsNothing);
-
+      expect(collapse.hitTestable(), findsOneWidget, reason: menu);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
-    });
+      expect(find.byType(FullPlayer), findsOneWidget, reason: menu);
+    }
+    // Closed, they go as ever.
+    await tester.pump(DesktopPlayer.restAfter);
+    await tester.pumpAndSettle();
+    expect(collapse.hitTestable(), findsNothing);
+  });
 
-    testWidgets('a song with no lyrics has its cover and names in the middle', (
-      tester,
-    ) async {
-      await _play(tester, lyrics: null);
-      await _open(tester);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+  testWidgets('the keyboard brings its controls back, and keeps them while '
+      'it is in them', (tester) async {
+    await _play(tester);
+    await _open(tester);
+    await tester.pump(DesktopPlayer.restAfter);
+    await tester.pumpAndSettle();
+    final collapse = _inPlayer(find.byTooltip('Collapse the player'));
+    expect(collapse.hitTestable(), findsNothing);
+
+    // Any key, for where its focus goes to be seen; and they go again
+    // with the focus elsewhere.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(collapse.hitTestable(), findsOneWidget);
+    await tester.pump(DesktopPlayer.restAfter);
+    await tester.pumpAndSettle();
+    expect(collapse.hitTestable(), findsNothing);
+
+    // Tab on, as far as the controls: there they stay.
+    bool inControls() =>
+        primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<TransportControls>() !=
+        null;
+    for (var presses = 0; presses < 60 && !inControls(); presses++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
+    }
+    expect(inControls(), isTrue);
+    expect(collapse.hitTestable(), findsOneWidget);
+    await tester.pump(DesktopPlayer.restAfter * 2);
+    await tester.pumpAndSettle();
+    expect(collapse.hitTestable(), findsOneWidget);
+  });
 
-      final cover = _cover(tester);
-      expect(cover.center.dx, closeTo(desktop.width / 2, 0.5));
-      expect(
-        tester.getCenter(_inPlayer(find.text('Paranoid Android'))).dx,
-        closeTo(desktop.width / 2, 0.5),
-      );
-    });
+  testWidgets('moving: its cover comes out of the bar\'s and the rest comes '
+      'after it, and it goes the same way', (tester) async {
+    await _play(tester, motion: true);
+    final small = tester.getRect(
+      find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.byType(ArtImage),
+      ),
+    );
 
-    testWidgets('moving: the cover and the lyrics grow into it in one '
-        'movement, and back', (tester) async {
-      await _play(tester, motion: true);
-      await tester.tap(_inBar(find.byTooltip('Open the player')));
-      await _run(tester);
-      final stage = _cover(tester);
+    await tester.tap(_inBar(find.byTooltip('Open the player')));
+    await _run(tester, const Duration(milliseconds: 120));
+    double controls() => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(
+                of: _inPlayer(find.byTooltip('Pause')),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+    final early = controls();
+    expect(early, lessThan(1));
+    await _run(tester);
+    expect(controls(), 1);
+    final cover = _cover(tester);
+    expect(cover.width, greaterThan(small.width * 4));
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await _run(tester, const Duration(milliseconds: 160));
-      final onTheWay = _cover(tester);
-      // The bar is on its way out, and no longer to be pressed.
-      expect(_inPlayer(find.byType(NowPlayingBar)), findsOneWidget);
-      expect(
-        _inPlayer(find.byTooltip('Collapse the player')).hitTestable(),
-        findsNothing,
-      );
-      await _run(tester, const Duration(milliseconds: 500));
-      final theater = _cover(tester);
-      expect(theater.width, greaterThan(stage.width));
-      expect(onTheWay.width, inExclusiveRange(stage.width, theater.width));
-      expect(_inPlayer(find.byType(NowPlayingBar)), findsNothing);
+    // And then it rests.
+    await _run(tester, DesktopPlayer.restAfter);
+    expect(
+      _inPlayer(find.byTooltip('Collapse the player')).hitTestable(),
+      findsNothing,
+    );
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await _run(tester, const Duration(milliseconds: 160));
-      expect(
-        _cover(tester).width,
-        inExclusiveRange(stage.width, theater.width),
-      );
-      await _run(tester, const Duration(milliseconds: 500));
-      expect(_cover(tester), stage);
-    });
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _run(tester, const Duration(milliseconds: 120));
+    expect(find.byType(FullPlayer), findsOneWidget);
+    await _run(tester);
+    expect(find.byType(FullPlayer), findsNothing);
   });
 
   group('over the whole screen', () {
-    bool inTheater() =>
-        _inPlayer(find.byType(NowPlayingBar)).evaluate().isEmpty;
-
-    testWidgets('F11 has the theater there from the stage, and brings the '
-        'window back with the theater still in it', (tester) async {
+    testWidgets('F11 has it there, and brings the window back with the '
+        'player still in it', (tester) async {
       final runner = FakeWindowRunner(tester);
       await _play(tester, window: windowThatCanCoverTheScreen);
       await _open(tester);
       expect(find.byType(CaptionButtons), findsOneWidget);
+      final cover = _cover(tester);
 
       // Held, it is pressed once.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.f11);
@@ -712,8 +612,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(runner.calls, ['setFullscreen']);
       expect(runner.fullscreen, isTrue);
-      expect(inTheater(), isTrue);
-      expect(_inPlayer(find.byTooltip('Leave the theater')), findsOneWidget);
+      expect(find.byType(FullPlayer), findsOneWidget);
       // The window's buttons are gone with its frame.
       expect(find.byType(CaptionButtons), findsNothing);
 
@@ -721,18 +620,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(runner.calls, ['setFullscreen', 'setFullscreen']);
       expect(runner.fullscreen, isFalse);
-      expect(inTheater(), isTrue);
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(_cover(tester), cover);
       expect(find.byType(CaptionButtons), findsOneWidget);
-
-      // From the theater, it stays there.
-      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
-      await tester.pumpAndSettle();
-      expect(runner.fullscreen, isTrue);
-      expect(inTheater(), isTrue);
     });
 
-    testWidgets('Esc brings the window back, then leaves the theater, then '
-        'the player', (tester) async {
+    testWidgets('Esc brings the window back, and then closes the player', (
+      tester,
+    ) async {
       final runner = FakeWindowRunner(tester);
       await _play(tester, window: windowThatCanCoverTheScreen);
       await _open(tester);
@@ -743,44 +638,11 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(runner.fullscreen, isFalse);
-      expect(inTheater(), isTrue);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
       expect(find.byType(FullPlayer), findsOneWidget);
-      expect(inTheater(), isFalse);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(FullPlayer), findsNothing);
       expect(runner.calls, ['setFullscreen', 'setFullscreen']);
-    });
-
-    testWidgets('leaving the theater, by F or its own button, brings the '
-        'window back too', (tester) async {
-      final runner = FakeWindowRunner(tester);
-      await _play(tester, window: windowThatCanCoverTheScreen);
-      await _open(tester);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
-      expect(runner.fullscreen, isFalse);
-      expect(inTheater(), isFalse);
-      expect(find.byType(CaptionButtons), findsOneWidget);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
-      await tester.pumpAndSettle();
-      expect(runner.fullscreen, isTrue);
-      await tester.tap(_inPlayer(find.byTooltip('Leave the theater')));
-      await tester.pumpAndSettle();
-      expect(runner.fullscreen, isFalse);
-      expect(inTheater(), isFalse);
-      // Left without it, the window is not asked for anything.
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pumpAndSettle();
-      expect(runner.calls, List.filled(4, 'setFullscreen'));
     });
 
     testWidgets('closing the player brings the window back, before the '
@@ -827,15 +689,12 @@ void main() {
         final runner = FakeWindowRunner(tester);
         await _play(tester, window: window);
         await _open(tester);
+        final cover = _cover(tester);
         await tester.sendKeyEvent(LogicalKeyboardKey.f11);
         await tester.pumpAndSettle();
         expect(runner.calls, isEmpty);
-        expect(inTheater(), isFalse);
+        expect(_cover(tester), cover);
         // Nor is it asked for anything on the way out.
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-        await tester.pumpAndSettle();
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(find.byType(FullPlayer), findsNothing);
@@ -865,22 +724,23 @@ void main() {
       await pointAt(find.byTooltip('Minimize'));
       await tester.sendKeyEvent(LogicalKeyboardKey.f11);
       await tester.pumpAndSettle();
-      await pointAt(_inPlayer(find.byTooltip('Leave the theater')));
+      await pointAt(_inPlayer(find.byTooltip('Collapse the player')));
       await tester.sendKeyEvent(LogicalKeyboardKey.f11);
       await tester.pumpAndSettle();
       await pointAt(find.byTooltip('Close'));
       await pointAt(_inPlayer(find.byTooltip('Pause')));
       await tester.sendKeyEvent(LogicalKeyboardKey.f11);
       await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
       await tester.pumpAndSettle();
       await pointAt(find.byTooltip('Maximize'));
       semantics.dispose();
     });
   });
 
-  testWidgets('pointing at things on the stage and in the theater keeps the '
-      'semantics tree whole', (tester) async {
+  testWidgets('pointing at things in it keeps the semantics tree whole', (
+    tester,
+  ) async {
     final semantics = tester.ensureSemantics();
     await _play(tester, window: const WindowState());
     await _open(tester);
@@ -896,36 +756,36 @@ void main() {
     }
 
     for (final control in [
-      'Theater',
+      'Pause',
+      'Add to favorites',
+      'More',
       'Lyrics',
       'Up next',
+      'Listen party',
       'Devices',
       'Mute',
       'Collapse the player',
       'Close the player',
-      'More',
     ]) {
       await pointAt(_inPlayer(find.byTooltip(control)));
     }
     await pointAt(_inPlayer(find.byType(Slider)).first);
     await pointAt(_inPlayer(find.byType(Slider)).last);
     await pointAt(_inPlayer(find.text('An invented second line')));
-    await pointAt(_inPlayer(find.text('Subterranean Homesick Alien')));
     await pointAt(_inPlayer(find.text('Paranoid Android')));
 
-    await tester.tap(_inPlayer(find.byTooltip('Theater')));
-    await tester.pumpAndSettle();
+    // At rest, and back; then with the panel, and the track's menu open.
+    await mouse.moveTo(const Offset(640, 300));
     await tester.pump(DesktopPlayer.restAfter);
     await tester.pumpAndSettle();
-    await mouse.moveTo(const Offset(640, 300));
+    await mouse.moveTo(const Offset(640, 320));
     await tester.pumpAndSettle();
-    for (final control in ['Pause', 'Lyrics', 'Up next', 'Leave the theater']) {
-      await pointAt(_inPlayer(find.byTooltip(control)));
-    }
-    await pointAt(_inPlayer(find.byType(Slider)).first);
     await tester.tap(_inPlayer(find.byTooltip('Up next')));
     await tester.pumpAndSettle();
     await pointAt(_inPlayer(find.text('Subterranean Homesick Alien')));
+    await tester.tap(_inPlayer(find.byTooltip('More')));
+    await tester.pumpAndSettle();
+    await pointAt(find.text('Go to album'));
     semantics.dispose();
   });
 }

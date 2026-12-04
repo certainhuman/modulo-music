@@ -8,7 +8,6 @@ import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
-import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -57,128 +56,44 @@ List<LinkPart> playingParts(QueueItem item) => joinParts([
 /// right. [compact] is the phone's mini player, a card in the cover's
 /// color that opens the full player when tapped, there only while
 /// something is playing.
-///
-/// [NowPlayingBar.onStage] is the desktop bar at the foot of the full
-/// player in a wide window (see [PlayerStage]): every control where the
-/// bar under it has it, so that nothing moves as the player opens over it.
-/// Its cover and names have gone up into the player; in their place it
-/// says where the music is from, and its buttons for the panels turn the
-/// player's own lyrics and panel on and off.
 class NowPlayingBar extends ConsumerWidget {
-  const NowPlayingBar({super.key, this.compact = false})
-    : onStage = false,
-      arriving = null;
-
-  const NowPlayingBar.onStage({super.key, this.arriving})
-    : compact = false,
-      onStage = true;
-
-  /// How high the desktop bar is.
-  static const height = 88.0;
+  const NowPlayingBar({super.key, this.compact = false});
 
   final bool compact;
-  final bool onStage;
-
-  /// On the stage: how far in what only it has is, where the player comes
-  /// in over the bar under it. What both have is there from the first.
-  final Animation<double>? arriving;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => compact
-      ? const _MiniPlayer()
-      : _PlayerBar(onStage: onStage, arriving: arriving);
+  Widget build(BuildContext context, WidgetRef ref) =>
+      compact ? const _MiniPlayer() : const _PlayerBar();
 }
 
 class _PlayerBar extends StatelessWidget {
-  const _PlayerBar({this.onStage = false, this.arriving});
+  const _PlayerBar();
 
-  final bool onStage;
-  final Animation<double>? arriving;
-
-  static const _height = NowPlayingBar.height;
+  static const _height = 88.0;
   static const _foot = Space.sm;
 
   /// The cover is as far from the bar's left edge as from its foot.
   static const _left = (_height - _foot - _TrackSummary.cover) / 2 + _foot;
 
   @override
-  Widget build(BuildContext context) {
-    final arriving = this.arriving;
-    const from = _PlayingFrom();
-    return ColoredBox(
-      // On the stage, over the player's own backdrop.
-      color: onStage ? Colors.transparent : ModuloColors.of(context).canvas,
-      child: SizedBox(
-        height: _height,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
-          child: Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: !onStage
-                    ? const _TrackSummary()
-                    : arriving == null
-                    ? from
-                    : FadeTransition(opacity: arriving, child: from),
-              ),
-              const SizedBox(width: Space.lg),
-              const Expanded(flex: 4, child: _Playing()),
-              const SizedBox(width: Space.lg),
-              Expanded(flex: 3, child: _Extras(onStage: onStage)),
-            ],
-          ),
+  Widget build(BuildContext context) => ColoredBox(
+    color: ModuloColors.of(context).canvas,
+    child: const SizedBox(
+      height: _height,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
+        child: Row(
+          children: [
+            Expanded(flex: 3, child: _TrackSummary()),
+            SizedBox(width: Space.lg),
+            Expanded(flex: 4, child: _Playing()),
+            SizedBox(width: Space.lg),
+            Expanded(flex: 3, child: _Extras()),
+          ],
         ),
       ),
-    );
-  }
-}
-
-/// Where the music is from, in the bar's first third while its cover and
-/// names are up in the full player: the album, or the radio.
-class _PlayingFrom extends ConsumerWidget {
-  const _PlayingFrom();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final station = ref.watch(playbackProvider.select((state) => state.radio));
-    final album = ref.watch(
-      playbackProvider.select((state) => state.current?.albumTitle ?? ''),
-    );
-    final (from, name) = switch (station) {
-      final station? => ('PLAYING FROM RADIO', stationName(station)),
-      null => ('PLAYING FROM ALBUM', album),
-    };
-    if (name.isEmpty) return const SizedBox.shrink();
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            from,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: ModuloColors.of(context).textSecondary,
-              letterSpacing: 1,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 2),
-          Text(
-            name,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
-    );
-  }
+    ),
+  );
 }
 
 /// Cover, title and who made it, and the heart.
@@ -314,10 +229,7 @@ const _slider = 64.0;
 /// The panels, the volume, and the full-screen player: as many of them as
 /// there is room for.
 class _Extras extends StatelessWidget {
-  const _Extras({this.onStage = false});
-
-  /// In the full player: see [NowPlayingBar.onStage].
-  final bool onStage;
+  const _Extras();
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -325,8 +237,7 @@ class _Extras extends StatelessWidget {
       // Where the panel at the right cannot open, its buttons would do
       // nothing; the full-screen player has the queue and lyrics, and
       // there the buttons are for those.
-      final panels =
-          onStage || MediaQuery.sizeOf(context).width >= DesktopPanels.from;
+      final panels = MediaQuery.sizeOf(context).width >= DesktopPanels.from;
       return Consumer(
         builder: (context, ref, _) {
           // The listen party's button while this device is in one, and
@@ -344,13 +255,7 @@ class _Extras extends StatelessWidget {
           return Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              if (onStage) ...const [
-                // Each where the bar under this one has the button for
-                // the panel it is nearest to.
-                TheaterButton(),
-                StageLyricsButton(),
-                StageQueueButton(),
-              ] else if (panels) ...const [
+              if (panels) ...const [
                 PanelButton(
                   panel: RightPanel.nowPlaying,
                   icon: Icons.slideshow,
@@ -364,7 +269,7 @@ class _Extras extends StatelessWidget {
               if (withParty) const PartyButton(),
               const DevicesButton(),
               VolumeControl(slider: slider),
-              if (onStage) const _Collapse() else const _FullScreen(),
+              const _FullScreen(),
             ],
           );
         },
@@ -392,10 +297,10 @@ class _FullScreen extends ConsumerWidget {
   }
 }
 
-/// Where the bar opens the full player from, in the full player: closes
-/// it again.
-class _Collapse extends StatelessWidget {
-  const _Collapse();
+/// Closes the full player in a wide window, from the end of its line of
+/// controls: where the bar under it has the button that opens it.
+class CollapseButton extends StatelessWidget {
+  const CollapseButton({super.key});
 
   @override
   Widget build(BuildContext context) => IconButton(
@@ -406,26 +311,6 @@ class _Collapse extends StatelessWidget {
     icon: const Icon(Icons.close_fullscreen),
     onPressed: PlayerStage.maybeOf(context)?.onClose,
   );
-}
-
-/// Goes on from the full player in a wide window to its theater, and back
-/// from there.
-class TheaterButton extends StatelessWidget {
-  const TheaterButton({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final stage = PlayerStage.maybeOf(context);
-    final theater = stage?.theater ?? false;
-    return IconButton(
-      tooltip: theater ? 'Leave the theater' : 'Theater',
-      iconSize: 20,
-      visualDensity: VisualDensity.compact,
-      color: ModuloColors.of(context).textSecondary,
-      icon: Icon(theater ? Icons.fullscreen_exit : Icons.fullscreen),
-      onPressed: stage?.onTheater,
-    );
-  }
 }
 
 /// Shows the lyrics beside the cover in a wide window's full player, and
@@ -439,9 +324,7 @@ class StageLyricsButton extends ConsumerWidget {
     // Without any, it says why instead.
     final note = PlayerStage.maybeOf(context)?.lyricsNote;
     final has = note == null;
-    final shown = ref.watch(
-      stageColumnsProvider.select((columns) => columns.lyrics),
-    );
+    final shown = ref.watch(stageLyricsProvider);
     return IconButton(
       tooltip: note ?? 'Lyrics',
       isSelected: has && shown,
@@ -451,13 +334,13 @@ class StageLyricsButton extends ConsumerWidget {
       selectedIcon: Icon(Icons.lyrics_outlined, color: colors.accent),
       icon: const Icon(Icons.lyrics_outlined),
       onPressed: has
-          ? () => ref.read(stageColumnsProvider.notifier).showLyrics(!shown)
+          ? () => ref.read(stageLyricsProvider.notifier).show(!shown)
           : null,
     );
   }
 }
 
-/// Shows what is up next beside the cover in a wide window's full player,
+/// Shows what is up next beside the lyrics in a wide window's full player,
 /// and hides it again; lit while it shows.
 class StageQueueButton extends ConsumerWidget {
   const StageQueueButton({super.key});
@@ -465,14 +348,9 @@ class StageQueueButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = ModuloColors.of(context);
-    final theater = PlayerStage.maybeOf(context)?.theater ?? false;
-    final shown =
-        stageSide(
-          ref.watch(playerShowingProvider),
-          ref.watch(stageColumnsProvider),
-          theater: theater,
-        ) ==
-        StageSide.queue;
+    final shown = ref.watch(
+      playerShowingProvider.select((showing) => showing == PlayerShowing.queue),
+    );
     return IconButton(
       tooltip: 'Up next',
       isSelected: shown,
@@ -481,7 +359,8 @@ class StageQueueButton extends ConsumerWidget {
       color: colors.textSecondary,
       selectedIcon: Icon(Icons.queue_music, color: colors.accent),
       icon: const Icon(Icons.queue_music),
-      onPressed: () => toggleStageQueue(ref, theater: theater),
+      onPressed: () =>
+          ref.read(playerShowingProvider.notifier).toggle(PlayerShowing.queue),
     );
   }
 }

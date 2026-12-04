@@ -533,15 +533,9 @@ class _KeyboardGroup extends ConsumerWidget {
             ],
           ),
           // In the full player, in a window.
-          (
-            'In the player: theater',
-            [
-              ['F'],
-            ],
-          ),
           if (wholeScreen)
             (
-              'In the player: theater on the whole screen',
+              'In the player: the whole screen',
               [
                 ['F11'],
               ],

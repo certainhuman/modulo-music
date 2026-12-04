@@ -171,14 +171,6 @@ final fullPlayersUpProvider = NotifierProvider<FullPlayersUp, int>(
   FullPlayersUp.new,
 );
 
-/// What the full player's top row leaves at its end for the window's
-/// buttons over it.
-final playerCornerRoomProvider = Provider<double>(
-  (ref) => ref.watch(windowChromeProvider) == null
-      ? 0
-      : SeamlessButtons.width + SeamlessButtons.inset(player: true),
-);
-
 /// The app in its window, where it has taken the title bar over. Over the
 /// desktop shell there is no strip along the top: the panels reach it, and
 /// the window's buttons are in the top row of the one furthest right. Over
@@ -217,8 +209,8 @@ class WindowFrame extends ConsumerWidget {
             Positioned(
               top: maximized ? 0 : inset,
               right: maximized ? 0 : inset,
-              // Out of sight with the theater's controls, once the pointer
-              // rests; still there to press, and to be told of.
+              // Out of sight with the full player's controls, once the
+              // pointer rests; still there to press, and to be told of.
               child: AnimatedOpacity(
                 opacity: ref.watch(windowButtonsAwayProvider) ? 0 : 1,
                 duration: Motion.reduced(context) ? Duration.zero : Motion.page,

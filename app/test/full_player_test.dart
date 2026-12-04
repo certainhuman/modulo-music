@@ -108,16 +108,16 @@ Rect _bigCover(WidgetTester tester) {
 
 void main() {
   group('on a desktop', () {
-    testWidgets('it is over its cover, blurred, and says where it plays from', (
+    testWidgets('it is over its cover, blurred, with no bar and no tabs', (
       tester,
     ) async {
       await _playFavorites(tester, desktop);
 
       expect(_inPlayer(find.byType(ImageFiltered)), findsOneWidget);
-      expect(_inPlayer(find.text('PLAYING FROM ALBUM')), findsOneWidget);
-      // What is up next beside it, with no tab to press: the rest is in
-      // desktop_player_test.dart.
-      expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
+      // The cover and the lyrics fill the window, with what is up next
+      // only once asked for: the rest is in desktop_player_test.dart.
+      expect(_inPlayer(find.byType(NowPlayingBar)), findsNothing);
+      expect(_inPlayer(find.byType(QueueView)), findsNothing);
       expect(_inPlayer(find.byType(TabBar)), findsNothing);
     });
 

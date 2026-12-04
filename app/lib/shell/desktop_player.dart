@@ -35,30 +35,24 @@ import 'package:modulo/widgets/play_button.dart';
 
 /// The full player in a wide window.
 ///
-/// It is a stage over the player bar: the window above the bar becomes the
-/// player, over the cover blurred, and the bar stays where it is, every
-/// control in its place ([NowPlayingBar.onStage]). On the stage are the
-/// cover with the track's names under it, the lyrics beside it, and at the
-/// right a panel with what is up next, or the devices or the listen party
-/// while they are asked for. The bar's own buttons turn the lyrics and the
-/// panel on and off, as L, Q and D do; the cover and the lyrics have the
-/// room of whichever is off.
+/// The cover and the lyrics fill the window, over the cover blurred and
+/// bars that move with the music: the cover with the track's names under
+/// it, the lyrics beside it, large, and at the right a panel with what is
+/// up next, the devices or the listen party for as long as one is asked
+/// for. The cover has the room of what is not there. At rest there is
+/// nothing else but a line along the foot for how far the song is, and
+/// what plays next. One line of controls comes with the pointer, or a key,
+/// and goes three seconds after it rests, and the pointer and the window's
+/// own buttons with it. Its buttons turn the lyrics and the panel on and
+/// off, as L, Q and D do.
 ///
-/// One step on is the theater, from the bar's first button or F: the bar
-/// and the panel go, and the cover and the lyrics grow to fill the window,
-/// over bars that move with the music. At rest there is nothing else but a
-/// line along the foot for how far the song is, and what plays next. One
-/// line of controls comes with the pointer and goes three seconds after it
-/// rests, and the pointer with it. Esc, or F again, is back on the stage.
-///
-/// Where the window can, F11 has the theater over the whole screen, and
-/// F11 or Esc brings the window back with the theater still in it. Out of
-/// the theater, or of the player, the window is back too.
+/// Where the window can, F11 has it over the whole screen, and F11 or Esc
+/// brings the window back, the player still in it. Out of the player, the
+/// window is back too.
 ///
 /// It comes in over what it opens over: the cover blurred behind it first,
 /// its cover out of the one pressed, or the player bar's ([CoverFlight]),
-/// and the rest rising into place once that has begun. The bar's controls
-/// are there from the first, over the ones they match. Going, the same the
+/// and the rest rising into place once that has begun. Going, the same the
 /// other way. [coming] is how far in it is, where anything moves.
 class DesktopPlayer extends ConsumerStatefulWidget {
   const DesktopPlayer({
@@ -72,7 +66,7 @@ class DesktopPlayer extends ConsumerStatefulWidget {
   final VoidCallback onClose;
   final Animation<double>? coming;
 
-  /// How long the controls of the theater stay once the pointer rests.
+  /// How long the controls stay once the pointer rests.
   static const restAfter = Duration(seconds: 3);
 
   /// How far an arrow key moves the song, and the volume.
@@ -91,19 +85,9 @@ const _backdropShown = Interval(0, 0.5, curve: Curves.easeOut);
 /// the cover has made room for them.
 const _beside = Interval(0.4, 1, curve: Curves.easeOut);
 
-/// Between the stage and the theater the lyrics go over the first part of
-/// the way, and come back, set for where they are going, over the last.
-const _wordsGo = Interval(0, 0.35, curve: Curves.easeOut);
-const _wordsCome = Interval(0.65, 1, curve: Curves.easeIn);
-
 class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     with TickerProviderStateMixin {
-  /// How far it is from the stage, at 0, to the theater, at 1; how far in
-  /// the lyrics are, and the panel; and how far in the theater's controls.
-  late final _theater = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 420),
-  );
+  /// How far in the lyrics are, and the panel; and how far in the controls.
   late final _lyrics = AnimationController(vsync: this, duration: Motion.slide);
   late final _side = AnimationController(vsync: this, duration: Motion.slide);
   late final _awake = AnimationController(
@@ -111,8 +95,6 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     duration: Motion.page,
     value: 1,
   );
-
-  bool _inTheater = false;
 
   /// What the panel held last, which it holds on its way out.
   StageSide _sideShown = StageSide.queue;
@@ -125,14 +107,18 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
 
   bool get _hasLyrics => _lyricsNote == null;
 
-  /// Whether the pointer is on the theater's controls, or the keyboard's
-  /// focus in them: they stay while it is.
+  /// Whether the pointer is on the controls: they stay while it is, and
+  /// while the keyboard's focus is in them, or in a menu of theirs.
   bool _onControls = false;
-  bool _inControls = false;
+  final _inControls = FocusNode(
+    debugLabel: "the full player's controls",
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
   Timer? _rest;
 
-  /// Whether the theater's controls are wanted: the pointer has moved
-  /// lately, or is on them.
+  /// Whether the controls are wanted: the pointer has moved lately, or is
+  /// on them.
   bool _controlsWanted = true;
 
   /// Set once it has been laid out a first time: until then, where things
@@ -169,6 +155,8 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     }
     // The window's width decides what there is room for.
     _aim(jump: !_placed);
+    // Its controls are there as it opens, and go once nothing has moved.
+    if (!_placed) _restSoon();
     _placed = true;
   }
 
@@ -182,8 +170,8 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
   @override
   void dispose() {
     _rest?.cancel();
+    _inControls.dispose();
     _page?.removeStatusListener(_pageTurned);
-    _theater.dispose();
     _lyrics.dispose();
     _side.dispose();
     _awake.dispose();
@@ -244,11 +232,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
       (lyrics.lines?.isNotEmpty ?? false) ||
       (lyrics.plain?.trim().isNotEmpty ?? false);
 
-  StageSide? get _sideWanted => stageSide(
-    ref.read(playerShowingProvider),
-    ref.read(stageColumnsProvider),
-    theater: _inTheater,
-  );
+  StageSide? get _sideWanted => stageSide(ref.read(playerShowingProvider));
 
   /// Whether the window is too narrow for the lyrics and the panel both:
   /// the panel, asked for, has the lyrics' room.
@@ -262,7 +246,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     final side = _sideWanted;
     final lyrics =
         note == null &&
-        ref.read(stageColumnsProvider).lyrics &&
+        ref.read(stageLyricsProvider) &&
         !(_narrow && side != null);
     if (note != _lyricsNote || (side != null && side != _sideShown)) {
       setState(() {
@@ -282,66 +266,46 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
 
     go(_lyrics, lyrics);
     go(_side, side != null);
-    go(_theater, _inTheater);
   }
 
-  // ---- The theater ------------------------------------------------------
-
-  /// Goes on to the theater, or back to the stage.
-  void toggleTheater() => _setTheater(!_inTheater);
-
-  void _setTheater(bool theater) {
-    if (theater == _inTheater) return;
-    setState(() => _inTheater = theater);
-    if (theater) {
-      // Nothing beside the cover but the lyrics, until it is asked for.
-      final showing = ref.read(playerShowingProvider.notifier);
-      if (_sideWanted != null) showing.show(PlayerShowing.cover);
-      _stir();
-    } else {
-      _rest?.cancel();
-      _show(true);
-      // Only the theater is over the whole screen.
-      _window?.setFullscreen(false);
-    }
-    _aim();
-  }
+  // ---- The whole screen -------------------------------------------------
 
   /// Whether the window covers the whole screen.
   bool get _wholeScreen =>
       _window != null && ref.read(windowStateProvider).fullscreen;
 
-  /// F11: the theater over the whole screen, from wherever the player is,
-  /// and back into its window. Left to the app where the window cannot.
+  /// F11: over the whole screen, and back into its window. Left to the app
+  /// where the window cannot.
   KeyEventResult _toggleWholeScreen({required bool repeated}) {
     final window = _window;
     if (window == null) return KeyEventResult.ignored;
-    if (repeated) return KeyEventResult.handled;
-    if (_wholeScreen) {
-      window.setFullscreen(false);
-    } else {
-      _setTheater(true);
-      window.setFullscreen(true);
-    }
+    if (!repeated) window.setFullscreen(!_wholeScreen);
     return KeyEventResult.handled;
   }
 
-  /// The pointer moved, or something was pressed: the theater's controls
-  /// come, and go again [DesktopPlayer.restAfter] after.
+  // ---- The controls -----------------------------------------------------
+
+  /// The pointer moved, or something was pressed: the controls come, and
+  /// go again [DesktopPlayer.restAfter] after.
   void _stir() {
-    if (!_inTheater) return;
     _show(true);
+    _restSoon();
+  }
+
+  void _restSoon() {
     _rest?.cancel();
     _rest = Timer(DesktopPlayer.restAfter, () {
-      if (!mounted || !_inTheater) return;
-      if (_onControls || _inControls) return;
+      if (!mounted) return;
+      // Looked at again in a while, rather than when the focus is said to
+      // leave: a menu of theirs that closes takes it away without a word.
+      if (_onControls || _inControls.hasFocus) return _restSoon();
       _show(false);
     });
   }
 
-  /// Whether the theater is at rest: its controls gone, and the pointer
-  /// and the window's own buttons with them.
-  bool get _asleep => _inTheater && !_controlsWanted;
+  /// Whether it is at rest: its controls gone, and the pointer and the
+  /// window's own buttons with them.
+  bool get _asleep => !_controlsWanted;
 
   void _show(bool awake) {
     final to = awake ? 1.0 : 0.0;
@@ -350,22 +314,21 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     } else if (_awake.value != to || _awake.isAnimating) {
       unawaited(_awake.animateTo(to));
     }
-    _windowButtons.set(_inTheater && !awake);
+    _windowButtons.set(!awake);
     // For the pointer, which goes with them.
     if (awake != _controlsWanted) setState(() => _controlsWanted = awake);
   }
 
   // ---- Keys -------------------------------------------------------------
 
-  /// What a key pressed in the player does here, if anything: F to the
-  /// theater and back, L for the lyrics, Q for what is up next and D for
-  /// the devices; F11 for the theater over the whole screen, and back; Esc
-  /// out of the whole screen, then out of the theater; and, with the
+  /// What a key pressed in the player does here, if anything: L for the
+  /// lyrics, Q for what is up next and D for the devices; F11 over the
+  /// whole screen, and back; Esc out of the whole screen; and, with the
   /// keyboard's focus on nothing of the player's ([onPlayer]), the arrows
   /// along the song and for how loud it is. Not with the cursor in a text
   /// field, but for F11, which is no letter, nor with a modifier held:
-  /// those are the app's. Any key brings the theater's controls back, for
-  /// where the keyboard's focus goes to be seen.
+  /// those are the app's. Any key brings the controls back, for where the
+  /// keyboard's focus goes to be seen.
   KeyEventResult handleKey(KeyEvent event, {required bool onPlayer}) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     _stir();
@@ -385,13 +348,10 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
         null;
     if (typing) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.escape) {
-      if (!_inTheater || repeated) return KeyEventResult.ignored;
-      // A step at a time: the window back first, the theater still in it.
-      if (_wholeScreen) {
-        _window?.setFullscreen(false);
-      } else {
-        _setTheater(false);
-      }
+      // Out of the whole screen first, the player still in its window;
+      // there, Esc is the app's, which closes the player.
+      if (!_wholeScreen || repeated) return KeyEventResult.ignored;
+      _window?.setFullscreen(false);
       return KeyEventResult.handled;
     }
     if (onPlayer) {
@@ -420,14 +380,12 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     }
     if (repeated) return KeyEventResult.ignored;
     switch (key) {
-      case LogicalKeyboardKey.keyF:
-        toggleTheater();
       case LogicalKeyboardKey.keyL:
         if (!_hasLyrics) return KeyEventResult.ignored;
-        final columns = ref.read(stageColumnsProvider);
-        ref.read(stageColumnsProvider.notifier).showLyrics(!columns.lyrics);
+        final shown = ref.read(stageLyricsProvider);
+        ref.read(stageLyricsProvider.notifier).show(!shown);
       case LogicalKeyboardKey.keyQ:
-        toggleStageQueue(ref, theater: _inTheater);
+        ref.read(playerShowingProvider.notifier).toggle(PlayerShowing.queue);
       case LogicalKeyboardKey.keyD:
         ref.read(playerShowingProvider.notifier).toggle(PlayerShowing.devices);
       default:
@@ -468,7 +426,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     final colors = ModuloColors.of(context);
     // What changes what shows moves it there.
     ref.listen(playerShowingProvider, (_, _) => _aim());
-    ref.listen(stageColumnsProvider, (_, _) => _aim());
+    ref.listen(stageLyricsProvider, (_, _) => _aim());
     ref.listen(onlineProvider, (_, _) => _aim());
     if (!current.isUpcoming) {
       ref.listen(lyricsProvider(current.track.id), (_, _) => _aim());
@@ -476,7 +434,6 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     final failed = ref.watch(
       playbackProvider.select((state) => state.error != null),
     );
-    final cornerRoom = ref.watch(playerCornerRoomProvider);
     final risen = _risen;
     final flown = _flown;
     final behind = _behind;
@@ -503,12 +460,10 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
         risen == null ? child : FadeTransition(opacity: risen, child: child);
 
     return PlayerStage(
-      theater: _inTheater,
-      onTheater: toggleTheater,
       onClose: widget.onClose,
       lyricsNote: _lyricsNote,
       child: MouseRegion(
-        // Gone with the theater's controls, and back as it moves.
+        // Gone with the controls, and back as it moves.
         cursor: _asleep ? SystemMouseCursors.none : MouseCursor.defer,
         onHover: (_) => _stir(),
         child: Listener(
@@ -516,24 +471,15 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
           child: LayoutBuilder(
             builder: (context, constraints) {
               final size = constraints.biggest;
-              final type = _Type.of(
-                theme,
-                scaler,
-                size,
-                failed: failed,
-                corner: cornerRoom,
-              );
+              final type = _Type.of(theme, scaler, size, failed: failed);
               final art = _Cover(
                 current: current,
                 flown: flown,
                 size: _Places.largestCoverIn(size, type),
               );
               return AnimatedBuilder(
-                animation: Listenable.merge([_theater, _lyrics, _side, _awake]),
+                animation: Listenable.merge([_lyrics, _side, _awake]),
                 builder: (context, _) {
-                  final theater = Curves.easeInOutCubic.transform(
-                    _theater.value,
-                  );
                   final withLyrics = Curves.easeInOutCubic.transform(
                     _lyrics.value,
                   );
@@ -542,59 +488,32 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                   final places = _Places.between(
                     size,
                     type,
-                    theater: theater,
                     lyrics: withLyrics,
                     side: withSide,
                   );
-                  // The lyrics do not grow line by line, which would set
-                  // every line again each frame: they go, are set as they
-                  // are where they are going, and come back.
-                  final words = theater == 0 || theater == 1
-                      ? places
-                      : _Places.between(
-                          size,
-                          type,
-                          theater: theater < 0.5 ? 0 : 1,
-                          lyrics: withLyrics,
-                          side: withSide,
-                        );
-                  final wordsShown = theater < 0.5
-                      ? 1 - _wordsGo.transform(theater)
-                      : _wordsCome.transform(theater);
-                  // On the stage it is always there; in the theater, with
-                  // the controls.
-                  final close = ui.lerpDouble(1, awake, theater)!;
                   return Stack(
                     children: [
                       // Over what it opens over first, so that the two are
                       // never seen through each other for long.
                       Positioned.fill(
-                        child: _Backdrop(
-                          current: current,
-                          shown: behind,
-                          dark: ui.lerpDouble(0x8C, 0xB3, theater)! / 0xFF,
-                        ),
+                        child: _Backdrop(current: current, shown: behind),
                       ),
-                      if (theater > 0)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          height: size.height * 0.26,
-                          child: fades(
-                            Opacity(
-                              opacity: theater,
-                              child: LevelsBackdrop(
-                                color: accent.withValues(alpha: 0.12),
-                                bar: 14,
-                                space: 6,
-                                reach: 1,
-                              ),
-                            ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: size.height * 0.26,
+                        child: fades(
+                          LevelsBackdrop(
+                            color: accent.withValues(alpha: 0.12),
+                            bar: 14,
+                            space: 6,
+                            reach: 1,
                           ),
                         ),
+                      ),
                       // Where the window is taken hold of, with the way
-                      // back at its start.
+                      // back at its start, there with the controls.
                       Positioned(
                         top: 0,
                         left: 0,
@@ -616,7 +535,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                                   child: Center(
                                     widthFactor: 1,
                                     child: Opacity(
-                                      opacity: close,
+                                      opacity: awake,
                                       alwaysIncludeSemantics: true,
                                       child: _CloseButton(
                                         onPressed: widget.onClose,
@@ -631,15 +550,14 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                       ),
                       if (withLyrics > 0)
                         Positioned.fromRect(
-                          rect: words.lyrics,
+                          rect: places.lyrics,
                           child: rises(
                             Opacity(
-                              opacity:
-                                  _beside.transform(_lyrics.value) * wordsShown,
+                              opacity: _beside.transform(_lyrics.value),
                               child: MediaQuery(
                                 data: MediaQuery.of(context).copyWith(
                                   textScaler: TextScaler.linear(
-                                    scaler.scale(words.scale),
+                                    scaler.scale(places.scale),
                                   ),
                                 ),
                                 child: lyrics,
@@ -653,10 +571,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                           child: rises(
                             Opacity(
                               opacity: _beside.transform(_side.value),
-                              child: _SidePanel(
-                                side: _sideShown,
-                                endRoom: cornerRoom * (1 - theater),
-                              ),
+                              child: _SidePanel(side: _sideShown),
                             ),
                           ),
                         ),
@@ -665,75 +580,30 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                         child: rises(
                           _Names(
                             current: current,
-                            title: TextStyle.lerp(
-                              type.stageTitle,
-                              type.theaterTitle,
-                              theater,
-                            )!,
-                            credits: TextStyle.lerp(
-                              type.stageCredits,
-                              type.theaterCredits,
-                              theater,
-                            )!,
-                            centered: theater * (1 - withLyrics),
-                            buttons: 1 - theater,
-                            compact: places.cover.width < 400,
+                            title: type.title,
+                            credits: type.credits,
+                            centered: 1 - withLyrics,
                           ),
                         ),
                       ),
-                      if (theater < 1)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: IgnorePointer(
-                            ignoring: _inTheater,
-                            child: ExcludeFocus(
-                              excluding: _inTheater,
-                              child: ExcludeSemantics(
-                                excluding: _inTheater,
-                                child: Opacity(
-                                  opacity: 1 - theater,
-                                  child: NowPlayingBar.onStage(arriving: risen),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      // Last, over the rest, as it flies over them on the
-                      // way in and out.
+                      // Over those, as it flies over them on the way in
+                      // and out.
                       Positioned.fromRect(rect: places.cover, child: art),
-                      if (theater > 0)
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            ignoring: !_inTheater,
-                            child: ExcludeFocus(
-                              excluding: !_inTheater,
-                              child: ExcludeSemantics(
-                                excluding: !_inTheater,
-                                child: fades(
-                                  Opacity(
-                                    opacity: theater,
-                                    alwaysIncludeSemantics: true,
-                                    child: _TheaterFoot(
-                                      current: current,
-                                      awake: awake,
-                                      edge: _Places.edge(size),
-                                      onEnter: (on) {
-                                        _onControls = on;
-                                        _stir();
-                                      },
-                                      onFocus: (inside) {
-                                        _inControls = inside;
-                                        _stir();
-                                      },
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
+                      Positioned.fill(
+                        child: fades(
+                          _Foot(
+                            current: current,
+                            awake: awake,
+                            edge: _Places.edge(size),
+                            onEnter: (on) {
+                              _onControls = on;
+                              _stir();
+                            },
+                            focusNode: _inControls,
+                            onFocus: (_) => _stir(),
                           ),
                         ),
+                      ),
                     ],
                   );
                 },
@@ -746,18 +616,13 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
   }
 }
 
-/// The type the names are set in, on the stage and in the theater, and how
-/// high that makes them.
+/// The type the names are set in, and how high that makes them.
 class _Type {
   const _Type({
-    required this.stageTitle,
-    required this.stageCredits,
-    required this.theaterTitle,
-    required this.theaterCredits,
-    required this.stageNames,
-    required this.theaterNames,
-    required this.theaterUnder,
-    required this.corner,
+    required this.title,
+    required this.credits,
+    required this.names,
+    required this.under,
   });
 
   factory _Type.of(
@@ -765,70 +630,42 @@ class _Type {
     TextScaler scaler,
     Size size, {
     required bool failed,
-    required double corner,
   }) {
     final text = theme.textTheme;
-    final roomy = size.width >= 1400 && size.height >= 800;
-    // Under a cover as large as it gets, in a window that fills a large
-    // screen.
-    final grand = size.width >= 2200 && size.height >= 1300;
-    final stageTitle =
-        (grand
-                ? text.displaySmall
-                : roomy
-                ? text.headlineLarge
-                : text.headlineSmall)!
-            .copyWith(fontWeight: FontWeight.w800);
-    final stageCredits = (grand ? text.titleLarge : text.bodyLarge)!;
     final large = size.width >= 1500 && size.height >= 800;
-    final theaterTitle = (large ? text.displaySmall : text.headlineMedium)!
-        .copyWith(fontWeight: FontWeight.w800);
-    final theaterCredits = (large ? text.titleLarge : text.titleMedium)!;
+    final title = (large ? text.displaySmall : text.headlineMedium)!.copyWith(
+      fontWeight: FontWeight.w800,
+    );
+    final credits = (large ? text.titleLarge : text.titleMedium)!;
     double line(TextStyle style) =>
         scaler.scale(style.fontSize ?? 14) * (style.height ?? 1.2);
     // Why it could not be played, under them, where that is so.
     final why = failed ? Space.sm + 2 * line(text.bodySmall!) : 0.0;
-    double names(TextStyle title, TextStyle credits) =>
-        (line(title) + Space.xs + line(credits) + why + 2).ceilToDouble();
     return _Type(
-      stageTitle: stageTitle,
-      stageCredits: stageCredits,
-      theaterTitle: theaterTitle,
-      theaterCredits: theaterCredits,
-      // Beside the buttons, which are as high as a pointer needs.
-      stageNames: math.max(
-        names(stageTitle, stageCredits),
-        kMinInteractiveDimension,
-      ),
-      theaterNames: names(theaterTitle, theaterCredits),
-      theaterUnder: large ? Space.xl : Space.lg,
-      corner: corner,
+      title: title,
+      credits: credits,
+      names: (line(title) + Space.xs + line(credits) + why + 2).ceilToDouble(),
+      under: large ? Space.xl : Space.lg,
     );
   }
 
-  final TextStyle stageTitle;
-  final TextStyle stageCredits;
-  final TextStyle theaterTitle;
-  final TextStyle theaterCredits;
+  final TextStyle title;
+  final TextStyle credits;
 
-  /// How high the names are, and in the theater how far under the cover.
-  final double stageNames;
-  final double theaterNames;
-  final double theaterUnder;
-
-  /// What the window's own buttons take of the top right corner.
-  final double corner;
+  /// How high the names are, and how far under the cover.
+  final double names;
+  final double under;
 }
 
 /// Where everything is: the cover, the names under it, the lyrics, the
 /// panel, and how large the lyrics are set.
 ///
-/// On the stage and in the theater, with the lyrics or without and with
-/// the panel or without, each has its place ([_Places.at]); between any of
-/// those it is that far between ([_Places.between]), so one becomes another
-/// in a single movement. The lyrics and the panel keep the place they have
-/// when they are there while they come and go: the lyrics show as the cover
-/// makes room, and the panel comes in from the window's edge.
+/// With the lyrics or without, and with the panel or without, each has its
+/// place ([_Places.at]); between any of those it is that far between
+/// ([_Places.between]), so one becomes another in a single movement. The
+/// lyrics and the panel keep the place they have when they are there while
+/// they come and go: the lyrics show as the cover makes room, and the panel
+/// comes in from a little way to its right.
 class _Places {
   const _Places({
     required this.cover,
@@ -838,145 +675,26 @@ class _Places {
     required this.scale,
   });
 
-  final Rect cover;
-  final Rect names;
-  final Rect lyrics;
-  final Rect panel;
-  final double scale;
-
-  /// The row along the stage's top with the way back in it.
-  static const strip = 48.0;
-
-  /// The largest the cover is drawn, however large the window: about as
-  /// sharp as the largest picture there is of it.
-  static const largestCover = 840.0;
-
-  /// How far the theater keeps from the window's sides.
-  static double edge(Size size) => (size.width * 0.045).clamp(40.0, 140.0);
-
-  /// The largest the cover is drawn in a window of [size], on the stage or
-  /// in the theater.
-  static double largestCoverIn(Size size, _Type type) {
-    var largest = 0.0;
-    for (final theater in const [false, true]) {
-      for (final lyrics in const [false, true]) {
-        for (final side in const [false, true]) {
-          largest = math.max(
-            largest,
-            _Places.at(
-              size,
-              type,
-              theater: theater,
-              lyrics: lyrics,
-              side: side,
-            ).cover.width,
-          );
-        }
-      }
-    }
-    return largest;
-  }
-
-  static const _theaterTop = 56.0;
-  static const _theaterFoot = 104.0;
-
-  /// On the stage or in the [theater], with the [lyrics] or without, and
-  /// with the panel at the [side] or without.
+  /// With the [lyrics] or without, and with the panel at the [side] or
+  /// without.
   factory _Places.at(
-    Size size,
-    _Type type, {
-    required bool theater,
-    required bool lyrics,
-    required bool side,
-  }) => theater
-      ? _Places._theater(size, type, lyrics: lyrics, side: side)
-      : _Places._stage(size, type, lyrics: lyrics, side: side);
-
-  factory _Places._stage(
-    Size size,
-    _Type type, {
-    required bool lyrics,
-    required bool side,
-  }) {
-    final narrow = size.width < DesktopPanels.from;
-    // As wide as the app's own panel at the right, and a little wider in
-    // a large window.
-    final panelWidth = narrow
-        ? (size.width * 0.38).clamp(300.0, 340.0)
-        : (size.width * 0.15).clamp(340.0, 440.0);
-    final foot = size.height - NowPlayingBar.height;
-    final panel = Rect.fromLTRB(
-      size.width - Space.sm - panelWidth,
-      Space.sm,
-      size.width - Space.sm,
-      math.max(Space.sm, foot),
-    );
-    final main = Rect.fromLTRB(
-      Space.sm,
-      Space.sm,
-      side ? panel.left - Space.sm : size.width - Space.sm,
-      math.max(Space.sm, foot),
-    );
-    const pad = Space.xxl;
-    final widest = math.max(0.0, main.width - 2 * pad);
-    final room = main.height - strip - Space.xl;
-    final names = type.stageNames;
-    final tallest = room - Space.lg - names;
-    final cover = math.max(
-      math.min(120.0, widest),
-      math.min(
-        math.min(tallest, largestCover),
-        lyrics ? (main.width * 0.42).clamp(200.0, largestCover) : widest,
-      ),
-    );
-    final gap = (main.width * 0.035).clamp(32.0, 96.0);
-    // Larger in a large window, to be read from as far.
-    final scale = (size.height / 1080).clamp(1.0, 1.4);
-    final words = math.max(0.0, math.min(780.0 * scale, widest - cover - gap));
-    final group = lyrics ? cover + gap + words : cover;
-    final left = main.left + pad + (widest - group) / 2;
-    final top =
-        main.top + strip + math.max(0.0, (room - cover - Space.lg - names) / 2);
-    final wordsLeft = left + cover + gap;
-    // Under the window's own buttons, where the lyrics reach them: with
-    // the panel there, they are over its heading.
-    final under =
-        !side && type.corner > 0 && wordsLeft + words > size.width - type.corner
-        ? strip
-        : 0.0;
-    return _Places(
-      cover: Rect.fromLTWH(left, top, cover, cover),
-      names: Rect.fromLTWH(left, top + cover + Space.lg, cover, names),
-      lyrics: Rect.fromLTRB(
-        wordsLeft,
-        main.top + under,
-        wordsLeft + words,
-        main.bottom,
-      ),
-      panel: panel,
-      scale: scale,
-    );
-  }
-
-  factory _Places._theater(
     Size size,
     _Type type, {
     required bool lyrics,
     required bool side,
   }) {
     final edge = _Places.edge(size);
-    final room = math.max(0.0, size.height - _theaterTop - _theaterFoot);
+    final room = math.max(0.0, size.height - _top - _foot);
     const panelWidth = 360.0;
     final panel = Rect.fromLTWH(
       size.width - edge - panelWidth,
-      _theaterTop,
+      _top,
       panelWidth,
       room,
     );
     final right = side ? panel.left - Space.xl : size.width - edge;
     final width = math.max(0.0, right - edge);
-    final names = type.theaterNames;
-    final tallest = room - type.theaterUnder - names;
+    final tallest = room - type.under - type.names;
     final cover = math.max(
       math.min(120.0, width),
       math.min(
@@ -987,48 +705,44 @@ class _Places {
       ),
     );
     final top =
-        _theaterTop +
-        math.max(0.0, (room - cover - type.theaterUnder - names) / 2);
+        _top + math.max(0.0, (room - cover - type.under - type.names) / 2);
     final left = lyrics ? edge : edge + (width - cover) / 2;
     final wordsLeft = math.min(right, left + cover + edge);
     return _Places(
       cover: Rect.fromLTWH(left, top, cover, cover),
-      names: Rect.fromLTWH(left, top + cover + type.theaterUnder, cover, names),
-      lyrics: Rect.fromLTRB(wordsLeft, _theaterTop, right, _theaterTop + room),
+      names: Rect.fromLTWH(left, top + cover + type.under, cover, type.names),
+      lyrics: Rect.fromLTRB(wordsLeft, _top, right, _top + room),
       panel: panel,
+      // Larger in a large window, to be read from as far.
       scale: (size.height / 800).clamp(1.1, 1.9),
     );
   }
 
-  /// As far between the stage and the theater as [theater] says, from 0 to
-  /// 1, and as far in as the [lyrics] and the panel at the [side] are.
+  /// As far in as the [lyrics] and the panel at the [side] are, each from
+  /// 0 to 1.
   factory _Places.between(
     Size size,
     _Type type, {
-    required double theater,
     required double lyrics,
     required double side,
   }) {
     final known = <int, _Places>{};
-    _Places at(bool theater, bool lyrics, bool side) =>
-        known[(theater ? 4 : 0) |
-            (lyrics ? 2 : 0) |
-            (side ? 1 : 0)] ??= _Places.at(
+    _Places at(bool lyrics, bool side) =>
+        known[(lyrics ? 2 : 0) | (side ? 1 : 0)] ??= _Places.at(
           size,
           type,
-          theater: theater,
           lyrics: lyrics,
           side: side,
         );
     // Each only where it is needed: at rest, that is one.
-    Rect among(bool theater, Rect Function(_Places places) of) {
+    Rect among(Rect Function(_Places places) of) {
       Rect across(bool withLyrics) => side == 0
-          ? of(at(theater, withLyrics, false))
+          ? of(at(withLyrics, false))
           : side == 1
-          ? of(at(theater, withLyrics, true))
+          ? of(at(withLyrics, true))
           : Rect.lerp(
-              of(at(theater, withLyrics, false)),
-              of(at(theater, withLyrics, true)),
+              of(at(withLyrics, false)),
+              of(at(withLyrics, true)),
               side,
             )!;
       return lyrics == 0
@@ -1038,66 +752,68 @@ class _Places {
           : Rect.lerp(across(false), across(true), lyrics)!;
     }
 
-    ({Rect cover, Rect names}) block(bool theater) => (
-      cover: among(theater, (places) => places.cover),
-      names: among(theater, (places) => places.names),
-    );
-
     // The lyrics where they are with the lyrics there, whether or not the
     // panel is.
-    ({Rect lyrics, Rect panel, double scale}) beside(bool theater) {
-      final without = side == 1 ? null : at(theater, true, false);
-      final withSide = side == 0 ? null : at(theater, true, true);
-      final panel = (withSide ?? without!).panel;
-      return (
-        lyrics: Rect.lerp(
-          (without ?? withSide!).lyrics,
-          (withSide ?? without!).lyrics,
-          side,
-        )!,
-        // From the window's edge, on the stage; in the theater, a little
-        // way.
-        panel: panel.shift(
-          Offset(
-            (1 - side) * (theater ? Space.xxl : panel.width + Space.sm),
-            0,
-          ),
-        ),
-        scale: (without ?? withSide!).scale,
-      );
-    }
-
-    if (theater == 0 || theater == 1) {
-      final here = theater == 1;
-      final cover = block(here);
-      final rest = beside(here);
-      return _Places(
-        cover: cover.cover,
-        names: cover.names,
-        lyrics: rest.lyrics,
-        panel: rest.panel,
-        scale: rest.scale,
-      );
-    }
-    final from = (block(false), beside(false));
-    final to = (block(true), beside(true));
+    final without = side == 1 ? null : at(true, false);
+    final withSide = side == 0 ? null : at(true, true);
     return _Places(
-      cover: Rect.lerp(from.$1.cover, to.$1.cover, theater)!,
-      names: Rect.lerp(from.$1.names, to.$1.names, theater)!,
-      lyrics: Rect.lerp(from.$2.lyrics, to.$2.lyrics, theater)!,
-      panel: Rect.lerp(from.$2.panel, to.$2.panel, theater)!,
-      scale: ui.lerpDouble(from.$2.scale, to.$2.scale, theater)!,
+      cover: among((places) => places.cover),
+      names: among((places) => places.names),
+      lyrics: Rect.lerp(
+        (without ?? withSide!).lyrics,
+        (withSide ?? without!).lyrics,
+        side,
+      )!,
+      // In from a little way to its right.
+      panel: (withSide ?? without!).panel.shift(
+        Offset((1 - side) * Space.xxl, 0),
+      ),
+      scale: (without ?? withSide!).scale,
     );
   }
+
+  final Rect cover;
+  final Rect names;
+  final Rect lyrics;
+  final Rect panel;
+  final double scale;
+
+  /// The row along the top with the way back in it.
+  static const strip = 48.0;
+
+  /// The largest the cover is drawn, however large the window: about as
+  /// sharp as the largest picture there is of it.
+  static const largestCover = 840.0;
+
+  /// How far it keeps from the window's sides.
+  static double edge(Size size) => (size.width * 0.045).clamp(40.0, 140.0);
+
+  /// The largest the cover is drawn in a window of [size].
+  static double largestCoverIn(Size size, _Type type) {
+    var largest = 0.0;
+    for (final lyrics in const [false, true]) {
+      for (final side in const [false, true]) {
+        largest = math.max(
+          largest,
+          _Places.at(size, type, lyrics: lyrics, side: side).cover.width,
+        );
+      }
+    }
+    return largest;
+  }
+
+  /// What it keeps clear at the top, for the way back and the window's
+  /// own buttons, and at the foot, for its controls.
+  static const _top = 56.0;
+  static const _foot = 104.0;
 }
 
-/// Behind the player: the cover, blurred and darkened by [dark], as far in
-/// as [shown] says where it comes in.
+/// Behind the player: the cover, blurred and darkened, as far in as
+/// [shown] says where it comes in.
 class _Backdrop extends StatelessWidget {
-  const _Backdrop({required this.current, required this.dark, this.shown});
+  const _Backdrop({required this.current, this.shown});
 
   final QueueItem current;
-  final double dark;
   final Animation<double>? shown;
 
   @override
@@ -1130,7 +846,7 @@ class _Backdrop extends StatelessWidget {
             ),
           ),
         ),
-        ColoredBox(color: Colors.black.withValues(alpha: dark)),
+        const ColoredBox(color: Color(0xB3000000)),
         TweenAnimationBuilder<Color?>(
           tween: ColorTween(end: tint),
           duration: Motion.reduced(context) ? Duration.zero : Motion.tint,
@@ -1177,8 +893,7 @@ class _CloseButton extends StatelessWidget {
 ///
 /// Its picture is the one for [size], the largest it is drawn in this
 /// window, whatever its size just now: one picture as it grows and shrinks
-/// between the stage's layouts and the theater's, not a new one asked for
-/// on the way.
+/// with what is beside it, not a new one asked for on the way.
 class _Cover extends ConsumerWidget {
   const _Cover({required this.current, required this.size, this.flown});
 
@@ -1219,109 +934,67 @@ class _Cover extends ConsumerWidget {
 
 /// The track's title, who made it and its album, each name opening its
 /// page, and why it could not be played; the player goes out of the way of
-/// the page a name opens. Beside them on the stage, what is done with the
-/// track: favoriting it, adding it to a playlist, and the rest in a menu.
+/// the page a name opens. A right click on them has the track's menu.
 ///
 /// [centered] is how far they are from the start of their room, at 0, to
-/// its middle, at 1, as under the theater's cover with no lyrics beside
-/// it; [buttons] how much the buttons show, which the theater has in its
-/// own line.
+/// its middle, at 1, as under the cover with no lyrics beside it.
 class _Names extends ConsumerWidget {
   const _Names({
     required this.current,
     required this.title,
     required this.credits,
     required this.centered,
-    required this.buttons,
-    required this.compact,
   });
 
   final QueueItem current;
   final TextStyle title;
   final TextStyle credits;
   final double centered;
-  final double buttons;
-
-  /// Under a small cover: the buttons closer together.
-  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final error = ref.watch(playbackProvider.select((state) => state.error));
     final middle = centered > 0.5;
-    final names = PlayingMenuArea(
-      current: current,
-      inPlayer: true,
-      child: Column(
-        crossAxisAlignment: middle
-            ? CrossAxisAlignment.center
-            : CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            current.track.title,
-            style: title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: Space.xs),
-          LinkedText(
-            playingParts(current),
-            style: credits.copyWith(
-              color: ModuloColors.of(context).textSecondary,
-            ),
-            onOpen: () => Navigator.of(context).pop(),
-          ),
-          if (error != null) ...[
-            const SizedBox(height: Space.sm),
+    return Align(
+      alignment: Alignment(centered - 1, -1),
+      child: PlayingMenuArea(
+        current: current,
+        inPlayer: true,
+        child: Column(
+          crossAxisAlignment: middle
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
             Text(
-              'Could not play: $error',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
-              ),
-              maxLines: 2,
+              current.track.title,
+              style: title,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-          ],
-        ],
-      ),
-    );
-    final size = compact ? 22.0 : 26.0;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Align(alignment: Alignment(centered - 1, -1), child: names),
-        ),
-        if (buttons > 0)
-          IgnorePointer(
-            ignoring: buttons < 1,
-            child: ExcludeFocus(
-              excluding: buttons < 1,
-              child: ExcludeSemantics(
-                excluding: buttons < 1,
-                child: Opacity(
-                  opacity: buttons,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      FavoriteButton(track: current.listed, iconSize: size),
-                      AddToPlaylistButton(
-                        iconSize: size,
-                        adding: (
-                          what: current.track.title,
-                          trackIds: () => [current.listed.track.id],
-                        ),
-                      ),
-                      PlayingMoreButton(current: current, inPlayer: true),
-                    ],
-                  ),
-                ),
+            const SizedBox(height: Space.xs),
+            LinkedText(
+              playingParts(current),
+              style: credits.copyWith(
+                color: ModuloColors.of(context).textSecondary,
               ),
+              onOpen: () => Navigator.of(context).pop(),
             ),
-          ),
-      ],
+            if (error != null) ...[
+              const SizedBox(height: Space.sm),
+              Text(
+                'Could not play: $error',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1354,14 +1027,12 @@ class _Lyrics extends StatelessWidget {
   );
 }
 
-/// The panel beside the cover: what is up next, the devices or the listen
-/// party, under a heading in line with the window's own buttons, which it
-/// leaves [endRoom] for.
+/// The panel at the right: what is up next, the devices or the listen
+/// party, under a heading.
 class _SidePanel extends ConsumerWidget {
-  const _SidePanel({required this.side, required this.endRoom});
+  const _SidePanel({required this.side});
 
   final StageSide side;
-  final double endRoom;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1380,53 +1051,47 @@ class _SidePanel extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Where the app has the window's title bar, what is not pressed
-          // on the heading moves the window, as its buttons are over its
-          // end.
-          WindowDragArea(
-            child: SizedBox(
-              height: _Places.strip,
-              child: Padding(
-                padding: EdgeInsetsDirectional.only(
-                  start: Space.lg,
-                  end: Space.sm + endRoom,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          switch (side) {
-                            StageSide.queue => 'Up next',
-                            StageSide.devices => 'Devices',
-                            StageSide.party => 'Listen party',
-                          },
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+          SizedBox(
+            height: _Places.strip,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(
+                start: Space.lg,
+                end: Space.sm,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        switch (side) {
+                          StageSide.queue => 'Up next',
+                          StageSide.devices => 'Devices',
+                          StageSide.party => 'Listen party',
+                        },
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (side == StageSide.queue && some)
-                      TextButton(
-                        onPressed: ref
-                            .read(playbackProvider.notifier)
-                            .clearUpNext,
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: Space.md,
-                          ),
-                          foregroundColor: ModuloColors.of(context)
-                              .textSecondary,
+                  ),
+                  if (side == StageSide.queue && some)
+                    TextButton(
+                      onPressed: ref
+                          .read(playbackProvider.notifier)
+                          .clearUpNext,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Space.md,
                         ),
-                        child: const Text('Clear'),
+                        foregroundColor: ModuloColors.of(context).textSecondary,
                       ),
-                  ],
-                ),
+                      child: const Text('Clear'),
+                    ),
+                ],
               ),
             ),
           ),
@@ -1446,17 +1111,19 @@ class _SidePanel extends ConsumerWidget {
   }
 }
 
-/// What the theater has along its foot. At rest: a line for how far the
+/// What the player has along its foot. At rest: a line for how far the
 /// song is, and what plays next. While the pointer moves, and for a while
 /// after ([awake], from 0 to 1): one line of controls instead, which
 /// [onEnter] is told the pointer is on, and [onFocus] that the keyboard's
-/// focus is in, for it to stay while they are.
-class _TheaterFoot extends ConsumerWidget {
-  const _TheaterFoot({
+/// focus is in, by way of [focusNode], for it to stay while they are. Its last button, where the
+/// player bar has the one that opens the player, closes it.
+class _Foot extends ConsumerWidget {
+  const _Foot({
     required this.current,
     required this.awake,
     required this.edge,
     required this.onEnter,
+    required this.focusNode,
     required this.onFocus,
   });
 
@@ -1464,6 +1131,7 @@ class _TheaterFoot extends ConsumerWidget {
   final double awake;
   final double edge;
   final ValueChanged<bool> onEnter;
+  final FocusNode focusNode;
   final ValueChanged<bool> onFocus;
 
   @override
@@ -1528,8 +1196,7 @@ class _TheaterFoot extends ConsumerWidget {
                 onEnter: (_) => onEnter(true),
                 onExit: (_) => onEnter(false),
                 child: Focus(
-                  canRequestFocus: false,
-                  skipTraversal: true,
+                  focusNode: focusNode,
                   onFocusChange: onFocus,
                   child: DecoratedBox(
                     decoration: const BoxDecoration(
@@ -1557,12 +1224,27 @@ class _TheaterFoot extends ConsumerWidget {
                             RepeatButton(size: 20),
                           ],
                           FavoriteButton(track: current.listed, iconSize: 20),
+                          AddToPlaylistButton(
+                            iconSize: 20,
+                            color: colors.textSecondary,
+                            adding: (
+                              what: current.track.title,
+                              trackIds: () => [current.listed.track.id],
+                            ),
+                          ),
+                          PlayingMoreButton(
+                            current: current,
+                            inPlayer: true,
+                            compact: true,
+                          ),
                           const StageLyricsButton(),
                           const StageQueueButton(),
-                          if (inParty) const PartyButton(),
+                          // As the bar under it has it: always where there is
+                          // the room, and in a party wherever.
+                          if (inParty || wide) const PartyButton(),
                           const DevicesButton(),
                           VolumeControl(slider: wide ? 96 : null),
-                          const TheaterButton(),
+                          const CollapseButton(),
                         ],
                       ),
                     ),
@@ -1577,7 +1259,7 @@ class _TheaterFoot extends ConsumerWidget {
   }
 }
 
-/// How far along the song is, as a line along the very foot of the theater
+/// How far along the song is, as a line along the very foot of the player
 /// at rest.
 class _Along extends ConsumerWidget {
   const _Along();

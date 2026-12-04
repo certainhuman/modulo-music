@@ -184,8 +184,8 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Set larger or smaller, as when a wide window's player goes on to its
-    // theater: every line is somewhere else.
+    // Set larger or smaller, as when the window a wide window's player is
+    // in is made taller or shorter: every line is somewhere else.
     final scaler = MediaQuery.textScalerOf(context);
     if (_scaler != null && scaler != _scaler) {
       _followed = -1;

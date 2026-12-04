@@ -484,9 +484,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PartyList), findsNothing);
 
-      // In the full player, its button says it too, where the bar under
-      // it has it.
-      final outside = tester.getRect(find.byType(PartyButton));
+      // In the full player, its button says it too, among its controls.
       await tester.tap(
         find.descendant(
           of: find.byType(NowPlayingBar),
@@ -503,7 +501,6 @@ void main() {
         of: inPlayer,
         matching: find.byType(PartyButton),
       );
-      expect(tester.getRect(button), outside);
       expect(
         tester
             .widget<IconButton>(

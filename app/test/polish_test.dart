@@ -163,10 +163,7 @@ void main() {
         'cover it', (tester) async {
       await pumpApp(tester, desktop, window: windowThatCanCoverTheScreen);
       await openSettings(tester);
-      await scrollTo(
-        tester,
-        find.text('In the player: theater on the whole screen'),
-      );
+      await scrollTo(tester, find.text('In the player: the whole screen'));
       expect(find.text('F11'), findsOneWidget);
     });
 

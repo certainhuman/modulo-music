@@ -37,10 +37,9 @@ import 'package:modulo/features/library/listed_track_tile.dart';
 
 /// Opens the full player over everything else.
 ///
-/// In a wide window it is a stage over the player bar, which stays where it
-/// is: the playing track large, over its cover blurred, with the lyrics and
-/// what is up next beside it, and a theater a step on ([DesktopPlayer]). On
-/// a phone it is the
+/// In a wide window the playing track fills it, over its cover blurred: the
+/// cover and the lyrics, large, with one line of controls that comes with
+/// the pointer ([DesktopPlayer]). On a phone it is the
 /// mini player grown to fill the screen: the track in its cover's color,
 /// every control at the foot within reach of the thumb, and the lyrics,
 /// what is up next or the devices in the cover's place. A phone on its
@@ -399,8 +398,8 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
         child: Focus(
           focusNode: _focus,
           autofocus: true,
-          // In a wide window: to the theater and back, the lyrics and the
-          // panel, along the song. What it leaves is the app's, and Esc's.
+          // In a wide window: the lyrics and the panel, along the song,
+          // over the whole screen. What it leaves is the app's, and Esc's.
           onKeyEvent: (node, event) =>
               _desktop.currentState?.handleKey(
                 event,

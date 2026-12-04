@@ -18,7 +18,7 @@ import 'package:modulo/widgets/play_button.dart';
 /// all where the system asks for less motion, or when turned off in
 /// settings. Paused, they settle and stop.
 ///
-/// Behind a wide window's player in its theater they are the same bars
+/// Behind the full player in a wide window they are the same bars
 /// larger, [bar] wide and [space] apart, in a [color] of its own.
 class LevelsBackdrop extends ConsumerWidget {
   const LevelsBackdrop({

@@ -119,9 +119,8 @@ void main() {
     expect(_playback(tester).radio, isNull);
   });
 
-  testWidgets('the player says it plays radio, and the queue can stop it', (
-    tester,
-  ) async {
+  testWidgets('what is up next in the player says it plays radio, and can '
+      'stop it', (tester) async {
     await pumpApp(tester, desktop);
     await _openOkComputer(tester);
     await tester.tap(_rowMenu('Paranoid Android'));
@@ -136,10 +135,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     final player = find.byType(FullPlayer);
-    expect(
-      find.descendant(of: player, matching: find.text('PLAYING FROM RADIO')),
-      findsOneWidget,
+    await tester.tap(
+      find.descendant(of: player, matching: find.byTooltip('Up next')),
     );
+    await tester.pumpAndSettle();
     expect(
       find.descendant(
         of: player,
@@ -165,8 +164,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(_playback(tester).radio, isNull);
     expect(
-      find.descendant(of: player, matching: find.text('PLAYING FROM ALBUM')),
-      findsOneWidget,
+      find.descendant(of: player, matching: find.textContaining('Radio ·')),
+      findsNothing,
     );
   });
 

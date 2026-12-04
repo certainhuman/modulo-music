@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// What the full player shows besides the track itself: in the cover's
-/// place on a phone, beside the cover in a wide window, which has no
-/// [cover] to go back to and shows what is up next instead.
+/// place on a phone; in a wide window, in a panel beside the cover and the
+/// lyrics, which is there for [queue], [devices] and [party] only.
 enum PlayerShowing { cover, lyrics, queue, devices, party }
 
 /// What the full player shows. Kept outside it so that what leads to the

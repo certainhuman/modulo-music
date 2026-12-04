@@ -179,6 +179,14 @@ void main() {
           .clearSnackBars();
       await tester.pumpAndSettle();
       await _openPlayer(tester);
+      // What is up next is beside the lyrics once it is asked for.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(FullPlayer),
+          matching: find.byTooltip('Up next'),
+        ),
+      );
+      await tester.pumpAndSettle();
       return app;
     }
 

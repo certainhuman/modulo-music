@@ -219,9 +219,8 @@ void main() {
       expect(find.byType(NowPlayingPanel), findsNothing);
     });
 
-    testWidgets("over the full player, in its row, clear of its buttons", (
-      tester,
-    ) async {
+    testWidgets('over the full player, in its top row, with what it shows '
+        'under them', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
       await pumpApp(
         tester,
@@ -241,19 +240,20 @@ void main() {
       final minimize = tester.getRect(_button('Minimize'));
       final closePlayer = tester.getRect(find.byTooltip('Close the player'));
       expect(minimize.center.dy, closePlayer.center.dy);
-      // They are over the heading of its panel, which keeps clear of them.
-      for (final own in ['Up next', 'Clear']) {
-        final found = find.descendant(
-          of: find.byType(FullPlayer),
-          matching: find.text(own),
-        );
-        expect(tester.getCenter(found).dy, minimize.center.dy);
-        expect(tester.getRect(found).right, lessThan(minimize.left));
-      }
       expect(
         tester.getRect(_button('Close')).right,
         desktop.width - SeamlessButtons.inset(player: true),
       );
+      // Its panel, asked for, is under them, heading and all.
+      final player = find.byType(FullPlayer);
+      await tester.tap(
+        find.descendant(of: player, matching: find.byTooltip('Up next')),
+      );
+      await tester.pumpAndSettle();
+      for (final own in ['Up next', 'Clear']) {
+        final found = find.descendant(of: player, matching: find.text(own));
+        expect(tester.getRect(found).top, greaterThan(minimize.bottom));
+      }
     });
 
     group('what is empty at the top', () {

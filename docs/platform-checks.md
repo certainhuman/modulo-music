@@ -123,7 +123,7 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   of the taskbar, and said so; asked there to be moved or maximized, it
   stayed; asked back, it was where it had been, placed and maximized alike;
   and moved to the other screen, it covered that one and came back there.
-  F11 itself, which asks for it from the player's theater, is pressed in
+  F11 itself, which asks for it from the full player, is pressed in
   the widget tests only.
 - Pointing at things, on 2026-11-18, with a UI Automation client reading
   the window so that the engine kept its accessibility tree: a test

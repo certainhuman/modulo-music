@@ -317,10 +317,10 @@ void main() {
           }
           await tester.pumpAndSettle();
           if (size == desktop) {
-            // Beside the cover already; with what is up next away, and
-            // back, and in the theater a step on.
+            // The cover and its names already; with what is up next beside
+            // them, the devices in its place, and neither again.
             final inPlayer = find.byType(FullPlayer);
-            for (final press in ['Up next', 'Up next', 'Theater']) {
+            for (final press in ['Up next', 'Devices', 'Devices']) {
               await tester.tap(
                 find.descendant(of: inPlayer, matching: find.byTooltip(press)),
               );
@@ -454,8 +454,8 @@ void main() {
       await pumpApp(tester, desktop, server: _withAnotherDevice());
       await _control(tester);
       await _openPlayer(tester);
-      // Over the player bar, with the way on to its theater there.
-      expect(_inPlayer(find.byTooltip('Theater')), findsOneWidget);
+      // One line of controls, with what closes it at its end.
+      expect(_inPlayer(find.byTooltip('Collapse the player')), findsOneWidget);
       expect(
         _inPlayer(find.widgetWithText(OutlinedButton, 'Lyrics')),
         findsNothing,
@@ -464,7 +464,7 @@ void main() {
       // Short, it lies on its side as a phone's does, however wide.
       resize(tester, const Size(1280, 480));
       await tester.pumpAndSettle();
-      expect(_inPlayer(find.byTooltip('Theater')), findsNothing);
+      expect(_inPlayer(find.byTooltip('Collapse the player')), findsNothing);
       expect(_inPlayer(find.text('Lyrics')), findsOneWidget);
     });
 

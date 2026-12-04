@@ -1418,14 +1418,13 @@ On a computer, these work anywhere in the app, over the full player too:
 | Ctrl+F | Go to Search, ready to type |
 | Alt+← | Back a page, or close the full player |
 | Ctrl+←, Ctrl+→ | The previous or the next track |
-| Esc | Close the full player, or leave its theater |
+| Esc | Close the full player |
 
 And in the full player, in a window:
 
 | Keys | What they do |
 |---|---|
-| F | To the theater, and back |
-| F11 | The theater over the whole screen, and back into the window (on Windows) |
+| F11 | Over the whole screen, and back into the window, as Esc is (on Windows) |
 | L, Q, D | The lyrics, what is up next, and the devices: on or off |
 | ←, → | Five seconds back, or on |
 | ↓, ↑ | Quieter, or louder |
@@ -1468,33 +1467,27 @@ move offline too. Between the player's reports of where it is, the app
 works out the position itself, so the bars move smoothly. **Bars behind the
 player** in Settings turns them off.
 
-The full player says what it is playing from. In a window, it is a stage
-over the player bar: the window above the bar becomes the player, over the
-cover blurred, and the bar stays where it is, every control in its place,
-so nothing under the pointer moves as it opens. On the stage are the cover,
-large, with the title, the artist and album under it (each opening its
-page, the player making way), the heart, "Add to playlist" and the track's
-menu; the lyrics beside it; and at the right a panel with what is up next,
-or the devices or the listen party while they are asked for. Where the bar
-had the cover and names, it says where the music is from, and its buttons
-for the panels turn the player's own lyrics and panel on and off (as L, Q
-and D do); the cover and the lyrics take the room of whichever is off, and
-a song with no lyrics has the cover in the middle, its lyrics button saying
-why. How it was left is how it opens next. In a window too narrow for all
-three, the panel has the lyrics' room. The bar's last button, the arrow at
-the stage's top left, and Esc close it.
-
-One step on is the **theater**, from the bar's first button or F: the bar
-and the panel go, and the cover and the lyrics grow to fill the window,
-over the bars that move with the music. At rest there is nothing else but
+In a window, the full player fills it, over the cover blurred and the bars
+that move with the music: the cover, large, with the title, the artist and
+album under it (each opening its page, the player making way; a right
+click on them has the track's menu), and the lyrics beside it, set large.
+A panel at the right has what is up next, or the devices or the listen
+party, for as long as one is asked for. At rest there is nothing else but
 a line along the foot for how far the song is, and what plays next. One
 line of controls comes with the pointer, or a key, and goes three seconds
 after it rests, with the pointer and the window's own buttons; it stays
-while the pointer is on it or the keyboard's focus in it. Esc, or F again,
-is back on the stage. On Windows, F11 has the theater over the whole
-screen, with nothing of the window or the taskbar around it, from wherever
-the player is; F11 or Esc brings the window back where it was, the theater
-still in it, and leaving the theater or closing the player does too. On a phone, it
+while the pointer is on it or the keyboard's focus in it. Beside playing
+and the seek bar it has the heart, the track's menu, buttons that turn the
+lyrics and the panel on and off (as L, Q and D do), the volume and, in a
+wider window, shuffle and repeat; its last button closes the player, as
+the arrow at the top left and Esc do. The cover takes the room of what is
+off, and a song with no lyrics has the cover in the middle, its lyrics
+button saying why. Whether the lyrics show is kept for next time. In a
+window too narrow for both, the panel has the lyrics' room. On Windows,
+F11 has it over the whole screen, with nothing of the window or the
+taskbar around it; F11 or Esc brings the window back where it was, the
+player still in it, and closing the player does too. On a phone, it says
+what it is playing from and
 takes the cover's color; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek
 bar and controls are under it; and the **Listen party**, **Devices**,
@@ -2022,7 +2015,7 @@ next time the album is opened.
   player, within reach of the thumb. "Favorite songs", first among the playlists, lists
   them newest first, and tapping one plays them all from there.
 - **Playlists.** The menu at the end of a track's row adds it to a playlist,
-  or to a new one made on the spot; the full player has the same button. A playlist plays from the track tapped, can hold a track more than
+  or to a new one made on the spot; the full player has the same button on a phone, and in a window it is in the track's menu there. A playlist plays from the track tapped, can hold a track more than
   once, and is reordered by dragging a track by its handle. Its own menu
   renames, shares or deletes it. **Share…** lists everyone else on the server,
   each "Not shared", "Can listen" or "Can change".

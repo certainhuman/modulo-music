@@ -1507,6 +1507,10 @@ class FakeServer {
     (paranoidAndroidTrackId, 'qj9kRCH6VY0'),
   ];
 
+  /// When set, `POST /links/preview` answers with this error: status,
+  /// code and message.
+  (int, String, String)? linkRefusal;
+
   /// What a link's page has on it, as `POST /links/preview` says.
   Map<String, dynamic> linkPreview = {
     'url': 'https://www.youtube.com/watch?v=qj9kRCH6VY0',
@@ -1776,6 +1780,16 @@ class FakeServer {
 
   /// A track as favorites and playlists list one: as on its album, with
   /// audio added if it was fetched since, and with the album it is from.
+  /// The playlist [linkPreview] is to, where it is one shared from this
+  /// server.
+  String? get _sharedPlaylistId => switch (linkPreview['shared']) {
+    {'kind': 'playlist', 'id': final String id} => id,
+    _ => null,
+  };
+
+  /// A catalog track as lists show it, as the server would say it.
+  Map<String, dynamic>? listedJson(String trackId) => _listed(trackId);
+
   Map<String, dynamic>? _listed(String trackId) {
     for (final albumId in [
       fixturesAlbumId,
@@ -3030,7 +3044,40 @@ class FakeServer {
           headers: {'content-type': 'audio/webm', 'x-modulo-streamed': 'true'},
         );
       case ('POST', ['api', 'v1', 'links', 'preview']):
+        if (linkRefusal case (final status, final code, final message)?) {
+          return _error(status, code, message);
+        }
         return _json(linkPreview);
+      case ('POST', ['api', 'v1', 'links', 'playlist'])
+          when _sharedPlaylistId != null:
+        // A playlist shared from this server: followed, not copied.
+        playlistLinks.add(body);
+        final id = _sharedPlaylistId!;
+        final follower = me.username.toLowerCase();
+        for (final MapEntry(key: theirs, value: lists) in playlistsOf.entries) {
+          final found = lists.where((playlist) => playlist.id == id);
+          if (found.isEmpty) continue;
+          final followers = this.shares.putIfAbsent(id, () => {});
+          if (body['save'] != false) {
+            followers.putIfAbsent(follower, () => false);
+          }
+          return _json({
+            'playlist': body['save'] == false
+                ? null
+                : playlistJson(
+                    found.first,
+                    owner: theirs,
+                    isOwner: false,
+                    canEdit: followers[follower]!,
+                  ),
+            'tracks': [
+              for (final trackId in found.first.trackIds)
+                if (_listed(trackId) case final listed?)
+                  {...listed, 'source': ''},
+            ],
+          });
+        }
+        return _error(409, 'share_link_ended', 'This link has ended.');
       case ('POST', ['api', 'v1', 'links', 'playlist']):
         playlistLinks.add(body);
         final songs = [

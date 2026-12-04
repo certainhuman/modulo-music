@@ -683,6 +683,32 @@ pub async fn unshare(
     Ok(())
 }
 
+/// Puts someone else's playlist among the account's, to listen to as its
+/// owner changes it, as if it were shared with the account: for a playlist
+/// it was given a share link to, which the caller has checked. The owner
+/// sees the account among those it is shared with, and can stop it. One
+/// that is the account's own, or shared with it already, is left as it
+/// is. Answers it as the account sees it now.
+pub async fn follow(
+    db: &SqlitePool,
+    account: Uuid,
+    playlist: Uuid,
+) -> sqlx::Result<Option<Playlist>> {
+    let mut conn = db.acquire().await?;
+    // The WHERE keeps SQLite from reading ON CONFLICT as a join's ON.
+    sqlx::query(
+        "INSERT INTO playlist_share (playlist_id, account_id, can_edit, created_at)
+         SELECT id, ?1, 0, ?2 FROM playlist WHERE id = ?3 AND account_id <> ?1
+         ON CONFLICT (playlist_id, account_id) DO NOTHING",
+    )
+    .bind(account)
+    .bind(unix_now())
+    .bind(playlist)
+    .execute(&mut *conn)
+    .await?;
+    summary(&mut conn, account, playlist).await
+}
+
 /// Makes the account its own copy of a playlist it can see, named `name`
 /// or else as the playlist is.
 pub async fn copy_playlist(

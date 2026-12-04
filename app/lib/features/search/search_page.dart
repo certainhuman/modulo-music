@@ -10,6 +10,7 @@ import 'package:modulo/features/search/album_cover.dart';
 import 'package:modulo/features/search/found_tracks.dart';
 import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/features/search/search.dart';
+import 'package:modulo/features/search/shared_link_card.dart';
 import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -275,7 +276,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     _submitted(words);
                   },
                 )
-              : isMusicLink(request.text)
+              : canAddFromLink(request.text)
               ? LinkResult(link: request.text.trim())
               : switch (request.kind) {
                   SearchKind.all => _AllResults(text: request.text),

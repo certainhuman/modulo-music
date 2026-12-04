@@ -274,9 +274,9 @@ under `/api/v1`:
 | `GET /metadata/albums?q=` | Search MusicBrainz for albums (release groups), best match first. Each result has a `catalog_id` if it is already in the catalog. Also `youtube_music_albums`: up to eight albums, singles and EPs YouTube Music has that MusicBrainz did not find, each `{"link", "title", "artist", "kind", "year", "picture"}`, best first (see Albums and playlists from YouTube Music); `link` is its YouTube Music page, to pass to `POST /links/preview` and `POST /links`. Empty where the server cannot read links. |
 | `GET /metadata/playlists?q=` | Search YouTube Music for playlists, best first: `{"items", "partial"}`, each `{"link", "title", "owner", "featured", "songs", "views", "picture"}`, `featured` for YouTube Music's own, `songs` and `views` where it says them. `link` is its page, to pass to `POST /links/preview` and `POST /links/playlist`. 409 `youtube_music_off` where the server does not ask YouTube Music (it needs yt-dlp and `MODULO_YOUTUBE_DIRECT`), 503 `youtube_music_unavailable` with why when it would not answer. |
 | `GET /metadata/tracks?q=` | Search MusicBrainz for tracks (recordings), best match first. Each names the `album` to import to get it, and its catalog `track_id` if it has been played or added before. Also `youtube_music`: up to eight songs YouTube Music has that MusicBrainz did not find, each `{"video_id", "title", "artist", "album", "album_link", "duration_ms", "official", "picture", "track_id", "catalog_album_id"}`, best first (see Songs from YouTube Music); `album_link` is its album's YouTube Music page, to pass to `POST /links`, and `track_id` and `catalog_album_id` say what the catalog has of it. Empty where the server cannot read links. |
-| `POST /links/preview` | What the page at a link has on it, as adding it would bring it in, without adding it: `{"url", "title", "artist", "kind", "year", "picture", "tracks"}`, each track with its `position`, `title`, `artist`, `duration_ms`, `source` and its own `picture` where the page shows one, as a playlist's songs have. Body: `{"url"}`. A page read in the last ten minutes is answered as it was then, so that looking at a page and then playing or adding it reads it once. 400 for a link to another site, 409 `links_unavailable` without yt-dlp, 503 `link_unreadable` with why when the page could not be read. See Adding from a link. |
-| `POST /links` | Add what the page at a link has on it: an album and its songs, put in your library, with their audio fetched from the page itself. Body: `{"url", "library"}`; with `"library": false` it is only added to the catalog, as for a song played from a search. Answers `{"album_id", "tracks"}`, the songs as lists show them, each with the `source` it came from: a YouTube video's ID or a page's address. |
-| `POST /links/playlist` | Bring in a playlist's songs each as itself, rather than as an album of the playlist, and save them as a new playlist of yours named as the page names it. Body: `{"url", "save"}`; with `"save": false` they are only brought into the catalog, to play. Answers `{"playlist", "tracks"}`: the playlist as `GET /playlists` lists it (`null` unless saved), and the songs in the page's order, a song listed twice there twice, each with its `source`. See Saving a playlist. |
+| `POST /links/preview` | What the page at a link has on it, as adding it would bring it in, without adding it: `{"url", "title", "artist", "kind", "year", "picture", "tracks"}`, each track with its `position`, `title`, `artist`, `duration_ms`, `source` and its own `picture` where the page shows one, as a playlist's songs have. Body: `{"url"}`. A page read in the last ten minutes is answered as it was then, so that looking at a page and then playing or adding it reads it once. 400 for a link to another site, 409 `links_unavailable` without yt-dlp, 503 `link_unreadable` with why when the page could not be read. A share link of this server's is looked up instead, without yt-dlp, and also has `shared`: `{"kind", "id", "album_id", "covers", "tracks"}`, the songs as lists show them; 409 `share_link_ended` for one that has ended, `share_link_elsewhere` for another server's, `share_link_party` for a listen party's. See Adding from a link and Adding a share link. |
+| `POST /links` | Add what the page at a link has on it: an album and its songs, put in your library, with their audio fetched from the page itself. Body: `{"url", "library"}`; with `"library": false` it is only added to the catalog, as for a song played from a search. Answers `{"album_id", "tracks"}`, the songs as lists show them, each with the `source` it came from: a YouTube video's ID or a page's address. A share link of this server's adds the album shared, or the song's album, its songs' `source` empty; 400 for a playlist's, or a song on no album. |
+| `POST /links/playlist` | Bring in a playlist's songs each as itself, rather than as an album of the playlist, and save them as a new playlist of yours named as the page names it. Body: `{"url", "save"}`; with `"save": false` they are only brought into the catalog, to play. Answers `{"playlist", "tracks"}`: the playlist as `GET /playlists` lists it (`null` unless saved), and the songs in the page's order, a song listed twice there twice, each with its `source`. A share link of this server's to a playlist puts that playlist among yours instead, to listen to as its owner changes it (see Adding a share link); 400 for an album's or a song's. See Saving a playlist. |
 | `GET /art/remote?url=` | A picture from YouTube, YouTube Music, Bandcamp or SoundCloud, by its address, as YouTube Music's search results give them, fetched through the server. 404 `no_art` for an address on another site. |
 | `GET /art/release-groups/{id}?size=` | The cover of a MusicBrainz release group, at least `size` pixels wide (250, 500 or 1200; 500 if not said). 404 `no_art` when there is none, 503 `art_unavailable` when it could not be fetched just now. See Pictures. |
 | `GET /catalog/albums/{id}/art?size=` | The cover of a catalog album: its release group's, its edition's, or its own (the music folder's, or the page's it came from), in the same sizes. |
@@ -771,6 +771,25 @@ playlist found in Search (or any playlist link, through
 - Their audio comes from their own pages, as they play.
 
 The same, with `"save": false`, plays a playlist without saving it.
+
+#### Adding a share link
+
+A share link of this server's (see Share links), pasted into Search or
+"Add from a link", shows what it shares from the catalog, without yt-dlp,
+read nowhere:
+
+- An album goes into your library.
+- A song can be made a favorite or put in a playlist, and its album, if it
+  is on one, added to your library.
+- A playlist is put among yours as if its owner had shared it with you to
+  listen to, not change: it follows the owner's changes, and stays once
+  the link has ended. The owner sees you among those it is shared with and
+  can stop it; you can leave it. Your own, or one shared with you already,
+  is left as it is.
+
+A link works at the public address or at any address of this server's. One
+that has ended says so; one that works on no server here and is not at
+this server's address is taken for another server's, and said to be.
 
 ### Refreshing an album
 

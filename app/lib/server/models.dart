@@ -2035,6 +2035,7 @@ class LinkPreview {
     required this.tracks,
     this.year,
     this.picture,
+    this.shared,
   });
 
   factory LinkPreview.fromJson(Json json) => LinkPreview(
@@ -2045,17 +2046,69 @@ class LinkPreview {
     year: json['year'] as String?,
     picture: json['picture'] as String?,
     tracks: _list(json['tracks'], LinkTrack.fromJson),
+    shared: switch (json['shared']) {
+      final Json shared => SharedPreview.fromJson(shared),
+      _ => null,
+    },
   );
 
   final String url;
   final String title;
+
+  /// Who it is by; for a playlist shared from this server, whose it is.
   final String artist;
 
-  /// Album, or Single for a song on its own.
+  /// Album, or Single for a song on its own; Song or Playlist for one
+  /// shared from this server.
   final String kind;
   final String? year;
   final String? picture;
   final List<LinkTrack> tracks;
+
+  /// For a link to one of this server's shared pages, what in the catalog
+  /// it is: then nothing is read from a page, and adding it adds that.
+  final SharedPreview? shared;
+}
+
+/// What a link to one of this server's shared pages is to.
+class SharedPreview {
+  const SharedPreview({
+    required this.kind,
+    required this.id,
+    required this.tracks,
+    this.albumId,
+    this.covers = const [],
+  });
+
+  /// `null` where the kind is one this version of the app does not know.
+  static SharedPreview? fromJson(Json json) =>
+      switch (ShareKind.fromJson(json['kind'])) {
+        final kind? => SharedPreview(
+          kind: kind,
+          id: json['id'] as String,
+          albumId: json['album_id'] as String?,
+          covers: [
+            for (final cover in json['covers'] as List<dynamic>? ?? const [])
+              ?PlaylistCover.fromJson(cover as Json),
+          ],
+          tracks: _list(json['tracks'], ListedTrack.fromJson),
+        ),
+        null => null,
+      };
+
+  final ShareKind kind;
+
+  /// The song's, album's or playlist's ID.
+  final String id;
+
+  /// The album shared, or the song's, if it is on one: what adding it to
+  /// the library adds.
+  final String? albumId;
+
+  /// What it is pictured by: an album's cover, or a playlist's first few.
+  final List<PlaylistCover> covers;
+
+  final List<ListedTrack> tracks;
 }
 
 class LinkTrack {

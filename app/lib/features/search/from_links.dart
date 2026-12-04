@@ -4,6 +4,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/found_tracks.dart';
+import 'package:modulo/features/search/shared_link_card.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
@@ -404,11 +405,23 @@ class _LinkResultState extends ConsumerState<LinkResult> {
             ServerException(:final message) => message,
             _ => '$error',
           }),
-          data: (preview) => LinkPreviewCard(
-            preview: preview,
-            adding: _adding,
-            onAdd: () => _add(preview),
-          ),
+          data: (preview) => switch (preview.shared) {
+            final shared? => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SharedLinkCard(preview: preview),
+                if (shared.kind != ShareKind.song) ...[
+                  const SizedBox(height: Space.lg),
+                  SharedLinkSongs(shared: shared),
+                ],
+              ],
+            ),
+            null => LinkPreviewCard(
+              preview: preview,
+              adding: _adding,
+              onAdd: () => _add(preview),
+            ),
+          },
         ),
       ],
     );
@@ -443,10 +456,11 @@ class _AddFromLinkDialogState extends ConsumerState<_AddFromLinkDialog> {
 
   Future<void> _read() async {
     final link = _link.text.trim();
-    if (!isMusicLink(link)) {
+    if (!canAddFromLink(link)) {
       setState(() {
         _problem =
-            'Paste a link to YouTube, YouTube Music, Bandcamp or SoundCloud.';
+            'Paste a link to YouTube, YouTube Music, Bandcamp or SoundCloud, '
+            'or a share link.';
         _preview = null;
       });
       return;
@@ -493,7 +507,7 @@ class _AddFromLinkDialogState extends ConsumerState<_AddFromLinkDialog> {
           children: [
             const Text(
               'A song, album or playlist from YouTube, YouTube Music, '
-              'Bandcamp or SoundCloud.',
+              'Bandcamp or SoundCloud, or a share link from this server.',
             ),
             const SizedBox(height: Space.md),
             TextField(
@@ -513,11 +527,17 @@ class _AddFromLinkDialogState extends ConsumerState<_AddFromLinkDialog> {
             ],
             if (preview != null) ...[
               const SizedBox(height: Space.lg),
-              LinkPreviewCard(
-                preview: preview,
-                adding: _adding,
-                onAdd: () => _add(preview),
-              ),
+              if (preview.shared != null)
+                SharedLinkCard(
+                  preview: preview,
+                  onDone: () => Navigator.of(context).pop(),
+                )
+              else
+                LinkPreviewCard(
+                  preview: preview,
+                  adding: _adding,
+                  onAdd: () => _add(preview),
+                ),
             ],
           ],
         ),

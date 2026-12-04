@@ -270,7 +270,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Paste a link to YouTube, YouTube Music, Bandcamp or SoundCloud.',
+        'Paste a link to YouTube, YouTube Music, Bandcamp or SoundCloud, '
+        'or a share link.',
       ),
       findsOneWidget,
     );

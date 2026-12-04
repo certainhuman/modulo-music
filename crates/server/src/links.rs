@@ -65,6 +65,20 @@ pub fn allowed(link: &str) -> Option<Url> {
     (known && url.port().is_none()).then_some(url)
 }
 
+/// The host and token of a link to a Modulo server's share page,
+/// `http(s)://host/s/{token}`, whatever follows it after `?` or `#`. Any
+/// server's: whether it is this one's is for the caller to say.
+pub fn share_link(link: &str) -> Option<(String, String)> {
+    let url = Url::parse(link.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() {
+        return None;
+    }
+    let host = url.host_str()?.to_ascii_lowercase();
+    let mut path = url.path().strip_prefix("/s/")?;
+    path = path.strip_suffix('/').unwrap_or(path);
+    crate::share::looks_like_token(path).then(|| (host, path.to_owned()))
+}
+
 /// Whether a picture's address is one of the sites' own: their covers and
 /// thumbnails come from these.
 pub fn picture_allowed(address: &str) -> Option<Url> {
@@ -130,8 +144,24 @@ pub struct LinkTrack {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LinkError {
-    #[error("Only links to YouTube, YouTube Music, Bandcamp and SoundCloud can be added.")]
+    #[error(
+        "Only links to YouTube, YouTube Music, Bandcamp, SoundCloud and this server's share links can be added."
+    )]
     NotAllowed,
+    /// A link to one of this server's shared pages that has ended: run
+    /// out, been taken back, or what it shared is gone.
+    #[error("This link has ended.")]
+    ShareEnded,
+    /// A link to a shared page of another Modulo server, as far as can be
+    /// told: its host is not this server's, and no link here has its token.
+    #[error("That link is from another Modulo server.")]
+    ShareElsewhere,
+    #[error("That link is to a listen party: open it in a browser to listen along.")]
+    ShareParty,
+    /// A shared page's link that is not to what was to be added: a
+    /// playlist to add as an album, say. Says what it is to.
+    #[error("{0}")]
+    ShareKind(&'static str),
     #[error("Adding from links needs yt-dlp on the server (set MODULO_YTDLP).")]
     NoYtDlp,
     #[error("{0}")]
@@ -705,6 +735,34 @@ pub fn exact_candidate(source: &str, title: &str, duration_ms: Option<i64>) -> C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn share_links_are_known_by_their_path_on_any_host() {
+        let token = "AbCdEfGhIjKlMnOpQrStUv-_";
+        let host = |link: &str| share_link(link).map(|(host, found)| {
+            assert_eq!(found, token);
+            host
+        });
+        assert_eq!(
+            host(&format!("https://Share.Example.org/s/{token}")).as_deref(),
+            Some("share.example.org")
+        );
+        assert_eq!(
+            host(&format!(" http://192.168.1.4:4650/s/{token}/?play=2#x ")).as_deref(),
+            Some("192.168.1.4")
+        );
+        for link in [
+            format!("https://share.example.org/s/{token}/embed"),
+            format!("https://share.example.org/x/s/{token}"),
+            format!("https://share.example.org/s/{token}x"),
+            format!("ftp://share.example.org/s/{token}"),
+            format!("https://me@share.example.org/s/{token}"),
+            "https://share.example.org/s/_/share.css".to_owned(),
+            "not a link".to_owned(),
+        ] {
+            assert_eq!(share_link(&link), None, "{link}");
+        }
+    }
 
     #[test]
     fn only_links_to_the_music_sites_are_read() {

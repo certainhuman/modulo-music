@@ -67,37 +67,6 @@ Widget _marked(PartyState state, ColorScheme scheme, Widget child) {
   );
 }
 
-/// The listen party's tab, beside the devices': its name, lit while this
-/// device keeps up with one, and marked as its button is.
-class PartyTabLabel extends ConsumerWidget {
-  const PartyTabLabel({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(partyProvider);
-    final scheme = Theme.of(context).colorScheme;
-    return Semantics(
-      label: switch (partyInWords(state)) {
-        null => 'Party',
-        final words => 'Party, $words',
-      },
-      excludeSemantics: true,
-      child: _marked(
-        state,
-        scheme,
-        // Its word alone: a tab beside three others has room for no more.
-        Padding(
-          padding: const EdgeInsets.only(right: Space.xs),
-          child: Text(
-            'Party',
-            style: _lit(state) ? TextStyle(color: scheme.primary) : null,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Shows the listen party, and hides it again where it shows beside it.
 /// It is the one place the player says anything of the party: lit while
 /// this device keeps up with one, marked with how many listen to the one

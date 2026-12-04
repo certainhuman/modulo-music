@@ -1787,8 +1787,8 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('in a window too narrow for the panel, they are a tab of '
-        'the full player', (tester) async {
+    testWidgets('in a window too narrow for the panel, they are in the '
+        'full player, beside its cover', (tester) async {
       final server = FakeServer();
       server.devices.setDevice('pc', state: fakePlayerState());
       await pumpApp(tester, const Size(1000, 700), server: server);
@@ -1803,16 +1803,18 @@ void main() {
       await control(tester);
       expect(inList(find.byType(Slider)), findsOneWidget);
 
-      // Beside what is up next and the lyrics, and a tab away from them.
-      await tester.tap(inPlayer(find.text('Up next')));
+      // In the place of what is up next, which its button brings back;
+      // and their own button shows them, and hides them again.
+      await tester.tap(inPlayer(find.byTooltip('Up next')));
       await tester.pumpAndSettle();
-      expect(find.byType(DevicesList).hitTestable(), findsNothing);
+      expect(find.byType(DevicesList), findsNothing);
+      expect(inPlayer(find.byType(QueueView)), findsOneWidget);
       await tester.tap(inPlayer(find.byType(DevicesButton)));
       await tester.pumpAndSettle();
       expect(inPlayer(find.byType(DevicesList)).hitTestable(), findsOneWidget);
-      await tester.tap(inPlayer(find.text('Lyrics')));
+      await tester.tap(inPlayer(find.byType(DevicesButton)));
       await tester.pumpAndSettle();
-      expect(find.byType(DevicesList).hitTestable(), findsNothing);
+      expect(find.byType(DevicesList), findsNothing);
     });
 
     testWidgets('with nothing playing there, the player lists them all the '

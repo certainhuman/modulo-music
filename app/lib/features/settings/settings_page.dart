@@ -527,6 +527,35 @@ class _KeyboardGroup extends StatelessWidget {
               ['Esc'],
             ],
           ),
+          // In the full player, in a window.
+          (
+            'In the player: theater',
+            [
+              ['F'],
+            ],
+          ),
+          (
+            'In the player: lyrics, up next, devices',
+            [
+              ['L'],
+              ['Q'],
+              ['D'],
+            ],
+          ),
+          (
+            'In the player: 5 seconds back or on',
+            [
+              ['←'],
+              ['→'],
+            ],
+          ),
+          (
+            'In the player: quieter or louder',
+            [
+              ['↓'],
+              ['↑'],
+            ],
+          ),
         ])
           ListTile(dense: true, title: Text(what), trailing: _Keys(keys)),
       ],

@@ -8,6 +8,7 @@ import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -15,6 +16,8 @@ import 'package:modulo/shell/levels_backdrop.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/shell/player_morph.dart';
+import 'package:modulo/shell/player_showing.dart';
+import 'package:modulo/shell/player_stage.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
@@ -54,44 +57,128 @@ List<LinkPart> playingParts(QueueItem item) => joinParts([
 /// right. [compact] is the phone's mini player, a card in the cover's
 /// color that opens the full player when tapped, there only while
 /// something is playing.
+///
+/// [NowPlayingBar.onStage] is the desktop bar at the foot of the full
+/// player in a wide window (see [PlayerStage]): every control where the
+/// bar under it has it, so that nothing moves as the player opens over it.
+/// Its cover and names have gone up into the player; in their place it
+/// says where the music is from, and its buttons for the panels turn the
+/// player's own lyrics and panel on and off.
 class NowPlayingBar extends ConsumerWidget {
-  const NowPlayingBar({super.key, this.compact = false});
+  const NowPlayingBar({super.key, this.compact = false})
+    : onStage = false,
+      arriving = null;
+
+  const NowPlayingBar.onStage({super.key, this.arriving})
+    : compact = false,
+      onStage = true;
+
+  /// How high the desktop bar is.
+  static const height = 88.0;
 
   final bool compact;
+  final bool onStage;
+
+  /// On the stage: how far in what only it has is, where the player comes
+  /// in over the bar under it. What both have is there from the first.
+  final Animation<double>? arriving;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      compact ? const _MiniPlayer() : const _PlayerBar();
+  Widget build(BuildContext context, WidgetRef ref) => compact
+      ? const _MiniPlayer()
+      : _PlayerBar(onStage: onStage, arriving: arriving);
 }
 
 class _PlayerBar extends StatelessWidget {
-  const _PlayerBar();
+  const _PlayerBar({this.onStage = false, this.arriving});
 
-  static const _height = 88.0;
+  final bool onStage;
+  final Animation<double>? arriving;
+
+  static const _height = NowPlayingBar.height;
   static const _foot = Space.sm;
 
   /// The cover is as far from the bar's left edge as from its foot.
   static const _left = (_height - _foot - _TrackSummary.cover) / 2 + _foot;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: ModuloColors.of(context).canvas,
-    child: const SizedBox(
-      height: _height,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
-        child: Row(
-          children: [
-            Expanded(flex: 3, child: _TrackSummary()),
-            SizedBox(width: Space.lg),
-            Expanded(flex: 4, child: _Playing()),
-            SizedBox(width: Space.lg),
-            Expanded(flex: 3, child: _Extras()),
-          ],
+  Widget build(BuildContext context) {
+    final arriving = this.arriving;
+    const from = _PlayingFrom();
+    return ColoredBox(
+      // On the stage, over the player's own backdrop.
+      color: onStage ? Colors.transparent : ModuloColors.of(context).canvas,
+      child: SizedBox(
+        height: _height,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: !onStage
+                    ? const _TrackSummary()
+                    : arriving == null
+                    ? from
+                    : FadeTransition(opacity: arriving, child: from),
+              ),
+              const SizedBox(width: Space.lg),
+              const Expanded(flex: 4, child: _Playing()),
+              const SizedBox(width: Space.lg),
+              Expanded(flex: 3, child: _Extras(onStage: onStage)),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
+}
+
+/// Where the music is from, in the bar's first third while its cover and
+/// names are up in the full player: the album, or the radio.
+class _PlayingFrom extends ConsumerWidget {
+  const _PlayingFrom();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final station = ref.watch(playbackProvider.select((state) => state.radio));
+    final album = ref.watch(
+      playbackProvider.select((state) => state.current?.albumTitle ?? ''),
+    );
+    final (from, name) = switch (station) {
+      final station? => ('PLAYING FROM RADIO', stationName(station)),
+      null => ('PLAYING FROM ALBUM', album),
+    };
+    if (name.isEmpty) return const SizedBox.shrink();
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            from,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: ModuloColors.of(context).textSecondary,
+              letterSpacing: 1,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 2),
+          Text(
+            name,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Cover, title and who made it, and the heart.
@@ -227,14 +314,19 @@ const _slider = 64.0;
 /// The panels, the volume, and the full-screen player: as many of them as
 /// there is room for.
 class _Extras extends StatelessWidget {
-  const _Extras();
+  const _Extras({this.onStage = false});
+
+  /// In the full player: see [NowPlayingBar.onStage].
+  final bool onStage;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       // Where the panel at the right cannot open, its buttons would do
-      // nothing; the full-screen player has the queue and lyrics.
-      final panels = MediaQuery.sizeOf(context).width >= DesktopPanels.from;
+      // nothing; the full-screen player has the queue and lyrics, and
+      // there the buttons are for those.
+      final panels =
+          onStage || MediaQuery.sizeOf(context).width >= DesktopPanels.from;
       return Consumer(
         builder: (context, ref, _) {
           // The listen party's button while this device is in one, and
@@ -252,7 +344,13 @@ class _Extras extends StatelessWidget {
           return Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              if (panels) ...const [
+              if (onStage) ...const [
+                // Each where the bar under this one has the button for
+                // the panel it is nearest to.
+                TheaterButton(),
+                StageLyricsButton(),
+                StageQueueButton(),
+              ] else if (panels) ...const [
                 PanelButton(
                   panel: RightPanel.nowPlaying,
                   icon: Icons.slideshow,
@@ -265,8 +363,8 @@ class _Extras extends StatelessWidget {
               ],
               if (withParty) const PartyButton(),
               const DevicesButton(),
-              _VolumeControl(slider: slider),
-              const _FullScreen(),
+              VolumeControl(slider: slider),
+              if (onStage) const _Collapse() else const _FullScreen(),
             ],
           );
         },
@@ -294,9 +392,103 @@ class _FullScreen extends ConsumerWidget {
   }
 }
 
+/// Where the bar opens the full player from, in the full player: closes
+/// it again.
+class _Collapse extends StatelessWidget {
+  const _Collapse();
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Collapse the player',
+    iconSize: 20,
+    visualDensity: VisualDensity.compact,
+    color: ModuloColors.of(context).textSecondary,
+    icon: const Icon(Icons.close_fullscreen),
+    onPressed: PlayerStage.maybeOf(context)?.onClose,
+  );
+}
+
+/// Goes on from the full player in a wide window to its theater, and back
+/// from there.
+class TheaterButton extends StatelessWidget {
+  const TheaterButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final stage = PlayerStage.maybeOf(context);
+    final theater = stage?.theater ?? false;
+    return IconButton(
+      tooltip: theater ? 'Leave the theater' : 'Theater',
+      iconSize: 20,
+      visualDensity: VisualDensity.compact,
+      color: ModuloColors.of(context).textSecondary,
+      icon: Icon(theater ? Icons.fullscreen_exit : Icons.fullscreen),
+      onPressed: stage?.onTheater,
+    );
+  }
+}
+
+/// Shows the lyrics beside the cover in a wide window's full player, and
+/// hides them again; lit while they show.
+class StageLyricsButton extends ConsumerWidget {
+  const StageLyricsButton({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = ModuloColors.of(context);
+    // Without any, it says why instead.
+    final note = PlayerStage.maybeOf(context)?.lyricsNote;
+    final has = note == null;
+    final shown = ref.watch(
+      stageColumnsProvider.select((columns) => columns.lyrics),
+    );
+    return IconButton(
+      tooltip: note ?? 'Lyrics',
+      isSelected: has && shown,
+      iconSize: 20,
+      visualDensity: VisualDensity.compact,
+      color: colors.textSecondary,
+      selectedIcon: Icon(Icons.lyrics_outlined, color: colors.accent),
+      icon: const Icon(Icons.lyrics_outlined),
+      onPressed: has
+          ? () => ref.read(stageColumnsProvider.notifier).showLyrics(!shown)
+          : null,
+    );
+  }
+}
+
+/// Shows what is up next beside the cover in a wide window's full player,
+/// and hides it again; lit while it shows.
+class StageQueueButton extends ConsumerWidget {
+  const StageQueueButton({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = ModuloColors.of(context);
+    final theater = PlayerStage.maybeOf(context)?.theater ?? false;
+    final shown =
+        stageSide(
+          ref.watch(playerShowingProvider),
+          ref.watch(stageColumnsProvider),
+          theater: theater,
+        ) ==
+        StageSide.queue;
+    return IconButton(
+      tooltip: 'Up next',
+      isSelected: shown,
+      iconSize: 20,
+      visualDensity: VisualDensity.compact,
+      color: colors.textSecondary,
+      selectedIcon: Icon(Icons.queue_music, color: colors.accent),
+      icon: const Icon(Icons.queue_music),
+      onPressed: () => toggleStageQueue(ref, theater: theater),
+    );
+  }
+}
+
 /// A mute button and the volume, for the desktop: a phone has its own.
-class _VolumeControl extends ConsumerWidget {
-  const _VolumeControl({required this.slider});
+class VolumeControl extends ConsumerWidget {
+  const VolumeControl({super.key, required this.slider});
 
   /// How wide the slider beside the button is, if there is room for it.
   final double? slider;
@@ -305,6 +497,24 @@ class _VolumeControl extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final volume = ref.watch(volumeProvider);
     final change = ref.read(volumeProvider.notifier);
+    final level = Semantics(
+      label: 'Volume',
+      child: SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+          thumbShape: const RoundSliderThumbShape(
+            enabledThumbRadius: 5,
+            elevation: 0,
+            pressedElevation: 0,
+          ),
+        ),
+        child: Slider(
+          value: volume,
+          onChanged: change.set,
+          semanticFormatterCallback: (value) => '${(value * 100).round()}%',
+        ),
+      ),
+    );
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -323,27 +533,12 @@ class _VolumeControl extends ConsumerWidget {
         if (slider case final width?)
           SizedBox(
             width: width,
-            child: Semantics(
-              label: 'Volume',
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 10,
-                  ),
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 5,
-                    elevation: 0,
-                    pressedElevation: 0,
-                  ),
-                ),
-                child: Slider(
-                  value: volume,
-                  onChanged: change.set,
-                  semanticFormatterCallback: (value) =>
-                      '${(value * 100).round()}%',
-                ),
-              ),
-            ),
+            // In the full player, which is a page over the app, the slider
+            // has an overlay of its own, as the seek bar's does: see
+            // [SliderOverlay].
+            child: PlayerStage.maybeOf(context) == null
+                ? level
+                : SliderOverlay(child: level),
           ),
       ],
     );

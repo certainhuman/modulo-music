@@ -2,7 +2,6 @@
 // it; in its cover's color on a phone, where the cover is swiped to skip
 // and the lyrics or what is up next take its place.
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -116,79 +115,10 @@ void main() {
 
       expect(_inPlayer(find.byType(ImageFiltered)), findsOneWidget);
       expect(_inPlayer(find.text('PLAYING FROM ALBUM')), findsOneWidget);
-      expect(_inPlayer(find.widgetWithText(Tab, 'Up next')), findsOneWidget);
-      expect(_inPlayer(find.widgetWithText(Tab, 'Lyrics')), findsOneWidget);
-    });
-
-    testWidgets('its controls are under the cover, as wide as it, with play '
-        'under its middle and the volume under them', (tester) async {
-      final app = await _playFavorites(tester, desktop);
-      final cover = _bigCover(tester);
-      final seek = tester.getRect(_inPlayer(find.byType(SeekBar)));
-      expect(seek.left, closeTo(cover.left, 0.5));
-      expect(seek.right, closeTo(cover.right, 0.5));
-      expect(seek.top, greaterThan(cover.bottom));
-
-      final play = tester.getRect(_inPlayer(find.byTooltip('Pause')));
-      expect(play.center.dx, closeTo(cover.center.dx, 0.5));
-      expect(play.top, greaterThanOrEqualTo(seek.bottom));
-      // Shuffle and repeat close by previous and next, either side alike.
-      final shuffle = tester.getRect(_inPlayer(find.byTooltip('Shuffle')));
-      final repeat = tester.getRect(_inPlayer(find.byTooltip('Repeat: off')));
-      expect(shuffle.center.dy, closeTo(play.center.dy, 0.5));
-      expect(
-        play.center.dx - shuffle.center.dx,
-        closeTo(repeat.center.dx - play.center.dx, 0.5),
-      );
-      expect(shuffle.left, greaterThan(cover.left));
-      // Where the music is from, over the middle of the cover.
-      expect(
-        tester.getCenter(_inPlayer(find.text('PLAYING FROM ALBUM'))).dx,
-        closeTo(cover.center.dx, 0.5),
-      );
-
-      // The volume, under them, as wide as they are: the player bar's is
-      // under the player.
-      final mute = tester.getRect(_inPlayer(find.byTooltip('Mute')));
-      expect(mute.top, greaterThan(play.bottom));
-      expect(mute.center.dx, closeTo(shuffle.center.dx, 0.5));
-      final volume = _inPlayer(find.bySemanticsLabel('Volume'));
-      expect(volume, findsOneWidget);
-      final line = tester.getRect(_inPlayer(find.byType(Slider)).last);
-      await tester.tapAt(Offset(line.left + line.width / 4, line.center.dy));
-      await tester.pumpAndSettle();
-      expect(app.engine.volume, closeTo(0.25, 0.02));
-      await tester.tap(_inPlayer(find.byTooltip('Mute')));
-      await tester.pumpAndSettle();
-      expect(app.engine.volume, 0);
-      expect(_inPlayer(find.byTooltip('Unmute')), findsOneWidget);
-    });
-
-    testWidgets('its seek bar and volume are thin lines, whose knobs come '
-        'out while a pointer is over them', (tester) async {
-      await _playFavorites(tester, desktop);
-      final sliders = _inPlayer(find.byType(Slider));
-      double knob(Finder slider) {
-        final shape =
-            SliderTheme.of(tester.element(slider)).thumbShape
-                as RoundSliderThumbShape;
-        return shape.enabledThumbRadius;
-      }
-
-      expect(knob(sliders.first), 0);
-      expect(knob(sliders.last), 0);
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      await mouse.moveTo(tester.getCenter(sliders.first));
-      await tester.pumpAndSettle();
-      expect(knob(sliders.first), greaterThan(0));
-      expect(knob(sliders.last), 0);
-
-      await mouse.moveTo(tester.getCenter(sliders.last));
-      await tester.pumpAndSettle();
-      expect(knob(sliders.first), 0);
-      expect(knob(sliders.last), greaterThan(0));
+      // What is up next beside it, with no tab to press: the rest is in
+      // desktop_player_test.dart.
+      expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
+      expect(_inPlayer(find.byType(TabBar)), findsNothing);
     });
 
     testWidgets('moving: its cover comes out of the player bar\'s, which is '

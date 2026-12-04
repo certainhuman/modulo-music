@@ -189,8 +189,9 @@ void main() {
       await withSomethingUpNext(tester);
 
       expect(find.byType(FullPlayer), findsOneWidget);
-      expect(inPlayer(find.text('Now playing')), findsWidgets);
-      expect(inPlayer(find.text('Up next')), findsWidgets);
+      // What is playing, large; and what is up next beside it.
+      expect(inPlayer(find.text('Paranoid Android')), findsOneWidget);
+      expect(inPlayer(find.text('Up next')), findsOneWidget);
       expect(_playback(tester).current!.track.title, 'Paranoid Android');
       expect(_queued(tester).skip(_playback(tester).index + 1), [
         'Subterranean Homesick Alien',
@@ -207,14 +208,14 @@ void main() {
         'Karma Police',
         'Let Down',
       ]);
-      // In that order on screen, below what is playing.
-      final top = tester.getTopLeft(
-        inPlayer(find.text('Paranoid Android')).last,
-      );
+      // In that order on screen.
       final next = tester.getTopLeft(
         inPlayer(find.text('Subterranean Homesick Alien')),
       );
-      expect(next.dy, greaterThan(top.dy));
+      final after = tester.getTopLeft(
+        inPlayer(find.text('Exit Music (for a Film)')),
+      );
+      expect(after.dy, greaterThan(next.dy));
 
       await tester.tap(find.byTooltip('Close the player'));
       await tester.pumpAndSettle();

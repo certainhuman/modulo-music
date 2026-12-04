@@ -1418,7 +1418,16 @@ On a computer, these work anywhere in the app, over the full player too:
 | Ctrl+F | Go to Search, ready to type |
 | Alt+← | Back a page, or close the full player |
 | Ctrl+←, Ctrl+→ | The previous or the next track |
-| Esc | Close the full player |
+| Esc | Close the full player, or leave its theater |
+
+And in the full player, in a window:
+
+| Keys | What they do |
+|---|---|
+| F | To the theater, and back |
+| L, Q, D | The lyrics, what is up next, and the devices: on or off |
+| ←, → | Five seconds back, or on |
+| ↓, ↑ | Quieter, or louder |
 
 On a Mac, ⌘ takes the place of Ctrl, and ⌘[ also goes back. None of them
 takes a key from a text field with the cursor in it, and Space still
@@ -1458,12 +1467,30 @@ move offline too. Between the player's reports of where it is, the app
 works out the position itself, so the bars move smoothly. **Bars behind the
 player** in Settings turns them off.
 
-The full player says what it is playing from. In a window, it shows over
-the cover blurred: the cover large at the left with the title, the
-artist and album (each opening its page, the player making way), the heart
-and "Add to playlist"; Up next, Lyrics, Devices and Party as tabs at the
-right;
-and the seek bar and controls along the foot. Esc closes it. On a phone, it
+The full player says what it is playing from. In a window, it is a stage
+over the player bar: the window above the bar becomes the player, over the
+cover blurred, and the bar stays where it is, every control in its place,
+so nothing under the pointer moves as it opens. On the stage are the cover,
+large, with the title, the artist and album under it (each opening its
+page, the player making way), the heart, "Add to playlist" and the track's
+menu; the lyrics beside it; and at the right a panel with what is up next,
+or the devices or the listen party while they are asked for. Where the bar
+had the cover and names, it says where the music is from, and its buttons
+for the panels turn the player's own lyrics and panel on and off (as L, Q
+and D do); the cover and the lyrics take the room of whichever is off, and
+a song with no lyrics has the cover in the middle, its lyrics button saying
+why. How it was left is how it opens next. In a window too narrow for all
+three, the panel has the lyrics' room. The bar's last button, the arrow at
+the stage's top left, and Esc close it.
+
+One step on is the **theater**, from the bar's first button or F: the bar
+and the panel go, and the cover and the lyrics grow to fill the window,
+over the bars that move with the music. At rest there is nothing else but
+a line along the foot for how far the song is, and what plays next. One
+line of controls comes with the pointer, or a key, and goes three seconds
+after it rests, with the pointer and the window's own buttons; it stays
+while the pointer is on it or the keyboard's focus in it. Esc, or F again,
+is back on the stage. On a phone, it
 takes the cover's color; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek
 bar and controls are under it; and the **Listen party**, **Devices**,
@@ -1521,8 +1548,9 @@ what your other devices play. **Devices** is by the volume in the player
 bar, at the foot of the full player on a phone (and on the mini player
 while it controls another device), and in the account menu. The devices are part of the player, and nothing opens
 over it to show them: in a window they are a panel beside the page, like
-Up next and Lyrics, or a tab of the full-screen player where the window is
-too narrow for the panel; on a phone they show in the full player, in the
+Up next and Lyrics, or the panel of the full-screen player where the window
+is too narrow for the one beside the page; on a phone they show in the full
+player, in the
 cover's place, at its foot where a thumb reaches them, and the mini
 player's button opens the player on them. What is chosen happens with the
 list still there, which shows it happening.
@@ -1625,7 +1653,7 @@ one device plays, in step. It has its own button, by **Devices** in the
 full player (on a phone, at its foot), and in the player bar where there
 is room for it beside the volume or while this device is in a party; the
 account menu leads to it too. It shows as the devices do, in the panel
-beside the page or in the player (in a window, as its **Party** tab), and
+beside the page or in the player (in a window, in its panel), and
 nothing opens over it. The button and the tab are the one place the
 player shows the party: lit while this device keeps up with one, and
 marked with how many listen to the one it hosts; pointed at, the button

@@ -11,6 +11,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
@@ -233,10 +234,14 @@ void main() {
       final minimize = tester.getRect(_button('Minimize'));
       final closePlayer = tester.getRect(find.byTooltip('Close the player'));
       expect(minimize.center.dy, closePlayer.center.dy);
-      for (final own in ['More', 'Devices']) {
-        final found = find.byTooltip(own);
-        if (found.evaluate().isEmpty) continue;
-        expect(tester.getRect(found.last).right, lessThan(minimize.left));
+      // They are over the heading of its panel, which keeps clear of them.
+      for (final own in ['Up next', 'Clear']) {
+        final found = find.descendant(
+          of: find.byType(FullPlayer),
+          matching: find.text(own),
+        );
+        expect(tester.getCenter(found).dy, minimize.center.dy);
+        expect(tester.getRect(found).right, lessThan(minimize.left));
       }
       expect(
         tester.getRect(_button('Close')).right,

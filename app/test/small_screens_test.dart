@@ -316,6 +316,18 @@ void main() {
             await tester.tap(find.byType(NowPlayingBar));
           }
           await tester.pumpAndSettle();
+          if (size == desktop) {
+            // Beside the cover already; with what is up next away, and
+            // back, and in the theater a step on.
+            final inPlayer = find.byType(FullPlayer);
+            for (final press in ['Up next', 'Up next', 'Theater']) {
+              await tester.tap(
+                find.descendant(of: inPlayer, matching: find.byTooltip(press)),
+              );
+              await tester.pumpAndSettle();
+            }
+            return;
+          }
           for (final showing in ['Lyrics', 'Up next']) {
             await tester.tap(orPlayerIcon(showing, find.text(showing).last));
             await tester.pumpAndSettle();
@@ -442,7 +454,8 @@ void main() {
       await pumpApp(tester, desktop, server: _withAnotherDevice());
       await _control(tester);
       await _openPlayer(tester);
-      expect(_inPlayer(find.byType(TabBar)), findsOneWidget);
+      // Over the player bar, with the way on to its theater there.
+      expect(_inPlayer(find.byTooltip('Theater')), findsOneWidget);
       expect(
         _inPlayer(find.widgetWithText(OutlinedButton, 'Lyrics')),
         findsNothing,
@@ -451,7 +464,7 @@ void main() {
       // Short, it lies on its side as a phone's does, however wide.
       resize(tester, const Size(1280, 480));
       await tester.pumpAndSettle();
-      expect(_inPlayer(find.byType(TabBar)), findsNothing);
+      expect(_inPlayer(find.byTooltip('Theater')), findsNothing);
       expect(_inPlayer(find.text('Lyrics')), findsOneWidget);
     });
 

@@ -11,10 +11,21 @@ import 'package:modulo/widgets/skeleton.dart';
 /// The lyrics of what is playing: timed lines that follow the song, any of
 /// which plays from there when tapped, or the words alone.
 class LyricsView extends ConsumerWidget {
-  const LyricsView({super.key, this.large = false});
+  const LyricsView({
+    super.key,
+    this.large = false,
+    this.lead = 16,
+    this.tail = 0,
+  });
 
   /// Larger, as beside the full player in a wide window.
   final bool large;
+
+  /// How far under the top of their room the first line is, and how much
+  /// more than usual is under the last: where they fade at the top and the
+  /// foot rather than being cut off, the lines at each end clear of it.
+  final double lead;
+  final double tail;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -59,10 +70,14 @@ class LyricsView extends ConsumerWidget {
               lines: lines,
               source: lyrics.source,
               large: large,
+              lead: lead,
+              tail: tail,
             ),
             Lyrics(plain: final plain?) => _Words(
               plain: plain,
               source: lyrics.source,
+              lead: lead,
+              tail: tail,
             ),
             _ => const EmptyState(
               icon: Icons.music_note,
@@ -100,15 +115,22 @@ class _Credit extends StatelessWidget {
 }
 
 class _Words extends StatelessWidget {
-  const _Words({required this.plain, required this.source});
+  const _Words({
+    required this.plain,
+    required this.source,
+    required this.lead,
+    required this.tail,
+  });
 
   final String plain;
   final LyricsSource source;
+  final double lead;
+  final double tail;
 
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+      padding: EdgeInsets.fromLTRB(24, lead, 24, tail),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -130,11 +152,15 @@ class _TimedLyrics extends ConsumerStatefulWidget {
     required this.lines,
     required this.source,
     required this.large,
+    required this.lead,
+    required this.tail,
   });
 
   final List<LyricLine> lines;
   final LyricsSource source;
   final bool large;
+  final double lead;
+  final double tail;
 
   @override
   ConsumerState<_TimedLyrics> createState() => _TimedLyricsState();
@@ -149,6 +175,24 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
   /// When the person last scrolled. The lines are not moved under them for
   /// a while after.
   DateTime? _scrolledAt;
+
+  /// How large the lines were last set, and whether that has just changed:
+  /// the line being sung is then brought back to its place at once.
+  TextScaler? _scaler;
+  bool _atOnce = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Set larger or smaller, as when a wide window's player goes on to its
+    // theater: every line is somewhere else.
+    final scaler = MediaQuery.textScalerOf(context);
+    if (_scaler != null && scaler != _scaler) {
+      _followed = -1;
+      _atOnce = true;
+    }
+    _scaler = scaler;
+  }
 
   static const _leaveAlone = Duration(seconds: 4);
 
@@ -169,8 +213,11 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
   void _follow(int index) {
     if (index == _followed || index < 0) return;
     _followed = index;
+    final atOnce = _atOnce;
+    _atOnce = false;
     final scrolledAt = _scrolledAt;
-    if (scrolledAt != null &&
+    if (!atOnce &&
+        scrolledAt != null &&
         DateTime.now().difference(scrolledAt) < _leaveAlone) {
       return;
     }
@@ -180,7 +227,7 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
       Scrollable.ensureVisible(
         line,
         alignment: 0.35,
-        duration: const Duration(milliseconds: 300),
+        duration: atOnce ? Duration.zero : const Duration(milliseconds: 300),
         curve: Curves.easeOut,
       );
     });
@@ -199,7 +246,7 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
         return false;
       },
       child: SingleChildScrollView(
-        padding: const EdgeInsets.only(top: 16),
+        padding: EdgeInsets.only(top: widget.lead, bottom: widget.tail),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

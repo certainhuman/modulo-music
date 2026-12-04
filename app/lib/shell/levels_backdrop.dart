@@ -17,8 +17,26 @@ import 'package:modulo/widgets/play_button.dart';
 /// They move only while music plays and its levels are known, and not at
 /// all where the system asks for less motion, or when turned off in
 /// settings. Paused, they settle and stop.
+///
+/// Behind a wide window's player in its theater they are the same bars
+/// larger, [bar] wide and [space] apart, in a [color] of its own.
 class LevelsBackdrop extends ConsumerWidget {
-  const LevelsBackdrop({super.key});
+  const LevelsBackdrop({
+    super.key,
+    this.color,
+    this.bar = barWidth,
+    this.space = gap,
+    this.reach = tallest,
+  });
+
+  /// The bars' color, where it is not a deeper shade of the card's.
+  final Color? color;
+
+  /// How wide a bar is, how far apart they are, and how much of the height
+  /// the loudest takes up.
+  final double bar;
+  final double space;
+  final double reach;
 
   /// How much darker the bars are than the card, in tone: from 0 for black
   /// to 100 for white.
@@ -64,10 +82,15 @@ class LevelsBackdrop extends ConsumerWidget {
             clock: ref.watch(playbackClockProvider),
             now: ref.watch(steadyClockProvider),
             // The card's color, as the mini player sets it.
-            color: colorOn(
-              ArtColorsScope.of(context)?.tint ??
-                  ModuloColors.of(context).selected,
-            ),
+            color:
+                color ??
+                colorOn(
+                  ArtColorsScope.of(context)?.tint ??
+                      ModuloColors.of(context).selected,
+                ),
+            bar: bar,
+            space: space,
+            reach: reach,
           ),
         ),
       ),
@@ -82,8 +105,14 @@ class _Bars extends StatefulWidget {
     required this.clock,
     required this.now,
     required this.color,
+    required this.bar,
+    required this.space,
+    required this.reach,
   });
 
+  final double bar;
+  final double space;
+  final double reach;
   final Levels? levels;
   final bool playing;
   final PlaybackClock clock;
@@ -187,7 +216,13 @@ class _BarsState extends State<_Bars> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) => CustomPaint(
-    painter: _BarsPainter(shown: _shown, color: widget.color),
+    painter: _BarsPainter(
+      shown: _shown,
+      color: widget.color,
+      bar: widget.bar,
+      space: widget.space,
+      reach: widget.reach,
+    ),
   );
 }
 
@@ -205,35 +240,41 @@ class _Shown extends ChangeNotifier {
 }
 
 class _BarsPainter extends CustomPainter {
-  _BarsPainter({required this.shown, required this.color})
-    : super(repaint: shown);
+  _BarsPainter({
+    required this.shown,
+    required this.color,
+    required this.bar,
+    required this.space,
+    required this.reach,
+  }) : super(repaint: shown);
 
   final _Shown shown;
   final Color color;
+  final double bar;
+  final double space;
+  final double reach;
 
   @override
   void paint(Canvas canvas, Size size) {
     final frame = shown.frame;
     final up = shown.up;
     if (frame == null || up <= 0 || frame.bands == 0) return;
-    const step = LevelsBackdrop.barWidth + LevelsBackdrop.gap;
-    final count = ((size.width + LevelsBackdrop.gap) / step).floor();
+    final step = bar + space;
+    final count = ((size.width + space) / step).floor();
     if (count <= 0) return;
-    final left = (size.width - (count * step - LevelsBackdrop.gap)) / 2;
-    final tallest = size.height * LevelsBackdrop.tallest * up;
+    final left = (size.width - (count * step - space)) / 2;
+    final tallest = size.height * reach * up;
     final paint = Paint()..color = color.withValues(alpha: color.a * up);
-    const radius = Radius.circular(LevelsBackdrop.barWidth / 2);
-    for (var bar = 0; bar < count; bar++) {
-      final x = left + bar * step;
-      final height =
-          tallest *
-          heightAt(frame, (x + LevelsBackdrop.barWidth / 2) / size.width);
+    final radius = Radius.circular(math.min(bar / 2, 4));
+    for (var index = 0; index < count; index++) {
+      final x = left + index * step;
+      final height = tallest * heightAt(frame, (x + bar / 2) / size.width);
       if (height < 0.5) continue;
       canvas.drawRRect(
         RRect.fromLTRBAndCorners(
           x,
           size.height - height,
-          x + LevelsBackdrop.barWidth,
+          x + bar,
           size.height,
           topLeft: radius,
           topRight: radius,
@@ -245,7 +286,11 @@ class _BarsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BarsPainter old) =>
-      old.shown != shown || old.color != color;
+      old.shown != shown ||
+      old.color != color ||
+      old.bar != bar ||
+      old.space != space ||
+      old.reach != reach;
 
   // There is nothing to say about them.
   @override

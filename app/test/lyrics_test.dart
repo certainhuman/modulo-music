@@ -9,6 +9,7 @@ import 'package:modulo/app.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 
 import 'support/app_harness.dart';
@@ -31,7 +32,8 @@ const _timed = {
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(ModuloApp)));
 
-/// Plays "Paranoid Android" and opens the lyrics in the full player.
+/// Plays "Paranoid Android" and opens the lyrics in the full player: beside
+/// its cover in a wide window, and a press away on a phone.
 Future<TestApp> _showLyrics(
   WidgetTester tester, {
   Map<String, dynamic>? lyrics,
@@ -55,6 +57,7 @@ Future<TestApp> _showLyrics(
     await tester.tap(find.byType(NowPlayingBar));
   }
   await tester.pumpAndSettle();
+  if (size == desktop) return app;
   await tester.tap(
     orPlayerIcon(
       'Lyrics',
@@ -124,11 +127,47 @@ void main() {
   testWidgets('a song without lyrics, or without words, says so', (
     tester,
   ) async {
-    await _showLyrics(tester);
+    await _showLyrics(tester, size: phone);
     expect(find.text('No lyrics for this song'), findsOneWidget);
   });
 
   testWidgets('an instrumental says so', (tester) async {
+    await _showLyrics(
+      tester,
+      size: phone,
+      lyrics: {
+        'lines': null,
+        'plain': null,
+        'instrumental': true,
+        'source': 'lrclib',
+      },
+    );
+    expect(find.text('Instrumental'), findsOneWidget);
+  });
+
+  testWidgets('in a wide window, a song without them has the cover in their '
+      'place, and their button says why', (tester) async {
+    await _showLyrics(tester);
+    expect(find.byType(LyricsView), findsNothing);
+    final button = find.descendant(
+      of: find.byType(FullPlayer),
+      matching: find.byTooltip('No lyrics for this song'),
+    );
+    expect(button, findsOneWidget);
+    // Nothing to turn on.
+    expect(
+      tester
+          .widget<IconButton>(
+            find.ancestor(of: button, matching: find.byType(IconButton)),
+          )
+          .onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('in a wide window, an instrumental says so on their button', (
+    tester,
+  ) async {
     await _showLyrics(
       tester,
       lyrics: {
@@ -138,7 +177,8 @@ void main() {
         'source': 'lrclib',
       },
     );
-    expect(find.text('Instrumental'), findsOneWidget);
+    expect(find.byType(LyricsView), findsNothing);
+    expect(find.byTooltip('Instrumental'), findsOneWidget);
   });
 
   testWidgets('lyrics seen once show offline', (tester) async {
@@ -152,23 +192,44 @@ void main() {
     expect(find.text('An invented first line'), findsOneWidget);
   });
 
-  testWidgets('offline, lyrics never seen need the server', (tester) async {
-    final server = FakeServer()..unreachable = false;
-    await pumpApp(tester, desktop, server: server);
-    await tester.tap(find.text('OK Computer'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Paranoid Android'));
-    await tester.pumpAndSettle();
-    server.unreachable = true;
-    _container(tester).read(onlineProvider.notifier).set(online: false);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Open the player'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Lyrics'));
-    await tester.pumpAndSettle();
+  for (final size in [desktop, phone]) {
+    testWidgets('offline, lyrics never seen need the server, '
+        '${size == desktop ? 'in a wide window' : 'on a phone'}', (
+      tester,
+    ) async {
+      final server = FakeServer()..unreachable = false;
+      await pumpApp(tester, size, server: server);
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      server.unreachable = true;
+      _container(tester).read(onlineProvider.notifier).set(online: false);
+      await tester.pumpAndSettle();
+      if (size == desktop) {
+        await tester.tap(find.byTooltip('Open the player'));
+        await tester.pumpAndSettle();
+        // Their button says so, with the cover in their place.
+        expect(find.byType(LyricsView), findsNothing);
+        expect(find.byTooltip('Lyrics need the server'), findsOneWidget);
+        return;
+      }
+      await tester.tap(find.byType(NowPlayingBar));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        orPlayerIcon(
+          'Lyrics',
+          find.descendant(
+            of: find.byType(FullPlayer),
+            matching: find.text('Lyrics'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Lyrics need the server'), findsOneWidget);
-  });
+      expect(find.text('Lyrics need the server'), findsOneWidget);
+    });
+  }
 
   testWidgets('a downloaded album keeps its lyrics', (tester) async {
     final server = FakeServer()..lyricsOf[paranoidAndroidTrackId] = _timed;

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/shell/adaptive_shell.dart' show desktopBreakpoint;
+import 'package:modulo/shell/player_stage.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 
@@ -160,13 +161,20 @@ class WindowFrame extends ConsumerWidget {
           Positioned(
             top: maximized ? 0 : inset,
             right: maximized ? 0 : inset,
-            child: _OwnOverlay(
-              child: CaptionButtons(
-                height: SeamlessButtons.size,
-                round: true,
-                reach: maximized
-                    ? EdgeInsets.only(top: inset, right: inset)
-                    : EdgeInsets.zero,
+            // Out of sight with the theater's controls, once the pointer
+            // rests; still there to press, and to be told of.
+            child: AnimatedOpacity(
+              opacity: ref.watch(windowButtonsAwayProvider) ? 0 : 1,
+              duration: Motion.reduced(context) ? Duration.zero : Motion.page,
+              alwaysIncludeSemantics: true,
+              child: _OwnOverlay(
+                child: CaptionButtons(
+                  height: SeamlessButtons.size,
+                  round: true,
+                  reach: maximized
+                      ? EdgeInsets.only(top: inset, right: inset)
+                      : EdgeInsets.zero,
+                ),
               ),
             ),
           ),

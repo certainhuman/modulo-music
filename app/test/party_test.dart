@@ -471,8 +471,8 @@ void main() {
   });
 
   group('its own panel', () {
-    testWidgets('the party is on its button and its tab, and in no words '
-        'of its own', (tester) async {
+    testWidgets('the party is on its button, in the full player too, and in '
+        'no words of its own', (tester) async {
       await listening(tester);
       expectNoWordsOfTheParty();
       await tester.tap(partyButtonSaying('Listen party, with sam'));
@@ -484,7 +484,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PartyList), findsNothing);
 
-      // In the full player, its tab says it too.
+      // In the full player, its button says it too, where the bar under
+      // it has it.
+      final outside = tester.getRect(find.byType(PartyButton));
       await tester.tap(
         find.descendant(
           of: find.byType(NowPlayingBar),
@@ -492,19 +494,23 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel(RegExp('^Party, with sam')), findsOneWidget);
-      final colors = Theme.of(tester.element(find.byType(PartyTabLabel)));
+      final inPlayer = find.descendant(
+        of: find.byType(FullPlayer),
+        matching: partyButtonSaying('Listen party, with sam'),
+      );
+      expect(inPlayer, findsOneWidget);
+      final button = find.ancestor(
+        of: inPlayer,
+        matching: find.byType(PartyButton),
+      );
+      expect(tester.getRect(button), outside);
       expect(
         tester
-            .widget<Text>(
-              find.descendant(
-                of: find.byType(PartyTabLabel),
-                matching: find.text('Party'),
-              ),
+            .widget<IconButton>(
+              find.descendant(of: button, matching: find.byType(IconButton)),
             )
-            .style
-            ?.color,
-        colors.colorScheme.primary,
+            .color,
+        Theme.of(tester.element(button)).colorScheme.primary,
       );
     });
 

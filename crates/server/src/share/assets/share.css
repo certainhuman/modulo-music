@@ -110,7 +110,7 @@ svg { display: block; }
 .row.current .name .t { color: var(--accent); }
 .row .dur { color: var(--text2); font-variant-numeric: tabular-nums; font-size: 13px; }
 .row .dl { opacity: 0; }
-.row:hover .dl, .row .dl:focus-visible { opacity: 1; }
+.row:hover .dl, .row .dl:focus-visible, .row .dl[aria-expanded="true"] { opacity: 1; }
 @media (hover: none) { .row .dl { opacity: 1; } }
 
 .bars { display: flex; gap: 2px; align-items: flex-end; height: 14px; }
@@ -503,6 +503,35 @@ button svg, a svg { pointer-events: none; }
   .party .upnext .name .t { font-size: 18px; }
   .party .upnext .name .a { font-size: 15px; }
 }
+
+/* Download's menu: the song's own file, and the smaller ones. */
+.dl-pill .icon:last-child { width: 18px; height: 18px; margin: 0 -6px 0 -2px; opacity: .75; }
+.dl-menu {
+  position: fixed; z-index: 50; min-width: 250px; padding: 6px; border-radius: 10px;
+  background: #1e1e1e; border: 1px solid #333; box-shadow: 0 14px 40px rgba(0,0,0,.55);
+  display: flex; flex-direction: column; animation: dl-menu .12s ease-out;
+}
+.dl-menu a {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 20px;
+  padding: 9px 12px; border-radius: 6px; color: var(--text); text-decoration: none; font-size: 14px;
+}
+.dl-menu a b { font-weight: 700; }
+.dl-menu a span { color: var(--text2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dl-menu a:hover, .dl-menu a:focus-visible { background: rgba(255,255,255,.08); outline: none; }
+@keyframes dl-menu { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dl-menu { animation: none; } }
+
+/* A party that ended, or has no room: saying so, in the player's place. */
+.solo.party.over > :not(.backdrop):not(.party-over) { display: none !important; }
+.party-over { margin: auto; text-align: center; padding: 24px; animation: party-over .45s ease both; }
+.party-over .wordmark { font-size: 22px; margin-bottom: 20px; }
+.party-over h1 { font-size: clamp(24px, 3vw, 34px); font-weight: 800; letter-spacing: -.5px; margin: 0 0 8px; }
+.party-over p { color: var(--text2); margin: 0; font-size: 15px; }
+.party-over .again { margin-top: 22px; }
+@keyframes party-over { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+/* A change of song fades the backdrop over too. */
+.solo.party .backdrop { transition: background-image .6s ease; }
+@media (prefers-reduced-motion: reduce) { .party-over { animation: none; } .solo.party .backdrop { transition: none; } }
 
 /* ---------- lyrics, in the cover's place, its size ---------- */
 .lyrics { display: none; }

@@ -63,6 +63,102 @@
     if (e.target.closest(".dl")) return;
     const i = +r.dataset.i; if (i === index) toggle(); else playAt(i);
   }));
+  // Download: a small menu of the song's own file and the smaller ones the
+  // server makes of it, each about how large, as the server says when it
+  // opens. Without this script, Download is the file itself.
+  const esc = text => String(text).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const mb = bytes => !bytes ? "" : bytes >= 1e6 ? Math.round(bytes / 1e6) + " MB" : Math.max(1, Math.round(bytes / 1e3)) + " KB";
+  const told = new Map(); // what the server said of each song's downloads
+  let menu = null;        // the menu open, and what opened it
+
+  function closeMenu() {
+    if (!menu) return;
+    menu.el.remove();
+    menu.trigger.setAttribute("aria-expanded", "false");
+    menu = null;
+  }
+
+  function fill(el, t, info) {
+    const row = (href, name, detail) =>
+      `<a role="menuitem" href="${esc(href)}" download><b>${esc(name)}</b><span>${esc(detail)}</span></a>`;
+    const own = info && info.original;
+    // Until the server says, the sizes from the song's length.
+    const formats = info ? info.formats : (data.formats || []).map(f => ({ ...f, size_bytes: t.seconds * f.kbps * 125 }));
+    el.innerHTML = row(t.file, "Original", own ? [own.format, mb(own.size_bytes)].filter(Boolean).join(" · ") : "") +
+      formats.map(f => row(t.file + "&format=" + f.format, f.label,
+        [f.kbps + " kbps", f.size_bytes ? "about " + mb(f.size_bytes) : ""].filter(Boolean).join(" · "))).join("");
+  }
+
+  /// Under what opened it, or over it where there is no room under; a
+  /// row's to its left, as the row's button is at its right.
+  function place(el, trigger) {
+    const at = trigger.getBoundingClientRect();
+    const gap = 6;
+    let top = at.bottom + gap;
+    if (top + el.offsetHeight > innerHeight - 8 && at.top - gap - el.offsetHeight > 8) top = at.top - gap - el.offsetHeight;
+    let left = trigger.classList.contains("dl") ? at.right - el.offsetWidth : at.left;
+    left = Math.max(8, Math.min(left, innerWidth - el.offsetWidth - 8));
+    el.style.top = top + "px";
+    el.style.left = left + "px";
+  }
+
+  function openMenu(trigger, t) {
+    if (menu && menu.trigger === trigger) return closeMenu();
+    closeMenu();
+    const el = document.createElement("div");
+    el.className = "dl-menu";
+    el.setAttribute("role", "menu");
+    fill(el, t, told.get(t.download));
+    document.body.append(el);
+    place(el, trigger);
+    trigger.setAttribute("aria-expanded", "true");
+    menu = { el, trigger };
+    el.addEventListener("click", event => { if (event.target.closest("a")) setTimeout(closeMenu, 0); });
+    el.querySelector("a").focus({ preventScroll: true });
+    if (told.has(t.download)) return;
+    fetch(t.download, { cache: "no-store" })
+      .then(answer => answer.ok ? answer.json() : null)
+      .catch(() => null)
+      .then(info => {
+        if (!info) return;
+        told.set(t.download, info);
+        if (menu && menu.el === el) { fill(el, t, info); place(el, trigger); }
+      });
+  }
+
+  const pill = document.querySelector(".dl-pill");
+  const triggers = [...(pill ? [[pill, tracks[0]]] : []),
+    ...rows.map(r => [r.querySelector(".dl"), tracks[+r.dataset.i]]).filter(([el]) => el)];
+  for (const [trigger, t] of triggers) {
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      openMenu(trigger, t);
+    });
+  }
+  document.addEventListener("pointerdown", event => {
+    if (menu && !menu.el.contains(event.target) && !menu.trigger.contains(event.target)) closeMenu();
+  });
+  document.addEventListener("keydown", event => {
+    if (!menu) return;
+    const items = [...menu.el.querySelectorAll("a")];
+    if (event.key === "Escape") {
+      const trigger = menu.trigger;
+      closeMenu();
+      trigger.focus();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const i = items.indexOf(document.activeElement);
+      const step = event.key === "ArrowDown" ? 1 : items.length - 1;
+      items[(i + step) % items.length].focus();
+      event.preventDefault();
+    } else if (event.key === "Tab") {
+      closeMenu();
+    }
+  });
+  addEventListener("resize", closeMenu);
+  addEventListener("scroll", closeMenu, true);
+
   const buttons = [$("play-big"), $("toggle"), $("embed-play")].filter(Boolean);
   buttons.forEach(b => b.addEventListener("click", toggle));
   $("prev")?.addEventListener("click", prev);

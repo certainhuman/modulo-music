@@ -12,7 +12,9 @@
   // Further from the host than this, and the song is moved to where the
   // host is.
   const DRIFT_MS = 1500;
-  const ENDED = "This party has ended.";
+  // How long a change of song waits for its cover before it shows a
+  // smaller one meanwhile.
+  const COVER_WAIT_MS = 1500;
   const $ = id => document.getElementById(id);
   const audio = $("audio");
   const join = $("join");
@@ -32,9 +34,12 @@
   let over = false;      // the party or its link has ended
   let socket = null;
   let ours = 0;          // until when a pause is this page's own doing
+  let shownId = $("party-cover").dataset.id || null; // the song shown
+  let changing = 0;      // the latest change of song, so an older stops
+  let ahead = null;      // the next song, whose cover is loaded ahead
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // Lyrics follow what is heard here, or the host where nothing is.
-  const lyrics = window.modulo.lyrics(() =>
-    listening && !audio.paused ? audio.currentTime * 1000 : hostPosition());
+  const lyrics = window.modulo.lyrics(() => position());
 
   /// Pauses here, as this page means to; any other pause is the listener's.
   function hush() {
@@ -54,6 +59,71 @@
     }
     const song = current();
     return song && song.duration_ms ? Math.min(at, song.duration_ms) : at;
+  }
+
+  /// Where the song is as heard here: the audio's own time once it plays
+  /// where the host is, else the host's. Listening starts at 0:00 until
+  /// the audio has moved to the host, which is not to be shown.
+  function position() {
+    const song = current();
+    const host = hostPosition();
+    const heard = audio.currentTime * 1000;
+    const inStep = listening && song && playingId === song.id && !audio.paused
+      && !audio.seeking && audio.readyState >= 3 && Math.abs(heard - host) < DRIFT_MS;
+    return inStep ? heard : host;
+  }
+
+  const coverOf = (id, small) =>
+    data.cover + "?" + (small ? "size=small&" : "") + "id=" + encodeURIComponent(id);
+
+  /// Whether the picture at `src` loads within `ms`.
+  function loads(src, ms) {
+    return new Promise(resolve => {
+      const img = new Image();
+      const timer = setTimeout(() => resolve(false), ms);
+      img.onload = () => { clearTimeout(timer); resolve(true); };
+      img.onerror = () => { clearTimeout(timer); resolve(false); };
+      img.src = src;
+    });
+  }
+
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  /// Moves `parts` by `frames`, unless motion is better left out or the
+  /// page is not shown (where it would not move, and nothing waits on it).
+  function move(parts, frames, ms, easing) {
+    if (still || document.hidden) return [];
+    return parts.map(part => part.animate(frames, { duration: ms, easing, fill: "forwards" }));
+  }
+
+  /// Shows `song` in place of the one shown: the cover, its name and who,
+  /// fading out and the new ones in, once its cover has loaded (or a
+  /// smaller one meanwhile, should it take long), and the backdrop too.
+  async function change(song) {
+    const mine = ++changing;
+    shownId = song.id;
+    const cover = $("party-cover");
+    const parts = [cover, $("party-title"), document.querySelector(".party .byline")];
+    const src = coverOf(song.id);
+    const ready = loads(src, COVER_WAIT_MS);
+    parts.forEach(part => part.getAnimations().forEach(a => a.cancel()));
+    const out = move(parts, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.97)" }], 180, "ease-in");
+    // Timed rather than waited on: a page in the background moves nothing.
+    const [loaded] = await Promise.all([ready, out.length ? pause(180) : null]);
+    if (mine !== changing) return;
+    cover.dataset.id = song.id;
+    cover.onerror = () => { cover.hidden = true; };
+    cover.onload = () => { cover.hidden = false; $("party-placeholder")?.remove(); };
+    cover.src = loaded ? src : coverOf(song.id, true);
+    if (!loaded) loads(src, 30000).then(ok => { if (ok && shownId === song.id) cover.src = src; });
+    $("party-title").textContent = song.title;
+    $("party-artist").textContent = song.artist;
+    $("party-album").textContent = song.album;
+    document.querySelector(".time.all").textContent = mmss(song.duration_ms);
+    const backdrop = document.querySelector(".solo .backdrop");
+    if (backdrop) backdrop.style.backgroundImage = `url("${coverOf(song.id, true)}")`;
+    parts.forEach(part => part.getAnimations().forEach(a => a.cancel()));
+    move(parts, [{ opacity: 0, transform: "scale(.97)" }, { opacity: 1, transform: "none" }], 260, "ease-out");
   }
 
   /// A song without a cover shows a plain square in its place.
@@ -78,17 +148,20 @@
 
   function render() {
     const song = current();
-    $("party-title").textContent = song ? song.title : "Nothing playing yet";
-    $("party-artist").textContent = song ? song.artist : "";
-    $("party-album").textContent = song ? song.album : "";
-    document.querySelector(".time.all").textContent = song ? mmss(song.duration_ms) : "";
-    const cover = $("party-cover");
-    if (song && cover.dataset.id !== song.id) {
-      cover.dataset.id = song.id;
-      cover.hidden = false;
-      cover.src = data.cover + "?id=" + encodeURIComponent(song.id);
-      cover.onerror = () => { cover.hidden = true; };
-      cover.onload = () => { cover.hidden = false; $("party-placeholder")?.remove(); };
+    if (song && song.id !== shownId) change(song);
+    else if (!song) {
+      shownId = null;
+      changing += 1;
+      $("party-title").textContent = "Nothing playing yet";
+      $("party-artist").textContent = "";
+      $("party-album").textContent = "";
+      document.querySelector(".time.all").textContent = "";
+    }
+    // The next song's cover, loaded ahead, so it shows as soon as it plays.
+    const coming = frame && frame.tracks && frame.tracks[1];
+    if (coming && coming.id !== ahead) {
+      ahead = coming.id;
+      loads(coverOf(coming.id), 30000);
     }
     // Asked for with the key, as the audio is; kept through a reconnection.
     if (!song) lyrics.show(null);
@@ -144,19 +217,29 @@
     if (audio.paused) audio.play().catch(() => {});
   }
 
-  function end(text) {
+  /// The party ended, or has no room: the player gives way to saying so,
+  /// as a link that ended does, with Try again where it may help.
+  function end(title, words, again) {
+    if (over) return;
     over = true;
     listening = false;
     hush();
     audio.removeAttribute("src");
-    join.disabled = true;
-    setButton(false);
-    say(text);
     lyrics.show(null);
-    $("upnext").closest(".upnext").hidden = true;
     if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
     if (socket) socket.close();
+    const page = document.querySelector(".solo.party");
+    const told = document.createElement("div");
+    told.className = "party-over";
+    told.setAttribute("role", "status");
+    told.innerHTML = `<div class="wordmark">modulo</div><h1>${esc(title)}</h1><p>${esc(words)}</p>` +
+      (again ? '<button class="pill again" type="button">Try again</button>' : "");
+    told.querySelector(".again")?.addEventListener("click", () => location.reload());
+    page.classList.add("over");
+    page.append(told);
   }
+
+  const ended = () => end("This party has ended.", "Ask the host for a new link to listen again.");
 
   function connect() {
     const scheme = location.protocol === "https:" ? "wss://" : "ws://";
@@ -173,15 +256,15 @@
         render();
         follow();
       } else if (message.type === "ended") {
-        end(ENDED);
+        ended();
       } else if (message.type === "full") {
-        end("This party is full. Try again later.");
+        end("This party is full.", "Twenty are listening already. Try again in a while.", true);
       }
     };
     socket.onclose = event => {
       if (over) return;
       // Ended, said by how it closed, should the saying have been lost.
-      if (event.code === 4000) return end(ENDED);
+      if (event.code === 4000) return ended();
       // A connection lost is tried again; the key changes with it. A link
       // that ended while this page could not hear of it (the server
       // restarted, say) no longer opens its page: said at once, not tried
@@ -190,7 +273,7 @@
       join.disabled = true;
       say("Reconnecting…");
       fetch(location.pathname, { method: "HEAD", cache: "no-store" })
-        .then(answer => { if (answer.status === 404) end(ENDED); else setTimeout(connect, 2000); })
+        .then(answer => { if (answer.status === 404) ended(); else setTimeout(connect, 2000); })
         .catch(() => setTimeout(connect, 2000));
     };
   }
@@ -275,7 +358,7 @@
   setInterval(() => {
     if (!frame || over) return;
     const song = current();
-    const at = listening && !audio.paused ? audio.currentTime * 1000 : hostPosition();
+    const at = position();
     document.querySelector(".time.now").textContent = mmss(at);
     const fill = document.querySelector(".progress .fill");
     fill.style.width = song && song.duration_ms ? Math.min(100, at / song.duration_ms * 100) + "%" : "0";

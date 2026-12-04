@@ -42,9 +42,11 @@ RUN cargo build --release --locked -p modulo-server \
 # of by itself, such as Opus. Debian's ffmpeg brings nearly 500 MB of
 # libraries for video, graphics and the like; this one is built with
 # ffmpeg's own codecs and formats only, every audio one among them, and is
-# about 30 MB. The one library added is libopus, which the server converts
-# songs with for connections too slow for them as they are (`?max_kbps=`):
-# ffmpeg's own Opus encoder is experimental and poor at those bitrates.
+# about 30 MB. Two libraries are added: libopus, which the server converts
+# songs with for connections too slow for them as they are (`?max_kbps=`)
+# and for Opus downloads from a share link, as ffmpeg's own Opus encoder is
+# experimental and poor at those bitrates; and libmp3lame, for MP3
+# downloads from a share link, as ffmpeg has no MP3 encoder of its own.
 #
 # To move to a newer release, check its signature as https://ffmpeg.org/download.html
 # describes, then change both arguments.
@@ -56,14 +58,14 @@ FROM rust:${RUST_VERSION}-slim-${DEBIAN_RELEASE} AS ffmpeg
 ARG FFMPEG_VERSION=9.0.2
 ARG FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl libopus-dev make nasm pkg-config xz-utils \
+ && apt-get install -y --no-install-recommends curl libmp3lame-dev libopus-dev make nasm pkg-config xz-utils \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 RUN curl -fsSL -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
  && echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum --check --strict - \
  && tar -xf ffmpeg.tar.xz --strip-components=1 \
  && ./configure --prefix=/opt/ffmpeg --enable-shared --disable-static \
-      --disable-autodetect --disable-avdevice --disable-network --enable-libopus \
+      --disable-autodetect --disable-avdevice --disable-network --enable-libopus --enable-libmp3lame \
       --disable-ffplay --disable-doc --disable-debug \
  && make -j"$(nproc)" \
  && make install \
@@ -155,9 +157,9 @@ FROM debian:${DEBIAN_RELEASE}-slim AS runtime
 #   certificates.
 # - tini: runs as process 1, passing signals on to the server and reaping
 #   the processes yt-dlp leaves behind.
-# - libopus0: the bundled ffmpeg's Opus encoder.
+# - libopus0 and libmp3lame0: the bundled ffmpeg's Opus and MP3 encoders.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates libopus0 tini \
+ && apt-get install -y --no-install-recommends ca-certificates libmp3lame0 libopus0 tini \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg

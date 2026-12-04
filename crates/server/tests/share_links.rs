@@ -328,6 +328,92 @@ async fn a_shared_lossless_song_plays_at_high_whatever_asks_and_downloads_as_it_
 }
 
 #[tokio::test]
+async fn a_shared_song_downloads_as_mp3_or_opus_named_and_tagged() {
+    let s = setup().await;
+    let formats = s
+        .state
+        .shares
+        .downloads
+        .formats(s.state.transcodes.ffmpeg())
+        .await;
+    if formats.len() < 2 {
+        eprintln!("no ffmpeg with libmp3lame and libopus on PATH, so this test checks nothing");
+        return;
+    }
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "anoisesrc=d=3:c=pink:r=44100:a=0.3"])
+        .args(["-ac", "2", "-c:a", "flac"])
+        .args([
+            "-metadata",
+            "title=Not this",
+            "-metadata",
+            "artist=Mara Vell",
+        ])
+        .args(["-metadata", "album=Low Orbit", "-metadata", "track=3"])
+        .arg(s._folder.path("Mara Vell/Low Orbit/03 3.flac"))
+        .status();
+    assert!(made.unwrap().success());
+    s.state.local.as_ref().unwrap().scan().await.unwrap();
+    let track: Uuid = sqlx::query_scalar("SELECT id FROM track WHERE title = 'Not this'")
+        .fetch_one(&s.state.db)
+        .await
+        .unwrap();
+    // The catalog's name, not the file's, is what downloads carry.
+    sqlx::query("UPDATE track SET title = 'Liftoff' WHERE id = ?")
+        .bind(track)
+        .execute(&s.state.db)
+        .await
+        .unwrap();
+    let original = std::fs::read(s._folder.path("Mara Vell/Low Orbit/03 3.flac")).unwrap();
+    let (_, token) = s.share(SAM, "song", track, "7d").await;
+
+    // What the menu says: the file's own format and size, and the two
+    // smaller ones with about how large each is.
+    let (status, _, body) = s
+        .open(&format!("/s/{token}/tracks/{track}/download"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let said: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(said["original"]["format"], "FLAC");
+    assert_eq!(said["original"]["size_bytes"], original.len() as u64);
+    assert_eq!(said["formats"][0]["format"], "mp3");
+    assert_eq!(said["formats"][0]["kbps"], 320);
+    let mp3_size = said["formats"][0]["size_bytes"].as_i64().unwrap();
+    assert!((110_000..=130_000).contains(&mp3_size), "{mp3_size}");
+    assert_eq!(said["formats"][1]["format"], "opus");
+
+    let audio = format!("/s/{token}/tracks/{track}/audio?download=1");
+    for (format, kind, name, starts) in [
+        ("mp3", "audio/mpeg", "Mara Vell - Liftoff.mp3", &b"ID3"[..]),
+        (
+            "opus",
+            "audio/ogg",
+            "Mara Vell - Liftoff.opus",
+            &b"OggS"[..],
+        ),
+    ] {
+        let (status, headers, body) = s.open(&format!("{audio}&format={format}"), &[]).await;
+        assert_eq!(status, StatusCode::OK, "{format}");
+        assert_eq!(headers[header::CONTENT_TYPE], kind);
+        let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+        assert!(disposition.contains(name), "{disposition}");
+        assert!(body.starts_with(starts), "{format}");
+        assert!(body.len() * 2 < original.len(), "{format}: {}", body.len());
+        let lower = body.to_ascii_lowercase();
+        assert!(
+            lower.windows(7).any(|part| part == b"liftoff"),
+            "{format} is tagged with the catalog's title"
+        );
+    }
+
+    // Any other format is the file as it is.
+    let (_, headers, body) = s.open(&format!("{audio}&format=wav"), &[]).await;
+    assert_eq!(headers[header::CONTENT_TYPE], "audio/flac");
+    assert_eq!(body, original);
+}
+
+#[tokio::test]
 async fn a_shared_song_streams_in_parts_and_downloads_by_name() {
     let s = setup().await;
     let (_, token) = s.share(SAM, "song", s.tracks[0], "7d").await;

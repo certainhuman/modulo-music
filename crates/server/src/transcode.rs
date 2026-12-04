@@ -123,6 +123,11 @@ impl Transcodes {
         self
     }
 
+    /// The ffmpeg it converts with.
+    pub fn ffmpeg(&self) -> &Path {
+        &self.ffmpeg
+    }
+
     /// Where `rendition` converted to `kbps` is, or will be.
     pub fn path(&self, rendition: Uuid, kbps: u32) -> PathBuf {
         self.dir.join(format!("{rendition}-{kbps}.webm"))

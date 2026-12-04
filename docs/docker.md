@@ -16,7 +16,8 @@ The image holds:
   Opus, the songs it streams from YouTube among them, and takes the copy it
   keeps of a streamed song out of its video wrapping. libopus is added, with
   which the server converts songs for connections too slow to carry them as
-  they are (`?max_kbps=` on the stream routes);
+  they are (`?max_kbps=` on the stream routes), and libmp3lame: a share
+  link's songs download as Opus or MP3 as well as their own file;
 - the system's CA certificates, against which MusicBrainz, ListenBrainz,
   LRCLIB, the Cover Art Archive and YouTube are checked;
 - [tini](https://github.com/krallin/tini) as process 1, which passes signals

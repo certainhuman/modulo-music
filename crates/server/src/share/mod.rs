@@ -14,6 +14,7 @@
 
 pub mod address;
 pub mod art;
+pub mod download;
 pub mod limit;
 pub mod page;
 
@@ -35,6 +36,8 @@ pub struct Shares {
     pub limiter: limit::ShareLimiter,
     pub address: address::PublicAddress,
     pub colors: art::ColorCache,
+    /// Shared songs converted for download.
+    pub downloads: download::Downloads,
     /// Covers lately made into JPEGs, by cover and size.
     pictures: Mutex<HashMap<(Cover, Picture), Arc<Vec<u8>>>>,
 }
@@ -87,6 +90,7 @@ impl Shares {
             limiter: limit::ShareLimiter::new(),
             address,
             colors: art::ColorCache::default(),
+            downloads: download::Downloads::new(),
             pictures: Mutex::new(HashMap::new()),
         }
     }

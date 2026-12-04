@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::art::Colors;
+use super::download::Format;
 use super::{Kind, Shared, SharedTrack};
 
 /// The stylesheet, script, typeface and spacer every page uses, served at
@@ -75,6 +76,8 @@ fn lyrics_button() -> String {
 /// A party's Listen.
 const HEADPHONES: &str = "M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z";
 const DOWNLOAD: &str = "M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z";
+/// Download's menu, opening under it.
+const CHEVRON: &str = "M7 10l5 5 5-5z";
 const VOLUME: &str = "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z";
 
 /// What every rendering of a link needs.
@@ -90,6 +93,8 @@ pub struct Context<'a> {
     pub expires_at: Option<i64>,
     /// For the page's own `<style>`, which its policy lets run.
     pub nonce: &'a str,
+    /// The smaller files its songs may be downloaded as, besides their own.
+    pub downloads: &'a [Format],
 }
 
 impl Context<'_> {
@@ -271,11 +276,18 @@ fn track_data(ctx: &Context<'_>) -> String {
                 "cover": ctx.under(&format!("tracks/{}/cover.jpg", track.id)),
                 "thumb": ctx.under(&format!("tracks/{}/cover.jpg?size=small", track.id)),
                 "lyrics": ctx.under(&format!("tracks/{}/lyrics", track.id)),
+                "file": ctx.under(&format!("tracks/{}/audio?download=1", track.id)),
+                "download": ctx.under(&format!("tracks/{}/download", track.id)),
             })
         })
         .collect();
+    let formats: Vec<Value> = ctx
+        .downloads
+        .iter()
+        .map(|format| json!({ "format": format.name(), "label": format.label(), "kbps": format.kbps() }))
+        .collect();
     // Inside a <script>, no "<" may start a tag.
-    json!({ "tracks": tracks })
+    json!({ "tracks": tracks, "formats": formats })
         .to_string()
         .replace('<', "\\u003c")
 }
@@ -417,7 +429,7 @@ fn row(ctx: &Context<'_>, n: usize, track: &SharedTrack, download: bool) -> Stri
     };
     let download = if download {
         format!(
-            r#"<a class="icon-btn dl" href="{}" download aria-label="Download {}" title="Download">{}</a>"#,
+            r#"<a class="icon-btn dl" href="{}" download aria-haspopup="menu" aria-label="Download {}" title="Download">{}</a>"#,
             ctx.under(&format!("tracks/{}/audio?download=1", track.id)),
             escape(&track.title),
             icon(DOWNLOAD)
@@ -469,9 +481,10 @@ fn cover_image(ctx: &Context<'_>, size: u32, title: &str) -> String {
 fn song_page(ctx: &Context<'_>) -> String {
     let track = &ctx.shared.tracks[0];
     let download = format!(
-        r#"<a class="pill" href="{}" download>{}Download</a>"#,
+        r#"<a class="pill dl-pill" href="{}" download aria-haspopup="menu">{}Download{}</a>"#,
         ctx.under(&format!("tracks/{}/audio?download=1", track.id)),
-        icon(DOWNLOAD)
+        icon(DOWNLOAD),
+        icon(CHEVRON)
     );
     format!(
         r#"{head}<body>
@@ -963,8 +976,9 @@ pub fn party_page(ctx: &PartyContext<'_>) -> String {
             format!("?id={}", percent_encode(&song.id))
         });
         format!(
-            r#"<img class="cover" id="party-cover" src="{}" width="320" height="320" alt="">"#,
-            ctx.under(&format!("now/cover.jpg{query}"))
+            r#"<img class="cover" id="party-cover" src="{}" data-id="{}" width="320" height="320" alt="">"#,
+            ctx.under(&format!("now/cover.jpg{query}")),
+            escape(now.map_or("", |song| song.id.as_str()))
         )
     } else {
         r#"<img class="cover" id="party-cover" width="320" height="320" alt="" hidden><div class="cover placeholder" id="party-placeholder"></div>"#.to_owned()
@@ -1140,6 +1154,7 @@ mod tests {
             cover: true,
             expires_at: Some(1_764_720_000), // 3 Dec 2025
             nonce: "abc",
+            downloads: &[Format::Mp3, Format::Opus],
         }
     }
 

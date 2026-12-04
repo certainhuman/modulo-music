@@ -26,9 +26,14 @@ use super::error::ApiError;
 use super::library::{Keeping, stream_by_id};
 use crate::AppState;
 use crate::auth::{CurrentSession, unix_now};
+use crate::catalog::store;
 use crate::share::address::{AddressError, AddressView};
+use crate::share::download::{Format, Tags};
 use crate::share::page::{self, Context};
-use crate::share::{self, Cover, Kind, Lasts, Link, LinkView, Picture, ShareError, Shared};
+use crate::share::{
+    self, Cover, Kind, Lasts, Link, LinkView, Picture, ShareError, Shared, SharedTrack,
+};
+use crate::storage::rendition_file;
 use crate::transcode::HIGH_KBPS;
 
 const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
@@ -328,6 +333,7 @@ pub fn public_routes() -> Router<AppState> {
         .route("/s/{token}/tracks/{track}/cover.jpg", get(track_cover))
         .route("/s/{token}/tracks/{track}/audio", get(audio))
         .route("/s/{token}/tracks/{track}/lyrics", get(lyrics))
+        .route("/s/{token}/tracks/{track}/download", get(download_info))
         .route("/oembed", get(oembed))
         .layer(middleware::from_fn(shared_headers))
 }
@@ -432,6 +438,11 @@ async fn page_of(
         share::opened(&state.db, link.id, unix_now()).await?;
     }
     let (colors, cover) = colors(&state, &shared).await;
+    let downloads = state
+        .shares
+        .downloads
+        .formats(state.transcodes.ffmpeg())
+        .await;
     let base = base_url(&state, &headers);
     let nonce = nonce();
     let html = page::page(&Context {
@@ -442,6 +453,7 @@ async fn page_of(
         cover,
         expires_at: link.expires_at,
         nonce: &nonce,
+        downloads: &downloads,
     });
     Ok((
         [
@@ -474,6 +486,7 @@ async fn embed_of(
         cover,
         expires_at: link.expires_at,
         nonce: &nonce,
+        downloads: &[],
     });
     Ok((
         [
@@ -542,6 +555,10 @@ async fn track_cover(
 pub struct AudioQuery {
     #[serde(default)]
     download: Option<String>,
+    /// With `download`: `mp3` or `opus`, converted as it is sent, rather
+    /// than the file as it is.
+    #[serde(default)]
+    format: Option<String>,
 }
 
 /// What a download is called: "Artist - Title.flac".
@@ -649,6 +666,11 @@ async fn audio(
 ) -> Result<Response, Refused> {
     let (_, shared) = open(&state, address, &token).await?;
     let track = shared.track(track).ok_or(Refused::Ended)?.clone();
+    if query.download.is_some()
+        && let Some(format) = query.format.as_deref().and_then(Format::asked)
+    {
+        return converted(&state, &track, format).await;
+    }
     let ceiling = query.download.is_none().then_some(HIGH_KBPS);
     let mut response =
         stream_by_id(&state, track.id, None, Keeping::IfWanted, ceiling, request).await?;
@@ -664,6 +686,126 @@ async fn audio(
             .insert(CONTENT_DISPOSITION, disposition(&name));
     }
     Ok(response)
+}
+
+/// A shared song converted to `format` as it is sent, named for it.
+async fn converted(
+    state: &AppState,
+    track: &SharedTrack,
+    format: Format,
+) -> Result<Response, Refused> {
+    let ffmpeg = state.transcodes.ffmpeg();
+    if !state
+        .shares
+        .downloads
+        .formats(ffmpeg)
+        .await
+        .contains(&format)
+    {
+        return Ok((StatusCode::NOT_FOUND, "the server cannot make that format").into_response());
+    }
+    let Some(file) = song_file(state, track.id).await? else {
+        return Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "its file is not on the server yet: download the original",
+        )
+            .into_response());
+    };
+    let cover = state
+        .shares
+        .picture(&state.art, &track.cover, Picture::Large)
+        .await;
+    let tags = Tags {
+        title: &track.title,
+        artist: &track.artist,
+        album: track.album.as_deref(),
+    };
+    let body = state
+        .shares
+        .downloads
+        .convert(ffmpeg, format, &file, &tags, cover)
+        .await
+        .map_err(|error| Refused::Failed(ApiError::Internal(error)))?;
+    let name = file_name(&track.artist, &track.title, Some(format.content_type()));
+    Ok((
+        [
+            (
+                CONTENT_TYPE,
+                HeaderValue::from_static(format.content_type()),
+            ),
+            (CONTENT_DISPOSITION, disposition(&name)),
+            (CACHE_CONTROL, HeaderValue::from_static("private, no-store")),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+/// The file of a song's best audio, if it is on the server.
+async fn song_file(state: &AppState, id: Uuid) -> Result<Option<std::path::PathBuf>, ApiError> {
+    Ok(store::best_rendition(&state.db, id)
+        .await?
+        .and_then(|(_, source)| {
+            rendition_file(
+                state.local.as_deref(),
+                &state.audio,
+                &source.provider,
+                &source.provider_ref,
+            )
+        }))
+}
+
+/// What a shared song can be downloaded as, for Download's menu: its own
+/// file's format and size, and the smaller files the server can make of
+/// it (none while its file is not on the server), about how large each is.
+async fn download_info(
+    State(state): State<AppState>,
+    ClientAddress(address): ClientAddress,
+    Path((token, track)): Path<(String, Uuid)>,
+) -> Result<Response, Refused> {
+    let (_, shared) = open(&state, address, &token).await?;
+    let track = shared.track(track).ok_or(Refused::Ended)?;
+    let best = store::best_rendition(&state.db, track.id)
+        .await
+        .map_err(ApiError::from)?;
+    let ms = best
+        .as_ref()
+        .and_then(|(rendition, _)| rendition.duration_ms)
+        .or(track.duration_ms)
+        .filter(|ms| *ms > 0);
+    let original = best.as_ref().map(|(rendition, _)| {
+        json!({ "format": codec_label(&rendition.codec), "size_bytes": rendition.size_bytes })
+    });
+    let formats: Vec<serde_json::Value> = if song_file(&state, track.id).await?.is_some() {
+        state
+            .shares
+            .downloads
+            .formats(state.transcodes.ffmpeg())
+            .await
+            .into_iter()
+            .map(|format| {
+                json!({
+                    "format": format.name(),
+                    "label": format.label(),
+                    "kbps": format.kbps(),
+                    "size_bytes": ms.map(|ms| ms * i64::from(format.kbps()) / 8),
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Json(json!({ "original": original, "formats": formats })).into_response())
+}
+
+/// A codec as a person names it: FLAC, MP3, Opus.
+fn codec_label(codec: &str) -> String {
+    match codec {
+        "opus" => "Opus".to_owned(),
+        "vorbis" => "Vorbis".to_owned(),
+        other if other.starts_with("pcm") => "WAV".to_owned(),
+        other => other.to_uppercase(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -718,6 +860,7 @@ async fn oembed(
             cover,
             expires_at: link.expires_at,
             nonce: "",
+            downloads: &[],
         },
         query.maxwidth,
         query.maxheight,

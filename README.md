@@ -993,17 +993,20 @@ are.
 
 Anyone signed in can make a link to a song, an album or a playlist from its
 menu in the app. Whoever has the link can listen without an account, in
-any browser, and download the songs, each in its own format. A link lasts
-a day, a week or 30 days; an administrator can also make one that does not
-end. On a desktop, **Share link** opens these beside the menu; on a phone
+any browser, and download the songs: **Download** opens a menu of the
+song's own file, an MP3 at 320 kbps and an Opus file at 192, each about
+as large as it says, the smaller two tagged with the song's name, artist
+and album (the MP3 with its cover too) and made as they are sent. A link
+lasts a day, a week or 30 days; an administrator can also make one that
+does not end. On a desktop, **Share link** opens these beside the menu; on a phone
 it makes a link lasting a week. The Shared links page, from the account
 menu, lists your links, changes how long each lasts, and takes them back:
 on a phone a link unfolds where it is, and on a desktop it has a menu, from
 its "…", a click or a right click, as the app's other rows do.
 Where the song playing has lyrics, **Lyrics** shows them in place of the
 cover, the line sung now bright when they are timed, and any line
-pressed plays the song from there; pressed again, the cover is back. Every page names the app's icon, under `/s/_/` as all a
-link needs is.
+pressed plays the song from there; pressed again, the cover is back.
+Every page names the app's icon, under `/s/_/` as all a link needs is.
 
 A link is `/s/` and 24 random characters: 144 bits, which cannot be
 guessed, and of which the server keeps only a hash, so a copy of the
@@ -1027,7 +1030,8 @@ opened.
 | `GET /s/{token}` | The page: a song's is its player; an album's or playlist's lists its songs above a player bar, with lock-screen controls. `?play=3` opens it with the third song ready. |
 | `GET /s/{token}/embed` | A small player for other sites to frame, 152 pixels tall for a song and 352 for a list. Only this may be framed. |
 | `GET /s/{token}/cover.jpg`, `/s/{token}/tracks/{track}/cover.jpg` | The cover, 1200 pixels, or 300 with `?size=small`, or 352 with `?size=card`, as wide as a Discord card; a playlist's is its first four albums' covers. |
-| `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked: the server, not the visitor, holds shared songs to High (see Lower bitrates). `?download=1` sends it as it is and names it "Artist - Title". |
+| `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked: the server, not the visitor, holds shared songs to High (see Lower bitrates). `?download=1` sends it as it is and names it "Artist - Title"; with `&format=mp3` (320 kbps, with the cover) or `&format=opus` (192 kbps), converted as it is sent, two at a time, and tagged with the catalog's title, artist and album. A format the server's ffmpeg cannot make (MP3 needs libmp3lame, Opus libopus) is 404; a song whose file is not on the server yet, 503. |
+| `GET /s/{token}/tracks/{track}/download` | What Download's menu says of a song: `original` (`format`, such as FLAC, and `size_bytes`) and `formats`, those the server can make of it (none while its file is not on the server), each `format`, `label`, `kbps` and about how large, `size_bytes`. |
 | `GET /s/{token}/tracks/{track}/lyrics` | A shared song's lyrics as `GET /catalog/tracks/{id}/lyrics` finds them: `lines` (each `{time_ms, text}`) when they are timed, `plain`, and `instrumental`, but not where they came from. 404 for a song without; 503 while they cannot be looked up, which the page asks again after a while. |
 | `GET /oembed?url=...` | oEmbed for a link of this server, as JSON only (anything else 501): a `rich` answer whose `html` frames the small player. `maxwidth` and `maxheight` are kept to. A party's link has a `link` answer: "Listen party" and the cover of what plays. |
 

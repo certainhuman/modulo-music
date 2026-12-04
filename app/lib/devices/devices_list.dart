@@ -602,7 +602,7 @@ class _DeviceTile extends StatelessWidget {
                                     if (mark != null) ...[
                                       PlayingMark(
                                         playing: mark == _Mark.playing,
-                                        size: 12,
+                                        size: 16,
                                         color: chosen ? primary : quiet,
                                       ),
                                       const SizedBox(width: 6),

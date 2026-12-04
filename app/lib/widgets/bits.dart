@@ -476,7 +476,7 @@ class PlayingMark extends StatefulWidget {
   const PlayingMark({
     super.key,
     required this.playing,
-    this.size = 16,
+    this.size = 22,
     this.color,
   });
 

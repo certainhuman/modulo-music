@@ -152,15 +152,17 @@ final class FavoritesArt extends CollectionArt {
   ArtSource? get tintSource => null;
 }
 
-/// The warm gradient favorites are shown in, everywhere.
+/// The gradient favorites are shown in, everywhere: the accent, turning
+/// to violet.
 const favoritesGradient = LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
-  colors: [Color(0xFFF2B544), Color(0xFFD2465F)],
+  colors: [Palette.accent, Color(0xFF8A6BFF)],
 );
 
-/// The tint behind favorites, which have no cover to take one from.
-const _favoritesTint = Color(0xFF5A2A1C);
+/// The tint behind favorites, which have no cover to take one from: a
+/// deep shade of where the two meet.
+const _favoritesTint = Color(0xFF24316A);
 
 /// Draws [art] [size] across: as it is at [standIn] until it is ready at
 /// [size], if it is on screen at that size already.

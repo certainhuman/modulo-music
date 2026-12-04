@@ -41,6 +41,10 @@ class CoverMark extends StatelessWidget {
 
   final Widget child;
 
+  /// How large the mark of what is playing is on a cover [cover] across:
+  /// most of it, so that it reads at a glance down a list of covers.
+  static double playing(double cover) => (cover * 0.72).roundToDouble();
+
   @override
   Widget build(BuildContext context) => Center(child: child);
 }
@@ -262,7 +266,12 @@ class _TrackRowState extends State<TrackRow> {
         overlay: widget.busy
             ? CoverMark(child: SmallSpinner(size: 18, label: widget.busyLabel))
             : current
-            ? CoverMark(child: PlayingMark(playing: widget.playing))
+            ? CoverMark(
+                child: PlayingMark(
+                  playing: widget.playing,
+                  size: CoverMark.playing(TrackCover.size),
+                ),
+              )
             : null,
       ),
     };

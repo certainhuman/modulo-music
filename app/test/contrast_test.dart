@@ -98,7 +98,7 @@ void main() {
   });
 
   test('and on the colors of pages without a cover', () {
-    for (final tint in [const Color(0xFF2E2E2E), const Color(0xFF5A2A1C)]) {
+    for (final tint in [const Color(0xFF2E2E2E), const Color(0xFF24316A)]) {
       expect(Palette.text, readableOn(tint));
       expect(Palette.textSecondary, readableOn(tint));
     }

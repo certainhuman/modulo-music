@@ -51,6 +51,10 @@ import 'package:modulo/widgets/play_button.dart';
 /// line of controls comes with the pointer and goes three seconds after it
 /// rests, and the pointer with it. Esc, or F again, is back on the stage.
 ///
+/// Where the window can, F11 has the theater over the whole screen, and
+/// F11 or Esc brings the window back with the theater still in it. Out of
+/// the theater, or of the player, the window is back too.
+///
 /// It comes in over what it opens over: the cover blurred behind it first,
 /// its cover out of the one pressed, or the player bar's ([CoverFlight]),
 /// and the rest rising into place once that has begun. The bar's controls
@@ -137,16 +141,32 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
 
   late final WindowButtonsAway _windowButtons;
 
+  /// The window, where it can be made to cover the whole screen: `null` on
+  /// other systems, and with a runner built before it could.
+  WindowStateNotifier? _window;
+
+  /// How far in the player's page is, where there is a [_window]: on its
+  /// way out, the window is brought back before the player has gone.
+  Animation<double>? _page;
+
   @override
   void initState() {
     super.initState();
     _windowButtons = ref.read(windowButtonsAwayProvider.notifier);
+    if (ref.read(windowChromeProvider)?.canFullscreen ?? false) {
+      _window = ref.read(windowStateProvider.notifier);
+    }
     _ease();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final page = _window == null ? null : ModalRoute.of(context)?.animation;
+    if (!identical(page, _page)) {
+      _page?.removeStatusListener(_pageTurned);
+      _page = page?..addStatusListener(_pageTurned);
+    }
     // The window's width decides what there is room for.
     _aim(jump: !_placed);
     _placed = true;
@@ -162,14 +182,25 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
   @override
   void dispose() {
     _rest?.cancel();
+    _page?.removeStatusListener(_pageTurned);
     _theater.dispose();
     _lyrics.dispose();
     _side.dispose();
     _awake.dispose();
     // Once the frame is drawn: providers are not to change as it is built.
+    // The window is brought back here where the player went some other way
+    // than by its page, as with nothing left to play.
     final buttons = _windowButtons;
-    WidgetsBinding.instance.addPostFrameCallback((_) => buttons.set(false));
+    final window = _window;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      buttons.set(false);
+      window?.setFullscreen(false);
+    });
     super.dispose();
+  }
+
+  void _pageTurned(AnimationStatus status) {
+    if (status == AnimationStatus.reverse) _window?.setFullscreen(false);
   }
 
   /// How far the cover has come, and the rest, as [DesktopPlayer.coming]
@@ -270,8 +301,29 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     } else {
       _rest?.cancel();
       _show(true);
+      // Only the theater is over the whole screen.
+      _window?.setFullscreen(false);
     }
     _aim();
+  }
+
+  /// Whether the window covers the whole screen.
+  bool get _wholeScreen =>
+      _window != null && ref.read(windowStateProvider).fullscreen;
+
+  /// F11: the theater over the whole screen, from wherever the player is,
+  /// and back into its window. Left to the app where the window cannot.
+  KeyEventResult _toggleWholeScreen({required bool repeated}) {
+    final window = _window;
+    if (window == null) return KeyEventResult.ignored;
+    if (repeated) return KeyEventResult.handled;
+    if (_wholeScreen) {
+      window.setFullscreen(false);
+    } else {
+      _setTheater(true);
+      window.setFullscreen(true);
+    }
+    return KeyEventResult.handled;
   }
 
   /// The pointer moved, or something was pressed: the theater's controls
@@ -307,11 +359,13 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
 
   /// What a key pressed in the player does here, if anything: F to the
   /// theater and back, L for the lyrics, Q for what is up next and D for
-  /// the devices; Esc out of the theater; and, with the keyboard's focus
-  /// on nothing of the player's ([onPlayer]), the arrows along the song and
-  /// for how loud it is. Not with the cursor in a text field, nor with a
-  /// modifier held: those are the app's. Any key brings the theater's
-  /// controls back, for where the keyboard's focus goes to be seen.
+  /// the devices; F11 for the theater over the whole screen, and back; Esc
+  /// out of the whole screen, then out of the theater; and, with the
+  /// keyboard's focus on nothing of the player's ([onPlayer]), the arrows
+  /// along the song and for how loud it is. Not with the cursor in a text
+  /// field, but for F11, which is no letter, nor with a modifier held:
+  /// those are the app's. Any key brings the theater's controls back, for
+  /// where the keyboard's focus goes to be seen.
   KeyEventResult handleKey(KeyEvent event, {required bool onPlayer}) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     _stir();
@@ -321,15 +375,23 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
         keyboard.isAltPressed) {
       return KeyEventResult.ignored;
     }
+    final key = event.logicalKey;
+    final repeated = event is KeyRepeatEvent;
+    if (key == LogicalKeyboardKey.f11) {
+      return _toggleWholeScreen(repeated: repeated);
+    }
     final typing =
         primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() !=
         null;
     if (typing) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    final repeated = event is KeyRepeatEvent;
     if (key == LogicalKeyboardKey.escape) {
       if (!_inTheater || repeated) return KeyEventResult.ignored;
-      _setTheater(false);
+      // A step at a time: the window back first, the theater still in it.
+      if (_wholeScreen) {
+        _window?.setFullscreen(false);
+      } else {
+        _setTheater(false);
+      }
       return KeyEventResult.handled;
     }
     if (onPlayer) {

@@ -21,6 +21,11 @@ constexpr UINT kSystemMenuMessage = WM_APP + 0x4E;
 constexpr double kMinimumWidth = 360;
 constexpr double kMinimumHeight = 560;
 
+// What of the window's style makes its frame, and lets the system maximize
+// it and put it along an edge of the screen: gone while it covers the
+// whole screen. It can still be minimized, from the taskbar.
+constexpr LONG_PTR kFrameStyle = WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX;
+
 }  // namespace
 
 WindowFrame::WindowFrame(HWND window, HWND view,
@@ -57,17 +62,35 @@ void WindowFrame::HandleMethodCall(
     ShowWindow(window_, SW_MINIMIZE);
     result->Success();
   } else if (method == "toggleMaximize") {
-    ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
+    if (!fullscreen_) {
+      ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
+    }
     result->Success();
   } else if (method == "close") {
     // As the system's close button does, so the app shuts down as usual.
     PostMessage(window_, WM_SYSCOMMAND, SC_CLOSE, 0);
     result->Success();
   } else if (method == "startDrag") {
-    PostMessage(window_, kStartDragMessage, 0, 0);
+    // Over the whole screen there is nowhere to move it to, and nothing in
+    // the system's menu that it could do.
+    if (!fullscreen_) {
+      PostMessage(window_, kStartDragMessage, 0, 0);
+    }
     result->Success();
   } else if (method == "showSystemMenu") {
-    PostMessage(window_, kSystemMenuMessage, 0, 0);
+    if (!fullscreen_) {
+      PostMessage(window_, kSystemMenuMessage, 0, 0);
+    }
+    result->Success();
+  } else if (method == "setFullscreen") {
+    const auto* fullscreen = std::get_if<bool>(call.arguments());
+    if (fullscreen == nullptr) {
+      result->Error("argument", "Whether to cover the whole screen: a bool.");
+      return;
+    }
+    SetFullscreen(*fullscreen);
+    // How it went, whether or not anything changed.
+    Report();
     result->Success();
   } else {
     result->NotImplemented();
@@ -85,6 +108,10 @@ std::optional<LRESULT> WindowFrame::HandleMessage(HWND hwnd, UINT message,
       // The system's frame stays on the left, right and bottom, where the
       // window is resized from, and goes from the top, where the caption
       // was: the client area reaches the top of the window.
+      if (fullscreen_) {
+        // All of the window is the page's: it has no frame.
+        return 0;
+      }
       auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
       const LONG top = params->rgrc[0].top;
       const LRESULT result = DefWindowProc(hwnd, message, wparam, lparam);
@@ -146,6 +173,28 @@ std::optional<LRESULT> WindowFrame::HandleMessage(HWND hwnd, UINT message,
       }
       break;
     }
+
+    case WM_SYSCOMMAND: {
+      if (!fullscreen_) {
+        break;
+      }
+      // From the system's menu by the keyboard, say: while it covers the
+      // whole screen it is not moved, resized or maximized, and restored
+      // only from being minimized.
+      const WPARAM command = wparam & 0xFFF0;
+      if (command == SC_MOVE || command == SC_SIZE ||
+          command == SC_MAXIMIZE || (command == SC_RESTORE && !IsIconic(hwnd))) {
+        return 0;
+      }
+      break;
+    }
+
+    case WM_DISPLAYCHANGE:
+      // The screen it covers is another size now.
+      if (fullscreen_ && !IsIconic(hwnd)) {
+        CoverScreen();
+      }
+      break;
 
     case WM_GETMINMAXINFO: {
       auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
@@ -225,8 +274,54 @@ void WindowFrame::ShowSystemMenu() {
   }
 }
 
+void WindowFrame::SetFullscreen(bool fullscreen) {
+  if (fullscreen == fullscreen_ || IsIconic(window_)) {
+    return;
+  }
+  const LONG_PTR style = GetWindowLongPtr(window_, GWL_STYLE);
+  if (fullscreen) {
+    // Where it is on the screen, rather than where it would be restored
+    // to: along an edge of the screen, those differ. Maximized, it stays
+    // so underneath, and is so again when it comes back.
+    if (!GetWindowRect(window_, &before_fullscreen_)) {
+      return;
+    }
+    fullscreen_ = true;
+    SetWindowLongPtr(window_, GWL_STYLE, style & ~kFrameStyle);
+    if (!CoverScreen()) {
+      fullscreen_ = false;
+      SetWindowLongPtr(window_, GWL_STYLE, style);
+      SetWindowPos(window_, nullptr, 0, 0, 0, 0,
+                   SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                       SWP_NOACTIVATE);
+    }
+    return;
+  }
+  fullscreen_ = false;
+  SetWindowLongPtr(window_, GWL_STYLE, style | kFrameStyle);
+  const RECT& before = before_fullscreen_;
+  SetWindowPos(window_, nullptr, before.left, before.top,
+               before.right - before.left, before.bottom - before.top,
+               SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+bool WindowFrame::CoverScreen() {
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  if (!GetMonitorInfo(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST),
+                      &monitor)) {
+    return false;
+  }
+  // A window with no frame that covers its screen exactly is one the
+  // taskbar goes under while it is in front.
+  const RECT& screen = monitor.rcMonitor;
+  return SetWindowPos(window_, nullptr, screen.left, screen.top,
+                      screen.right - screen.left, screen.bottom - screen.top,
+                      SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
+}
+
 bool WindowFrame::OnTopEdge(POINT point) const {
-  return !IsZoomed(window_) && point.y >= 0 &&
+  return !fullscreen_ && !IsZoomed(window_) && point.y >= 0 &&
          point.y < ResizeBorderHeight();
 }
 
@@ -245,6 +340,8 @@ flutter::EncodableValue WindowFrame::State() const {
       {flutter::EncodableValue("maximized"),
        flutter::EncodableValue(maximized_)},
       {flutter::EncodableValue("active"), flutter::EncodableValue(active_)},
+      {flutter::EncodableValue("fullscreen"),
+       flutter::EncodableValue(fullscreen_)},
   });
 }
 

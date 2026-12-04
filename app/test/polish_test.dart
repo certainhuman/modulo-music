@@ -15,6 +15,7 @@ import 'package:modulo/widgets/wordmark.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
+import 'support/window_runner.dart';
 
 /// The text field the cursor is in, if any.
 TextField? _focusedField(WidgetTester tester) {
@@ -154,6 +155,19 @@ void main() {
       await scrollTo(tester, find.text('Keyboard shortcuts'));
       expect(find.text('Play or pause'), findsOneWidget);
       expect(find.text('Space'), findsOneWidget);
+      // Only where the window can cover the whole screen.
+      expect(find.text('F11'), findsNothing);
+    });
+
+    testWidgets('with the key for the whole screen where the window can '
+        'cover it', (tester) async {
+      await pumpApp(tester, desktop, window: windowThatCanCoverTheScreen);
+      await openSettings(tester);
+      await scrollTo(
+        tester,
+        find.text('In the player: theater on the whole screen'),
+      );
+      expect(find.text('F11'), findsOneWidget);
     });
 
     testWidgets('leave them out on a phone', (tester) async {

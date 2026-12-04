@@ -20,6 +20,9 @@
 // right-clicked, Dart asks for the system's menu. Dart's buttons minimize,
 // maximize and close the window, and Dart is told when the window is
 // maximized or restored, and when it gains or loses focus.
+//
+// Dart can also have the window cover the whole of the screen it is on,
+// with no frame, over the taskbar, and bring it back to where it was.
 class WindowFrame {
  public:
   // |window| is the top-level window, |view| Flutter's view inside it.
@@ -59,6 +62,14 @@ class WindowFrame {
   // Shows the system's menu for the window where the pointer is.
   void ShowSystemMenu();
 
+  // Has the window cover the whole of the screen it is on, without a
+  // frame, or brings it back to where it was before, as it was: maximized,
+  // or along an edge of the screen.
+  void SetFullscreen(bool fullscreen);
+
+  // Puts the window over all of the screen most of it is on.
+  bool CoverScreen();
+
   HWND window_;
   HWND view_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
@@ -67,6 +78,10 @@ class WindowFrame {
 
   bool maximized_ = false;
   bool active_ = true;
+
+  // Whether the window covers the whole screen, and where it was before.
+  bool fullscreen_ = false;
+  RECT before_fullscreen_{};
 };
 
 #endif  // RUNNER_WINDOW_FRAME_H_

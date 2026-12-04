@@ -4,7 +4,8 @@
 // side, turned on and off by the bar's own buttons and by L, Q and D. One
 // step on, by the bar's first button or F, is the theater: only the cover
 // and the lyrics, larger, with one line of controls that comes with the
-// pointer and goes when it rests.
+// pointer and goes when it rests. Where the window can, F11 has the theater
+// over the whole screen.
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/desktop_player.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
@@ -26,6 +28,7 @@ import 'package:modulo/widgets/art_image.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
+import 'support/window_runner.dart';
 
 const _timed = {
   'lines': [
@@ -687,6 +690,192 @@ void main() {
       );
       await _run(tester, const Duration(milliseconds: 500));
       expect(_cover(tester), stage);
+    });
+  });
+
+  group('over the whole screen', () {
+    bool inTheater() =>
+        _inPlayer(find.byType(NowPlayingBar)).evaluate().isEmpty;
+
+    testWidgets('F11 has the theater there from the stage, and brings the '
+        'window back with the theater still in it', (tester) async {
+      final runner = FakeWindowRunner(tester);
+      await _play(tester, window: windowThatCanCoverTheScreen);
+      await _open(tester);
+      expect(find.byType(CaptionButtons), findsOneWidget);
+
+      // Held, it is pressed once.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.f11);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.f11);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.f11);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(runner.calls, ['setFullscreen']);
+      expect(runner.fullscreen, isTrue);
+      expect(inTheater(), isTrue);
+      expect(_inPlayer(find.byTooltip('Leave the theater')), findsOneWidget);
+      // The window's buttons are gone with its frame.
+      expect(find.byType(CaptionButtons), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(runner.calls, ['setFullscreen', 'setFullscreen']);
+      expect(runner.fullscreen, isFalse);
+      expect(inTheater(), isTrue);
+      expect(find.byType(CaptionButtons), findsOneWidget);
+
+      // From the theater, it stays there.
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isTrue);
+      expect(inTheater(), isTrue);
+    });
+
+    testWidgets('Esc brings the window back, then leaves the theater, then '
+        'the player', (tester) async {
+      final runner = FakeWindowRunner(tester);
+      await _play(tester, window: windowThatCanCoverTheScreen);
+      await _open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isFalse);
+      expect(inTheater(), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(inTheater(), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(runner.calls, ['setFullscreen', 'setFullscreen']);
+    });
+
+    testWidgets('leaving the theater, by F or its own button, brings the '
+        'window back too', (tester) async {
+      final runner = FakeWindowRunner(tester);
+      await _play(tester, window: windowThatCanCoverTheScreen);
+      await _open(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isFalse);
+      expect(inTheater(), isFalse);
+      expect(find.byType(CaptionButtons), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isTrue);
+      await tester.tap(_inPlayer(find.byTooltip('Leave the theater')));
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isFalse);
+      expect(inTheater(), isFalse);
+      // Left without it, the window is not asked for anything.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(runner.calls, List.filled(4, 'setFullscreen'));
+    });
+
+    testWidgets('closing the player brings the window back, before the '
+        'player has gone', (tester) async {
+      final runner = FakeWindowRunner(tester);
+      await _play(tester, window: windowThatCanCoverTheScreen, motion: true);
+      await tester.tap(_inBar(find.byTooltip('Open the player')));
+      await _run(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await _run(tester);
+      expect(runner.fullscreen, isTrue);
+
+      await tester.tap(_inPlayer(find.byTooltip('Close the player')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(runner.fullscreen, isFalse);
+      await _run(tester);
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(find.byType(CaptionButtons), findsOneWidget);
+      expect(runner.calls, ['setFullscreen', 'setFullscreen']);
+    });
+
+    testWidgets('with nothing left to play, the window is back as well', (
+      tester,
+    ) async {
+      final runner = FakeWindowRunner(tester);
+      await _play(tester, window: windowThatCanCoverTheScreen);
+      await _open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isTrue);
+
+      await _container(tester).read(playbackProvider.notifier).stop();
+      await tester.pumpAndSettle();
+      expect(find.byType(DesktopPlayer), findsNothing);
+      expect(runner.fullscreen, isFalse);
+      expect(find.byType(CaptionButtons), findsOneWidget);
+    });
+
+    testWidgets('F11 does nothing where the window cannot: elsewhere than '
+        'on Windows, or with a runner built before it could', (tester) async {
+      for (final window in [null, const WindowState()]) {
+        final runner = FakeWindowRunner(tester);
+        await _play(tester, window: window);
+        await _open(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+        await tester.pumpAndSettle();
+        expect(runner.calls, isEmpty);
+        expect(inTheater(), isFalse);
+        // Nor is it asked for anything on the way out.
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(FullPlayer), findsNothing);
+        expect(runner.calls, isEmpty);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('there and back keeps the semantics tree whole', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      FakeWindowRunner(tester);
+      await _play(tester, window: windowThatCanCoverTheScreen);
+      await _open(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      Future<void> pointAt(Finder what) async {
+        await mouse.moveTo(tester.getCenter(what));
+        // Long enough for what is said of it to come up.
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+      }
+
+      await pointAt(find.byTooltip('Minimize'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      await pointAt(_inPlayer(find.byTooltip('Leave the theater')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      await pointAt(find.byTooltip('Close'));
+      await pointAt(_inPlayer(find.byTooltip('Pause')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      await pointAt(find.byTooltip('Maximize'));
+      semantics.dispose();
     });
   });
 

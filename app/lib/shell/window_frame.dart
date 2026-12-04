@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,12 +10,31 @@ import 'package:modulo/shell/player_stage.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 
-/// How the window is: maximized or not, and whether it has the focus.
+/// How the window is: maximized or not, whether it has the focus, and
+/// whether it covers the whole screen, with no frame and nothing of the
+/// system's over it.
 @immutable
 class WindowState {
-  const WindowState({this.maximized = false, this.active = true});
+  const WindowState({
+    this.maximized = false,
+    this.active = true,
+    this.fullscreen = false,
+    this.canFullscreen = false,
+  });
 
   factory WindowState.from(Object? state) => switch (state) {
+    {
+      'maximized': final bool maximized,
+      'active': final bool active,
+      'fullscreen': final bool fullscreen,
+    } =>
+      WindowState(
+        maximized: maximized,
+        active: active,
+        fullscreen: fullscreen,
+        canFullscreen: true,
+      ),
+    // From a runner built before it could cover the whole screen.
     {'maximized': final bool maximized, 'active': final bool active} =>
       WindowState(maximized: maximized, active: active),
     _ => const WindowState(),
@@ -21,6 +42,12 @@ class WindowState {
 
   final bool maximized;
   final bool active;
+
+  /// Whether the window covers the whole screen.
+  final bool fullscreen;
+
+  /// Whether the runner can have it do so: it says whether it does, then.
+  final bool canFullscreen;
 }
 
 /// Talks to the window around the app, where the runner lets the app draw
@@ -58,6 +85,13 @@ abstract final class WindowChrome {
   /// right click on the caption it had did.
   static Future<void> showSystemMenu() =>
       channel.invokeMethod<void>('showSystemMenu');
+
+  /// Has the window cover the whole of the screen it is on, with no frame
+  /// and over the taskbar, or brings it back to where it was. Only where
+  /// the runner can ([WindowState.canFullscreen]); see
+  /// [WindowStateNotifier.setFullscreen].
+  static Future<void> setFullscreen(bool fullscreen) =>
+      channel.invokeMethod<void>('setFullscreen', fullscreen);
 }
 
 /// How the window was when the app took its title bar over, or `null`
@@ -74,6 +108,22 @@ class WindowStateNotifier extends Notifier<WindowState> {
     });
     ref.onDispose(() => WindowChrome.channel.setMethodCallHandler(null));
     return initial;
+  }
+
+  /// Has the window cover the whole screen, or brings it back to where it
+  /// was. Nothing where the runner cannot, or where it is so already.
+  void setFullscreen(bool fullscreen) {
+    if (!ref.mounted) return;
+    final window = state;
+    if (!window.canFullscreen || window.fullscreen == fullscreen) return;
+    // So from now, for what is pressed next; the runner says how it went.
+    state = WindowState(
+      maximized: window.maximized,
+      active: window.active,
+      fullscreen: fullscreen,
+      canFullscreen: true,
+    );
+    unawaited(WindowChrome.setFullscreen(fullscreen));
   }
 }
 
@@ -155,29 +205,35 @@ class WindowFrame extends ConsumerWidget {
       final maximized = ref.watch(
         windowStateProvider.select((window) => window.maximized),
       );
+      // Over the whole screen it has no buttons: Esc and F11 bring the
+      // window back, and them with it.
+      final fullscreen = ref.watch(
+        windowStateProvider.select((window) => window.fullscreen),
+      );
       return Stack(
         children: [
           Positioned.fill(child: child),
-          Positioned(
-            top: maximized ? 0 : inset,
-            right: maximized ? 0 : inset,
-            // Out of sight with the theater's controls, once the pointer
-            // rests; still there to press, and to be told of.
-            child: AnimatedOpacity(
-              opacity: ref.watch(windowButtonsAwayProvider) ? 0 : 1,
-              duration: Motion.reduced(context) ? Duration.zero : Motion.page,
-              alwaysIncludeSemantics: true,
-              child: _OwnOverlay(
-                child: CaptionButtons(
-                  height: SeamlessButtons.size,
-                  round: true,
-                  reach: maximized
-                      ? EdgeInsets.only(top: inset, right: inset)
-                      : EdgeInsets.zero,
+          if (!fullscreen)
+            Positioned(
+              top: maximized ? 0 : inset,
+              right: maximized ? 0 : inset,
+              // Out of sight with the theater's controls, once the pointer
+              // rests; still there to press, and to be told of.
+              child: AnimatedOpacity(
+                opacity: ref.watch(windowButtonsAwayProvider) ? 0 : 1,
+                duration: Motion.reduced(context) ? Duration.zero : Motion.page,
+                alwaysIncludeSemantics: true,
+                child: _OwnOverlay(
+                  child: CaptionButtons(
+                    height: SeamlessButtons.size,
+                    round: true,
+                    reach: maximized
+                        ? EdgeInsets.only(top: inset, right: inset)
+                        : EdgeInsets.zero,
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       );
     }
@@ -244,7 +300,8 @@ class WindowTitleBar extends StatelessWidget {
 /// double-clicked it maximizes or restores the window, and right-clicked it
 /// shows the window's menu, all as the system's caption did. Words on it
 /// that should move the window too are kept from being pressed with
-/// [IgnorePointer]. Elsewhere it is just [child].
+/// [IgnorePointer]. Elsewhere it is just [child], and it does nothing
+/// while the window covers the whole screen.
 class WindowDragArea extends ConsumerWidget {
   const WindowDragArea({super.key, required this.child});
 
@@ -253,6 +310,10 @@ class WindowDragArea extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (ref.watch(windowChromeProvider) == null) return child;
+    // Over the whole screen there is nowhere to move the window to.
+    final moves = !ref.watch(
+      windowStateProvider.select((window) => window.fullscreen),
+    );
     // Laid out as [child] would be without it.
     return Stack(
       fit: StackFit.passthrough,
@@ -263,9 +324,11 @@ class WindowDragArea extends ConsumerWidget {
             // What it does is the window's, which a screen reader reaches
             // through the window's own buttons and menu.
             excludeFromSemantics: true,
-            onPanStart: (_) => WindowChrome.startDrag(),
-            onDoubleTap: WindowChrome.toggleMaximize,
-            onSecondaryTapUp: (_) => WindowChrome.showSystemMenu(),
+            onPanStart: moves ? (_) => WindowChrome.startDrag() : null,
+            onDoubleTap: moves ? WindowChrome.toggleMaximize : null,
+            onSecondaryTapUp: moves
+                ? (_) => WindowChrome.showSystemMenu()
+                : null,
           ),
         ),
         child,

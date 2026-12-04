@@ -1425,6 +1425,7 @@ And in the full player, in a window:
 | Keys | What they do |
 |---|---|
 | F | To the theater, and back |
+| F11 | The theater over the whole screen, and back into the window (on Windows) |
 | L, Q, D | The lyrics, what is up next, and the devices: on or off |
 | ←, → | Five seconds back, or on |
 | ↓, ↑ | Quieter, or louder |
@@ -1490,7 +1491,10 @@ a line along the foot for how far the song is, and what plays next. One
 line of controls comes with the pointer, or a key, and goes three seconds
 after it rests, with the pointer and the window's own buttons; it stays
 while the pointer is on it or the keyboard's focus in it. Esc, or F again,
-is back on the stage. On a phone, it
+is back on the stage. On Windows, F11 has the theater over the whole
+screen, with nothing of the window or the taskbar around it, from wherever
+the player is; F11 or Esc brings the window back where it was, the theater
+still in it, and leaving the theater or closing the player does too. On a phone, it
 takes the cover's color; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek
 bar and controls are under it; and the **Listen party**, **Devices**,

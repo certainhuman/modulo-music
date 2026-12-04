@@ -5,12 +5,15 @@
 // the top moves the window, by asking the runner to. Over signing in and a
 // phone's shell, a strip along the top holds the buttons. The buttons ask
 // the runner to minimize, maximize and close the window, and follow what
-// it says back.
+// it says back. Where the runner can, the window is made to cover the whole
+// screen, and then has no buttons, and nothing moves it.
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/app.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
@@ -20,6 +23,10 @@ import 'package:modulo/theme/tokens.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
+import 'support/window_runner.dart';
+
+ProviderContainer _container(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(ModuloApp)));
 
 Finder _button(String tooltip) => find.descendant(
   of: find.byType(CaptionButtons),
@@ -331,6 +338,88 @@ void main() {
     });
   });
 
+  group('over the whole screen', () {
+    testWidgets('it has no buttons, and nothing moves it; back, it is as it '
+        'was', (tester) async {
+      final runner = FakeWindowRunner(tester);
+      await pumpApp(
+        tester,
+        desktop,
+        window: windowThatCanCoverTheScreen,
+        sidebarFolded: false,
+      );
+      await tester.tap(find.text('OK Computer').first);
+      await tester.pumpAndSettle();
+      final page = tester.state(find.byType(Navigator).first);
+      final window = _container(tester).read(windowStateProvider.notifier);
+
+      window.setFullscreen(true);
+      await tester.pumpAndSettle();
+      expect(runner.calls, ['setFullscreen']);
+      expect(runner.fullscreen, isTrue);
+      expect(_container(tester).read(windowStateProvider).fullscreen, isTrue);
+      expect(find.byType(CaptionButtons), findsNothing);
+      // What is empty at the top is only that.
+      await _dragFrom(tester, const Offset(640, 2));
+      await _dragFrom(tester, tester.getCenter(find.text('modulo')));
+      await _doubleClickAt(tester, const Offset(640, 2));
+      await tester.tapAt(
+        const Offset(640, 2),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      expect(runner.calls, ['setFullscreen']);
+      // Asked again, it is not asked of the runner again.
+      window.setFullscreen(true);
+      await tester.pumpAndSettle();
+      expect(runner.calls, ['setFullscreen']);
+
+      window.setFullscreen(false);
+      await tester.pumpAndSettle();
+      expect(runner.calls, ['setFullscreen', 'setFullscreen']);
+      expect(runner.fullscreen, isFalse);
+      expect(_button('Close'), findsOneWidget);
+      await _dragFrom(tester, const Offset(640, 2));
+      expect(runner.calls.last, 'startDrag');
+      // The same app all along, on the page it was on.
+      expect(tester.state(find.byType(Navigator).first), same(page));
+      expect(find.text('Paranoid Android'), findsOneWidget);
+    });
+
+    testWidgets('a runner built before it could is not asked', (tester) async {
+      final runner = FakeWindowRunner(tester);
+      await pumpApp(tester, desktop, window: const WindowState());
+      _container(tester).read(windowStateProvider.notifier).setFullscreen(true);
+      await tester.pumpAndSettle();
+      expect(runner.calls, isEmpty);
+      expect(_container(tester).read(windowStateProvider).fullscreen, isFalse);
+      expect(_button('Close'), findsOneWidget);
+    });
+
+    testWidgets('what the runner says of it is how the window is', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, window: windowThatCanCoverTheScreen);
+      Future<void> says(Map<String, bool> state) async {
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          WindowChrome.channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('changed', state),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+      }
+
+      await says({'maximized': true, 'active': true, 'fullscreen': true});
+      expect(find.byType(CaptionButtons), findsNothing);
+      // Maximized under it, it comes back so.
+      await says({'maximized': true, 'active': true, 'fullscreen': false});
+      expect(_button('Restore'), findsOneWidget);
+    });
+  });
+
   group('elsewhere, a strip along the top', () {
     testWidgets('is over signing in', (tester) async {
       final calls = _answerFor(tester);
@@ -365,7 +454,24 @@ void main() {
       final state = await WindowChrome.takeOver();
       expect(calls, ['enable']);
       expect(state?.maximized, isTrue);
+      // One built before it could cover the whole screen says nothing of
+      // that.
+      expect(state?.canFullscreen, isFalse);
     });
+
+    testWidgets(
+      'a runner that can have it cover the whole screen says so',
+      variant: windows,
+      (tester) async {
+        _answerFor(
+          tester,
+          state: {'maximized': false, 'active': true, 'fullscreen': false},
+        );
+        final state = await WindowChrome.takeOver();
+        expect(state?.canFullscreen, isTrue);
+        expect(state?.fullscreen, isFalse);
+      },
+    );
 
     testWidgets(
       'leaves the system its own where the runner cannot',

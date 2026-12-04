@@ -20,6 +20,7 @@ import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
@@ -482,11 +483,15 @@ class _AdministrationTile extends ConsumerWidget {
 }
 
 /// The keys that work anywhere in the app, on a computer.
-class _KeyboardGroup extends StatelessWidget {
+class _KeyboardGroup extends ConsumerWidget {
   const _KeyboardGroup();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Only where the window can cover the whole screen.
+    final wholeScreen = ref.watch(
+      windowChromeProvider.select((window) => window?.canFullscreen ?? false),
+    );
     final apple = switch (defaultTargetPlatform) {
       TargetPlatform.macOS || TargetPlatform.iOS => true,
       _ => false,
@@ -534,6 +539,13 @@ class _KeyboardGroup extends StatelessWidget {
               ['F'],
             ],
           ),
+          if (wholeScreen)
+            (
+              'In the player: theater on the whole screen',
+              [
+                ['F11'],
+              ],
+            ),
           (
             'In the player: lyrics, up next, devices',
             [

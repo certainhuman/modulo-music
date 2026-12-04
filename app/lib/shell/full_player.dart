@@ -29,6 +29,7 @@ import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/finger_drag.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/song_line.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/playback/radio.dart';
@@ -1070,12 +1071,9 @@ class _Along extends ConsumerWidget {
         ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
     return ExcludeSemantics(
-      child: LinearProgressIndicator(
-        value: along,
-        minHeight: 2,
-        borderRadius: BorderRadius.circular(1),
-        color: Theme.of(context).colorScheme.onSurface,
-        backgroundColor: const Color(0x33FFFFFF),
+      child: SongLine(
+        progress: along,
+        playing: ref.watch(playbackProvider.select((state) => state.playing)),
       ),
     );
   }

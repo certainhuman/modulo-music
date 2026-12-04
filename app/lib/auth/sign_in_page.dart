@@ -308,7 +308,7 @@ class _Account extends ConsumerWidget {
         .when(
           loading: () => const Padding(
             padding: EdgeInsets.all(Space.xl),
-            child: Center(child: SmallSpinner(size: 28, label: 'Connecting…')),
+            child: Center(child: ConnectingMark(label: 'Connecting…')),
           ),
           error: (error, _) => _Problem(
             message: '$error',

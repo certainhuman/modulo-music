@@ -16,6 +16,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/pull_to_refresh.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/skeleton.dart';
@@ -98,7 +99,7 @@ class HomePage extends ConsumerWidget {
       );
     }
 
-    final content = RefreshIndicator(
+    final content = PullToRefresh(
       onRefresh: () {
         ref.invalidate(albumsProvider);
         return ref.refresh(recommendationsProvider.future);

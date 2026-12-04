@@ -35,8 +35,8 @@ abstract final class Palette {
   static const textMuted = Color(0xFF8C8C8C);
 
   /// For when there is no cover to take a color from.
-  static const accent = Color(0xFFF2B544);
-  static const onAccent = Color(0xFF1A1200);
+  static const accent = Color(0xFF5CC8FF);
+  static const onAccent = Color(0xFF001024);
 
   static const danger = Color(0xFFF3727F);
   static const onDanger = Color(0xFF2A0006);

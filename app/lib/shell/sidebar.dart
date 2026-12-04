@@ -1129,7 +1129,7 @@ class _MarkedArt extends StatelessWidget {
         ),
         if (playing != null)
           Positioned.fill(
-            child: CoverMark(child: PlayingBars(playing: playing)),
+            child: CoverMark(child: PlayingMark(playing: playing)),
           ),
       ],
     );

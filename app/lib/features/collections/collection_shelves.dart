@@ -17,6 +17,7 @@ import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_placeholder.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
+import 'package:modulo/widgets/pull_to_refresh.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/shell/sidebar_pins.dart';
@@ -176,7 +177,7 @@ class CollectionShelves extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     if (collections.isEmpty && !canMake) return empty;
-    return RefreshIndicator(
+    return PullToRefresh(
       onRefresh: () async {
         for (final collection in collections) {
           ref.invalidate(collectionProvider(collection.id));

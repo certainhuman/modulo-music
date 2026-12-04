@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/shades.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/motion.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
 /// What a card has in it: what was last found out, for as long as there is
@@ -65,9 +69,10 @@ class StatTile extends StatelessWidget {
   }
 }
 
-/// A part against its whole: what it is, the figures, and a bar of how
-/// much, in the color of danger when that is bad, which [detail] says in
-/// words as well.
+/// A part against its whole: what it is, the figures, and a rule of how
+/// much, its marks standing taller and lit as far as the part goes, in
+/// the color of danger when that is bad, which [detail] says in words as
+/// well.
 class Meter extends StatelessWidget {
   const Meter({
     super.key,
@@ -115,14 +120,22 @@ class Meter extends StatelessWidget {
             ),
             const SizedBox(height: Space.xs + 2),
             ExcludeSemantics(
-              child: LinearProgressIndicator(
-                value: value.clamp(0.0, 1.0),
-                minHeight: Space.sm,
-                borderRadius: BorderRadius.circular(Space.xs),
-                color: danger ? scheme.error : scheme.primary,
-                backgroundColor: danger
-                    ? scheme.errorContainer
-                    : scheme.primaryContainer,
+              child: SizedBox(
+                height: Space.md,
+                // It fills as the page opens, and moves to what changes.
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: value.clamp(0.0, 1.0)),
+                  duration: Motion.reduced(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 1400),
+                  curve: Motion.enter,
+                  builder: (context, shown, _) => CustomPaint(
+                    painter: _Rule(
+                      shown,
+                      Shades.of(danger ? scheme.error : scheme.primary),
+                    ),
+                  ),
+                ),
               ),
             ),
             if (detail != null) ...[
@@ -134,6 +147,48 @@ class Meter extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Marks along a rule, as on a tape measure: every fifth a little taller,
+/// and those up to [value] taller still and in [shades], from deep at the
+/// start to pale where it has got to.
+class _Rule extends CustomPainter {
+  const _Rule(this.value, this.shades);
+
+  /// From 0 to 1.
+  final double value;
+  final Shades shades;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 12) return;
+    // A mark every six pixels or so, ending on a taller one.
+    final count = math.max(2, ((size.width - 2) / 6 / 5).round()) * 5 + 1;
+    final foot = size.height - 0.5;
+    for (var i = 0; i < count; i++) {
+      final x = 1 + (size.width - 2) * i / (count - 1);
+      final lit = unit(value * (count - 1) - i + 1);
+      final fifth = i % 5 == 0;
+      final tall = mix(fifth ? 5 : 3, fifth ? 11 : 8, lit);
+      strokeLine(
+        canvas,
+        Offset(x, foot - tall),
+        Offset(x, foot),
+        2,
+        lit > 0
+            ? Color.lerp(
+                const Color(0xFF5A5A5A),
+                shades.at(0.1 + 0.8 * i / math.max(1, value * (count - 1))),
+                lit,
+              )!
+            : const Color(0x33FFFFFF),
+        cap: StrokeCap.butt,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Rule old) => old.value != value || old.shades != shades;
 }
 
 /// A name at one end and its figure at the other.

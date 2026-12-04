@@ -31,6 +31,7 @@ import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
+import 'package:modulo/widgets/pull_to_refresh.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/shell/page_title.dart';
@@ -898,7 +899,7 @@ class _EverythingState extends ConsumerState<_Everything> {
         empty: _noAlbums(ref),
       );
     }
-    return RefreshIndicator(
+    return PullToRefresh(
       onRefresh: () {
         ref
           ..invalidate(libraryArtistsProvider)
@@ -1162,7 +1163,7 @@ class _PlaylistsView extends ConsumerWidget {
         for (final playlist in shown.mine)
           _playlistCover(context, ref, playlist),
       ];
-      return RefreshIndicator(
+      return PullToRefresh(
         onRefresh: () => ref.refresh(playlistsProvider.future),
         child: CustomScrollView(
           slivers: [
@@ -1186,7 +1187,7 @@ class _PlaylistsView extends ConsumerWidget {
         ),
       );
     }
-    return RefreshIndicator(
+    return PullToRefresh(
       onRefresh: () => ref.refresh(playlistsProvider.future),
       child: ListView(
         children: [
@@ -1422,7 +1423,7 @@ class _Albums extends ConsumerWidget {
     if (shown.isEmpty) {
       return _nothingShown(ref, total: albums.length, empty: _noAlbums(ref));
     }
-    return RefreshIndicator(
+    return PullToRefresh(
       onRefresh: () => ref.refresh(albumsProvider.future),
       child: grid
           ? CustomScrollView(
@@ -1642,7 +1643,7 @@ class _Artists extends ConsumerWidget {
         ),
       );
     }
-    return RefreshIndicator(
+    return PullToRefresh(
       onRefresh: () => ref.refresh(libraryArtistsProvider.future),
       child: CustomScrollView(
         slivers: [
@@ -1808,7 +1809,7 @@ class _PagedSongs extends ConsumerWidget {
       ], startAt: startAt);
     }
 
-    return RefreshIndicator(
+    return PullToRefresh(
       onRefresh: () => ref.refresh(songPagesProvider(query).future),
       child: ListView.builder(
         // The heads of the columns first, on a wide screen.
@@ -1886,7 +1887,7 @@ class _Songs extends ConsumerWidget {
     if (shown.isEmpty) {
       return _nothingShown(ref, total: songs.length, empty: const _NoSongs());
     }
-    return RefreshIndicator(
+    return PullToRefresh(
       onRefresh: () => ref.refresh(songsProvider.future),
       child: ListView.builder(
         // The heads of the columns first, on a wide screen.

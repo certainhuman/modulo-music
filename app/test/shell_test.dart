@@ -147,7 +147,7 @@ void main() {
     // Once in the track list, once in the player.
     expect(find.text('Paranoid Android'), findsNWidgets(2));
     // On its row, and on its album in the sidebar.
-    expect(find.byType(PlayingBars), findsNWidgets(2));
+    expect(find.byType(PlayingMark), findsNWidgets(2));
     expect(find.byTooltip('Pause'), findsOneWidget);
   });
 

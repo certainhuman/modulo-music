@@ -14,6 +14,7 @@ import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/pull_to_refresh.dart';
 import 'package:modulo/widgets/settling_width.dart';
 
 /// What stands for a collection at the top of its page.
@@ -662,7 +663,7 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
         children: [
           _UnderTopBar(
             child: switch (widget.onRefresh) {
-              final onRefresh? => RefreshIndicator(
+              final onRefresh? => PullToRefresh(
                 onRefresh: onRefresh,
                 edgeOffset: PageTopBar.height,
                 child: scroll,

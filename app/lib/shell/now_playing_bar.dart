@@ -23,6 +23,7 @@ import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/shades.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/finger_drag.dart';
@@ -31,6 +32,7 @@ import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/song_line.dart';
 
 /// Who made what is playing and the album it is on, each opening its page.
 List<LinkPart> playingParts(QueueItem item) => joinParts([
@@ -729,7 +731,8 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
 
 /// A hairline of progress along the foot of the mini player, which turns
 /// up into the card's two lower corners: it starts half way round one and
-/// ends half way round the other.
+/// ends half way round the other. In the shades of the cover's color, deep
+/// where the song began and pale at its head, which glows while it plays.
 class _ProgressLine extends ConsumerWidget {
   const _ProgressLine();
 
@@ -748,13 +751,21 @@ class _ProgressLine extends ConsumerWidget {
     final progress = duration > Duration.zero
         ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
+    final playing = ref.watch(
+      playbackProvider.select((state) => state.playing),
+    );
+    final shades = Shades.of(accentOf(context));
     return Semantics(
       value: '${(progress * 100).round()}%',
-      child: CustomPaint(
-        painter: _ProgressPainter(
-          progress: progress,
-          color: Theme.of(context).colorScheme.onSurface,
-          track: const Color(0x33FFFFFF),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: playing ? 1 : 0),
+        duration: Motion.reduced(context) ? Duration.zero : Motion.tint,
+        builder: (context, glow, _) => CustomPaint(
+          painter: _ProgressPainter(
+            progress: progress,
+            shades: shades,
+            glow: glow,
+          ),
         ),
       ),
     );
@@ -764,13 +775,15 @@ class _ProgressLine extends ConsumerWidget {
 class _ProgressPainter extends CustomPainter {
   const _ProgressPainter({
     required this.progress,
-    required this.color,
-    required this.track,
+    required this.shades,
+    required this.glow,
   });
 
   final double progress;
-  final Color color;
-  final Color track;
+  final Shades shades;
+
+  /// How much its head glows: from 0, paused, to 1.
+  final double glow;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -800,23 +813,19 @@ class _ProgressPainter extends CustomPainter {
         -bend,
         false,
       );
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = _ProgressLine.thickness
-      ..strokeCap = StrokeCap.round;
-    canvas.drawPath(line, stroke..color = track);
-    if (progress <= 0) return;
-    for (final measure in line.computeMetrics()) {
-      canvas.drawPath(
-        measure.extractPath(0, measure.length * progress),
-        stroke..color = color,
-      );
-    }
+    paintSongLine(
+      canvas,
+      line,
+      progress,
+      shades: shades,
+      glow: glow,
+      thickness: _ProgressLine.thickness,
+    );
   }
 
   @override
   bool shouldRepaint(_ProgressPainter old) =>
-      old.progress != progress || old.color != color || old.track != track;
+      old.progress != progress || old.shades != shades || old.glow != glow;
 
   // What it says does not change with how it is drawn.
   @override

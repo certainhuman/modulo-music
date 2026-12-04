@@ -238,7 +238,7 @@ class _TrackRowState extends State<TrackRow> {
           child: widget.busy
               ? SmallSpinner(size: 18, label: widget.busyLabel)
               : current
-              ? PlayingBars(playing: widget.playing)
+              ? PlayingMark(playing: widget.playing)
               : ValueListenableBuilder(
                   valueListenable: _hovered,
                   builder: (context, hovered, _) =>
@@ -262,7 +262,7 @@ class _TrackRowState extends State<TrackRow> {
         overlay: widget.busy
             ? CoverMark(child: SmallSpinner(size: 18, label: widget.busyLabel))
             : current
-            ? CoverMark(child: PlayingBars(playing: widget.playing))
+            ? CoverMark(child: PlayingMark(playing: widget.playing))
             : null,
       ),
     };

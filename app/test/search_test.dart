@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/widgets/bits.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -202,13 +203,9 @@ void main() {
         find.byTooltip('Add "Pablo Honey" to your library'),
       ),
     );
-    // Not pumpAndSettle: the progress indicator never stops moving.
     await tester.pump();
 
-    expect(
-      _inRow('Pablo Honey', find.byType(CircularProgressIndicator)),
-      findsOneWidget,
-    );
+    expect(_inRow('Pablo Honey', find.byType(SmallSpinner)), findsOneWidget);
     expect(
       _inRow(
         'Pablo Honey',

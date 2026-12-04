@@ -1,13 +1,20 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/theme/shades.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/motion.dart';
 import 'package:modulo/widgets/settling_width.dart';
 
-/// Gray shapes where something will be once it has loaded, with a light
-/// passing over them, still where the system asks for little movement.
+/// Gray shapes where something will be once it has loaded, which light in
+/// turn, in the accent's shades, as a slow wave crosses the screen from
+/// its top corner down; still where the system asks for little movement.
 ///
 /// The shapes are [SkeletonBox]es, laid out like what they stand for, so
 /// the page does not jump when it arrives.
-class Skeleton extends StatefulWidget {
+class Skeleton extends StatelessWidget {
   const Skeleton({super.key, required this.child, this.label = 'Loading'});
 
   final Widget child;
@@ -16,71 +23,40 @@ class Skeleton extends StatefulWidget {
   final String label;
 
   @override
-  State<Skeleton> createState() => _SkeletonState();
-}
-
-class _SkeletonState extends State<Skeleton>
-    with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1500),
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    label: label,
+    // In the time of the frames themselves, so that every placeholder on
+    // screen is part of the one wave.
+    child: Ticking(
+      together: true,
+      builder: (context, seconds) => _SkeletonLight(
+        seconds: Motion.reduced(context) ? null : seconds,
+        shades: Shades.of(Theme.of(context).colorScheme.primary),
+        child: ExcludeSemantics(child: child),
+      ),
+    ),
   );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (Motion.reduced(context)) {
-      _controller.stop();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final shapes = ExcludeSemantics(child: widget.child);
-    return Semantics(
-      container: true,
-      label: widget.label,
-      child: Motion.reduced(context)
-          ? shapes
-          : AnimatedBuilder(
-              animation: _controller,
-              child: shapes,
-              builder: (context, child) => ShaderMask(
-                blendMode: BlendMode.srcATop,
-                shaderCallback: (bounds) => LinearGradient(
-                  colors: const [_base, _shine, _base],
-                  stops: const [0.35, 0.5, 0.65],
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  transform: _Sweep(_controller.value),
-                ).createShader(bounds),
-                child: child,
-              ),
-            ),
-    );
-  }
 }
 
 const _base = Color(0xFF242424);
 const _shine = Color(0xFF333333);
 
-/// Moves the light from off the left edge to off the right.
-class _Sweep extends GradientTransform {
-  const _Sweep(this.progress);
+/// What the shapes of a [Skeleton] are lit by: the time, and the shades.
+class _SkeletonLight extends InheritedWidget {
+  const _SkeletonLight({
+    required this.seconds,
+    required this.shades,
+    required super.child,
+  });
 
-  final double progress;
+  /// `null` where nothing may move.
+  final ValueListenable<double>? seconds;
+  final Shades shades;
 
   @override
-  Matrix4 transform(Rect bounds, {TextDirection? textDirection}) =>
-      Matrix4.translationValues(bounds.width * (progress * 2 - 1), 0, 0);
+  bool updateShouldNotify(_SkeletonLight old) =>
+      old.seconds != seconds || old.shades != shades;
 }
 
 /// One gray shape in a [Skeleton].
@@ -100,17 +76,122 @@ class SkeletonBox extends StatelessWidget {
   final bool circle;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: width,
-    height: height,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: _base,
-        shape: circle ? BoxShape.circle : BoxShape.rectangle,
-        borderRadius: circle ? null : BorderRadius.circular(radius),
+  Widget build(BuildContext context) {
+    final light = context.dependOnInheritedWidgetOfExactType<_SkeletonLight>();
+    return SizedBox(
+      width: width,
+      height: height,
+      child: _Lit(
+        seconds: light?.seconds,
+        shades: light?.shades,
+        radius: circle ? null : radius,
       ),
-    ),
-  );
+    );
+  }
+}
+
+/// A shape that lights as the wave reaches where it is on the screen.
+class _Lit extends LeafRenderObjectWidget {
+  const _Lit({required this.seconds, required this.shades, this.radius});
+
+  final ValueListenable<double>? seconds;
+  final Shades? shades;
+
+  /// `null` for a circle.
+  final double? radius;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderLit(seconds, shades, radius);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderLit renderObject) {
+    renderObject
+      ..seconds = seconds
+      ..shades = shades
+      ..radius = radius;
+  }
+}
+
+class _RenderLit extends RenderBox {
+  _RenderLit(this._seconds, this._shades, this._radius);
+
+  /// How far apart the waves are, across the screen and down it, and how
+  /// far they go in a second.
+  static const _apart = 700.0;
+  static const _speed = 304.0;
+
+  ValueListenable<double>? _seconds;
+  set seconds(ValueListenable<double>? value) {
+    if (value == _seconds) return;
+    if (attached) _seconds?.removeListener(markNeedsPaint);
+    _seconds = value;
+    if (attached) value?.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  Shades? _shades;
+  set shades(Shades? value) {
+    if (value == _shades) return;
+    _shades = value;
+    markNeedsPaint();
+  }
+
+  double? _radius;
+  set radius(double? value) {
+    if (value == _radius) return;
+    _radius = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _seconds?.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _seconds?.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  // As a box with nothing in it is: as small as it may be.
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.smallest;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    var color = _base;
+    final seconds = _seconds;
+    final shades = _shades;
+    if (seconds != null && shades != null) {
+      // By where it is on the screen, so that one wave crosses them all.
+      final at = localToGlobal(size.center(Offset.zero));
+      final ahead =
+          (at.dx * 0.75 + at.dy * 1.1 - _speed * seconds.value) % _apart;
+      final from = math.min(ahead, _apart - ahead);
+      final lit = math.exp(-from * from / 5200);
+      color = Color.lerp(
+        _base,
+        Color.lerp(_shine, shades.at(0.2 + 0.5 * lit), 0.55),
+        lit,
+      )!;
+    }
+    final rect = offset & size;
+    final paint = Paint()..color = color;
+    if (_radius case final radius?) {
+      context.canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(radius)),
+        paint,
+      );
+    } else {
+      context.canvas.drawOval(rect, paint);
+    }
+  }
 }
 
 /// A bar a [fraction] of the width there is, for a line of text.

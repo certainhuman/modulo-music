@@ -33,7 +33,7 @@ Finder _upgradeOf(String title) =>
 /// What marks the account button while upgrades wait or are under way.
 final _mark = find.descendant(
   of: find.byType(AccountButton),
-  matching: find.byType(CircularProgressIndicator),
+  matching: find.byType(UpgradesRing),
 );
 
 /// What marks it once they have ended, until they are looked at: a tick
@@ -311,9 +311,8 @@ void main() {
     final app = await pumpApp(tester, desktop, server: server);
     await _openFixtures(tester);
 
-    // Marked in place of where its audio is, a ring filling round it; on
-    // a desktop, with how fast it comes in place of its format, and no
-    // bar.
+    // Marked in place of where its audio is, a glass that fills; on a
+    // desktop, with how fast it comes in place of its format, and no bar.
     expect(
       _marked('Night Drive', 'Downloading · 42% · 1.2 MB/s'),
       findsOneWidget,
@@ -362,11 +361,14 @@ void main() {
     await pumpApp(tester, phone, server: server);
     await tester.pumpAndSettle();
 
-    // Round the account button: how many, and how far along the one
-    // furthest along is. No line over the tabs.
+    // Round the account button: how many, and a piece of the ring for
+    // each, as full as its download. No line over the tabs.
     final semantics = tester.ensureSemantics();
     expect(_counts(2), findsOneWidget);
-    expect(tester.widget<CircularProgressIndicator>(_mark).value, 0.42);
+    expect(
+      tester.widget<UpgradesRing>(_mark).parts,
+      unorderedEquals([0.42, 0.0]),
+    );
     expect(find.textContaining('Upgrading'), findsNothing);
     // Said in full to those who cannot see it: the one furthest along
     // speaks for both.

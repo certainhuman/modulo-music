@@ -32,6 +32,7 @@ import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/song_line.dart';
 
 /// The full player in a wide window.
 ///
@@ -1275,20 +1276,7 @@ class _Along extends ConsumerWidget {
         ? (position.inMilliseconds / length.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
     return ExcludeSemantics(
-      child: SizedBox(
-        height: 3,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            const ColoredBox(color: Color(0x1FFFFFFF)),
-            FractionallySizedBox(
-              alignment: AlignmentDirectional.centerStart,
-              widthFactor: along,
-              child: const ColoredBox(color: Color(0xCCFFFFFF)),
-            ),
-          ],
-        ),
-      ),
+      child: SongLine(progress: along, playing: playback.playing, thickness: 3),
     );
   }
 }

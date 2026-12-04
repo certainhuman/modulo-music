@@ -11,12 +11,14 @@ import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 
 /// Where the music is, when that is not simply here: what is said of it,
-/// whether it is waited for, whether the device controlled is out of touch,
-/// and, where it is another device's own music that is spoken of, that
-/// device.
+/// whether it is waited for, and if so whether as music on the move, and
+/// to this device; whether the device controlled is out of touch, and,
+/// where it is another device's own music that is spoken of, that device.
 typedef WhereLine = ({
   String text,
   bool waits,
+  bool moves,
+  bool toHere,
   bool outOfTouch,
   RemoteDevice? elsewhere,
 });
@@ -86,6 +88,8 @@ WhereLine? whereLine(
   return (
     text: text,
     waits: waits,
+    moves: moving != null,
+    toHere: moving != null && moving.to == null,
     outOfTouch: outOfTouch,
     elsewhere: elsewhere,
   );
@@ -100,7 +104,12 @@ Color whereColor(BuildContext context, WhereLine line) {
 
 /// The mark before what is said of where the music is.
 Widget whereMark(WhereLine line, Color color, {double size = 14}) => line.waits
-    ? WaitingMark(color: color, size: size - 2)
+    ? WaitingMark(
+        color: color,
+        size: size - 2,
+        waitsFor: line.moves ? WaitsFor.move : WaitsFor.answer,
+        toHere: line.toHere,
+      )
     : Icon(
         line.outOfTouch ? Icons.link_off : Icons.devices,
         size: size,

@@ -102,6 +102,8 @@ class DevicesButton extends ConsumerWidget {
       _ when where.waits => WaitingMark(
         color: filled ? scheme.primary : scheme.onSurface,
         size: size * 0.6,
+        waitsFor: where.moves ? WaitsFor.move : WaitsFor.answer,
+        toHere: where.toHere,
       ),
       _ when where.outOfTouch => Icon(
         Icons.link_off,
@@ -257,6 +259,7 @@ class DevicesList extends ConsumerWidget {
         does: does,
         waiting: waiting,
         waitingFor: 'Moving music here',
+        toHere: true,
         onTap: tap,
         offer: offer,
         controls: volume && remote == null ? const DeviceVolume() : null,
@@ -429,8 +432,8 @@ class _Offer {
   final VoidCallback run;
 }
 
-/// How what a device has is marked: bars that move while it plays, and
-/// rest while it is paused.
+/// How what a device has is marked: rays that move while it plays, and
+/// draw in while it is paused.
 enum _Mark { playing, paused }
 
 /// A device, in a row: its name, what it has, and at the end what tapping
@@ -448,6 +451,7 @@ class _DeviceTile extends StatelessWidget {
     this.offline = false,
     this.does,
     this.waiting = false,
+    this.toHere = false,
     this.onTap,
     this.offer,
     this.onRemove,
@@ -477,6 +481,9 @@ class _DeviceTile extends StatelessWidget {
   final bool waiting;
   final String waitingFor;
 
+  /// Whether the music on its way comes to this device, not from it.
+  final bool toHere;
+
   /// `null` where tapping makes no sense.
   final VoidCallback? onTap;
   final _Offer? offer;
@@ -504,7 +511,12 @@ class _DeviceTile extends StatelessWidget {
     final quiet = offline ? colors.textMuted : colors.textSecondary;
     final Widget? trailing;
     if (waiting) {
-      trailing = WaitingMark(color: primary, label: waitingFor);
+      trailing = WaitingMark(
+        color: primary,
+        label: waitingFor,
+        waitsFor: WaitsFor.move,
+        toHere: toHere,
+      );
     } else if (chosen) {
       trailing = Icon(
         Icons.check,
@@ -588,7 +600,7 @@ class _DeviceTile extends StatelessWidget {
                                 Row(
                                   children: [
                                     if (mark != null) ...[
-                                      PlayingBars(
+                                      PlayingMark(
                                         playing: mark == _Mark.playing,
                                         size: 12,
                                         color: chosen ? primary : quiet,

@@ -25,6 +25,7 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
+import 'package:modulo/widgets/motion.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -2079,15 +2080,12 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(
-          of: button,
-          matching: find.byType(CircularProgressIndicator),
-        ),
+        find.descendant(of: button, matching: find.byType(Ticking)),
         findsNothing,
       );
     });
 
-    testWidgets('and turns without', (tester) async {
+    testWidgets('and moves without', (tester) async {
       final server = FakeServer();
       server.devices.setDevice('pc', state: fakePlayerState(playing: false));
       await pumpApp(tester, phone, server: server, motion: true);
@@ -2095,12 +2093,16 @@ void main() {
       server.devices.setDevice('pc', online: false, state: fakePlayerState());
       await tester.pump();
       await tester.pump();
-      // In the mini player, by the track.
+      // In the mini player, by the track: arcs going out, as for a device
+      // that is waited on to answer.
+      final waiting = find.descendant(
+        of: find.byType(NowPlayingBar),
+        matching: find.byType(WaitingMark),
+      );
+      expect(waiting, findsOneWidget);
+      expect(tester.widget<WaitingMark>(waiting).waitsFor, WaitsFor.answer);
       expect(
-        find.descendant(
-          of: find.byType(NowPlayingBar),
-          matching: find.byType(CircularProgressIndicator),
-        ),
+        find.descendant(of: waiting, matching: find.byType(Ticking)),
         findsOneWidget,
       );
     });

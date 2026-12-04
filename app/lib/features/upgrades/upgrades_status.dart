@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
@@ -5,6 +8,8 @@ import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/shades.dart';
+import 'package:modulo/widgets/motion.dart';
 
 /// The upgrades the signed-in person asked for that wait or are under way,
 /// summed up: how many, and how the one furthest along is going.
@@ -16,7 +21,22 @@ typedef UpgradesSummary = ({
   String title,
   String how,
   double? fraction,
+
+  /// How much of each one's download has arrived, from 0 to 1, in the
+  /// order they were asked for: nothing until it starts to arrive, and
+  /// all of it once what arrived is being checked.
+  List<double> parts,
 });
+
+/// How much of an upgrade's download is there, from 0 to 1.
+double _arrived(UpgradeStatus status) => switch (status.stage?.step) {
+  UpgradeStep.checking => 1,
+  UpgradeStep.fetching => (status.stage!.transfer?.fraction ?? 0).clamp(
+    0.0,
+    1.0,
+  ),
+  _ => 0,
+};
 
 /// `null` while none waits or is under way.
 final upgradesSummaryProvider = Provider<UpgradesSummary?>((ref) {
@@ -33,6 +53,7 @@ final upgradesSummaryProvider = Provider<UpgradesSummary?>((ref) {
     title: lead.listed.track.title,
     how: briefly(lead.status.stage),
     fraction: lead.status.stage?.transfer?.fraction,
+    parts: [for (final item in busy) _arrived(item.status)],
   );
 });
 
@@ -47,11 +68,12 @@ extension UpgradesSummaryWords on UpgradesSummary {
 }
 
 /// Marks what leads to the upgrades, the account button, while any the
-/// signed-in person asked for waits or is under way: a ring round it that
-/// fills as the one furthest along downloads, and how many there are. Once
-/// they have all ended, a whole ring and a tick, or a cross where none got
-/// better audio, until the person looks at them. It takes no room of its
-/// own, and is not there with nothing to say.
+/// signed-in person asked for waits or is under way: a ring round it in as
+/// many pieces as there are upgrades, each filling as its own download
+/// arrives, and how many there are. Once they have all ended, a whole ring
+/// and a tick, or a cross where none got better audio, until the person
+/// looks at them. It takes no room of its own, and is not there with
+/// nothing to say.
 class UpgradesMark extends ConsumerWidget {
   const UpgradesMark({super.key, required this.child});
 
@@ -68,8 +90,9 @@ class UpgradesMark extends ConsumerWidget {
     final upgraded = ended.any(
       (item) => item.status.state == UpgradeState.done,
     );
-    // While some are under way, as the rest of the screen is; once they
-    // ended, in color where better audio arrived.
+    // While some are under way, as the rest of the screen is, which tells
+    // it from the button it is round; once they ended, in color where
+    // better audio arrived.
     final color = summary != null
         ? theme.colorScheme.onSurface
         : upgraded
@@ -92,15 +115,10 @@ class UpgradesMark extends ConsumerWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(1),
                   child: summary != null
-                      // Still, until how far along is known: it marks that
+                      // Still, until something arrives: it marks that
                       // something is under way, and need not turn to say
                       // so.
-                      ? CircularProgressIndicator(
-                          value: summary.fraction ?? 0,
-                          strokeWidth: 2,
-                          color: color,
-                          backgroundColor: color.withValues(alpha: 0.25),
-                        )
+                      ? UpgradesRing(parts: summary.parts, color: color)
                       : DecoratedBox(
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
@@ -157,6 +175,84 @@ class UpgradesMark extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// The ring round what leads to the upgrades while some are under way: a
+/// piece for each, in a shade of its own, filling as its download arrives.
+/// It moves only as they do: it is there on every page for as long as they
+/// take, and need not stir to say that something is under way.
+class UpgradesRing extends StatelessWidget {
+  const UpgradesRing({super.key, required this.parts, required this.color});
+
+  /// How much of each upgrade's download has arrived, from 0 to 1.
+  final List<double> parts;
+
+  /// It is drawn in shades of this.
+  final Color color;
+
+  /// More pieces than this are too small to tell apart: of more upgrades,
+  /// those furthest along are shown.
+  static const most = 8;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = parts.length <= most
+        ? parts
+        : ([...parts]..sort((a, b) => b.compareTo(a))).sublist(0, most);
+    return CustomPaint(painter: _Pieces(shown, Shades.of(color)));
+  }
+}
+
+class _Pieces extends CustomPainter {
+  const _Pieces(this.parts, this.shades);
+
+  final List<double> parts;
+  final Shades shades;
+
+  static const _width = 2.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = (size.shortestSide - _width) / 2;
+    final count = math.max(1, parts.length);
+    final each = tau / count;
+    // Room between pieces for their round ends, and a little more.
+    final gap = count == 1 ? 0.0 : math.min(0.3, each * 0.3);
+    for (var k = 0; k < count; k++) {
+      final from = -tau / 4 + each * k + gap / 2;
+      final long = each - gap;
+      strokeArc(
+        canvas,
+        center,
+        radius,
+        from,
+        from + long,
+        _width,
+        const Color(0x24FFFFFF),
+      );
+      final part = k < parts.length ? parts[k] : 0.0;
+      if (part <= 0.01) continue;
+      // Deeper to paler round the ring, so that neighbors can be told
+      // apart.
+      final shade = count == 1
+          ? shades.base
+          : shades.at(0.25 + 0.5 * k / (count - 1));
+      strokeArc(
+        canvas,
+        center,
+        radius,
+        from,
+        from + long * part,
+        _width,
+        shade,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Pieces old) =>
+      !listEquals(old.parts, parts) || old.shades != shades;
 }
 
 /// The upgrades the signed-in person asked for that ended since they last

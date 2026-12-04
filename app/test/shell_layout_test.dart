@@ -84,13 +84,13 @@ void main() {
       );
       await _play(tester);
 
-      final mark = _inSidebar(find.byType(PlayingBars));
+      final mark = _inSidebar(find.byType(PlayingMark));
       expect(mark, findsOneWidget);
-      expect(tester.widget<PlayingBars>(mark).playing, isTrue);
+      expect(tester.widget<PlayingMark>(mark).playing, isTrue);
 
       await tester.tap(find.byTooltip('Pause'));
       await tester.pumpAndSettle();
-      expect(tester.widget<PlayingBars>(mark).playing, isFalse);
+      expect(tester.widget<PlayingMark>(mark).playing, isFalse);
     });
 
     testWidgets('marks what a song is played from, and not its album', (
@@ -103,7 +103,7 @@ void main() {
       await tester.tap(_inPage(find.text('Paranoid Android')));
       await tester.pumpAndSettle();
 
-      final mark = _inSidebar(find.byType(PlayingBars));
+      final mark = _inSidebar(find.byType(PlayingMark));
       expect(mark, findsOneWidget);
       final row = find.ancestor(of: mark, matching: find.byType(InkWell)).first;
       expect(
@@ -121,7 +121,7 @@ void main() {
       );
       await _play(tester);
 
-      expect(_inSidebar(find.byType(PlayingBars)), findsOneWidget);
+      expect(_inSidebar(find.byType(PlayingMark)), findsOneWidget);
     });
 
     testWidgets('its library icon opens the library, folded or not', (

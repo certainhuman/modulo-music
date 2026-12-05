@@ -1651,16 +1651,42 @@ class PreviewTrack {
 
 /// One line of lyrics, and when in the track it is sung.
 class LyricLine {
-  const LyricLine({required this.time, required this.text});
+  const LyricLine({required this.time, required this.text, this.words});
 
   factory LyricLine.fromJson(Json json) => LyricLine(
+    time: Duration(milliseconds: json['time_ms'] as int),
+    text: json['text'] as String,
+    words: switch (json['words']) {
+      final List<dynamic> words when words.isNotEmpty => _list(
+        words,
+        LyricWord.fromJson,
+      ),
+      _ => null,
+    },
+  );
+
+  final Duration time;
+
+  /// Empty for a pause.
+  final String text;
+
+  /// When each word is sung, where that is known: together their texts
+  /// are [text]. Older servers never say.
+  final List<LyricWord>? words;
+}
+
+/// One word of a line of lyrics, and when in the track it is sung.
+class LyricWord {
+  const LyricWord({required this.time, required this.text});
+
+  factory LyricWord.fromJson(Json json) => LyricWord(
     time: Duration(milliseconds: json['time_ms'] as int),
     text: json['text'] as String,
   );
 
   final Duration time;
 
-  /// Empty for a pause.
+  /// With any space after it.
   final String text;
 }
 

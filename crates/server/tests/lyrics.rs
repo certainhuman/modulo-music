@@ -3,11 +3,14 @@
 
 mod common;
 
+use std::time::Duration;
+
 use axum::Router;
 use axum::http::StatusCode;
 use common::{ALBUM, MusicFolder, Song, UNKNOWN, get, mount_album, post};
 use lofty::config::WriteOptions;
 use lofty::tag::{ItemKey, Tag, TagExt, TagType};
+use modulo_server::AppState;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -30,6 +33,7 @@ fn record(duration: f64, synced: Option<&str>, plain: Option<&str>) -> Value {
 
 struct Setup {
     app: Router,
+    state: AppState,
     server: MockServer,
     _folder: Option<MusicFolder>,
 }
@@ -39,7 +43,8 @@ impl Setup {
     async fn new() -> Self {
         let server = MockServer::start().await;
         mount_album(&server).await;
-        let app = modulo_server::api::router(common::state(&server).await);
+        let state = common::state(&server).await;
+        let app = modulo_server::api::router(state.clone());
         let (status, _) = post(
             &app,
             "/api/v1/catalog/albums",
@@ -49,6 +54,7 @@ impl Setup {
         assert_eq!(status, StatusCode::OK);
         Self {
             app,
+            state,
             server,
             _folder: None,
         }
@@ -157,6 +163,170 @@ async fn failing_that_a_search_finds_a_match_of_about_the_same_length() {
     assert_eq!(lyrics["plain"], "Timed, about right");
 }
 
+/// LRCLIB's Lyricsfile for [`SYNCED`], saying when the first line's words
+/// are sung.
+const LYRICSFILE: &str = "version: '1.0'\nlines:\n\
+    - text: An invented first line\n  start_ms: 1000\n  words:\n\
+    \x20 - text: 'An '\n    start_ms: 1000\n\
+    \x20 - text: 'invented '\n    start_ms: 1400\n\
+    \x20 - text: 'first '\n    start_ms: 2000\n\
+    \x20 - text: line\n    start_ms: 2600\n\
+    - text: An invented second line\n  start_ms: 3500\n";
+
+/// LRCLIB's answer for a track whose words' times it has.
+fn worded(duration: f64) -> Value {
+    let mut record = record(
+        duration,
+        Some(SYNCED),
+        Some("An invented first line\nAn invented second line"),
+    );
+    record["hasWordSync"] = json!(true);
+    record["lyricsfile"] = json!(LYRICSFILE);
+    record
+}
+
+/// The first line of [`LYRICSFILE`], as the API gives it.
+fn first_line_worded() -> Value {
+    json!({
+        "time_ms": 1000,
+        "text": "An invented first line",
+        "words": [
+            { "time_ms": 1000, "text": "An " },
+            { "time_ms": 1400, "text": "invented " },
+            { "time_ms": 2000, "text": "first " },
+            { "time_ms": 2600, "text": "line" },
+        ],
+    })
+}
+
+#[tokio::test]
+async fn lrclib_s_word_times_are_kept_and_given_with_each_line() {
+    let setup = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(worded(284.0)))
+        .expect(1)
+        .mount(&setup.server)
+        .await;
+    let airbag = setup.track("Airbag").await;
+
+    let (status, lyrics) = setup.lyrics(&airbag).await;
+
+    assert_eq!(status, StatusCode::OK, "{lyrics}");
+    assert_eq!(
+        lyrics["lines"],
+        json!([
+            first_line_worded(),
+            // Without word times, a line is as it always was.
+            { "time_ms": 3500, "text": "An invented second line" },
+        ])
+    );
+    // Kept, word times and all.
+    let (_, again) = setup.lyrics(&airbag).await;
+    assert_eq!(again, lyrics);
+}
+
+#[tokio::test]
+async fn a_search_takes_a_word_timed_match_first() {
+    let setup = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&setup.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            record(283.0, Some(SYNCED), Some("Timed by line")),
+            worded(285.0),
+            record(284.0, Some(SYNCED), Some("Timed by line too")),
+        ])))
+        .mount(&setup.server)
+        .await;
+    let airbag = setup.track("Airbag").await;
+
+    let (status, lyrics) = setup.lyrics(&airbag).await;
+
+    assert_eq!(status, StatusCode::OK, "{lyrics}");
+    assert_eq!(lyrics["lines"][0], first_line_worded());
+}
+
+#[tokio::test]
+async fn lyrics_kept_before_word_times_are_asked_for_again() {
+    let setup = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(record(
+            284.0,
+            Some(SYNCED),
+            Some("An invented first line\nAn invented second line"),
+        )))
+        .mount(&setup.server)
+        .await;
+    let airbag = setup.track("Airbag").await;
+    let let_down = setup.track("Let Down").await;
+    for track in [&airbag, &let_down] {
+        let (status, _) = setup.lyrics(track).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // As a server kept them before word times were.
+    sqlx::query("UPDATE lyrics SET words_asked = 0")
+        .execute(&setup.state.db)
+        .await
+        .unwrap();
+    setup.server.reset().await;
+
+    // Out of reach: it stops, and leaves them to ask about next time.
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .mount(&setup.server)
+        .await;
+    assert!(
+        setup
+            .state
+            .lyrics
+            .ask_again_for_words(Duration::ZERO)
+            .await
+            .is_err()
+    );
+
+    // LRCLIB now has Airbag's word times, but still not Let Down's.
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .and(query_param("track_name", "Airbag"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(worded(284.0)))
+        .mount(&setup.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .and(query_param("track_name", "Let Down"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(record(
+            299.0,
+            Some("[00:02.00]Let Down's invented line"),
+            Some("Let Down's invented line"),
+        )))
+        .mount(&setup.server)
+        .await;
+    let gained = setup.state.lyrics.ask_again_for_words(Duration::ZERO).await;
+    assert_eq!(gained, Ok(1));
+
+    let (_, lyrics) = setup.lyrics(&airbag).await;
+    assert_eq!(lyrics["lines"][0], first_line_worded());
+    // What was kept for Let Down stays as it was.
+    let (_, lyrics) = setup.lyrics(&let_down).await;
+    assert_eq!(lyrics["lines"][0]["text"], "An invented first line");
+    assert_eq!(lyrics["lines"][0].get("words"), None);
+
+    // Each is asked about once.
+    let asked = setup.asked("/lrclib/api/get").await;
+    assert_eq!(
+        setup.state.lyrics.ask_again_for_words(Duration::ZERO).await,
+        Ok(0)
+    );
+    assert_eq!(setup.asked("/lrclib/api/get").await, asked);
+}
+
 #[tokio::test]
 async fn none_found_is_not_found_and_not_asked_about_again_for_a_while() {
     let setup = Setup::new().await;
@@ -257,7 +427,8 @@ async fn with_music(prepare: impl FnOnce(&MusicFolder)) -> Setup {
     let state = common::state_with_music(&server, &folder).await;
     state.local.as_ref().unwrap().scan().await.unwrap();
     Setup {
-        app: modulo_server::api::router(state),
+        app: modulo_server::api::router(state.clone()),
+        state,
         server,
         _folder: Some(folder),
     }
@@ -281,6 +452,37 @@ async fn an_lrc_file_beside_a_song_comes_first() {
     assert_eq!(lyrics["lines"][1]["time_ms"], 3500);
     assert_eq!(setup.asked("/lrclib/api/get").await, 0);
     assert_eq!(setup.asked("/lrclib/api/search").await, 0);
+}
+
+#[tokio::test]
+async fn an_lrc_file_s_word_times_are_given_with_its_lines() {
+    let setup = with_music(|folder| {
+        folder.write(
+            "Placeholders/Fixtures/03 Night Drive.lrc",
+            b"[00:01.00]<00:01.00>Driving <00:01.60>at <00:02.05>night\n[00:04.00]Then home\n",
+        );
+    })
+    .await;
+    let night = setup.track("Night Drive").await;
+
+    let (status, lyrics) = setup.lyrics(&night).await;
+
+    assert_eq!(status, StatusCode::OK, "{lyrics}");
+    assert_eq!(
+        lyrics["lines"],
+        json!([
+            {
+                "time_ms": 1000,
+                "text": "Driving at night",
+                "words": [
+                    { "time_ms": 1000, "text": "Driving " },
+                    { "time_ms": 1600, "text": "at " },
+                    { "time_ms": 2050, "text": "night" },
+                ],
+            },
+            { "time_ms": 4000, "text": "Then home" },
+        ])
+    );
 }
 
 #[tokio::test]

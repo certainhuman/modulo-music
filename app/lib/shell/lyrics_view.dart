@@ -1,15 +1,22 @@
+import 'dart:async';
+
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/shell/lyrics_timing.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
 /// The lyrics of what is playing: timed lines that follow the song, any of
-/// which plays from there when tapped, or the words alone.
+/// which plays from there when tapped, or the words alone. Where it is
+/// known when each word is sung, the words of the line being sung light up
+/// one by one.
 class LyricsView extends ConsumerWidget {
   const LyricsView({
     super.key,
@@ -196,20 +203,6 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
 
   static const _leaveAlone = Duration(seconds: 4);
 
-  /// Lines are shown a moment before they are sung, to read along.
-  static const _ahead = Duration(milliseconds: 250);
-
-  /// The line being sung at [position], or -1 before the first.
-  int _lineAt(Duration position) {
-    final at = position + _ahead;
-    var index = -1;
-    for (final (i, line) in widget.lines.indexed) {
-      if (line.time > at) break;
-      index = i;
-    }
-    return index;
-  }
-
   void _follow(int index) {
     if (index == _followed || index < 0) return;
     _followed = index;
@@ -237,7 +230,7 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final position = ref.watch(playbackPositionProvider).value ?? Duration.zero;
-    final current = _lineAt(position);
+    final current = LyricsTiming.lineAt(widget.lines, position);
     _follow(current);
     final controller = ref.read(playbackProvider.notifier);
     return NotificationListener<UserScrollNotification>(
@@ -283,12 +276,16 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
                               color: index == current
                                   ? theme.colorScheme.onSurface
                                   : theme.colorScheme.onSurface.withValues(
-                                      alpha: index < current ? 0.35 : 0.55,
+                                      alpha: index < current ? 0.35 : _toCome,
                                     ),
                             ),
                     child: Semantics(
                       selected: index == current,
-                      child: Text(line.text.isEmpty ? '♪' : line.text),
+                      child: switch (line) {
+                        LyricLine(words: final words?) when index == current =>
+                          _SungLine(words: words),
+                        _ => Text(line.text.isEmpty ? '♪' : line.text),
+                      },
                     ),
                   ),
                 ),
@@ -296,6 +293,91 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
             _Credit(widget.source),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// How bright lines to come are, and words of the line being sung that are
+/// still to come, against those being sung.
+const _toCome = 0.55;
+
+/// The line being sung, word by word: each word lights up as it is sung,
+/// from as dim as the lines to come to as bright as the line, over a
+/// moment, or at once where the system asks for less movement.
+///
+/// It is drawn afresh every frame only while a word is lighting up, and
+/// otherwise waits for the next word.
+class _SungLine extends ConsumerStatefulWidget {
+  const _SungLine({required this.words});
+
+  final List<LyricWord> words;
+
+  @override
+  ConsumerState<_SungLine> createState() => _SungLineState();
+}
+
+class _SungLineState extends ConsumerState<_SungLine>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker = createTicker((_) => setState(() {}));
+  Timer? _next;
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  /// Draws every frame while a word lights up, and otherwise once more when
+  /// the next is sung.
+  void _wake(Duration at, {required bool playing, required Duration fade}) {
+    _next?.cancel();
+    _next = null;
+    final lighting =
+        playing &&
+        widget.words.any((word) => at >= word.time && at < word.time + fade);
+    if (lighting != _ticker.isActive) {
+      lighting ? _ticker.start() : _ticker.stop();
+    }
+    if (!playing || lighting) return;
+    for (final word in widget.words) {
+      if (word.time > at) {
+        _next = Timer(word.time - at, () {
+          if (mounted) setState(() {});
+        });
+        return;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clock = ref.watch(playbackClockProvider);
+    final at = clock.positionAt(ref.watch(steadyClockProvider)());
+    final fade = Motion.reduced(context)
+        ? Duration.zero
+        : LyricsTiming.wordFade;
+    _wake(at, playing: clock.playing, fade: fade);
+    // As the line itself is set once it is the one sung, rather than as it
+    // is on its way there.
+    final color = Theme.of(context).colorScheme.onSurface;
+    final toCome = color.withValues(alpha: _toCome);
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (final word in widget.words)
+            TextSpan(
+              text: word.text,
+              style: TextStyle(
+                color: Color.lerp(
+                  toCome,
+                  color,
+                  LyricsTiming.lit(word, at, fade: fade),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

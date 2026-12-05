@@ -299,7 +299,7 @@ under `/api/v1`:
 | `GET /catalog/artists`, `GET /catalog/artists/{id}` | List artists; one artist with their albums. |
 | `GET /catalog/artists/{id}/youtube-music` | A catalog artist's page from their page on YouTube Music, for an artist some of whose songs came from there, which the app shows when MusicBrainz does not know them or lists nothing of theirs: `catalog_id`, `name`, `page` (their page there), `picture` (the wide one at its top), whether you are `following` them, `releases` (their albums, then their singles and EPs, as album search offers YouTube Music's: `link`, `title`, `artist`, `kind`, `year`, `picture`, and `catalog_id` if it was added already) and `popular`, as on `GET /metadata/artists/{id}`. The artist is found through their songs that came from YouTube, which say which artist on YouTube Music they are; for an artist with none, `page` is `null` and `releases` empty. What YouTube Music says is kept for an hour. 503 `youtube_music_unavailable` when YouTube Music cannot be asked directly. |
 | `GET /catalog/tracks/{id}` | One track, with its renditions. |
-| `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 503 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
+| `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause, and `words` where it is known when each word is sung: each `{"time_ms", "text"}`, the texts together making the line's) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 503 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
 | `GET /catalog/tracks/{id}/levels` | How loud the track is from moment to moment, in 16 bands from 40 Hz to 16 kHz, for drawing bars that move with the music: its best rendition's, or with `?rendition=<id>` that one's, or for a track streamed from a source, the stream's. Binary (`application/octet-stream`), little-endian: `MLVL`, a format version (1), the number of bands, the frame length in ms (u16) and the number of frames (u32), then each frame's bands, lowest first, a byte each, from 0 for the band's quiet floor to 255 for its loudest. Frame *k* is centered at (*k* + ½) × the frame length. `X-Modulo-Rendition` names the rendition, or `X-Modulo-Levels-Source` the stream; an `ETag` lets a client ask again cheaply (304). 404 `levels_pending` while they are being worked out, `no_levels` when they cannot be. A rendition's `levels` says whether its are ready. See Loudness. |
 | `POST /catalog/tracks/{id}/upgrade` | Look for better audio for the track, in the background. 409 `upgrades_disabled` without an upgrade source. |
 | `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done`, `failed` or `stopped`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. An offer's `id` is opaque: the source's own can hold secrets, such as Prowlarr's API key in a download link, and is never sent. Also where it has got to (`stage`, below), the copies given up on (`tried`: each copy's `source`, `source_name`, `title`, `quality`, `size_bytes`, `detail`, and the `reason`), once done the `quality` of the audio it `replaced`, `requested_at` and `finished_at` (Unix seconds), and `can_stop`: whether the one asking may stop it. |
@@ -1051,7 +1051,7 @@ opened.
 | `GET /s/{token}/cover.jpg`, `/s/{token}/tracks/{track}/cover.jpg` | The cover, 1200 pixels, or 300 with `?size=small`, or 352 with `?size=card`, as wide as a Discord card; a playlist's is its first four albums' covers. |
 | `GET /s/{token}/tracks/{track}/audio` | A song's audio, as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked: the server, not the visitor, holds shared songs to High (see Lower bitrates). `?download=1` sends it as it is and names it "Artist - Title"; with `&format=mp3` (320 kbps, with the cover) or `&format=opus` (192 kbps), converted as it is sent, two at a time, and tagged with the catalog's title, artist and album. A format the server's ffmpeg cannot make (MP3 needs libmp3lame, Opus libopus) is 404; a song whose file is not on the server yet, 503. |
 | `GET /s/{token}/tracks/{track}/download` | What Download's menu says of a song: `original` (`format`, such as FLAC, and `size_bytes`) and `formats`, those the server can make of it (none while its file is not on the server), each `format`, `label`, `kbps` and about how large, `size_bytes`. |
-| `GET /s/{token}/tracks/{track}/lyrics` | A shared song's lyrics as `GET /catalog/tracks/{id}/lyrics` finds them: `lines` (each `{time_ms, text}`) when they are timed, `plain`, and `instrumental`, but not where they came from. 404 for a song without; 503 while they cannot be looked up, which the page asks again after a while. |
+| `GET /s/{token}/tracks/{track}/lyrics` | A shared song's lyrics as `GET /catalog/tracks/{id}/lyrics` finds them: `lines` (each `{time_ms, text}`, with `words` where known) when they are timed, `plain`, and `instrumental`, but not where they came from. 404 for a song without; 503 while they cannot be looked up, which the page asks again after a while. |
 | `GET /oembed?url=...` | oEmbed for a link of this server, as JSON only (anything else 501): a `rich` answer whose `html` frames the small player. `maxwidth` and `maxheight` are kept to. A party's link has a `link` answer: "Listen party" and the cover of what plays. |
 
 What other sites show comes from the page itself: Open Graph and Twitter's
@@ -1186,11 +1186,18 @@ Tracks' lyrics come from, in order:
 2. Lyrics in the file's own tags (`LYRICS`, `UNSYNCEDLYRICS`, ID3's
    `USLT`), timed if they are written as LRC.
 3. [LRCLIB](https://lrclib.net), a free, open database of lyrics, many of
-   them timed line by line. It is asked for the track by title, artist,
-   album and length, and failing that searched by title and artist for a
-   match within three seconds of the track's length, timed ones first.
-   Requests carry the server's contact in the User-Agent, two at most at
-   once.
+   them timed line by line, and many word by word. It is asked for the
+   track by title, artist, album and length, and failing that searched by
+   title and artist for a match within three seconds of the track's length,
+   word-timed ones first, then line-timed. Requests carry the server's
+   contact in the User-Agent, two at most at once.
+
+Where lyrics say when each word is sung, each line carries its words with
+their times, and the app lights them up as they are sung. In a file that
+is enhanced LRC, a `<mm:ss.xx>` before each word
+(`[00:12.00]<00:12.00>Night <00:12.40>drive`); from LRCLIB it is the
+word-timed lyrics it keeps as a Lyricsfile. A line without word times is
+followed line by line, as before.
 
 Lyrics that are only "[Instrumental]", as taggers and some of LRCLIB's
 write for a song without words, mark it instrumental, and in a file or
@@ -1199,6 +1206,9 @@ beside it, a last line saying where they were found
 
 What LRCLIB says is kept in the database: lyrics for good, that there are
 none for two weeks, and that it could not be reached for five minutes.
+Lyrics kept before word times were are asked for again once, one track
+every two seconds after the server starts, those played most lately first;
+lyrics that now have word times take the place of those kept.
 Lyrics in the music folder are read afresh each time, so editing an `.lrc`
 file shows at once.
 
@@ -1441,7 +1451,11 @@ its heart; shuffle, previous, play, next and repeat, over the seek bar, in
 the middle; and at its right, buttons for the panels beside the page
 (**Now playing**, with the cover large and an artist card; **Lyrics**;
 **Up next**; the **Listen party**, where there is room; and **Devices**),
-the volume, and the full-screen player. On a
+the volume, and the full-screen player. Pointing at the seek bar shows,
+over the pointer, the time there and the line of lyrics sung then, the word
+sung then in the accent (♪ between lines; the time alone without timed
+lyrics), and a click plays from that moment; dragging it shows where it is
+dragged to. On a
 phone, the mini
 player has the cover, the title, the heart and play, with how far along it
 is along its foot, and with other devices to play on, **Devices** (which on
@@ -1501,7 +1515,8 @@ player still in it, and closing the player does too. On a phone, it says
 what it is playing from and
 takes the cover's color; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek
-bar and controls are under it; and the **Listen party**, **Devices**,
+bar and controls are under it, and while a finger drags the seek bar the
+line of lyrics sung where it holds it takes the title's place; and the **Listen party**, **Devices**,
 **Lyrics** and **Up next** buttons at the foot, by the thumb, each show
 theirs in the cover's place, the rest of the player folding under it to
 make the room: the track's names on a line, play and next, and a line
@@ -1525,7 +1540,9 @@ The queue:
   first), to this track, and stays as set from one album to the next.
 - **Lyrics**, beside Up next. Timed lyrics follow the song in large type,
   the line being sung bright and the rest dimmed, and tapping a line plays
-  from it;
+  from it. Where it is known when each word is sung, the line's words light
+  up one by one as they are (at once where the system asks for less
+  movement);
   scrolling by hand leaves them where they are for a few seconds. Lyrics
   without times are shown as they are. Each says where it came from (see
   Lyrics, under the server). Lyrics once shown are kept on the device, and

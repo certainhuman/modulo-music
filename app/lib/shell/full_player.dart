@@ -10,6 +10,7 @@ import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favorite_button.dart';
+import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/cover_flight.dart';
@@ -19,6 +20,7 @@ import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/player_showing.dart';
 import 'package:modulo/shell/queue_pager.dart';
+import 'package:modulo/shell/lyrics_timing.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/shell/window_frame.dart';
@@ -637,12 +639,35 @@ class _Titles extends ConsumerWidget {
         child: around?.call(names) ?? names,
       );
     }
-    final title = Text(
-      current.track.title,
-      style: theme.textTheme.headlineSmall,
-      maxLines: lines,
-      overflow: TextOverflow.ellipsis,
-    );
+    // While a finger drags the seek bar, the line sung where it holds it,
+    // the word sung then in the accent, out from under the finger.
+    final seeking = ref.watch(seekingProvider);
+    final sung = seeking == null || current.isUpcoming
+        ? null
+        : LyricsTiming.previewAt(
+            ref.watch(lyricsProvider(current.track.id)).value?.lines,
+            seeking,
+          );
+    final title = sung == null
+        ? Text(
+            current.track.title,
+            style: theme.textTheme.headlineSmall,
+            maxLines: lines,
+            overflow: TextOverflow.ellipsis,
+          )
+        : Text.rich(
+            TextSpan(
+              children: LyricsTiming.spans(
+                sung.line,
+                sung.word,
+                ArtColorsScope.of(context)?.accent ??
+                    ModuloColors.of(context).accent,
+              ),
+            ),
+            style: theme.textTheme.headlineSmall,
+            maxLines: lines,
+            overflow: TextOverflow.ellipsis,
+          );
     final credits = LinkedText(
       playingParts(current),
       style: theme.textTheme.bodyLarge?.copyWith(

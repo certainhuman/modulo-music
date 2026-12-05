@@ -29,6 +29,33 @@ const _timed = {
   'source': 'lrclib',
 };
 
+/// [_timed] with the second line's word times, as a server that has them
+/// sends it.
+final _worded = {
+  ..._timed,
+  'lines': [
+    for (final line in _timed['lines']! as List<Map<String, Object>>)
+      line['time_ms'] == 5000
+          ? {
+              ...line,
+              'words': [
+                {'time_ms': 5000, 'text': 'An '},
+                {'time_ms': 5600, 'text': 'invented '},
+                {'time_ms': 6000, 'text': 'second '},
+                {'time_ms': 6400, 'text': 'line'},
+              ],
+            }
+          : line,
+  ],
+};
+
+/// How bright each word of the line [text] is, where it is drawn word by
+/// word.
+List<double> _brightness(WidgetTester tester, String text) {
+  final span = tester.widget<Text>(find.text(text)).textSpan! as TextSpan;
+  return [for (final word in span.children!) word.style!.color!.a];
+}
+
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(ModuloApp)));
 
@@ -38,14 +65,26 @@ Future<TestApp> _showLyrics(
   WidgetTester tester, {
   Map<String, dynamic>? lyrics,
   Size size = desktop,
+  bool motion = false,
 }) async {
   final server = FakeServer();
   if (lyrics != null) server.lyricsOf[paranoidAndroidTrackId] = lyrics;
-  final app = await pumpApp(tester, size, server: server);
+  final app = await pumpApp(tester, size, server: server, motion: motion);
+  // With movement, something may always be moving.
+  Future<void> settle() async {
+    if (!motion) {
+      await tester.pumpAndSettle();
+      return;
+    }
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+  }
+
   await tester.tap(find.text('OK Computer'));
-  await tester.pumpAndSettle();
+  await settle();
   await tester.tap(find.text('Paranoid Android'));
-  await tester.pumpAndSettle();
+  await settle();
   if (size == desktop) {
     await tester.tap(
       find.descendant(
@@ -56,7 +95,7 @@ Future<TestApp> _showLyrics(
   } else {
     await tester.tap(find.byType(NowPlayingBar));
   }
-  await tester.pumpAndSettle();
+  await settle();
   if (size == desktop) return app;
   await tester.tap(
     orPlayerIcon(
@@ -67,7 +106,7 @@ Future<TestApp> _showLyrics(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  await settle();
   return app;
 }
 
@@ -107,6 +146,82 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.engine.calls, contains('seek 12000'));
     expect(_sung(tester, 'An invented last line'), isTrue);
+  });
+
+  testWidgets('the words of the line being sung light up as they are sung, '
+      'and lines without word times are followed line by line', (tester) async {
+    final app = await _showLyrics(tester, lyrics: _worded);
+    app.engine.reportPosition(const Duration(milliseconds: 1500));
+    await tester.pumpAndSettle();
+    // No word times: the line is drawn whole.
+    expect(_sung(tester, 'An invented first line'), isTrue);
+    expect(
+      tester.widget<Text>(find.text('An invented first line')).data,
+      'An invented first line',
+    );
+
+    // A moment before it is sung, the line is the one sung, its words all
+    // still to come.
+    app.engine.reportPosition(const Duration(milliseconds: 4800));
+    await tester.pumpAndSettle();
+    expect(_sung(tester, 'An invented second line'), isTrue);
+    expect(_brightness(tester, 'An invented second line'), [
+      0.55,
+      0.55,
+      0.55,
+      0.55,
+    ]);
+
+    app.engine.reportPosition(const Duration(milliseconds: 5700));
+    await tester.pumpAndSettle();
+    expect(_brightness(tester, 'An invented second line'), [
+      1.0,
+      1.0,
+      0.55,
+      0.55,
+    ]);
+
+    // Between what the player says, the words go on lighting up in time.
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_brightness(tester, 'An invented second line'), [
+      1.0,
+      1.0,
+      1.0,
+      0.55,
+    ]);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_brightness(tester, 'An invented second line'), [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+    ]);
+
+    // Paused, they wait.
+    app.engine.reportPosition(const Duration(milliseconds: 5100));
+    await app.engine.pause();
+    await tester.pump(const Duration(seconds: 2));
+    expect(_brightness(tester, 'An invented second line'), [
+      1.0,
+      0.55,
+      0.55,
+      0.55,
+    ]);
+  });
+
+  testWidgets('with movement, a word sung lights up over a moment', (
+    tester,
+  ) async {
+    final app = await _showLyrics(tester, lyrics: _worded, motion: true);
+    app.engine.reportPosition(const Duration(milliseconds: 5000));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final [first, second, ...] = _brightness(tester, 'An invented second line');
+    expect(first, inExclusiveRange(0.55, 1.0));
+    expect(second, 0.55);
+    // And then it is lit.
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_brightness(tester, 'An invented second line').first, 1.0);
   });
 
   testWidgets('words alone are shown as they are', (tester) async {

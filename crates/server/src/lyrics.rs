@@ -8,6 +8,11 @@
 //! that there are none for two weeks. LRCLIB is asked by title, artist,
 //! album and length first, as it suggests, and failing that searched by
 //! title and artist, taking a match of about the same length.
+//!
+//! Where lyrics say when each word is sung, that is kept too: in enhanced
+//! LRC (`<mm:ss.xx>` before each word) in a file, and in LRCLIB's word-timed
+//! lyrics, which come in a Lyricsfile (YAML). Lyrics kept from LRCLIB before
+//! word times were are asked for again, gently, as the server starts.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -41,6 +46,20 @@ const LENGTH_SLACK: f64 = 3.0;
 pub struct Line {
     pub time_ms: u64,
     /// Empty for a pause.
+    pub text: String,
+    /// When each word is sung, where that is known. Together their texts
+    /// are the line's. Left out of the API where it is not known, as it
+    /// was before word times were kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<Word>>,
+}
+
+/// One word of a line, and when it is sung.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Word {
+    pub time_ms: u64,
+    /// As written, with any space after it, so that a line's words make up
+    /// its text.
     pub text: String,
 }
 
@@ -160,8 +179,10 @@ fn plain_of(lines: &[Line]) -> String {
 }
 
 /// The timed lines of LRC text, in time order: `[mm:ss.xx]words`, a line
-/// sung more than once having several times. Tags such as `[ar:...]` and
-/// the word timings of enhanced LRC (`<mm:ss.xx>`) are left out.
+/// sung more than once having several times. Tags such as `[ar:...]` are
+/// left out. Enhanced LRC's word times (`<mm:ss.xx>` before a word) give
+/// the line its [`Line::words`]; for a line sung more than once, they are
+/// taken to be the first time's, and moved along for the others.
 pub fn parse_lrc(text: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     for raw in text.lines() {
@@ -177,19 +198,159 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
             }
             rest = &after[end + 1..];
         }
-        if times.is_empty() {
+        let Some(&first) = times.iter().min() else {
             continue;
-        }
-        let text = strip_word_times(rest).trim().to_owned();
+        };
+        let (text, words) = words_of(rest, first);
         for time_ms in times {
+            let words = words.as_ref().map(|words| {
+                words
+                    .iter()
+                    .map(|word| Word {
+                        time_ms: word.time_ms + (time_ms - first),
+                        text: word.text.clone(),
+                    })
+                    .collect()
+            });
             lines.push(Line {
                 time_ms,
                 text: text.clone(),
+                words,
             });
         }
     }
     lines.sort_by_key(|line| line.time_ms);
     lines
+}
+
+/// A line of enhanced LRC after its time, sung from `line_ms`, as its text
+/// and its words: each `<mm:ss.xx>` starts a word, and anything before the
+/// first is a word sung at the line's own time. `None` for the words when
+/// there are no word times.
+fn words_of(rest: &str, line_ms: u64) -> (String, Option<Vec<Word>>) {
+    let mut pieces = Vec::new();
+    let mut time_ms = line_ms;
+    let mut text = String::new();
+    let mut timed = false;
+    let mut rest = rest;
+    while let Some(start) = rest.find('<') {
+        text.push_str(&rest[..start]);
+        let tag = rest[start + 1..]
+            .find('>')
+            .and_then(|end| Some((end, parse_time(&rest[start + 1..start + 1 + end])?)));
+        match tag {
+            Some((end, at)) => {
+                pieces.push((time_ms, std::mem::take(&mut text)));
+                time_ms = at;
+                timed = true;
+                rest = &rest[start + end + 2..];
+            }
+            None => {
+                text.push('<');
+                rest = &rest[start + 1..];
+            }
+        }
+    }
+    text.push_str(rest);
+    pieces.push((time_ms, text));
+    if !timed {
+        let (_, text) = pieces.pop().unwrap_or_default();
+        return (text.trim().to_owned(), None);
+    }
+    let words = words_from(pieces);
+    let text = words
+        .as_deref()
+        .map(|words| words.iter().map(|word| word.text.as_str()).collect())
+        .unwrap_or_default();
+    (text, words)
+}
+
+/// Words from what is sung when: one that is only space joins the word
+/// before it, and the line's first and last words lose the space at their
+/// ends, so that together the words make up the line's text. `None` when
+/// that leaves none.
+fn words_from(pieces: impl IntoIterator<Item = (u64, String)>) -> Option<Vec<Word>> {
+    let mut words: Vec<Word> = Vec::new();
+    for (time_ms, text) in pieces {
+        if text.trim().is_empty() {
+            if let Some(last) = words.last_mut() {
+                last.text.push_str(&text);
+            }
+            continue;
+        }
+        let text = if words.is_empty() {
+            text.trim_start().to_owned()
+        } else {
+            text
+        };
+        words.push(Word { time_ms, text });
+    }
+    if let Some(last) = words.last_mut() {
+        last.text.truncate(last.text.trim_end().len());
+    }
+    (!words.is_empty()).then_some(words)
+}
+
+/// The lines of a Lyricsfile, the YAML LRCLIB keeps lyrics in, where they
+/// say when each word is sung: each line's `start_ms` and `text`, and its
+/// `words`, each with its own. `None` where a line has no time, or none
+/// has words, which LRCLIB's line-timed lyrics say as well.
+fn lines_of_lyricsfile(text: &str) -> Option<Vec<Line>> {
+    use yaml_rust2::{Yaml, YamlLoader};
+    fn ms(value: &Yaml) -> Option<u64> {
+        match value {
+            Yaml::Integer(ms) => u64::try_from(*ms).ok(),
+            Yaml::Real(_) => value.as_f64().filter(|ms| *ms >= 0.0).map(|ms| ms as u64),
+            _ => None,
+        }
+    }
+    let documents = YamlLoader::load_from_str(text).ok()?;
+    let mut lines = Vec::new();
+    for line in documents.first()?["lines"].as_vec()? {
+        let time_ms = ms(&line["start_ms"])?;
+        let words = line["words"].as_vec().and_then(|words| {
+            words_from(words.iter().filter_map(|word| {
+                Some((ms(&word["start_ms"])?, word["text"].as_str()?.to_owned()))
+            }))
+        });
+        let text = match &words {
+            Some(words) => words.iter().map(|word| word.text.as_str()).collect(),
+            None => line["text"].as_str().unwrap_or_default().trim().to_owned(),
+        };
+        lines.push(Line {
+            time_ms,
+            text,
+            words,
+        });
+    }
+    if !lines.iter().any(|line| line.words.is_some()) {
+        return None;
+    }
+    lines.sort_by_key(|line| line.time_ms);
+    Some(lines)
+}
+
+/// Lines as LRC, with enhanced LRC's word times where they are known: how
+/// they are kept in the database.
+fn lrc_of(lines: &[Line]) -> String {
+    fn time(ms: u64) -> String {
+        format!("{:02}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
+    }
+    lines
+        .iter()
+        .map(|line| match &line.words {
+            Some(words) => format!(
+                "[{}]{}",
+                time(line.time_ms),
+                words
+                    .iter()
+                    .map(|word| format!("<{}>{}", time(word.time_ms), word.text))
+                    .collect::<String>()
+            ),
+            None => format!("[{}]{}", time(line.time_ms), line.text),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// `mm:ss`, `mm:ss.x`, `mm:ss.xx` or `mm:ss.xxx`, in milliseconds.
@@ -208,25 +369,6 @@ fn parse_time(text: &str) -> Option<u64> {
         _ => fraction[..3].parse::<u64>().ok()?,
     };
     Some(minutes * 60_000 + whole * 1000 + fraction_ms)
-}
-
-fn strip_word_times(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('<') {
-        out.push_str(&rest[..start]);
-        match rest[start..].find('>') {
-            Some(end) if parse_time(&rest[start + 1..start + end]).is_some() => {
-                rest = &rest[start + end + 1..];
-            }
-            _ => {
-                out.push('<');
-                rest = &rest[start + 1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 fn unix_now() -> i64 {
@@ -262,6 +404,12 @@ struct Record {
     plain_lyrics: Option<String>,
     #[serde(default)]
     synced_lyrics: Option<String>,
+    /// Whether [`Self::lyricsfile`] says when each word is sung.
+    #[serde(default)]
+    has_word_sync: bool,
+    /// The lyrics as LRCLIB keeps them (YAML), word times and all.
+    #[serde(default)]
+    lyricsfile: Option<String>,
 }
 
 impl Record {
@@ -484,31 +632,18 @@ impl Lyrics {
     }
 
     async fn keep(&self, id: Uuid, found: Option<&Found>) -> Result<(), sqlx::Error> {
-        let synced = found.and_then(|found| found.lines.as_ref()).map(|lines| {
-            lines
-                .iter()
-                .map(|line| {
-                    let ms = line.time_ms;
-                    format!(
-                        "[{:02}:{:02}.{:02}]{}",
-                        ms / 60_000,
-                        ms / 1000 % 60,
-                        ms % 1000 / 10,
-                        line.text
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        });
+        let synced = found.and_then(|found| found.lines.as_deref()).map(lrc_of);
         sqlx::query(
-            "INSERT INTO lyrics (track_id, synced, plain, instrumental, source, fetched_at)
-             VALUES (?, ?, ?, ?, ?, ?)
+            "INSERT INTO lyrics
+                 (track_id, synced, plain, instrumental, source, fetched_at, words_asked)
+             VALUES (?, ?, ?, ?, ?, ?, 1)
              ON CONFLICT (track_id) DO UPDATE SET
                  synced = excluded.synced,
                  plain = excluded.plain,
                  instrumental = excluded.instrumental,
                  source = excluded.source,
-                 fetched_at = excluded.fetched_at",
+                 fetched_at = excluded.fetched_at,
+                 words_asked = 1",
         )
         .bind(id)
         .bind(synced)
@@ -519,6 +654,58 @@ impl Lyrics {
         .execute(&self.db)
         .await?;
         Ok(())
+    }
+
+    /// Asks LRCLIB again for lyrics kept before word times were, one track
+    /// at a time with `pause` between, those played most lately first.
+    /// Lyrics that now say when each word is sung take the place of those
+    /// kept; otherwise what is kept stays, and is not asked about again.
+    /// Stops at the first failure to reach LRCLIB, to go on when the server
+    /// next starts. Says how many tracks gained word times.
+    pub async fn ask_again_for_words(&self, pause: Duration) -> Result<u32, String> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT l.track_id FROM lyrics l
+             WHERE l.source = 'lrclib' AND l.words_asked = 0
+               AND (l.synced IS NOT NULL OR l.plain IS NOT NULL)
+             ORDER BY (SELECT MAX(p.played_at) FROM play p WHERE p.track_id = l.track_id)
+                 DESC NULLS LAST",
+        )
+        .fetch_all(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
+        let mut gained = 0;
+        for (index, id) in ids.into_iter().enumerate() {
+            if index > 0 {
+                tokio::time::sleep(pause).await;
+            }
+            if self.lrclib().is_none() {
+                break;
+            }
+            let Some(wanted) = self.wanted(id).await.map_err(|error| error.to_string())? else {
+                continue;
+            };
+            let found = self.ask_lrclib(&wanted).await?;
+            let worded = found.as_ref().is_some_and(|found| {
+                found
+                    .lines
+                    .iter()
+                    .flatten()
+                    .any(|line| line.words.is_some())
+            });
+            if worded {
+                self.keep(id, found.as_ref())
+                    .await
+                    .map_err(|error| error.to_string())?;
+                gained += 1;
+            } else {
+                sqlx::query("UPDATE lyrics SET words_asked = 1 WHERE track_id = ?")
+                    .bind(id)
+                    .execute(&self.db)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(gained)
     }
 
     /// Asks LRCLIB. `Ok(None)` when it has nothing.
@@ -557,11 +744,13 @@ impl Lyrics {
             // Without a length to go by, any will do.
             _ => true,
         };
+        // Word-timed first, then line-timed: the first of the best.
         let best = records
             .iter()
             .filter(near)
             .filter(|record| record.has_words())
-            .max_by_key(|record| record.synced_lyrics.is_some())
+            .rev()
+            .max_by_key(|record| (record.has_word_sync, record.synced_lyrics.is_some()))
             .or_else(|| {
                 records
                     .iter()
@@ -593,9 +782,17 @@ impl Lyrics {
     }
 }
 
+/// What LRCLIB said: its word-timed lyrics where it has them, and
+/// otherwise its line-timed ones.
 fn found_from_record(record: Record) -> Option<Found> {
-    found_from(
-        record.synced_lyrics,
+    let worded = record
+        .lyricsfile
+        .as_deref()
+        .filter(|_| record.has_word_sync)
+        .and_then(lines_of_lyricsfile);
+    let lines = worded.or_else(|| record.synced_lyrics.as_deref().map(parse_lrc));
+    found_from_lines(
+        lines,
         record.plain_lyrics,
         record.instrumental,
         Source::Lrclib,
@@ -608,10 +805,21 @@ fn found_from(
     instrumental: bool,
     source: Source,
 ) -> Option<Found> {
-    let lines = synced
-        .as_deref()
-        .map(parse_lrc)
-        .filter(|lines| !lines.is_empty());
+    found_from_lines(
+        synced.as_deref().map(parse_lrc),
+        plain,
+        instrumental,
+        source,
+    )
+}
+
+fn found_from_lines(
+    lines: Option<Vec<Line>>,
+    plain: Option<String>,
+    instrumental: bool,
+    source: Source,
+) -> Option<Found> {
+    let lines = lines.filter(|lines| !lines.is_empty());
     let plain = plain
         .map(|plain| plain.trim().to_owned())
         .filter(|plain| !plain.is_empty())
@@ -644,6 +852,22 @@ mod tests {
         Line {
             time_ms,
             text: text.to_owned(),
+            words: None,
+        }
+    }
+
+    fn word(time_ms: u64, text: &str) -> Word {
+        Word {
+            time_ms,
+            text: text.to_owned(),
+        }
+    }
+
+    fn sung(time_ms: u64, words: Vec<Word>) -> Line {
+        Line {
+            time_ms,
+            text: words.iter().map(|word| word.text.as_str()).collect(),
+            words: Some(words),
         }
     }
 
@@ -655,7 +879,7 @@ mod tests {
             parse_lrc(text),
             [
                 line(12_300, "First"),
-                line(30_123, "Second word"),
+                sung(30_123, vec![word(30_200, "Second "), word(31_000, "word")]),
                 line(40_000, ""),
                 line(62_500, "Third"),
             ]
@@ -667,6 +891,130 @@ mod tests {
         assert_eq!(
             parse_lrc("[00:10.00][01:10.00]Again"),
             [line(10_000, "Again"), line(70_000, "Again")]
+        );
+        // Its word times are the first time's, moved along for the second.
+        assert_eq!(
+            parse_lrc("[01:10.00][00:10.00]<00:10.00>Once <00:10.50>more"),
+            [
+                sung(10_000, vec![word(10_000, "Once "), word(10_500, "more")]),
+                sung(70_000, vec![word(70_000, "Once "), word(70_500, "more")]),
+            ]
+        );
+    }
+
+    #[test]
+    fn enhanced_lrc_words_make_up_their_line() {
+        // Words before the first time are sung at the line's; a time with
+        // nothing after it ends the last word; space alone joins the word
+        // before; something in angle brackets that is no time is words.
+        assert_eq!(
+            parse_lrc("[00:05.00] Hello <00:06.00>big<00:06.40> <00:07.00>a<b> world <00:08.00>"),
+            [sung(
+                5_000,
+                vec![
+                    word(5_000, "Hello "),
+                    word(6_000, "big "),
+                    word(7_000, "a<b> world")
+                ]
+            )]
+        );
+        assert_eq!(
+            parse_lrc("[00:05.00]<00:05.00>  <00:06.00>"),
+            [line(5_000, "")]
+        );
+    }
+
+    #[test]
+    fn lines_are_kept_as_enhanced_lrc_and_read_back_the_same() {
+        let lines = vec![
+            sung(
+                9_330,
+                vec![
+                    word(9_330, "I "),
+                    word(10_345, "hate "),
+                    word(12_110, "you"),
+                ],
+            ),
+            line(15_000, ""),
+            line(61_007, "A line without word times"),
+        ];
+        let kept = lrc_of(&lines);
+        assert_eq!(
+            kept,
+            "[00:09.330]<00:09.330>I <00:10.345>hate <00:12.110>you\n[00:15.000]\n\
+             [01:01.007]A line without word times"
+        );
+        assert_eq!(parse_lrc(&kept), lines);
+    }
+
+    #[test]
+    fn a_lyricsfile_s_words_are_read_with_their_times() {
+        let yaml = "version: '1.0'\nmetadata:\n  title: A song\n  duration_ms: 230000\n\
+                    lines:\n\
+                    - text: Invented words here\n  start_ms: 9330\n  end_ms: 15330\n  words:\n\
+                    \x20 - text: 'Invented '\n    start_ms: 9330\n\
+                    \x20 - text: 'words '\n    start_ms: 10340\n\
+                    \x20 - text: here\n    start_ms: 12110\n\
+                    - text: ''\n  start_ms: 16000\n\
+                    - text: That's all\n  start_ms: 20580\n";
+        assert_eq!(
+            lines_of_lyricsfile(yaml),
+            Some(vec![
+                sung(
+                    9_330,
+                    vec![
+                        word(9_330, "Invented "),
+                        word(10_340, "words "),
+                        word(12_110, "here")
+                    ]
+                ),
+                line(16_000, ""),
+                line(20_580, "That's all"),
+            ])
+        );
+        // Without any word, or with a line without its time, it says
+        // nothing LRC does not.
+        assert_eq!(
+            lines_of_lyricsfile("lines:\n- text: Words\n  start_ms: 100\n"),
+            None
+        );
+        assert_eq!(
+            lines_of_lyricsfile(
+                "lines:\n- text: Words\n  words:\n  - text: Words\n    start_ms: 100\n"
+            ),
+            None
+        );
+        assert_eq!(lines_of_lyricsfile("lines: [unclosed"), None);
+    }
+
+    #[test]
+    fn lrclib_s_word_times_come_before_its_line_times() {
+        let record = |has_word_sync| Record {
+            duration: Some(230.0),
+            instrumental: false,
+            plain_lyrics: Some("Invented\nWords".into()),
+            synced_lyrics: Some("[00:01.00]Invented\n[00:02.00]Words".into()),
+            has_word_sync,
+            lyricsfile: Some(
+                "lines:\n- text: Invented\n  start_ms: 1000\n  words:\n  - text: Invented\n    \
+                 start_ms: 1100\n- text: Words\n  start_ms: 2000\n"
+                    .into(),
+            ),
+        };
+        let worded = found_from_record(record(true)).unwrap();
+        assert_eq!(
+            worded.lines,
+            Some(vec![
+                sung(1_000, vec![word(1_100, "Invented")]),
+                line(2_000, "Words")
+            ])
+        );
+        assert_eq!(worded.plain.as_deref(), Some("Invented\nWords"));
+        // A Lyricsfile LRCLIB does not say is word-timed is not looked in.
+        let timed = found_from_record(record(false)).unwrap();
+        assert_eq!(
+            timed.lines,
+            Some(vec![line(1_000, "Invented"), line(2_000, "Words")])
         );
     }
 

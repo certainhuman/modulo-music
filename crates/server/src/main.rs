@@ -173,6 +173,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     metadata.apply().await?;
     discovery.start();
 
+    // Lyrics kept from LRCLIB before word times were are asked for again,
+    // one at a time, while the server serves.
+    {
+        let lyrics = Arc::clone(&lyrics);
+        tokio::spawn(async move {
+            match lyrics
+                .ask_again_for_words(std::time::Duration::from_secs(2))
+                .await
+            {
+                Ok(0) => {}
+                Ok(gained) => tracing::info!(gained, "found when each word is sung in lyrics kept"),
+                Err(error) => tracing::info!(%error, "could not ask LRCLIB again for word times"),
+            }
+        });
+    }
+
     // Songs added on their own before their albums were remembered learn
     // them now, at MusicBrainz's pace, while the server serves.
     {

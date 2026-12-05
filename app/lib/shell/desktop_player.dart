@@ -1356,7 +1356,7 @@ class _Foot extends ConsumerWidget {
                           const TransportControls(),
                           if (wide) const RepeatButton(size: 20),
                           const SizedBox(width: Space.lg),
-                          const Expanded(child: SeekBar()),
+                          const Expanded(child: SeekBar(large: true)),
                           const SizedBox(width: Space.lg),
                           // The player's own.
                           const StageLyricsButton(),

@@ -11,6 +11,7 @@ use crate::musicbrainz::model::{
     ArtistCredit, Recording, RecordingRelease, RecordingReleaseGroup, Release, ReleaseSummary,
 };
 use crate::musicbrainz::{self, MusicBrainz};
+use crate::names;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
@@ -179,12 +180,40 @@ pub fn recordings_of(release: &Release) -> Vec<Recording> {
         .collect()
 }
 
+/// Words in an edition's title or disambiguation that make it a censored
+/// one, besides the takes [`names::stripped_takes`] knows.
+const CENSORED: &[&str] = &["clean", "edited", "censored"];
+
+/// What makes an edition another take of the album than the one most
+/// people know, as its title or disambiguation says: "instrumental",
+/// "a cappella", "karaoke", "clean".
+fn edition_marks(edition: &ReleaseSummary) -> Vec<&'static str> {
+    let text = format!(
+        "{} {}",
+        edition.title,
+        edition.disambiguation.as_deref().unwrap_or_default()
+    );
+    let folded = format!(" {} ", names::key(&text));
+    let mut marks = names::stripped_takes(&text);
+    marks.extend(
+        CENSORED
+            .iter()
+            .filter(|word| folded.contains(&format!(" {word} ")))
+            .copied(),
+    );
+    marks
+}
+
 /// Picks the edition that best stands for the album as most people know it.
 ///
-/// Official editions are preferred. Among those, the most common track count
-/// identifies the standard edition (rather than a deluxe reissue or a box
-/// set), with ties going to the shorter one. Of the editions with that track
-/// count, the earliest wins, and an exact date beats a vaguer one.
+/// Official editions are preferred, and of those the album itself over an
+/// instrumental, a cappella, karaoke or clean edition: MusicBrainz often
+/// files those with it. A word every edition has does not count, being the
+/// album's own, as with an album of instrumentals. Among what is left, the
+/// most common track count identifies the standard edition (rather than a
+/// deluxe reissue or a box set), with ties going to the shorter one. Of the
+/// editions with that track count, the earliest wins, and an exact date
+/// beats a vaguer one.
 fn choose_release(editions: &[ReleaseSummary]) -> Option<&ReleaseSummary> {
     let with_tracks = || editions.iter().filter(|edition| edition.track_count() > 0);
     let official = || with_tracks().filter(|edition| edition.status.as_deref() == Some("Official"));
@@ -193,6 +222,22 @@ fn choose_release(editions: &[ReleaseSummary]) -> Option<&ReleaseSummary> {
     } else {
         with_tracks().collect()
     };
+
+    // An edition is plain if every mark it has, every edition has.
+    let marks: Vec<Vec<&str>> = candidates
+        .iter()
+        .map(|edition| edition_marks(edition))
+        .collect();
+    let plain: Vec<&ReleaseSummary> = candidates
+        .iter()
+        .zip(&marks)
+        .filter(|(_, own)| {
+            own.iter()
+                .all(|mark| marks.iter().all(|other| other.contains(mark)))
+        })
+        .map(|(edition, _)| *edition)
+        .collect();
+    let candidates = if plain.is_empty() { candidates } else { plain };
 
     let mut editions_by_track_count: BTreeMap<u32, usize> = BTreeMap::new();
     for edition in &candidates {
@@ -321,8 +366,21 @@ mod tests {
     use crate::musicbrainz::model::MediumSummary;
 
     fn edition(id: u128, status: Option<&str>, date: Option<&str>, tracks: u32) -> ReleaseSummary {
+        named(id, "Album", None, status, date, tracks)
+    }
+
+    fn named(
+        id: u128,
+        title: &str,
+        disambiguation: Option<&str>,
+        status: Option<&str>,
+        date: Option<&str>,
+        tracks: u32,
+    ) -> ReleaseSummary {
         ReleaseSummary {
             id: Uuid::from_u128(id),
+            title: title.to_owned(),
+            disambiguation: disambiguation.map(str::to_owned),
             status: status.map(str::to_owned),
             date: date.map(str::to_owned),
             media: vec![MediumSummary {
@@ -380,6 +438,165 @@ mod tests {
             edition(2, None, Some("1990-01-01"), 9),
         ];
         assert_eq!(chosen(&bootlegs_only), Some(2));
+    }
+
+    #[test]
+    fn the_album_itself_is_chosen_over_an_earlier_instrumental_edition() {
+        // Black Hole Superette, as MusicBrainz files it: the instrumentals
+        // came out a day before the album, with as many tracks.
+        let editions = [
+            named(
+                1,
+                "Black Hole Superette Instrumentals",
+                None,
+                Some("Official"),
+                Some("2025-05-29"),
+                18,
+            ),
+            named(
+                2,
+                "Black Hole Superette",
+                None,
+                Some("Official"),
+                Some("2025-05-30"),
+                18,
+            ),
+            named(
+                3,
+                "Black Hole Superette",
+                None,
+                Some("Official"),
+                Some("2025-05-30"),
+                18,
+            ),
+        ];
+        assert_eq!(chosen(&editions), Some(2));
+    }
+
+    #[test]
+    fn a_cappella_karaoke_and_clean_editions_give_way_to_the_album() {
+        for (title, disambiguation) in [
+            ("Album (A Cappella)", None),
+            ("Album (Acapellas)", None),
+            ("Album (Karaoke Version)", None),
+            ("Album", Some("clean")),
+            ("Album", Some("edited version")),
+            ("Album (Clean)", None),
+            ("Album", Some("instrumental")),
+        ] {
+            let editions = [
+                named(
+                    1,
+                    title,
+                    disambiguation,
+                    Some("Official"),
+                    Some("2001-01-01"),
+                    10,
+                ),
+                named(2, "Album", None, Some("Official"), Some("2001-01-02"), 10),
+                named(
+                    3,
+                    "Album",
+                    Some("explicit"),
+                    Some("Official"),
+                    Some("2001-02-01"),
+                    10,
+                ),
+            ];
+            assert_eq!(chosen(&editions), Some(2), "{title} {disambiguation:?}");
+        }
+    }
+
+    #[test]
+    fn the_standard_track_count_is_found_among_the_albums_own_editions() {
+        // Three instrumental editions of 13 tracks would outnumber the
+        // album's two of 12.
+        let editions = [
+            named(
+                1,
+                "Album Instrumentals",
+                None,
+                Some("Official"),
+                Some("2001"),
+                13,
+            ),
+            named(
+                2,
+                "Album Instrumentals",
+                None,
+                Some("Official"),
+                Some("2002"),
+                13,
+            ),
+            named(
+                3,
+                "Album Instrumentals",
+                None,
+                Some("Official"),
+                Some("2003"),
+                13,
+            ),
+            named(4, "Album", None, Some("Official"), Some("2004"), 12),
+            named(5, "Album", None, Some("Official"), Some("2005"), 12),
+        ];
+        assert_eq!(chosen(&editions), Some(4));
+    }
+
+    #[test]
+    fn an_album_of_instrumentals_keeps_its_own_editions() {
+        // What every edition is called is the album's own name, even
+        // "instrumentals" or "clean"; only an edition that adds to it is
+        // another take.
+        let instrumentals = [
+            named(
+                1,
+                "Beats Instrumentals",
+                None,
+                Some("Official"),
+                Some("2010-01-02"),
+                12,
+            ),
+            named(
+                2,
+                "Beats Instrumentals",
+                Some("clean"),
+                Some("Official"),
+                Some("2010-01-01"),
+                12,
+            ),
+        ];
+        assert_eq!(chosen(&instrumentals), Some(1));
+        let called_clean = [
+            named(1, "Clean", None, Some("Official"), Some("2018-03-02"), 11),
+            named(2, "Clean", None, Some("Official"), Some("2018-03-01"), 11),
+        ];
+        assert_eq!(chosen(&called_clean), Some(2));
+        // An album with nothing but another take of itself still has one.
+        let only_instrumental = [named(
+            1,
+            "Album (Instrumental)",
+            None,
+            Some("Official"),
+            Some("2001"),
+            9,
+        )];
+        assert_eq!(chosen(&only_instrumental), Some(1));
+    }
+
+    #[test]
+    fn an_official_instrumental_edition_beats_a_bootleg_of_the_album() {
+        let editions = [
+            named(1, "Album", None, Some("Bootleg"), Some("2000"), 10),
+            named(
+                2,
+                "Album (Instrumental)",
+                None,
+                Some("Official"),
+                Some("2001"),
+                10,
+            ),
+        ];
+        assert_eq!(chosen(&editions), Some(2));
     }
 
     #[test]

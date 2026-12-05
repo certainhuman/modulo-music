@@ -83,6 +83,40 @@ pub const UNWANTED: &[&str] = &[
     "lesson",
 ];
 
+/// Takes of a song without its voice, or with nothing but its voice, each
+/// spelling with the take it names: the same length as the song and with
+/// its title, so told apart by these words alone.
+const STRIPPED: &[(&str, &str)] = &[
+    ("instrumental", "instrumental"),
+    ("instrumentals", "instrumental"),
+    ("inst", "instrumental"),
+    ("off vocal", "instrumental"),
+    ("backing track", "instrumental"),
+    ("no vocals", "instrumental"),
+    ("without vocals", "instrumental"),
+    ("acapella", "a cappella"),
+    ("acapellas", "a cappella"),
+    ("acappella", "a cappella"),
+    ("a capella", "a cappella"),
+    ("a cappella", "a cappella"),
+    ("vocals only", "a cappella"),
+    ("karaoke", "karaoke"),
+];
+
+/// The takes without the voice, or with only it, that `text` names
+/// ("instrumental", "a cappella", "karaoke"), each once, in a fixed order.
+pub fn stripped_takes(text: &str) -> Vec<&'static str> {
+    let folded = format!(" {} ", key(text));
+    let mut takes: Vec<&'static str> = STRIPPED
+        .iter()
+        .filter(|(spelling, _)| folded.contains(&format!(" {spelling} ")))
+        .map(|(_, take)| *take)
+        .collect();
+    takes.sort_unstable();
+    takes.dedup();
+    takes
+}
+
 /// A song's title and artist, as an upload's name and channel give them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
@@ -455,6 +489,30 @@ mod tests {
         assert!(versions("Creep").is_empty());
         assert_eq!(unwanted_in("Song (Sped Up)"), ["sped up"]);
         assert_eq!(unwanted_in("Song (slowed + reverb)"), ["slowed", "reverb"]);
+    }
+
+    #[test]
+    fn takes_without_the_voice_are_named_however_they_are_spelled() {
+        for title in [
+            "Secret Knock (Instrumental)",
+            "Secret Knock - instrumental",
+            "Black Hole Superette Instrumentals",
+            "Secret Knock (Inst.)",
+            "Secret Knock (Off Vocal)",
+        ] {
+            assert_eq!(stripped_takes(title), ["instrumental"], "{title}");
+        }
+        assert_eq!(stripped_takes("Song (Acapella)"), ["a cappella"]);
+        assert_eq!(stripped_takes("Song [A Cappella]"), ["a cappella"]);
+        assert_eq!(stripped_takes("Song (Karaoke Version)"), ["karaoke"]);
+        assert_eq!(
+            stripped_takes("Song (Instrumental) (Karaoke)"),
+            ["instrumental", "karaoke"]
+        );
+        // Words that merely contain one are not it.
+        assert!(stripped_takes("Instrumentalist").is_empty());
+        assert!(stripped_takes("Institution").is_empty());
+        assert!(stripped_takes("Secret Knock").is_empty());
     }
 
     #[test]

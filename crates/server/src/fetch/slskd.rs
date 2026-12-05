@@ -27,7 +27,7 @@ use tokio::time::Instant;
 
 use super::downloaded::{arrived, copy_into, last_part, quality_of};
 use super::progress::{self, Patience, Report};
-use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted, words};
+use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted, another_take, words};
 
 /// The provider key of audio fetched from Soulseek.
 pub const PROVIDER: &str = "soulseek";
@@ -496,7 +496,7 @@ impl Source for Slskd {
                 Some(album) => self
                     .search_album(&format!("{} {album}", wanted.artist))
                     .await
-                    .map(|responses| in_folders(&responses, &wanted.title))
+                    .map(|responses| in_folders(&responses, wanted))
                     .unwrap_or_default(),
                 None => Vec::new(),
             };
@@ -510,6 +510,7 @@ impl Source for Slskd {
                         response
                             .files
                             .iter()
+                            .filter(|file| !another_take(wanted, folder_and_name(&file.filename)))
                             .filter_map(move |file| candidate(response, file))
                     })
                     .collect();
@@ -666,10 +667,12 @@ fn candidate(response: &Response, file: &ResponseFile) -> Option<(Rank, Candidat
 
 /// The track among the folders an album's search found: in each folder,
 /// the audio file whose name has every word of the track's title, and of
-/// several, the shortest name ("Victory" before "Victory (Reprise)").
-fn in_folders(responses: &[Response], title: &str) -> Vec<(Rank, Candidate)> {
-    let wanted: Vec<String> = words(title).collect();
-    if wanted.is_empty() {
+/// several, the shortest name ("Victory" before "Victory (Reprise)"). A
+/// file that its name or its folder's says is [`another_take`] of the
+/// track, as the instrumentals of its album are, is not it.
+fn in_folders(responses: &[Response], wanted: &Wanted) -> Vec<(Rank, Candidate)> {
+    let title: Vec<String> = words(&wanted.title).collect();
+    if title.is_empty() {
         return Vec::new();
     }
     let mut found = Vec::new();
@@ -678,7 +681,9 @@ fn in_folders(responses: &[Response], title: &str) -> Vec<(Rank, Candidate)> {
         for file in &response.files {
             let name = last_part(&file.filename);
             let theirs: Vec<String> = words(name).collect();
-            if !wanted.iter().all(|word| theirs.contains(word)) {
+            if !title.iter().all(|word| theirs.contains(word))
+                || another_take(wanted, folder_and_name(&file.filename))
+            {
                 continue;
             }
             let Some(offered) = candidate(response, file) else {
@@ -695,6 +700,19 @@ fn in_folders(responses: &[Response], title: &str) -> Vec<(Rank, Candidate)> {
         found.extend(by_folder.into_values().map(|(_, offered)| offered));
     }
     found
+}
+
+/// The end of a shared file's path that says what it is: its folder and
+/// its name, as "Album (Instrumentals)\01 Song.flac". Folders above it
+/// are the sharer's own sorting.
+fn folder_and_name(path: &str) -> &str {
+    let name = last_part(path);
+    let folder = &path[..path.len() - name.len()];
+    let above = folder
+        .trim_end_matches(['/', '\\'])
+        .rfind(['/', '\\'])
+        .map_or(0, |at| at + 1);
+    &path[above..]
 }
 
 /// A Soulseek username as one segment of a URL path.

@@ -384,6 +384,26 @@ async fn copies_that_are_not_as_long_or_not_better_are_thrown_away() {
 }
 
 #[tokio::test]
+async fn an_instrumental_is_not_taken_for_the_song_however_good_it_is() {
+    let source = Offering::new(vec![
+        offer("Instrumental", flac(), Delivers::Lossless),
+        offer("Karaoke Version", flac(), Delivers::Lossless),
+        offer("a cappella", flac(), Delivers::Lossless),
+        offer("flac", flac(), Delivers::Lossless),
+    ]);
+    let setup = setup(vec![source.clone()]).await;
+    setup.request().await;
+
+    setup.fetcher.run_next_upgrade().await.unwrap();
+
+    assert_eq!(source.fetched(), ["flac"]);
+    let status = setup.status().await;
+    assert_eq!(status["state"], "done");
+    // They are still offered, for a person to choose.
+    assert_eq!(status["offers"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
 async fn when_nothing_is_better_the_request_fails_and_says_so() {
     let source = Offering::new(vec![offer("mp3-64", mp3(1), Delivers::Lossy)]);
     let setup = setup(vec![source.clone()]).await;

@@ -111,6 +111,13 @@ pub(super) struct ReleaseGroupBrowse {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReleaseSummary {
     pub id: Uuid,
+    /// The edition's own title, which may say what it is, as "Black Hole
+    /// Superette Instrumentals" does.
+    #[serde(default)]
+    pub title: String,
+    /// What tells it from the album's other editions, such as "clean".
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub disambiguation: Option<String>,
     /// Official, Promotion, Bootleg, ...
     #[serde(default)]
     pub status: Option<String>,

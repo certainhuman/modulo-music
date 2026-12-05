@@ -144,6 +144,121 @@ async fn search_results_are_ranked_lossless_first_and_only_audio_counts() {
     );
 }
 
+/// A search that finds Secret Knock four times: in a folder of the album's
+/// instrumentals, named as its instrumental, as the song, and as the song
+/// in the album's folder under a sharer's own folder of instrumentals.
+async fn mount_secret_knock_search(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/api/v0/searches"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "search-2", "state": "InProgress", "isComplete": false
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v0/searches/search-2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "search-2", "state": "Completed", "isComplete": true,
+            "endedAt": "2026-12-04T19:32:50Z"
+        })))
+        .mount(server)
+        .await;
+    let file = |name: &str, extension: &str| {
+        json!({ "filename": name, "size": 30_000_000, "length": 213,
+                "sampleRate": 44100, "bitDepth": 16, "bitRate": 320,
+                "extension": extension })
+    };
+    let sharer = |name: &str, files: serde_json::Value| {
+        json!({ "username": name, "hasFreeUploadSlot": true, "queueLength": 0,
+                "uploadSpeed": 900000, "files": files })
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/v0/searches/search-2/responses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            sharer(
+                "beats",
+                json!([file(
+                    r"@@music\Aesop Rock\Black Hole Superette Instrumentals\01 Secret Knock.flac",
+                    "flac"
+                )])
+            ),
+            sharer(
+                "loops",
+                json!([file(
+                    "Music/Aesop Rock - Black Hole Superette/01 Secret Knock (Instrumental).flac",
+                    "flac"
+                )])
+            ),
+            sharer(
+                "fan",
+                json!([file(
+                    "Music/Aesop Rock - Black Hole Superette/01 Secret Knock.mp3",
+                    "mp3"
+                )])
+            ),
+            sharer(
+                "shelf",
+                json!([file(
+                    "Instrumental Hip Hop/Aesop Rock - Black Hole Superette/01 Secret Knock.flac",
+                    "flac"
+                )])
+            ),
+        ])))
+        .mount(server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v0/searches/search-2"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn instrumentals_are_not_offered_for_the_song_nor_the_song_for_one() {
+    let downloads = tempfile::tempdir().unwrap();
+    let (server, source) = slskd(downloads.path(), None).await;
+    mount_secret_knock_search(&server).await;
+    let secret_knock = Wanted {
+        title: "Secret Knock".into(),
+        artist: "Aesop Rock".into(),
+        duration_ms: Some(212_533),
+        album: None,
+    };
+    let sharers = |candidates: Vec<Candidate>| -> Vec<String> {
+        candidates
+            .into_iter()
+            .map(|candidate| {
+                candidate
+                    .detail
+                    .unwrap()
+                    .split(',')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    };
+
+    // The track's own search, and the album's, find the song alone: a
+    // folder above the album's is the sharer's own sorting.
+    let found = source.find(&secret_knock).await.unwrap();
+    assert_eq!(sharers(found), ["shelf", "fan"]);
+    let on_album = Wanted {
+        album: Some("Black Hole Superette".into()),
+        ..secret_knock.clone()
+    };
+    let found = source.find(&on_album).await.unwrap();
+    assert_eq!(sharers(found), ["shelf", "fan"]);
+
+    // And the instrumental, when that is the track, alone.
+    let instrumental = Wanted {
+        title: "Secret Knock (instrumental)".into(),
+        ..secret_knock
+    };
+    let found = source.find(&instrumental).await.unwrap();
+    assert_eq!(sharers(found), ["beats", "loops"]);
+}
+
 #[tokio::test]
 async fn a_chosen_file_is_downloaded_and_copied_out_of_slskds_folder() {
     let downloads = tempfile::tempdir().unwrap();

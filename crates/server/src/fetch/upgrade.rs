@@ -39,7 +39,9 @@ use uuid::Uuid;
 
 use super::jobs::{self, Job, UpgradeEnding, UpgradeJob};
 use super::progress::{CopyView, Live, Report, Step, Tried, unix_now};
-use super::{Candidate, Fetcher, Lane, PAUSE_AFTER_TROUBLE, Quality, Wanted, lengths_match};
+use super::{
+    Candidate, Fetcher, Lane, PAUSE_AFTER_TROUBLE, Quality, Wanted, adds_a_take, lengths_match,
+};
 use crate::catalog::store;
 use crate::catalog::{Rendition, Track};
 
@@ -167,7 +169,8 @@ fn file_quality(audio: &modulo_core::file::AudioFile) -> Quality {
 }
 
 /// The offers worth fetching, best first: better than what the track has,
-/// and as long as the track when the source says how long they are. Those
+/// as long as the track when the source says how long they are, and not
+/// named as a take of it the track is not, such as its instrumental. Those
 /// tried are the first few.
 fn worth_trying<'a>(
     offers: &'a [Offer],
@@ -200,6 +203,8 @@ fn worth_fetching<'a>(
                 _ => true,
             },
         )
+        // An instrumental is as long as the song: only its name tells.
+        .filter(|offer| !adds_a_take(wanted, &offer.candidate.title))
         .collect();
     // Stable, so among equals each source's own order stands.
     worth

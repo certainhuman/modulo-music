@@ -260,38 +260,73 @@ pub trait Source: Send + Sync {
 ///
 /// When the length is not known the title is all there is to go on, so it
 /// must match.
+///
+/// Either way, a candidate that is [`another_take`] of the song, such as
+/// its instrumental, is never taken: it is as long as the song, and has
+/// its title.
 pub fn choose<'a>(wanted: &Wanted, candidates: &'a [Candidate]) -> Option<&'a Candidate> {
     let wanted_words: Vec<String> = words(&wanted.title).collect();
     let title_fits = |candidate: &&Candidate| {
         let theirs: Vec<String> = words(&candidate.title).collect();
         !wanted_words.is_empty() && wanted_words.iter().all(|word| theirs.contains(word))
     };
+    let this_take = || {
+        candidates
+            .iter()
+            .filter(|candidate| !another_take(wanted, &candidate.title))
+    };
 
     let Some(wanted_ms) = wanted.duration_ms else {
-        return candidates.iter().find(title_fits);
+        return this_take().find(title_fits);
     };
     let as_long = |candidate: &&Candidate| {
         candidate
             .duration_ms
             .is_some_and(|theirs| lengths_match(wanted_ms, theirs))
     };
-    candidates
-        .iter()
+    this_take()
         .filter(as_long)
         .find(title_fits)
-        .or_else(|| candidates.iter().find(as_long))
+        .or_else(|| this_take().find(as_long))
+}
+
+/// Whether `name`, a candidate's title or file name, names a take of the
+/// song without its voice, or with only it ("Instrumental", "A Cappella",
+/// "Karaoke"), that the track is not, by its title or its album's.
+pub fn adds_a_take(wanted: &Wanted, name: &str) -> bool {
+    let ours = names::stripped_takes(&wanted.title);
+    let album = wanted
+        .album
+        .as_deref()
+        .map(names::stripped_takes)
+        .unwrap_or_default();
+    names::stripped_takes(name)
+        .iter()
+        .any(|take| !ours.contains(take) && !album.contains(take))
+}
+
+/// Whether `name` is of another take of the song than the track: one it
+/// [adds](adds_a_take), or, where the track's own title names one, as
+/// "Secret Knock (instrumental)" does, a name without it.
+pub fn another_take(wanted: &Wanted, name: &str) -> bool {
+    let theirs = names::stripped_takes(name);
+    adds_a_take(wanted, name)
+        || names::stripped_takes(&wanted.title)
+            .iter()
+            .any(|take| !theirs.contains(take))
 }
 
 /// Whether a candidate fits the track well: about as long, where the
-/// track's length is known, and with all the words of its title. A song
-/// that only fits by length is still taken, but a video that fits well
-/// comes before it.
+/// track's length is known, with all the words of its title, and not
+/// [`another_take`] of it. A song that only fits by length is still taken,
+/// but a video that fits well comes before it.
 pub fn fits_well(wanted: &Wanted, candidate: &Candidate) -> bool {
     let wanted_words: Vec<String> = words(&wanted.title).collect();
     let theirs: Vec<String> = words(&candidate.title).collect();
     let title_fits =
         !wanted_words.is_empty() && wanted_words.iter().all(|word| theirs.contains(word));
     title_fits
+        && !another_take(wanted, &candidate.title)
         && wanted.duration_ms.is_none_or(|wanted_ms| {
             candidate
                 .duration_ms
@@ -1007,6 +1042,86 @@ mod tests {
             )
             .as_deref(),
             Some("only")
+        );
+    }
+
+    #[test]
+    fn an_instrumental_as_long_as_the_song_is_never_taken_for_it() {
+        let secret_knock = Wanted {
+            title: "Secret Knock".to_owned(),
+            artist: "Aesop Rock".to_owned(),
+            duration_ms: Some(212_533),
+            album: Some("Black Hole Superette".to_owned()),
+        };
+        let candidates = [
+            candidate("instrumental", "Secret Knock (Instrumental)", Some(213)),
+            candidate("karaoke", "Secret Knock (Karaoke Version)", Some(212)),
+            candidate("acapella", "Secret Knock - Acapella", Some(212)),
+            candidate("song", "Secret Knock", Some(213)),
+        ];
+        assert_eq!(chosen(&secret_knock, &candidates).as_deref(), Some("song"));
+        // Nor when the song itself is missing: then nothing fits.
+        assert_eq!(chosen(&secret_knock, &candidates[..3]), None);
+        // Not by length alone either, under another title.
+        assert_eq!(
+            chosen(
+                &secret_knock,
+                &[candidate("other", "Untitled (Instrumental)", Some(212))]
+            ),
+            None
+        );
+        // Nor without a length to go by.
+        let unknown_length = Wanted {
+            duration_ms: None,
+            ..secret_knock.clone()
+        };
+        assert_eq!(
+            chosen(&unknown_length, &candidates).as_deref(),
+            Some("song")
+        );
+        assert!(!fits_well(&secret_knock, &candidates[0]));
+        assert!(fits_well(&secret_knock, &candidates[3]));
+    }
+
+    #[test]
+    fn an_instrumental_track_takes_the_instrumental() {
+        let instrumental = Wanted {
+            title: "Secret Knock (instrumental)".to_owned(),
+            artist: "Aesop Rock".to_owned(),
+            duration_ms: Some(212_533),
+            album: Some("Black Hole Superette".to_owned()),
+        };
+        let candidates = [
+            candidate("song", "Secret Knock", Some(213)),
+            candidate("inst", "Secret Knock (Inst.)", Some(212)),
+            candidate("instrumental", "Secret Knock (Instrumental)", Some(213)),
+        ];
+        assert_eq!(
+            chosen(&instrumental, &candidates).as_deref(),
+            Some("instrumental")
+        );
+        // The song is not it, even when it is all there is.
+        assert_eq!(chosen(&instrumental, &candidates[..1]), None);
+        // However the take is spelled.
+        assert_eq!(
+            chosen(&instrumental, &candidates[..2]).as_deref(),
+            Some("inst")
+        );
+
+        // A track of an album of instrumentals, whose own title does not
+        // say so, takes an upload that does, and the plain one too.
+        let on_instrumentals = Wanted {
+            title: "Secret Knock".to_owned(),
+            album: Some("Black Hole Superette Instrumentals".to_owned()),
+            ..instrumental
+        };
+        assert_eq!(
+            chosen(&on_instrumentals, &candidates[2..]).as_deref(),
+            Some("instrumental")
+        );
+        assert_eq!(
+            chosen(&on_instrumentals, &candidates[..1]).as_deref(),
+            Some("song")
         );
     }
 

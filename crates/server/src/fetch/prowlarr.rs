@@ -23,7 +23,8 @@ use super::downloaded::{arrived, audio_kind, copy_into, last_part};
 use super::progress::{Patience, Report, Transfer};
 use super::qbittorrent::{QBittorrent, Torrent, TorrentFile, TorrentInfo};
 use super::torrent::{info_hash, magnet_hash};
-use super::{BoxFuture, Candidate, Lane, Quality, Source, SourceError, Wanted, words};
+use super::{BoxFuture, Candidate, Lane, Quality, Source, SourceError, Wanted, adds_a_take, words};
+use crate::names;
 
 /// The provider key of audio fetched through torrents.
 pub const PROVIDER: &str = "torrent";
@@ -414,6 +415,8 @@ impl Source for Prowlarr {
                 .filter(|release| release.protocol.eq_ignore_ascii_case("torrent"))
                 .filter(|release| release.seeders.is_none_or(|seeders| seeders > 0))
                 .filter(|release| !album_image(&release.title))
+                // "Album (Instrumentals) [FLAC]" is not where the song is.
+                .filter(|release| !adds_a_take(wanted, &release.title))
                 .filter_map(|release| candidate(release, &wanted.title))
                 .collect();
             candidates.sort_by(|(a, _), (b, _)| b.cmp(a));
@@ -634,10 +637,13 @@ pub fn guess_quality(title: &str) -> Option<Quality> {
 }
 
 /// The file in a torrent that is the track: an audio file whose name has
-/// every word of the track's title. Among several, lossless first, then the
-/// shortest name, which has the fewest words besides.
+/// every word of the track's title. Among several, first one whose path
+/// names the same takes as the track ("Instrumentals/01 Song.flac" is not
+/// "Song"), then lossless, then the shortest name, which has the fewest
+/// words besides.
 fn pick_file<'a>(files: &'a [TorrentFile], track: &str) -> Option<&'a TorrentFile> {
     let wanted: Vec<String> = words(track).collect();
+    let takes = names::stripped_takes(track);
     files
         .iter()
         .filter(|file| {
@@ -657,7 +663,8 @@ fn pick_file<'a>(files: &'a [TorrentFile], track: &str) -> Option<&'a TorrentFil
                 .and_then(|extension| extension.to_str())
                 .and_then(audio_kind)
                 .is_some_and(|(_, lossless)| lossless);
-            (!lossless, name.len())
+            let other_take = names::stripped_takes(&file.name) != takes;
+            (other_take, !lossless, name.len())
         })
 }
 
@@ -770,5 +777,30 @@ mod tests {
             Some(1)
         );
         assert!(pick_file(&files, "Karma Police").is_none());
+    }
+
+    #[test]
+    fn the_song_is_picked_over_its_instrumental_on_another_disc() {
+        let files = [
+            file(
+                0,
+                "Black Hole Superette (Deluxe)/CD2 Instrumentals/01 Secret Knock.flac",
+            ),
+            file(1, "Black Hole Superette (Deluxe)/CD1/01 Secret Knock.mp3"),
+            file(2, "Black Hole Superette (Deluxe)/CD1/02 Checkers.flac"),
+            file(
+                3,
+                "Black Hole Superette (Deluxe)/CD2 Instrumentals/02 Checkers (Instrumental).flac",
+            ),
+        ];
+        // A lossless instrumental does not outrank the song in a lossy file,
+        assert_eq!(pick_file(&files, "Secret Knock").unwrap().index, Some(1));
+        // nor a shorter name.
+        assert_eq!(pick_file(&files, "Checkers").unwrap().index, Some(2));
+        // The instrumental is picked when that is the track.
+        assert_eq!(
+            pick_file(&files, "Checkers (instrumental)").unwrap().index,
+            Some(3)
+        );
     }
 }

@@ -1467,20 +1467,25 @@ move offline too. Between the player's reports of where it is, the app
 works out the position itself, so the bars move smoothly. **Bars behind the
 player** in Settings turns them off.
 
-In a window, the full player fills it, over the cover blurred and the bars
-that move with the music: the cover, large, with the title, the artist and
-album under it (each opening its page, the player making way; a right
-click on them has the track's menu), and the lyrics beside it, set large.
-A panel at the right has what is up next, or the devices or the listen
-party, for as long as one is asked for. At rest there is nothing else but
-a line along the foot for how far the song is, and what plays next. One
-line of controls comes with the pointer, or a key, and goes three seconds
-after it rests, with the pointer and the window's own buttons; it stays
-while the pointer is on it or the keyboard's focus in it. Beside playing
-and the seek bar it has the heart, the track's menu, buttons that turn the
-lyrics and the panel on and off (as L, Q and D do), the volume and, in a
-wider window, shuffle and repeat; its last button closes the player, as
-the arrow at the top left and Esc do. The cover takes the room of what is
+In a window, the full player fills it, over the cover blurred: the cover,
+large, with the title, the artist and album under it (each opening its
+page, the player making way; a right click on them has the track's menu),
+and the lyrics beside it, set large, a line of them played from when it is
+pressed, which the pointer over it says. A panel at the right has what is
+up next, or the devices or the listen party, for as long as one is asked
+for. The bars that move with the music have a band of their own along the
+foot, which the cover, its names and the lyrics all keep above. At rest
+there is nothing else but a line along the foot for how far the song is,
+and what plays next, with its cover. One line of controls comes with the
+pointer, or a key, and goes three seconds after it rests, with the pointer
+and the window's own buttons; it stays while the pointer is on it or the
+keyboard's focus in it. It is in three: at its start, under the track's
+names, what is done with the track (the heart, "Add to playlist" and its
+menu); apart from that, playing, with the seek bar and, in a wider window,
+shuffle and repeat; and at its end the player's own, the buttons that turn
+the lyrics and the panel on and off (as L, Q and D do), the volume, and
+the one that closes the player, as the arrow at the top left and Esc do.
+Whatever is lit in it is lit in the cover's color. The cover takes the room of what is
 off, and a song with no lyrics has the cover in the middle, its lyrics
 button saying why. Whether the lyrics show is kept for next time. In a
 window too narrow for both, the panel has the lyrics' room. On Windows,

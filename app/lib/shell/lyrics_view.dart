@@ -253,6 +253,9 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
             for (final (index, line) in widget.lines.indexed)
               InkWell(
                 key: _keys[index],
+                // A line is pressed to play from it, which a hand says of
+                // words as nothing else would.
+                mouseCursor: SystemMouseCursors.click,
                 onTap: () {
                   // Following again from where the person chose.
                   _scrolledAt = null;

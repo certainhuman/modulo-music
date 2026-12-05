@@ -11,17 +11,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/desktop_player.dart';
 import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/levels_backdrop.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_stage.dart';
+import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/linked_text.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -593,6 +598,242 @@ void main() {
     expect(find.byType(FullPlayer), findsOneWidget);
     await _run(tester);
     expect(find.byType(FullPlayer), findsNothing);
+  });
+
+  testWidgets('at rest it says what plays next beside its cover', (
+    tester,
+  ) async {
+    await _play(tester);
+    await _open(tester);
+    await tester.pump(DesktopPlayer.restAfter);
+    await tester.pumpAndSettle();
+
+    final next = _container(tester).read(playbackProvider).upNext.first;
+    expect(next.track.title, 'Subterranean Homesick Alien');
+    final word = _inPlayer(find.text('Next'));
+    final name = _inPlayer(find.text('Subterranean Homesick Alien'));
+    expect(word, findsOneWidget);
+    expect(name, findsOneWidget);
+    // Its cover before them, the small one of the two in the player.
+    final cover = _inPlayer(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is ArtImage &&
+            widget.source == next.art &&
+            widget.size < 100,
+      ),
+    );
+    expect(cover, findsOneWidget);
+    final picture = tester.getRect(cover);
+    expect(picture.width, lessThan(_cover(tester).width / 4));
+    expect(picture.right, lessThan(tester.getRect(name).left));
+    expect(picture.top, lessThanOrEqualTo(tester.getRect(word).top));
+    expect(picture.bottom, greaterThanOrEqualTo(tester.getRect(name).bottom));
+    expect(picture.bottom, lessThan(desktop.height));
+  });
+
+  testWidgets("what is lit in it is lit in the cover's color, whichever "
+      'button it is', (tester) async {
+    final colors = ArtColors.from(0xFF7B4FD0);
+    final server = FakeServer()
+      ..streamingAvailable = true
+      ..favorites.add(paranoidAndroidTrackId)
+      ..lyricsOf[paranoidAndroidTrackId] = _timed;
+    await pumpApp(
+      tester,
+      desktop,
+      server: server,
+      overrides: [
+        artColorsProvider.overrideWith((ref, source) async => colors),
+      ],
+    );
+    await tester.tap(find.text('OK Computer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paranoid Android'));
+    await tester.pumpAndSettle();
+    await _open(tester);
+    // Not the app's own accent, which is what is lit outside the player.
+    final app = Theme.of(tester.element(find.byType(FullPlayer)));
+    expect(colors.accent, isNot(app.colorScheme.primary));
+
+    await tester.tap(_inPlayer(find.byTooltip('Shuffle')));
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+    Color? lit(String tooltip) {
+      final button = tester.widget<IconButton>(
+        find.ancestor(
+          of: _inPlayer(find.byTooltip(tooltip)),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(button.isSelected, isTrue, reason: tooltip);
+      return (button.selectedIcon! as Icon).color;
+    }
+
+    for (final tooltip in [
+      'Remove from favorites',
+      'Turn off shuffle',
+      'Lyrics',
+      'Up next',
+    ]) {
+      expect(lit(tooltip), colors.accent, reason: tooltip);
+    }
+    // The devices' and the party's buttons are lit by their own color.
+    await tester.tap(_inPlayer(find.byTooltip('Devices')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<IconButton>(
+            find.ancestor(
+              of: _inPlayer(find.byTooltip('Devices')),
+              matching: find.byType(IconButton),
+            ),
+          )
+          .color,
+      colors.accent,
+    );
+    await tester.tap(_inPlayer(find.byTooltip('Listen party')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<IconButton>(
+            find.ancestor(
+              of: _inPlayer(find.byTooltip('Listen party')),
+              matching: find.byType(IconButton),
+            ),
+          )
+          .color,
+      colors.accent,
+    );
+  });
+
+  testWidgets("its controls are in three: the track's at the start, under "
+      "its names, and apart from them playing and the player's own", (
+    tester,
+  ) async {
+    await _play(tester);
+    await _open(tester);
+    Rect at(String tooltip) =>
+        tester.getRect(_inPlayer(find.byTooltip(tooltip)));
+
+    final cover = _cover(tester);
+    final track = [at('Add to favorites'), at('Add to playlist'), at('More')];
+    final playing = [
+      at('Shuffle'),
+      at('Previous'),
+      at('Pause'),
+      at('Next'),
+      at('Repeat: off'),
+    ];
+    final own = [
+      at('Lyrics'),
+      at('Up next'),
+      at('Listen party'),
+      at('Devices'),
+      at('Mute'),
+      at('Collapse the player'),
+    ];
+    final seek = tester.getRect(_inPlayer(find.byType(SeekBar)));
+    // In that order along the line, each group close together.
+    final all = [...track, ...playing, seek, ...own];
+    for (var index = 1; index < all.length; index++) {
+      expect(all[index].left, greaterThanOrEqualTo(all[index - 1].right - 0.5));
+    }
+    // The track's start where its cover and names do.
+    expect(track.first.left, lessThan(cover.left + 8));
+    expect(track.last.right, lessThan(cover.right));
+    // And the rest keeps away from it, further than its own are apart.
+    final apart = playing.first.left - track.last.right;
+    expect(apart, greaterThanOrEqualTo(40));
+    expect(apart, greaterThan(3 * (track[1].left - track[0].right).abs()));
+  });
+
+  testWidgets('a line of the lyrics has a hand over it, for pressing it to '
+      'play from there', (tester) async {
+    await _play(tester);
+    await _open(tester);
+    final line = find.ancestor(
+      of: _inPlayer(find.text('An invented last line')),
+      matching: find.byType(InkWell),
+    );
+    expect(tester.widget<InkWell>(line).mouseCursor, SystemMouseCursors.click);
+  });
+
+  group('the bars that move with the music', () {
+    Future<TestApp> playing(
+      WidgetTester tester, {
+      Map<String, dynamic>? lyrics = _timed,
+      bool bars = true,
+    }) async {
+      final server = FakeServer()
+        ..streamingAvailable = true
+        ..levelsOf[paranoidAndroidTrackId] = levelsBytes(frames: 384000 ~/ 50);
+      if (lyrics != null) server.lyricsOf[paranoidAndroidTrackId] = lyrics;
+      final app = await pumpApp(
+        tester,
+        desktop,
+        server: server,
+        motion: true,
+        prepare: (app) async {
+          if (!bars) await app.preferences.setBool('visualizer', false);
+        },
+      );
+      await tester.tap(find.text('OK Computer'));
+      await _run(tester);
+      await tester.tap(find.text('Paranoid Android'));
+      await _run(tester);
+      app.engine.reportDuration(const Duration(minutes: 6, seconds: 24));
+      app.engine.reportPosition(const Duration(seconds: 6));
+      await _run(tester);
+      await tester.tap(_inBar(find.byTooltip('Open the player')));
+      await _run(tester);
+      return app;
+    }
+
+    testWidgets('have a band along the foot, which the cover, the names and '
+        'the lyrics keep above', (tester) async {
+      await playing(tester);
+      final bars = tester.getRect(_inPlayer(find.byType(LevelsBackdrop)));
+      expect(bars.bottom, desktop.height);
+      expect(bars.height, greaterThan(120));
+
+      final names = tester.getRect(_inPlayer(find.byType(LinkedText)));
+      final lyrics = tester.getRect(_inPlayer(find.byType(LyricsView)));
+      expect(_cover(tester).bottom, lessThan(bars.top));
+      expect(names.bottom, lessThanOrEqualTo(bars.top));
+      expect(lyrics.bottom, lessThanOrEqualTo(bars.top));
+      // The controls are in it, over them.
+      final pause = tester.getRect(_inPlayer(find.byTooltip('Pause')));
+      expect(pause.top, greaterThan(bars.top));
+    });
+
+    testWidgets('with only the cover, it and its names end above them', (
+      tester,
+    ) async {
+      await playing(tester, lyrics: null);
+      final bars = tester.getRect(_inPlayer(find.byType(LevelsBackdrop)));
+      final cover = _cover(tester);
+      final names = tester.getRect(_inPlayer(find.byType(LinkedText)));
+      expect(cover.center.dx, closeTo(desktop.width / 2, 0.5));
+      expect(cover.bottom, lessThan(bars.top));
+      expect(names.bottom, lessThanOrEqualTo(bars.top));
+    });
+
+    testWidgets('turned off, there is no band, and the cover has its room', (
+      tester,
+    ) async {
+      await playing(tester, lyrics: null);
+      final beside = _cover(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _run(tester);
+
+      _container(tester).read(visualizerProvider.notifier).set(false);
+      await _run(tester, const Duration(milliseconds: 100));
+      await tester.tap(_inBar(find.byTooltip('Open the player')));
+      await _run(tester);
+      expect(_inPlayer(find.byType(LevelsBackdrop)), findsNothing);
+      expect(_cover(tester).height, greaterThan(beside.height));
+    });
   });
 
   group('over the whole screen', () {

@@ -11,6 +11,7 @@ import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
@@ -36,16 +37,20 @@ import 'package:modulo/widgets/song_line.dart';
 
 /// The full player in a wide window.
 ///
-/// The cover and the lyrics fill the window, over the cover blurred and
-/// bars that move with the music: the cover with the track's names under
-/// it, the lyrics beside it, large, and at the right a panel with what is
-/// up next, the devices or the listen party for as long as one is asked
-/// for. The cover has the room of what is not there. At rest there is
-/// nothing else but a line along the foot for how far the song is, and
-/// what plays next. One line of controls comes with the pointer, or a key,
-/// and goes three seconds after it rests, and the pointer and the window's
-/// own buttons with it. Its buttons turn the lyrics and the panel on and
-/// off, as L, Q and D do.
+/// The cover and the lyrics fill the window, over the cover blurred: the
+/// cover with the track's names under it, the lyrics beside it, large, and
+/// at the right a panel with what is up next, the devices or the listen
+/// party for as long as one is asked for. The cover has the room of what
+/// is not there. Along the foot are bars that move with the music, in a
+/// band of their own that the cover, the names and the lyrics all keep
+/// above. At rest there is nothing else but a line along the foot for how
+/// far the song is, and what plays next, with its cover. One line of
+/// controls comes with the pointer, or a key, and goes three seconds after
+/// it rests, and the pointer and the window's own buttons with it: what is
+/// done with the track at its start, under the track's names, and apart
+/// from it the rest, playing in the middle and the player's own at its
+/// end. Its buttons turn the lyrics and the panel on and off, as L, Q and D
+/// do. What is lit in it, of any of them, is lit in the cover's color.
 ///
 /// Where the window can, F11 has it over the whole screen, and F11 or Esc
 /// brings the window back, the player still in it. Out of the player, the
@@ -435,6 +440,9 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     final failed = ref.watch(
       playbackProvider.select((state) => state.error != null),
     );
+    // Whether the bars along the foot can show: they have a band of their
+    // own then, whatever of them the song has just now.
+    final bars = ref.watch(visualizerProvider) && !Motion.reduced(context);
     final risen = _risen;
     final flown = _flown;
     final behind = _behind;
@@ -460,86 +468,99 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     Widget fades(Widget child) =>
         risen == null ? child : FadeTransition(opacity: risen, child: child);
 
-    return PlayerStage(
-      onClose: widget.onClose,
-      lyricsNote: _lyricsNote,
-      child: MouseRegion(
-        // Gone with the controls, and back as it moves.
-        cursor: _asleep ? SystemMouseCursors.none : MouseCursor.defer,
-        onHover: (_) => _stir(),
-        child: Listener(
-          onPointerDown: (_) => _stir(),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final size = constraints.biggest;
-              final type = _Type.of(theme, scaler, size, failed: failed);
-              final art = _Cover(
-                current: current,
-                flown: flown,
-                size: _Places.largestCoverIn(size, type),
-              );
-              return AnimatedBuilder(
-                animation: Listenable.merge([_lyrics, _side, _awake]),
-                builder: (context, _) {
-                  final withLyrics = Curves.easeInOutCubic.transform(
-                    _lyrics.value,
-                  );
-                  final withSide = Curves.easeInOutCubic.transform(_side.value);
-                  final awake = _awake.value;
-                  final places = _Places.between(
-                    size,
-                    type,
-                    lyrics: withLyrics,
-                    side: withSide,
-                  );
-                  return Stack(
-                    children: [
-                      // Over what it opens over first, so that the two are
-                      // never seen through each other for long.
-                      Positioned.fill(
-                        child: _Backdrop(current: current, shown: behind),
-                      ),
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        height: size.height * 0.26,
-                        child: fades(
-                          LevelsBackdrop(
-                            color: accent.withValues(alpha: 0.12),
-                            bar: 14,
-                            space: 6,
-                            reach: 1,
-                          ),
+    return Theme(
+      data: _inColor(theme, accent),
+      child: PlayerStage(
+        onClose: widget.onClose,
+        lyricsNote: _lyricsNote,
+        child: MouseRegion(
+          // Gone with the controls, and back as it moves.
+          cursor: _asleep ? SystemMouseCursors.none : MouseCursor.defer,
+          onHover: (_) => _stir(),
+          child: Listener(
+            onPointerDown: (_) => _stir(),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final size = constraints.biggest;
+                final type = _Type.of(
+                  theme,
+                  scaler,
+                  size,
+                  failed: failed,
+                  bars: bars,
+                );
+                final art = _Cover(
+                  current: current,
+                  flown: flown,
+                  size: _Places.largestCoverIn(size, type),
+                );
+                return AnimatedBuilder(
+                  animation: Listenable.merge([_lyrics, _side, _awake]),
+                  builder: (context, _) {
+                    final withLyrics = Curves.easeInOutCubic.transform(
+                      _lyrics.value,
+                    );
+                    final withSide = Curves.easeInOutCubic.transform(
+                      _side.value,
+                    );
+                    final awake = _awake.value;
+                    final places = _Places.between(
+                      size,
+                      type,
+                      lyrics: withLyrics,
+                      side: withSide,
+                    );
+                    return Stack(
+                      children: [
+                        // Over what it opens over first, so that the two are
+                        // never seen through each other for long.
+                        Positioned.fill(
+                          child: _Backdrop(current: current, shown: behind),
                         ),
-                      ),
-                      // Where the window is taken hold of, with the way
-                      // back at its start, there with the controls.
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        height: _Places.strip + Space.sm,
-                        child: rises(
-                          WindowDragArea(
-                            child: Align(
-                              alignment: AlignmentDirectional.topStart,
-                              child: Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  start: Space.sm,
-                                  top: Space.sm,
-                                ),
-                                // In line with the window's own buttons,
-                                // at the other end of the row.
-                                child: SizedBox(
-                                  height: _Places.strip,
-                                  child: Center(
-                                    widthFactor: 1,
-                                    child: Opacity(
-                                      opacity: awake,
-                                      alwaysIncludeSemantics: true,
-                                      child: _CloseButton(
-                                        onPressed: widget.onClose,
+                        // In their band, which the loudest of them fills.
+                        if (bars)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: type.foot - Space.md,
+                            child: fades(
+                              LevelsBackdrop(
+                                color: accent.withValues(alpha: 0.12),
+                                bar: 14,
+                                space: 6,
+                                reach: 1,
+                              ),
+                            ),
+                          ),
+                        // Where the window is taken hold of, with the way
+                        // back at its start, there with the controls.
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          height: _Places.strip + Space.sm,
+                          child: rises(
+                            WindowDragArea(
+                              child: Align(
+                                alignment: AlignmentDirectional.topStart,
+                                child: Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    start: Space.sm,
+                                    top: Space.sm,
+                                  ),
+                                  // In line with the window's own buttons,
+                                  // at the other end of the row.
+                                  child: SizedBox(
+                                    height: _Places.strip,
+                                    child: Center(
+                                      widthFactor: 1,
+                                      child: Opacity(
+                                        opacity: awake,
+                                        alwaysIncludeSemantics: true,
+                                        child: _CloseButton(
+                                          onPressed: widget.onClose,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -548,73 +569,97 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                             ),
                           ),
                         ),
-                      ),
-                      if (withLyrics > 0)
-                        Positioned.fromRect(
-                          rect: places.lyrics,
-                          child: rises(
-                            Opacity(
-                              opacity: _beside.transform(_lyrics.value),
-                              child: MediaQuery(
-                                data: MediaQuery.of(context).copyWith(
-                                  textScaler: TextScaler.linear(
-                                    scaler.scale(places.scale),
+                        if (withLyrics > 0)
+                          Positioned.fromRect(
+                            rect: places.lyrics,
+                            child: rises(
+                              Opacity(
+                                opacity: _beside.transform(_lyrics.value),
+                                child: MediaQuery(
+                                  data: MediaQuery.of(context).copyWith(
+                                    textScaler: TextScaler.linear(
+                                      scaler.scale(places.scale),
+                                    ),
                                   ),
+                                  child: lyrics,
                                 ),
-                                child: lyrics,
                               ),
                             ),
                           ),
-                        ),
-                      if (withSide > 0)
+                        if (withSide > 0)
+                          Positioned.fromRect(
+                            rect: places.panel,
+                            child: rises(
+                              Opacity(
+                                opacity: _beside.transform(_side.value),
+                                child: _SidePanel(side: _sideShown),
+                              ),
+                            ),
+                          ),
                         Positioned.fromRect(
-                          rect: places.panel,
+                          rect: places.names,
                           child: rises(
-                            Opacity(
-                              opacity: _beside.transform(_side.value),
-                              child: _SidePanel(side: _sideShown),
+                            _Names(
+                              current: current,
+                              title: type.title,
+                              credits: type.credits,
+                              centered: 1 - withLyrics,
                             ),
                           ),
                         ),
-                      Positioned.fromRect(
-                        rect: places.names,
-                        child: rises(
-                          _Names(
-                            current: current,
-                            title: type.title,
-                            credits: type.credits,
-                            centered: 1 - withLyrics,
+                        // Over those, as it flies over them on the way in
+                        // and out.
+                        Positioned.fromRect(rect: places.cover, child: art),
+                        Positioned.fill(
+                          child: fades(
+                            _Foot(
+                              current: current,
+                              awake: awake,
+                              edge: _Places.edge(size),
+                              onEnter: (on) {
+                                _onControls = on;
+                                _stir();
+                              },
+                              focusNode: _inControls,
+                              onFocus: (_) => _stir(),
+                            ),
                           ),
                         ),
-                      ),
-                      // Over those, as it flies over them on the way in
-                      // and out.
-                      Positioned.fromRect(rect: places.cover, child: art),
-                      Positioned.fill(
-                        child: fades(
-                          _Foot(
-                            current: current,
-                            awake: awake,
-                            edge: _Places.edge(size),
-                            onEnter: (on) {
-                              _onControls = on;
-                              _stir();
-                            },
-                            focusNode: _inControls,
-                            onFocus: (_) => _stir(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              );
-            },
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
+
+  /// [theme] with what is lit in it lit in [accent], the cover's color: the
+  /// buttons that say something is on take theirs from one or the other of
+  /// these, and the heart from the cover already.
+  ThemeData _inColor(ThemeData theme, Color accent) {
+    if (identical(theme, _themeFrom) && accent == _themeAccent) {
+      return _themed!;
+    }
+    _themeFrom = theme;
+    _themeAccent = accent;
+    final colors = theme.extension<ModuloColors>() ?? const ModuloColors();
+    return _themed = theme.copyWith(
+      colorScheme: theme.colorScheme.copyWith(primary: accent),
+      extensions: [
+        for (final extension in theme.extensions.values)
+          if (extension is! ModuloColors) extension,
+        colors.copyWith(accent: accent),
+      ],
+    );
+  }
+
+  ThemeData? _themeFrom;
+  Color? _themeAccent;
+  ThemeData? _themed;
 }
 
 /// The type the names are set in, and how high that makes them.
@@ -624,6 +669,7 @@ class _Type {
     required this.credits,
     required this.names,
     required this.under,
+    required this.foot,
   });
 
   factory _Type.of(
@@ -631,6 +677,7 @@ class _Type {
     TextScaler scaler,
     Size size, {
     required bool failed,
+    required bool bars,
   }) {
     final text = theme.textTheme;
     final large = size.width >= 1500 && size.height >= 800;
@@ -647,6 +694,11 @@ class _Type {
       credits: credits,
       names: (line(title) + Space.xs + line(credits) + why + 2).ceilToDouble(),
       under: large ? Space.xl : Space.lg,
+      // The bars' band, where they can show: higher in a higher window,
+      // and never less than the controls need.
+      foot: bars
+          ? math.max(_Places.controls, (size.height * 0.18).roundToDouble())
+          : _Places.controls,
     );
   }
 
@@ -656,6 +708,11 @@ class _Type {
   /// How high the names are, and how far under the cover.
   final double names;
   final double under;
+
+  /// What is kept clear along the foot, for the controls and, where they
+  /// can show, the bars that move with the music: the cover, the names and
+  /// the lyrics are all above it.
+  final double foot;
 }
 
 /// Where everything is: the cover, the names under it, the lyrics, the
@@ -685,7 +742,7 @@ class _Places {
     required bool side,
   }) {
     final edge = _Places.edge(size);
-    final room = math.max(0.0, size.height - _top - _foot);
+    final room = math.max(0.0, size.height - _top - type.foot);
     const panelWidth = 360.0;
     final panel = Rect.fromLTWH(
       size.width - edge - panelWidth,
@@ -804,9 +861,10 @@ class _Places {
   }
 
   /// What it keeps clear at the top, for the way back and the window's
-  /// own buttons, and at the foot, for its controls.
+  /// own buttons, and at the foot at least, for its controls: see
+  /// [_Type.foot].
   static const _top = 56.0;
-  static const _foot = 104.0;
+  static const controls = 104.0;
 }
 
 /// Behind the player: the cover, blurred and darkened, as far in as
@@ -1113,11 +1171,17 @@ class _SidePanel extends ConsumerWidget {
 }
 
 /// What the player has along its foot. At rest: a line for how far the
-/// song is, and what plays next. While the pointer moves, and for a while
-/// after ([awake], from 0 to 1): one line of controls instead, which
-/// [onEnter] is told the pointer is on, and [onFocus] that the keyboard's
-/// focus is in, by way of [focusNode], for it to stay while they are. Its last button, where the
-/// player bar has the one that opens the player, closes it.
+/// song is, and what plays next, with its cover. While the pointer moves,
+/// and for a while after ([awake], from 0 to 1): one line of controls
+/// instead, which [onEnter] is told the pointer is on, and [onFocus] that
+/// the keyboard's focus is in, by way of [focusNode], for it to stay while
+/// they are.
+///
+/// The line is in three: at its start, under the track's names, what is
+/// done with the track (the heart, adding it to a playlist, its menu);
+/// apart from that, playing, with the seek bar; and at its end the
+/// player's own, the lyrics and the panel, the volume, and the button that
+/// closes it, where the player bar has the one that opens it.
 class _Foot extends ConsumerWidget {
   const _Foot({
     required this.current,
@@ -1135,12 +1199,14 @@ class _Foot extends ConsumerWidget {
   final FocusNode focusNode;
   final ValueChanged<bool> onFocus;
 
+  /// How far apart what is done with the track and the rest are.
+  static const apart = Space.xxl + Space.lg;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final next = ref.watch(
-      playbackProvider.select((state) => state.upNext.firstOrNull?.track.title),
+      playbackProvider.select((state) => state.upNext.firstOrNull),
     );
     final inParty = ref.watch(
       partyProvider.select((party) => party.party != null),
@@ -1152,26 +1218,11 @@ class _Foot extends ConsumerWidget {
           if (next != null)
             PositionedDirectional(
               end: edge,
-              bottom: Space.xl,
+              bottom: Space.lg,
               child: ExcludeSemantics(
                 child: Opacity(
                   opacity: 1 - awake,
-                  child: Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: 'Next  ',
-                          style: TextStyle(color: colors.textMuted),
-                        ),
-                        TextSpan(text: next),
-                      ],
-                    ),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  child: _Next(next: next),
                 ),
               ),
             ),
@@ -1216,14 +1267,7 @@ class _Foot extends ConsumerWidget {
                       ),
                       child: Row(
                         children: [
-                          const TransportControls(),
-                          const SizedBox(width: Space.lg),
-                          const Expanded(child: SeekBar()),
-                          const SizedBox(width: Space.lg),
-                          if (wide) ...const [
-                            ShuffleButton(size: 20),
-                            RepeatButton(size: 20),
-                          ],
+                          // The track's, under its names.
                           FavoriteButton(track: current.listed, iconSize: 20),
                           AddToPlaylistButton(
                             iconSize: 20,
@@ -1238,6 +1282,15 @@ class _Foot extends ConsumerWidget {
                             inPlayer: true,
                             compact: true,
                           ),
+                          const SizedBox(width: apart),
+                          // Playing.
+                          if (wide) const ShuffleButton(size: 20),
+                          const TransportControls(),
+                          if (wide) const RepeatButton(size: 20),
+                          const SizedBox(width: Space.lg),
+                          const Expanded(child: SeekBar()),
+                          const SizedBox(width: Space.lg),
+                          // The player's own.
                           const StageLyricsButton(),
                           const StageQueueButton(),
                           // As the bar under it has it: always where there is
@@ -1256,6 +1309,55 @@ class _Foot extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// What plays next, at the foot of the player at rest: its cover, and its
+/// name under the word for it.
+class _Next extends StatelessWidget {
+  const _Next({required this.next});
+
+  final QueueItem next;
+
+  /// How large its cover is.
+  static const cover = 40.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 360),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ArtImage(source: next.art, size: cover, icon: Icons.music_note),
+          const SizedBox(width: Space.md),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Next',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.textMuted,
+                  ),
+                ),
+                Text(
+                  next.track.title,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

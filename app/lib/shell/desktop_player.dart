@@ -1074,12 +1074,59 @@ class _Lyrics extends StatelessWidget {
   const _Lyrics();
 
   @override
+  Widget build(BuildContext context) => const _FadedEnds(
+    top: 64,
+    foot: 160,
+    // Their first line under where they fade, and their last over it.
+    child: LyricsView(
+      large: true,
+      lead: 64 - _FadedEnds.inside,
+      tail: 120 - _FadedEnds.inside,
+    ),
+  );
+}
+
+/// [child] fading out towards its top, over [top], and its foot, over
+/// [foot] ([_fadeEnds]), where it is cut off.
+///
+/// It is cut off a little inside the fade, where that is already clear:
+/// where an edge falls between pixels, as at 125%, the row of pixels on it
+/// can be inside what [child] clips to and outside what the fade is drawn
+/// over, and the words under it would be drawn there at full strength, a
+/// line of their tops on the edge.
+class _FadedEnds extends StatelessWidget {
+  const _FadedEnds({this.top = 0, required this.foot, required this.child});
+
+  final double top;
+  final double foot;
+  final Widget child;
+
+  /// How far inside the fade [child] is cut off.
+  static const inside = 4.0;
+
+  @override
   Widget build(BuildContext context) => ShaderMask(
     blendMode: BlendMode.dstIn,
-    shaderCallback: (rect) => _fadeEnds(rect, top: 64, foot: 160),
-    // Their first line under where they fade, and their last over it.
-    child: const LyricsView(large: true, lead: 64, tail: 120),
+    shaderCallback: (rect) => _fadeEnds(rect, top: top, foot: foot),
+    child: Padding(
+      padding: EdgeInsets.only(top: top > 0 ? inside : 0, bottom: inside),
+      // Only at the top and the foot: what reaches past its sides, as a
+      // row's highlight may, is not cut off.
+      child: ClipRect(clipper: const _AcrossOnly(), child: child),
+    ),
   );
+}
+
+/// Clips at the top and the foot, and not at the sides.
+class _AcrossOnly extends CustomClipper<Rect> {
+  const _AcrossOnly();
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(-size.width, 0, size.width * 2, size.height);
+
+  @override
+  bool shouldReclip(_AcrossOnly oldClipper) => false;
 }
 
 /// A mask for [rect] that fades what it is over out towards its top, over
@@ -1231,9 +1278,8 @@ class _SideColumn extends ConsumerWidget {
             ),
           ),
           Expanded(
-            child: ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (rect) => _fadeEnds(rect, foot: 110),
+            child: _FadedEnds(
+              foot: 110,
               child: SetLarge(
                 by: large,
                 child: KeyedSubtree(

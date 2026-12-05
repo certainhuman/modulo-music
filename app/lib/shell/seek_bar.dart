@@ -7,15 +7,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/lyrics_timing.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/format.dart';
-import 'package:modulo/widgets/play_button.dart';
 
 /// Where a finger, or a pen, dragging a seek bar holds it, while one does:
-/// the phone's player shows the line sung there in its title's place.
+/// the phone's player shows the lyrics there in the cover's place.
 final seekingProvider = NotifierProvider<Seeking, Duration?>(Seeking.new);
 
 class Seeking extends Notifier<Duration?> {
@@ -25,6 +25,25 @@ class Seeking extends Notifier<Duration?> {
   void at(Duration? position) => state = position;
 }
 
+/// Whether, on a phone, the lyrics come into the cover's place while a
+/// finger drags the seek bar, following it. On unless turned off,
+/// remembered between runs.
+class SeekLyricsSetting extends Notifier<bool> {
+  static const _key = 'seek_lyrics';
+
+  @override
+  bool build() => ref.watch(sharedPreferencesProvider).getBool(_key) ?? true;
+
+  Future<void> set(bool on) async {
+    state = on;
+    await ref.read(sharedPreferencesProvider).setBool(_key, on);
+  }
+}
+
+final seekLyricsProvider = NotifierProvider<SeekLyricsSetting, bool>(
+  SeekLyricsSetting.new,
+);
+
 /// A slider over the current track with the elapsed and total time.
 ///
 /// While it is being dragged it shows the dragged position, and only seeks
@@ -32,10 +51,11 @@ class Seeking extends Notifier<Duration?> {
 /// Listening to a party whose host holds the music, it looks it and stays
 /// where the music is, and letting go says so.
 ///
-/// A mouse over it shows, over the pointer, the time there and the line of
-/// lyrics sung then, the word sung then in the accent; while a mouse drags
-/// it, the same for where it is dragged. A finger dragging it says where
-/// in [seekingProvider] instead, out from under the finger.
+/// A mouse resting on it shows, over the pointer, the time there and the
+/// line of lyrics being sung then, and goes on showing them as it moves
+/// until it leaves; while a mouse drags it, the same for where it is
+/// dragged. A finger dragging it says where in [seekingProvider] instead,
+/// for the phone's player to show the lyrics there.
 class SeekBar extends ConsumerStatefulWidget {
   const SeekBar({super.key, this.forThumb = false, this.large = false});
 
@@ -62,6 +82,17 @@ class _SeekBarState extends ConsumerState<SeekBar> {
   /// Where a mouse over the bar is, in the window, while it is.
   Offset? _pointer;
 
+  /// Whether the mouse has rested on the bar since it came onto it: the
+  /// preview shows only once it has, for as long as it waits to show a
+  /// tooltip, so that it does not flash up as the pointer passes over.
+  /// After that it follows the pointer until it leaves.
+  bool _settled = false;
+  Timer? _settling;
+
+  /// As long as a tooltip waits, where the theme does not say.
+  static const _settle = Duration(milliseconds: 400);
+  Duration _settleFor = _settle;
+
   /// Whether a finger or a pen, rather than a mouse, last pressed the bar.
   bool _byTouch = false;
 
@@ -69,13 +100,13 @@ class _SeekBarState extends ConsumerState<SeekBar> {
   Duration _duration = Duration.zero;
   bool _enabled = false;
   List<LyricLine>? _lines;
-  Color _accent = Palette.accent;
   SliderThemeData _sliderTheme = const SliderThemeData();
 
   late final Seeking _seeking = ref.read(seekingProvider.notifier);
 
   @override
   void dispose() {
+    _settling?.cancel();
     _preview
       ?..remove()
       ..dispose();
@@ -89,7 +120,8 @@ class _SeekBarState extends ConsumerState<SeekBar> {
 
   /// Whether a mouse over the bar, or dragging it, has a moment to show.
   bool get _previewing =>
-      _enabled && (_pointer != null || (_dragged != null && !_byTouch));
+      _enabled &&
+      ((_pointer != null && _settled) || (_dragged != null && !_byTouch));
 
   /// Where the slider's track runs in the window: its left end and width.
   ({double left, double width})? _track() {
@@ -104,11 +136,23 @@ class _SeekBarState extends ConsumerState<SeekBar> {
   void _point(PointerEvent event) {
     if (event.kind != PointerDeviceKind.mouse) return;
     setState(() => _pointer = event.position);
+    if (!_settled) {
+      _settling?.cancel();
+      _settling = Timer(_settleFor, () {
+        if (!mounted || _pointer == null) return;
+        setState(() => _settled = true);
+        _showPreview();
+      });
+    }
     _showPreview();
   }
 
   void _leave() {
-    setState(() => _pointer = null);
+    _settling?.cancel();
+    setState(() {
+      _pointer = null;
+      _settled = false;
+    });
     _showPreview();
   }
 
@@ -174,7 +218,6 @@ class _SeekBarState extends ConsumerState<SeekBar> {
             child: _Preview(
               at: _duration * fraction,
               lines: _lines,
-              accent: _accent,
               large: widget.large,
             ),
           ),
@@ -212,8 +255,7 @@ class _SeekBarState extends ConsumerState<SeekBar> {
     _duration = duration;
     _enabled = enabled;
     _sliderTheme = SliderTheme.of(context);
-    _accent =
-        ArtColorsScope.of(context)?.accent ?? ModuloColors.of(context).accent;
+    _settleFor = TooltipTheme.of(context).waitDuration ?? _settle;
     final current = playback.current;
     _lines = _previewing && current != null && !current.isUpcoming
         ? ref.watch(lyricsProvider(current.track.id)).value?.lines
@@ -310,19 +352,13 @@ class _Over extends SingleChildLayoutDelegate {
   bool shouldRelayout(_Over old) => old.anchor != anchor;
 }
 
-/// The time at a moment of the song, and the line sung then, the word sung
-/// then in [accent]; between lines, ♪; without timed lyrics, the time alone.
+/// The time at a moment of the song, and the line being sung then; where
+/// no line is being sung, or without timed lyrics, the time alone.
 class _Preview extends StatelessWidget {
-  const _Preview({
-    required this.at,
-    required this.lines,
-    required this.accent,
-    required this.large,
-  });
+  const _Preview({required this.at, required this.lines, required this.large});
 
   final Duration at;
   final List<LyricLine>? lines;
-  final Color accent;
   final bool large;
 
   /// How much larger it is in the theater.
@@ -366,10 +402,8 @@ class _Preview extends StatelessWidget {
             if (sung != null) ...[
               const SizedBox(width: 10),
               Flexible(
-                child: Text.rich(
-                  TextSpan(
-                    children: LyricsTiming.spans(sung.line, sung.word, accent),
-                  ),
+                child: Text(
+                  sung.text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall?.copyWith(

@@ -1,4 +1,3 @@
-import 'package:flutter/painting.dart';
 import 'package:modulo/server/models.dart';
 
 /// Which line of lyrics, and which word of it, is sung at a moment of the
@@ -34,33 +33,49 @@ abstract final class LyricsTiming {
     return since.inMicroseconds / over.inMicroseconds;
   }
 
-  /// What a preview of the moment [at] shows, as the seek bar's does: the
-  /// line shown as sung then, and which of its words is sung then (-1 for
-  /// none yet). `null` before the first line and without timed lines.
-  static ({LyricLine line, int word})? previewAt(
-    List<LyricLine>? lines,
-    Duration at,
-  ) {
+  /// The line a preview of the moment [at] shows, as the seek bar's does:
+  /// the line shown as sung then, [ahead] of time as the lyrics are, while
+  /// it is still being sung ([endOf]). `null` before the first line, between
+  /// lines, after the last, and without timed lines.
+  static LyricLine? previewAt(List<LyricLine>? lines, Duration at) {
     if (lines == null || lines.isEmpty) return null;
     final index = lineAt(lines, at);
-    if (index < 0) return null;
-    final line = lines[index];
-    return (line: line, word: wordAt(line, at));
+    if (index < 0 || lines[index].text.isEmpty) return null;
+    return at < endOf(lines, index) ? lines[index] : null;
   }
 
-  /// [line]'s words to draw, [word] in [accent]; ♪ for a pause.
-  static List<InlineSpan> spans(LyricLine line, int word, Color accent) {
+  /// How long after its last word a line is still taken to be sung.
+  static const linger = Duration(milliseconds: 500);
+
+  /// When the line at [index] has been sung, as near as the lyrics say:
+  /// when the next line starts, or sooner, once its words would have been
+  /// sung. With word times, its last word is taken to last as long as its
+  /// words do on average; without, a word is taken to take
+  /// [_eachWithoutTimes]. Either way it lingers a moment after.
+  static Duration endOf(List<LyricLine> lines, int index) {
+    final line = lines[index];
+    final next = index + 1 < lines.length ? lines[index + 1].time : null;
     final words = line.words;
-    if (line.text.isEmpty) return const [TextSpan(text: '♪')];
-    if (words == null) return [TextSpan(text: line.text)];
-    return [
-      for (final (index, each) in words.indexed)
-        TextSpan(
-          text: each.text,
-          style: index == word ? TextStyle(color: accent) : null,
-        ),
-    ];
+    final Duration sung;
+    if (words != null && words.isNotEmpty) {
+      final each = words.length > 1
+          ? (words.last.time - words.first.time) ~/ (words.length - 1)
+          : _eachWithoutTimes;
+      sung = words.last.time + _within(each, _shortest, _longest) + linger;
+    } else {
+      final count = line.text.split(_space).where((w) => w.isNotEmpty).length;
+      sung = line.time + _eachWithoutTimes * count + linger;
+    }
+    return next != null && next < sung ? next : sung;
   }
+
+  static final _space = RegExp(r'\s+');
+  static const _eachWithoutTimes = Duration(milliseconds: 600);
+  static const _shortest = Duration(milliseconds: 300);
+  static const _longest = Duration(milliseconds: 1500);
+
+  static Duration _within(Duration value, Duration low, Duration high) =>
+      value < low ? low : (value > high ? high : value);
 
   /// The last of [count] items, in order of [time], to start by [at], or -1.
   static int _lastBy(int count, Duration Function(int) time, Duration at) {

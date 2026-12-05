@@ -1,15 +1,19 @@
 // What the seek bar shows of a moment of the song: over the pointer, the
-// time and the line of lyrics sung then, the word sung then in the accent;
-// and on a phone, while a finger drags it, the line in the title's place.
+// time and the line of lyrics being sung then; and on a phone, while a
+// finger drags it, the lyrics in the cover's place, following the finger,
+// unless that is turned off in Settings.
 // The lyrics here are invented.
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/app.dart';
+import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/seek_bar.dart';
-import 'package:modulo/theme/tokens.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -79,6 +83,12 @@ Offset _at(WidgetTester tester, Finder slider, Duration at) {
   );
 }
 
+/// Lets a mouse rest where it is long enough for the preview to show.
+Future<void> _rest(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 450));
+  await tester.pumpAndSettle();
+}
+
 Future<TestGesture> _mouse(WidgetTester tester) async {
   final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
   await mouse.addPointer(location: const Offset(640, 100));
@@ -86,32 +96,61 @@ Future<TestGesture> _mouse(WidgetTester tester) async {
   return mouse;
 }
 
-/// The colors of the words of the line [text], as drawn word by word.
-List<Color?> _colors(WidgetTester tester, String text) {
-  final span = tester.widget<Text>(find.text(text)).textSpan! as TextSpan;
-  return [for (final word in span.children!) word.style?.color];
+/// Drags [slider] with a finger through [steps], in milliseconds of the
+/// song, and holds it at the last.
+Future<TestGesture> _drag(
+  WidgetTester tester,
+  Finder slider,
+  List<int> steps,
+) async {
+  final finger = await tester.startGesture(
+    _at(tester, slider, const Duration(seconds: 1)),
+  );
+  for (final step in steps) {
+    await finger.moveTo(_at(tester, slider, Duration(milliseconds: step)));
+    await tester.pump();
+  }
+  await tester.pumpAndSettle();
+  return finger;
+}
+
+/// The line the lyrics show as being sung, if any.
+String? _sung(WidgetTester tester) {
+  for (final style in tester.widgetList<AnimatedDefaultTextStyle>(
+    find.descendant(
+      of: find.byType(LyricsView),
+      matching: find.byType(AnimatedDefaultTextStyle),
+    ),
+  )) {
+    if (style.style.fontWeight == FontWeight.w800) {
+      final text = find.descendant(
+        of: find.byWidget(style),
+        matching: find.byType(Text),
+      );
+      return tester.widget<Text>(text.first).data ??
+          tester.widget<Text>(text.first).textSpan?.toPlainText();
+    }
+  }
+  return null;
 }
 
 void main() {
   testWidgets('a mouse over the bar shows the time there and the line sung '
-      'then, the word sung then in the accent, and leaving hides it', (
-    tester,
-  ) async {
+      'then, and leaving hides it', (tester) async {
     await _play(tester);
     final mouse = await _mouse(tester);
 
     await mouse.moveTo(
       _at(tester, _barSlider, const Duration(milliseconds: 5700)),
     );
-    await tester.pumpAndSettle();
+    await _rest(tester);
     expect(find.text('0:05'), findsOneWidget);
     expect(find.text('An invented second line'), findsOneWidget);
-    expect(_colors(tester, 'An invented second line'), [
-      null,
-      Palette.accent,
-      null,
-      null,
-    ]);
+    // The line as it is, no word picked out.
+    expect(
+      tester.widget<Text>(find.text('An invented second line')).data,
+      'An invented second line',
+    );
     // Only to look at: the slider already says the time.
     expect(
       tester.getSemantics(find.text('0:05')),
@@ -119,15 +158,53 @@ void main() {
     );
 
     await mouse.moveTo(_at(tester, _barSlider, const Duration(seconds: 13)));
-    await tester.pumpAndSettle();
+    await _rest(tester);
     expect(find.text('0:13'), findsOneWidget);
     expect(find.text('An invented last line'), findsOneWidget);
     expect(find.text('An invented second line'), findsNothing);
 
     await mouse.moveTo(const Offset(640, 100));
-    await tester.pumpAndSettle();
+    await _rest(tester);
     expect(find.text('0:13'), findsNothing);
     expect(find.text('An invented last line'), findsNothing);
+  });
+
+  testWidgets('it waits for the mouse to rest before showing, then follows '
+      'it until it leaves', (tester) async {
+    await _play(tester);
+    final mouse = await _mouse(tester);
+    // Passing over the bar shows nothing.
+    for (final ms in [2000, 6000, 10000, 14000]) {
+      await mouse.moveTo(_at(tester, _barSlider, Duration(milliseconds: ms)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('0:14'), findsNothing);
+    expect(find.text('An invented last line'), findsNothing);
+
+    // Resting, it shows.
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('0:14'), findsOneWidget);
+    expect(find.text('An invented last line'), findsOneWidget);
+
+    // Moving on, it follows at once.
+    await mouse.moveTo(
+      _at(tester, _barSlider, const Duration(milliseconds: 5700)),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('An invented second line'), findsOneWidget);
+
+    // Off the bar and back, it waits again.
+    await mouse.moveTo(const Offset(640, 100));
+    await tester.pumpAndSettle();
+    await mouse.moveTo(
+      _at(tester, _barSlider, const Duration(milliseconds: 5700)),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('An invented second line'), findsNothing);
+    await _rest(tester);
+    expect(find.text('An invented second line'), findsOneWidget);
   });
 
   testWidgets('a click seeks to the moment shown over the pointer', (
@@ -137,7 +214,7 @@ void main() {
     final mouse = await _mouse(tester);
     final there = _at(tester, _barSlider, const Duration(milliseconds: 7300));
     await mouse.moveTo(there);
-    await tester.pumpAndSettle();
+    await _rest(tester);
     expect(find.text('0:07'), findsOneWidget);
 
     await mouse.down(there);
@@ -148,22 +225,28 @@ void main() {
     expect((ms - 7300).abs(), lessThan(40), reason: seek);
   });
 
-  testWidgets('between lines it says so, and before the first, and without '
-      'timed lyrics, it shows the time alone', (tester) async {
+  testWidgets('where no line is being sung, the time alone: before the '
+      'first, between lines, at a pause and after the last', (tester) async {
     await _play(tester);
     final mouse = await _mouse(tester);
+    Future<void> at(int ms, String time) async {
+      await mouse.moveTo(_at(tester, _barSlider, Duration(milliseconds: ms)));
+      await _rest(tester);
+      expect(find.text(time), findsOneWidget, reason: '$ms ms');
+      expect(find.textContaining('An invented'), findsNothing, reason: '$ms');
+      expect(find.text('♪'), findsNothing, reason: '$ms ms');
+    }
 
-    await mouse.moveTo(_at(tester, _barSlider, const Duration(seconds: 10)));
-    await tester.pumpAndSettle();
-    expect(find.text('0:10'), findsOneWidget);
-    expect(find.text('♪'), findsOneWidget);
+    await at(300, '0:00');
+    // The first line has been sung by now, its four words long since.
+    await at(4500, '0:04');
+    await at(10000, '0:10');
+    await at(17000, '0:17');
 
-    await mouse.moveTo(
-      _at(tester, _barSlider, const Duration(milliseconds: 300)),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('0:00'), findsOneWidget);
-    expect(find.text('An invented first line'), findsNothing);
+    // While the last is being sung, it is shown.
+    await mouse.moveTo(_at(tester, _barSlider, const Duration(seconds: 13)));
+    await _rest(tester);
+    expect(find.text('An invented last line'), findsOneWidget);
   });
 
   testWidgets('without timed lyrics, the time alone', (tester) async {
@@ -178,7 +261,7 @@ void main() {
     );
     final mouse = await _mouse(tester);
     await mouse.moveTo(_at(tester, _barSlider, const Duration(seconds: 6)));
-    await tester.pumpAndSettle();
+    await _rest(tester);
     expect(find.text('0:06'), findsOneWidget);
     expect(find.textContaining('Invented'), findsNothing);
   });
@@ -224,7 +307,7 @@ void main() {
         const Duration(milliseconds: 5700),
       ),
     );
-    await tester.pumpAndSettle();
+    await _rest(tester);
 
     final line = find.text('An invented second line');
     // In the lyrics beside the cover, and over the pointer.
@@ -236,48 +319,106 @@ void main() {
     expect(scales, contains(13));
   });
 
-  testWidgets('on a phone, dragging puts the line sung where the finger is '
-      'in the title\'s place, and letting go brings the title back', (
+  testWidgets("on a phone, dragging brings the lyrics into the cover's "
+      'place, following the finger, and letting go brings the cover back', (
     tester,
   ) async {
     final app = await _play(tester, size: phone);
     await tester.tap(find.byType(NowPlayingBar));
     await tester.pumpAndSettle();
     final player = find.byType(FullPlayer);
+    final lyrics = find.descendant(
+      of: player,
+      matching: find.byType(LyricsView),
+    );
     final slider = _slider(player);
-    expect(
-      find.descendant(of: player, matching: find.text('Paranoid Android')),
-      findsOneWidget,
-    );
+    expect(lyrics, findsNothing);
 
-    final finger = await tester.startGesture(
-      _at(tester, slider, const Duration(seconds: 1)),
-    );
-    for (final step in [2000, 3500, 5700]) {
-      await finger.moveTo(_at(tester, slider, Duration(milliseconds: step)));
-      await tester.pump();
-    }
-    expect(
-      find.descendant(
-        of: player,
-        matching: find.text('An invented second line'),
-      ),
-      findsOneWidget,
-    );
+    final finger = await _drag(tester, slider, [2000, 3500, 5700]);
+    expect(lyrics, findsOneWidget);
+    expect(_sung(tester), 'An invented second line');
+    // The title stays the title, and the time is not under the finger.
     expect(
       find.descendant(of: player, matching: find.text('Paranoid Android')),
-      findsNothing,
+      findsOneWidget,
     );
-    // Not over the finger.
     expect(find.text('0:05'), findsOneWidget);
+
+    // Between lines, none is sung.
+    await finger.moveTo(
+      _at(tester, slider, const Duration(milliseconds: 8000)),
+    );
+    await tester.pumpAndSettle();
+    expect(_sung(tester), isNull);
 
     await finger.up();
     await tester.pumpAndSettle();
-    expect(
-      find.descendant(of: player, matching: find.text('Paranoid Android')),
-      findsOneWidget,
+    expect(lyrics, findsNothing);
+    expect(app.engine.calls.last, startsWith('seek 8'));
+  });
+
+  testWidgets('on a phone, the lyrics stay away while dragging when the '
+      'setting is off, and for a song without timed lyrics', (tester) async {
+    await _play(
+      tester,
+      size: phone,
+      lyrics: {
+        'lines': null,
+        'plain': 'Invented words\nWithout times',
+        'instrumental': false,
+        'source': 'tags',
+      },
     );
-    expect(find.text('An invented second line'), findsNothing);
-    expect(app.engine.calls.last, startsWith('seek 5'));
+    await tester.tap(find.byType(NowPlayingBar));
+    await tester.pumpAndSettle();
+    final player = find.byType(FullPlayer);
+    final lyrics = find.descendant(
+      of: player,
+      matching: find.byType(LyricsView),
+    );
+    final finger = await _drag(tester, _slider(player), [2000, 5700]);
+    expect(lyrics, findsNothing);
+    await finger.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('on a phone, Settings has it, on unless turned off', (
+    tester,
+  ) async {
+    final app = await pumpApp(tester, phone, start: Destination.home);
+    await openSettings(tester);
+    final tile = find.widgetWithText(SwitchListTile, 'Lyrics while seeking');
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+    expect(app.preferences.getBool('seek_lyrics'), isFalse);
+  });
+
+  testWidgets('on a phone, turned off, the cover stays while dragging', (
+    tester,
+  ) async {
+    await _play(tester, size: phone);
+    await ProviderScope.containerOf(tester.element(find.byType(ModuloApp)))
+        .read(seekLyricsProvider.notifier)
+        .set(false);
+    await tester.tap(find.byType(NowPlayingBar));
+    await tester.pumpAndSettle();
+    final player = find.byType(FullPlayer);
+    final finger = await _drag(tester, _slider(player), [2000, 5700]);
+    expect(
+      find.descendant(of: player, matching: find.byType(LyricsView)),
+      findsNothing,
+    );
+    await finger.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('in a wide window there is no such setting', (tester) async {
+    await pumpApp(tester, desktop);
+    await openSettings(tester);
+    expect(find.text('Lyrics while seeking'), findsNothing);
   });
 }

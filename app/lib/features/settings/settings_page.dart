@@ -17,6 +17,7 @@ import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/stream_quality.dart';
+import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -74,13 +75,14 @@ class SettingsPage extends ConsumerWidget {
                             const _AdministrationTile(),
                         ],
                       ),
-                      const SettingsGroup(
+                      SettingsGroup(
                         title: 'Playback',
                         children: [
-                          _LevelingTile(),
-                          _StreamQualityTile(),
-                          _AutoplayTile(),
-                          _VisualizerTile(),
+                          const _LevelingTile(),
+                          const _StreamQualityTile(),
+                          const _AutoplayTile(),
+                          const _VisualizerTile(),
+                          if (!keyboard) const _SeekLyricsTile(),
                         ],
                       ),
                       if (ref.watch(downloadsAvailableProvider))
@@ -414,6 +416,23 @@ class _VisualizerTile extends ConsumerWidget {
     ),
     value: ref.watch(visualizerProvider),
     onChanged: ref.read(visualizerProvider.notifier).set,
+  );
+}
+
+/// Whether, on a phone, the lyrics come into the cover's place while a
+/// finger drags the seek bar.
+class _SeekLyricsTile extends ConsumerWidget {
+  const _SeekLyricsTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
+    secondary: const Icon(Icons.lyrics_outlined),
+    title: const Text('Lyrics while seeking'),
+    subtitle: const Text(
+      "Dragging the seek bar shows the lyrics there in the cover's place.",
+    ),
+    value: ref.watch(seekLyricsProvider),
+    onChanged: ref.read(seekLyricsProvider.notifier).set,
   );
 }
 

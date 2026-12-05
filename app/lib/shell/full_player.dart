@@ -20,7 +20,6 @@ import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/player_showing.dart';
 import 'package:modulo/shell/queue_pager.dart';
-import 'package:modulo/shell/lyrics_timing.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/shell/window_frame.dart';
@@ -639,35 +638,12 @@ class _Titles extends ConsumerWidget {
         child: around?.call(names) ?? names,
       );
     }
-    // While a finger drags the seek bar, the line sung where it holds it,
-    // the word sung then in the accent, out from under the finger.
-    final seeking = ref.watch(seekingProvider);
-    final sung = seeking == null || current.isUpcoming
-        ? null
-        : LyricsTiming.previewAt(
-            ref.watch(lyricsProvider(current.track.id)).value?.lines,
-            seeking,
-          );
-    final title = sung == null
-        ? Text(
-            current.track.title,
-            style: theme.textTheme.headlineSmall,
-            maxLines: lines,
-            overflow: TextOverflow.ellipsis,
-          )
-        : Text.rich(
-            TextSpan(
-              children: LyricsTiming.spans(
-                sung.line,
-                sung.word,
-                ArtColorsScope.of(context)?.accent ??
-                    ModuloColors.of(context).accent,
-              ),
-            ),
-            style: theme.textTheme.headlineSmall,
-            maxLines: lines,
-            overflow: TextOverflow.ellipsis,
-          );
+    final title = Text(
+      current.track.title,
+      style: theme.textTheme.headlineSmall,
+      maxLines: lines,
+      overflow: TextOverflow.ellipsis,
+    );
     final credits = LinkedText(
       playingParts(current),
       style: theme.textTheme.bodyLarge?.copyWith(
@@ -1594,6 +1570,18 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     final size = MediaQuery.sizeOf(context);
     final sideways = _sideways(size);
 
+    // While a finger drags the seek bar with the cover showing, the lyrics
+    // come into its place, following the finger, as the setting has it;
+    // the cover comes back when it lets go. The rest stays as it is, the
+    // bar under the finger with it.
+    final dragLyrics =
+        shown == PlayerShowing.cover &&
+        !current.isUpcoming &&
+        ref.watch(seekLyricsProvider) &&
+        ref.watch(seekingProvider.select((at) => at != null)) &&
+        (ref.watch(lyricsProvider(current.track.id)).value?.lines?.isNotEmpty ??
+            false);
+
     // The cover, or the lyrics, what is up next or the devices fading in
     // over it.
     final inPlace = AnimatedSwitcher(
@@ -1601,8 +1589,8 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
       layoutBuilder: (current, previous) =>
           Stack(fit: StackFit.expand, children: [...previous, ?current]),
       child: KeyedSubtree(
-        key: ValueKey(shown),
-        child: switch (shown) {
+        key: ValueKey(dragLyrics ? PlayerShowing.lyrics : shown),
+        child: switch (dragLyrics ? PlayerShowing.lyrics : shown) {
           PlayerShowing.lyrics => arrives(const LyricsView()),
           PlayerShowing.queue => arrives(const QueueView()),
           // With the volume of the device the player controls on its row,

@@ -1451,10 +1451,11 @@ its heart; shuffle, previous, play, next and repeat, over the seek bar, in
 the middle; and at its right, buttons for the panels beside the page
 (**Now playing**, with the cover large and an artist card; **Lyrics**;
 **Up next**; the **Listen party**, where there is room; and **Devices**),
-the volume, and the full-screen player. Pointing at the seek bar shows,
-over the pointer, the time there and the line of lyrics sung then, the word
-sung then in the accent (♪ between lines; the time alone without timed
-lyrics), and a click plays from that moment; dragging it shows where it is
+the volume, and the full-screen player. Resting the pointer on the seek
+bar shows, over it, the time there and the line of lyrics being sung then
+(the time alone where none is: before the first line, between lines and
+after the last, and without timed lyrics), following the pointer until it
+leaves; a click plays from that moment, and dragging it shows where it is
 dragged to. On a
 phone, the mini
 player has the cover, the title, the heart and play, with how far along it
@@ -1516,7 +1517,8 @@ what it is playing from and
 takes the cover's color; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek
 bar and controls are under it, and while a finger drags the seek bar the
-line of lyrics sung where it holds it takes the title's place; and the **Listen party**, **Devices**,
+lyrics come into the cover's place, following it (**Lyrics while
+seeking** in Settings turns that off); and the **Listen party**, **Devices**,
 **Lyrics** and **Up next** buttons at the foot, by the thumb, each show
 theirs in the cover's place, the rest of the player folding under it to
 make the room: the track's names on a line, play and next, and a line

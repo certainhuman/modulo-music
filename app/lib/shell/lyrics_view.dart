@@ -8,6 +8,7 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/lyrics_timing.dart';
+import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/empty_state.dart';
 import 'package:modulo/widgets/error_state.dart';
@@ -229,9 +230,18 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final position = ref.watch(playbackPositionProvider).value ?? Duration.zero;
-    final current = LyricsTiming.lineAt(widget.lines, position);
-    _follow(current);
+    // While a finger drags the seek bar, where it holds it: the line being
+    // sung there, only while it is, and the lines kept where it is between
+    // them.
+    final seeking = ref.watch(seekingProvider);
+    final position =
+        seeking ?? ref.watch(playbackPositionProvider).value ?? Duration.zero;
+    final at = LyricsTiming.lineAt(widget.lines, position);
+    final current =
+        seeking == null || LyricsTiming.previewAt(widget.lines, seeking) != null
+        ? at
+        : -1;
+    _follow(at);
     final controller = ref.read(playbackProvider.notifier);
     return NotificationListener<UserScrollNotification>(
       onNotification: (_) {
@@ -283,7 +293,7 @@ class _TimedLyricsState extends ConsumerState<_TimedLyrics> {
                       selected: index == current,
                       child: switch (line) {
                         LyricLine(words: final words?) when index == current =>
-                          _SungLine(words: words),
+                          _SungLine(words: words, at: seeking),
                         _ => Text(line.text.isEmpty ? '♪' : line.text),
                       },
                     ),
@@ -309,9 +319,13 @@ const _toCome = 0.55;
 /// It is drawn afresh every frame only while a word is lighting up, and
 /// otherwise waits for the next word.
 class _SungLine extends ConsumerStatefulWidget {
-  const _SungLine({required this.words});
+  const _SungLine({required this.words, this.at});
 
   final List<LyricWord> words;
+
+  /// Where a finger dragging the seek bar holds it: the words sung by then
+  /// lit, still.
+  final Duration? at;
 
   @override
   ConsumerState<_SungLine> createState() => _SungLineState();
@@ -354,11 +368,12 @@ class _SungLineState extends ConsumerState<_SungLine>
   @override
   Widget build(BuildContext context) {
     final clock = ref.watch(playbackClockProvider);
-    final at = clock.positionAt(ref.watch(steadyClockProvider)());
-    final fade = Motion.reduced(context)
+    final held = widget.at;
+    final at = held ?? clock.positionAt(ref.watch(steadyClockProvider)());
+    final fade = held != null || Motion.reduced(context)
         ? Duration.zero
         : LyricsTiming.wordFade;
-    _wake(at, playing: clock.playing, fade: fade);
+    _wake(at, playing: held == null && clock.playing, fade: fade);
     // As the line itself is set once it is the one sung, rather than as it
     // is on its way there.
     final color = Theme.of(context).colorScheme.onSurface;

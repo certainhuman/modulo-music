@@ -4,6 +4,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/list_actions.dart';
+import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/features/library/upgrade.dart';
 import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
@@ -17,7 +18,6 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/availability.dart';
-import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -78,13 +78,19 @@ class TrackMenu extends ConsumerStatefulWidget {
   /// What the menu offers, for the button and for a right click or long
   /// press on the row: the queue first, then playlists, then going
   /// elsewhere, then the rest.
+  ///
+  /// [queued] is the track as it is in the queue, where it is there
+  /// already, and [current] whether it is the one playing, whose radio can
+  /// be stopped from it. [leaving] is done before going to another page, as
+  /// closing the player.
   static List<MenuEntry> entries(
     BuildContext context,
     WidgetRef ref,
     ListedTrack track, {
     List<TrackAction> more = const [],
     bool onAlbum = false,
-    QueueItem? playing,
+    QueueItem? queued,
+    bool current = false,
     VoidCallback? leaving,
   }) {
     // Playlists are kept on the server, as is all but going elsewhere.
@@ -93,9 +99,6 @@ class TrackMenu extends ConsumerStatefulWidget {
     final artists = [
       for (final credit in track.track.artists) ?ArtistPlace.of(credit),
     ];
-    // A song the server has yet to add, as one that streams before it is
-    // played, can be neither kept in a playlist, shared nor bettered.
-    final inCatalog = !(playing?.isUpcoming ?? false);
     final radio = ref.read(playbackProvider.select((state) => state.radio));
     void go(Place place) {
       leaving?.call();
@@ -103,44 +106,31 @@ class TrackMenu extends ConsumerStatefulWidget {
     }
 
     return [
-      // What is playing is already in the queue.
-      if (playing == null)
-        for (final next in [true, false])
-          MenuAction(next ? 'Play next' : 'Add to queue', () {
-            final messenger = ScaffoldMessenger.of(context);
-            ref
-                .read(playbackProvider.notifier)
-                .enqueueAndSay(
-                  [QueueItem.listed(track)],
-                  next: next,
-                  what: track.track.title,
-                  say: (message) => messenger
-                    ..hideCurrentSnackBar()
-                    ..showSnackBar(SnackBar(content: Text(message))),
-                );
-          }, icon: next ? playNextIcon : addToQueueIcon),
+      if (queued == null)
+        ...queueEntries(
+          context,
+          ref,
+          what: track.track.title,
+          items: () => [QueueItem.listed(track)],
+        ),
       radioMenuItem(
         context,
         ref,
-        switch (playing?.recording) {
-          final recording? => RecordingSeed(recording),
-          null => TrackSeed(track.track.id),
-        },
+        TrackSeed(track.track.id),
         title: track.track.title,
-        first: playing ?? QueueItem.listed(track),
+        first: queued ?? QueueItem.listed(track),
       ),
-      if (playing != null && radio != null)
+      if (current && radio != null)
         MenuAction(
           'Stop radio',
           ref.read(playbackProvider.notifier).stopRadio,
           icon: Icons.stop_circle_outlined,
         ),
       const MenuDivider(),
-      if (inCatalog)
-        addToPlaylistEntry(context, ref, (
-          what: track.track.title,
-          trackIds: () => [track.track.id],
-        )),
+      addToPlaylistEntry(context, ref, (
+        what: track.track.title,
+        trackIds: () => [track.track.id],
+      )),
       const MenuDivider(),
       if (album != null && !onAlbum)
         MenuAction(
@@ -156,30 +146,28 @@ class TrackMenu extends ConsumerStatefulWidget {
           icon: Icons.person_outline,
         ),
       const MenuDivider(),
-      if (inCatalog) ...[
-        shareLinkMenuItem(context, ref, ShareKind.song, track.track.id),
-        // Asked for there and then; one this person asked for lately leads
-        // to how it is going, or went, where it can be asked for again.
-        switch (ref.read(myUpgradeProvider(track.track.id))) {
-          null => MenuAction(
-            'Find better audio',
-            () => upgradeTrack(context, track),
-            icon: Icons.auto_awesome_outlined,
-            enabled: online,
-          ),
-          final mine => MenuAction(
-            mine.status.isBusy
-                ? 'See how the upgrade is going'
-                : 'See how the upgrade went',
-            () {
-              leaving?.call();
-              openUpgrades(ref, trackId: track.track.id);
-            },
-            icon: Icons.auto_awesome_outlined,
-            enabled: online,
-          ),
-        },
-      ],
+      shareLinkMenuItem(context, ref, ShareKind.song, track.track.id),
+      // Asked for there and then; one this person asked for lately leads
+      // to how it is going, or went, where it can be asked for again.
+      switch (ref.read(myUpgradeProvider(track.track.id))) {
+        null => MenuAction(
+          'Find better audio',
+          () => upgradeTrack(context, track),
+          icon: Icons.auto_awesome_outlined,
+          enabled: online,
+        ),
+        final mine => MenuAction(
+          mine.status.isBusy
+              ? 'See how the upgrade is going'
+              : 'See how the upgrade went',
+          () {
+            leaving?.call();
+            openUpgrades(ref, trackId: track.track.id);
+          },
+          icon: Icons.auto_awesome_outlined,
+          enabled: online,
+        ),
+      },
       const MenuDivider(),
       for (final action in more)
         MenuAction(
@@ -200,8 +188,7 @@ class TrackMenu extends ConsumerStatefulWidget {
     WidgetRef ref,
     QueueItem current, {
     VoidCallback? leaving,
-  }) =>
-      entries(context, ref, current.listed, playing: current, leaving: leaving);
+  }) => queuedSongMenu(context, ref, current, current: true, leaving: leaving);
 
   /// What the menu of what is playing is of, over it on a phone.
   static MenuSubject playingSubject(QueueItem current) => MenuSubject(
@@ -273,31 +260,16 @@ MenuEntries _playingEntries(
     );
 
 class _TrackMenuState extends ConsumerState<TrackMenu> {
-  bool _open = false;
-
   @override
-  Widget build(BuildContext context) {
-    // On a phone the row opens the same menu when held, and the button
-    // would only crowd it.
-    if (isPhone(context)) return const SizedBox.shrink();
-    // Rebuilt when the server comes and goes, for what needs it.
-    ref.watch(onlineProvider);
-    return RevealOnRowHover(
-      // Kept while its menu is open, which the pointer has gone to.
-      always: _open,
-      child: MoreButton(
-        compact: true,
-        onOpenChanged: (open) => setState(() => _open = open),
-        entries: (context) => TrackMenu.entries(
-          context,
-          ref,
-          widget.track,
-          more: widget.more,
-          onAlbum: widget.onAlbum,
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => RowMenuButton(
+    entries: (context) => TrackMenu.entries(
+      context,
+      ref,
+      widget.track,
+      more: widget.more,
+      onAlbum: widget.onAlbum,
+    ),
+  );
 }
 
 /// A row for a track shown away from its album: in favorites, in a

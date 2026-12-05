@@ -27,6 +27,9 @@ import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/features/search/found_tracks.dart';
+import 'package:modulo/features/library/song_menu.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 
 /// An album as adding it would bring it in, by its MusicBrainz release
 /// group.
@@ -339,12 +342,31 @@ class _TrackTile extends ConsumerWidget {
     final online = ref.watch(onlineProvider);
     final streaming = ref.watch(canStreamProvider);
     final duration = track.duration;
+    // As the queue would hold it.
+    final item = QueueItem.upcoming(
+      track.upcoming,
+      albumTitle: album.title,
+      albumMusicbrainzId: album.musicbrainzId,
+    );
+    final trackId = ref.watch(
+      foundTracksProvider.select((found) => knownTrackId(found, item)),
+    );
+    // On its album's page, so not going there.
+    List<MenuEntry> menu(BuildContext context) => songMenu(context, ref, item);
     return TrackRow(
       enabled: online && streaming,
       current: isCurrent,
       playing: isCurrent && playing,
       busy: starting,
       busyLabel: 'Starting ${track.title}',
+      // Hearting it adds it as a song on its own, as playing it does.
+      favorite: FoundFavoriteButton(
+        trackId: trackId,
+        title: track.title,
+        obtain: () async => ListedTrack(track: await bringInSong(ref, item)),
+      ),
+      menu: RowMenuButton(entries: menu),
+      contextMenu: menu,
       leading: TrackNumber(track.position),
       title: track.title,
       // The artist is only worth a line when it differs from the album's.

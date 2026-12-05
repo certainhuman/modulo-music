@@ -35,6 +35,8 @@ import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/features/library/song_menu.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 
 /// Opens the full player over everything else.
 ///
@@ -2308,6 +2310,11 @@ class QueueView extends ConsumerWidget {
     final current = playback.current;
     final upNext = playback.upNext;
     final start = playback.index + 1;
+    // Going to another page from a song's menu puts the player away, where
+    // the queue is in it rather than in a panel beside the page.
+    final leaving = ModalRoute.of(context) is FullPlayerRoute
+        ? () => Navigator.of(context).pop()
+        : null;
     Widget heading(String text, {Widget? action}) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
       child: Row(
@@ -2330,7 +2337,12 @@ class QueueView extends ConsumerWidget {
         children: [
           if (current != null && !bare) ...[
             heading('Now playing'),
-            _QueueTile(item: current, playing: true),
+            _QueueTile(
+              item: current,
+              playing: true,
+              menu: (context) =>
+                  TrackMenu.forPlaying(context, ref, current, leaving: leaving),
+            ),
           ],
           if (playback.radio case final station?)
             _StationLine(station: station, onStop: controller.stopRadio),
@@ -2390,6 +2402,15 @@ class QueueView extends ConsumerWidget {
           child: _QueueTile(
             item: item,
             onTap: () => controller.jumpTo(start + index),
+            menu: (context) => [
+              ...queuedSongMenu(context, ref, item, leaving: leaving),
+              const MenuDivider(),
+              MenuAction(
+                'Remove from the queue',
+                () => controller.removeFromQueue(start + index),
+                icon: Icons.remove_circle_outline,
+              ),
+            ],
             trailing: [
               IconButton(
                 tooltip: 'Remove from the queue',
@@ -2411,6 +2432,7 @@ class _QueueTile extends ConsumerWidget {
     this.playing = false,
     this.onTap,
     this.trailing = const [],
+    this.menu,
   });
 
   final QueueItem item;
@@ -2419,6 +2441,9 @@ class _QueueTile extends ConsumerWidget {
   final bool playing;
   final VoidCallback? onTap;
   final List<Widget> trailing;
+
+  /// Its menu, for a right click or a long press on the row.
+  final MenuEntries? menu;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2440,6 +2465,7 @@ class _QueueTile extends ConsumerWidget {
       menu: trailing.isEmpty
           ? null
           : Row(mainAxisSize: MainAxisSize.min, children: trailing),
+      contextMenu: menu,
       onTap: onTap,
     );
   }

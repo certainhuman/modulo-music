@@ -20,6 +20,7 @@ import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/toasts.dart';
 import 'package:modulo/widgets/track_row.dart';
+import 'package:modulo/features/library/song_menu.dart';
 
 /// Whether [text] is a link the server can add from: to YouTube, YouTube
 /// Music, Bandcamp or SoundCloud. The server checks again.
@@ -248,7 +249,38 @@ class _YoutubeMusicTileState extends ConsumerState<YoutubeMusicTile> {
       }),
     );
     final what = _what;
+    // As the queue would hold it on its own.
+    final item = QueueItem(
+      track: Track(
+        id: 'link:${song.videoId}',
+        title: song.title,
+        duration: song.duration,
+        artists: [ArtistCredit(name: song.artist)],
+        renditions: const [],
+      ),
+      albumTitle: song.album ?? '',
+      page: song.link,
+      songSource: song.videoId,
+      picture: picture,
+    );
+    final albumLink = song.albumLink;
     return TrackRow(
+      contextMenu: (context) => songMenu(
+        context,
+        ref,
+        item,
+        album: albumLink == null
+            ? null
+            : LinkPlace(
+                link: albumLink,
+                title: song.album ?? song.title,
+                artist: song.artist,
+                picture: picture,
+              ),
+        trackId: trackId,
+        // With the rest of its album, as hearting it brings it.
+        obtain: () async => (await _forFavorite()).track.id,
+      ),
       leading: TrackCover(picture == null ? null : ArtSource.remote(picture)),
       title: song.title,
       subtitle: Text(

@@ -36,6 +36,8 @@ import 'package:modulo/widgets/toasts.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/features/search/album_cover.dart';
+import 'package:modulo/features/library/song_menu.dart';
+import 'package:modulo/features/library/favorite_button.dart';
 
 /// Where adding an album or saving a playlist from YouTube Music has got
 /// to.
@@ -889,12 +891,25 @@ class _LinkTrackTileState extends ConsumerState<_LinkTrackTile> {
     );
     final picture = track.picture;
     final duration = track.duration;
+    // As the queue would hold it. A playlist's songs are each from an
+    // album of their own, which the page does not name.
+    final item = QueueItem.fromLink(widget.preview, track);
+    List<MenuEntry> menu(BuildContext context) =>
+        songMenu(context, ref, item, trackId: trackId);
     return TrackRow(
       enabled: online && streaming,
       current: isCurrent,
       playing: isCurrent && playing,
       busy: _starting,
       busyLabel: 'Starting ${track.title}',
+      // Hearting it adds it as a song on its own, as playing it does.
+      favorite: FoundFavoriteButton(
+        trackId: trackId,
+        title: track.title,
+        obtain: () async => ListedTrack(track: await bringInSong(ref, item)),
+      ),
+      menu: RowMenuButton(entries: menu),
+      contextMenu: menu,
       // A playlist's songs are each from somewhere else.
       leading: place.isPlaylist
           ? TrackCover(picture == null ? null : ArtSource.remote(picture))

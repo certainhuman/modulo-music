@@ -6,6 +6,8 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/library/favorite_button.dart';
+import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
@@ -18,6 +20,7 @@ import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
@@ -442,36 +445,41 @@ class _NextCard extends ConsumerWidget {
             Text('Nothing after this.', style: theme.textTheme.bodySmall)
           else
             for (final item in next)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: Space.xs),
-                child: Row(
-                  children: [
-                    ArtImage(
-                      source: item.art,
-                      size: 40,
-                      icon: Icons.music_note,
-                    ),
-                    const SizedBox(width: Space.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.track.title,
-                            style: theme.textTheme.titleSmall,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            item.track.artist,
-                            style: theme.textTheme.bodySmall,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+              // Each song's menu, from a right click or held.
+              ContextMenuArea(
+                entries: (context) => queuedSongMenu(context, ref, item),
+                subject: TrackMenu.playingSubject(item),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                  child: Row(
+                    children: [
+                      ArtImage(
+                        source: item.art,
+                        size: 40,
+                        icon: Icons.music_note,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: Space.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.track.title,
+                              style: theme.textTheme.titleSmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              item.track.artist,
+                              style: theme.textTheme.bodySmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
         ],

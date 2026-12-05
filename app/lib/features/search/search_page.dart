@@ -35,11 +35,10 @@ import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/shell/page_title.dart';
 import 'package:modulo/widgets/skeleton.dart';
-import 'package:modulo/playback/radio.dart';
-import 'package:modulo/playback/start_radio.dart';
 import 'package:modulo/widgets/settling_width.dart';
 import 'package:modulo/features/artist/artist_actions.dart';
 import 'package:modulo/widgets/actions_menu.dart';
+import 'package:modulo/features/library/song_menu.dart';
 
 /// The least the search field is given beside the chips, in a window on its
 /// side, at the text's usual size: room for a few words.
@@ -575,28 +574,29 @@ class _TrackTile extends ConsumerWidget {
               title: album.title,
               catalogId: albumId,
             ),
-      // Radio of songs like it, where they can stream.
-      contextMenu: streaming
-          ? (context) => [
-              radioMenuItem(
-                context,
-                ref,
-                RecordingSeed(track.musicbrainzId),
-                title: track.title,
-                first: QueueItem.upcoming(
-                  Upcoming(
-                    musicbrainzId: track.musicbrainzId,
-                    title: track.title,
-                    artist: track.artist,
-                    artists: track.artists,
-                    duration: track.duration,
-                  ),
-                  albumTitle: album?.title ?? '',
-                  albumMusicbrainzId: album?.musicbrainzId,
-                ),
+      // As the queue would hold it.
+      contextMenu: (context) => songMenu(
+        context,
+        ref,
+        QueueItem.upcoming(
+          Upcoming(
+            musicbrainzId: track.musicbrainzId,
+            title: track.title,
+            artist: track.artist,
+            artists: track.artists,
+            duration: track.duration,
+          ),
+          albumTitle: album?.title ?? '',
+          albumMusicbrainzId: album?.musicbrainzId,
+        ),
+        album: album == null
+            ? null
+            : AlbumPlace(
+                catalogId: albumId,
+                musicbrainzId: album.musicbrainzId,
               ),
-            ]
-          : null,
+        trackId: trackId,
+      ),
       // Plays straight away where the server can stream; otherwise the
       // song is reached through its album.
       onTap: streaming

@@ -21,6 +21,7 @@ import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
@@ -85,6 +86,7 @@ class _Found {
     required this.art,
     required this.choose,
     this.play,
+    this.menu,
   });
 
   final String title;
@@ -96,6 +98,9 @@ class _Found {
 
   /// Plays a collection, a playlist or an album without opening it.
   final VoidCallback? play;
+
+  /// A song's menu, for a right click or a long press on its row.
+  final MenuEntries? menu;
 }
 
 class _LibrarySearchState extends ConsumerState<LibrarySearch> {
@@ -338,6 +343,13 @@ class _LibrarySearchState extends ConsumerState<LibrarySearch> {
           art: ArtImage(source: listed.art, size: _art, icon: Icons.music_note),
           choose: () =>
               playback.playList([QueueItem.listed(listed)], startAt: 0),
+          // Going to another page leaves the search.
+          menu: (context) => TrackMenu.entries(
+            context,
+            ref,
+            listed,
+            leaving: () => Navigator.of(this.context).pop(),
+          ),
         ),
     ];
 
@@ -612,7 +624,8 @@ class _RowState extends State<_Row> {
     final found = widget.found;
     final onPlay = widget.onPlay;
     final lit = widget.chosen || _hovered;
-    return MouseRegion(
+    final menu = found.menu;
+    final row = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: Material(
@@ -672,6 +685,16 @@ class _RowState extends State<_Row> {
           ),
         ),
       ),
+    );
+    if (menu == null) return row;
+    return ContextMenuArea(
+      entries: menu,
+      subject: MenuSubject(
+        title: found.title,
+        detail: found.detail.isEmpty ? null : Text(found.detail),
+        art: found.art,
+      ),
+      child: row,
     );
   }
 }

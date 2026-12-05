@@ -13,6 +13,7 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/settling_width.dart';
@@ -461,9 +462,22 @@ class _UpgradeRowState extends ConsumerState<_UpgradeRow> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Said as one thing, with whether it is unfolded.
-            MergeSemantics(
-              child: Semantics(expanded: unfolded, child: header),
+            // Its track's menu, from a right click or held.
+            ContextMenuArea(
+              entries: (context) => TrackMenu.entries(context, ref, listed),
+              subject: MenuSubject(
+                title: listed.track.title,
+                detail: Text(listed.track.artist),
+                art: ArtImage(
+                  source: listed.art,
+                  size: 44,
+                  icon: Icons.music_note,
+                ),
+              ),
+              // Said as one thing, with whether it is unfolded.
+              child: MergeSemantics(
+                child: Semantics(expanded: unfolded, child: header),
+              ),
             ),
             // With as little as can be to move, the rest is simply there.
             if (still)

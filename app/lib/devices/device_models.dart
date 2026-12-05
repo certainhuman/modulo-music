@@ -168,6 +168,7 @@ class RemoteDevice {
     required this.name,
     this.platform,
     this.online = false,
+    this.asleep = false,
     this.state,
     required this.heardAt,
     required this.seenAt,
@@ -187,6 +188,7 @@ class RemoteDevice {
       name: json['name'] as String? ?? 'A device',
       platform: json['platform'] as String?,
       online: json['online'] as bool? ?? false,
+      asleep: json['asleep'] == true,
       state: state is Json
           ? PlayerSnapshot.fromJson(state, queue: previous?.state?.queue)
           : null,
@@ -202,6 +204,10 @@ class RemoteDevice {
   /// `windows`, `android`, `web`, ..., as the device said.
   final String? platform;
   final bool online;
+
+  /// Online, but out of sight where nothing keeps it awake, as a phone's
+  /// browser is: music sent to it can't start until it is opened.
+  final bool asleep;
   final PlayerSnapshot? state;
 
   /// When [state] was true, by this device's clock.
@@ -233,6 +239,7 @@ class RemoteDevice {
         name: name,
         platform: platform,
         online: online,
+        asleep: asleep,
         state: state,
         heardAt: heardAt,
         seenAt: seenAt,
@@ -244,6 +251,7 @@ class RemoteDevice {
         name: name ?? this.name,
         platform: platform,
         online: online ?? this.online,
+        asleep: asleep,
         state: state,
         heardAt: heardAt,
         seenAt: seenAt ?? this.seenAt,

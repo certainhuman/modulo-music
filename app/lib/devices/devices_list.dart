@@ -292,7 +292,8 @@ class DevicesList extends ConsumerWidget {
             () => sync.moveTo(device),
           );
         }
-      } else if (!device.online) {
+      } else if (!device.online || device.asleep) {
+        // Nothing sent to it would start; what it has can play here.
         if (theirs != null) offer = playItHere(theirs);
       } else {
         final target = holdingOf(device);
@@ -320,6 +321,10 @@ class DevicesList extends ConsumerWidget {
       }
       final ago = agoInWords(now.difference(device.seenAt));
       final (what, said) = switch (device) {
+        _ when device.online && device.asleep => (
+          'Asleep · open Modulo on it',
+          'Asleep: open Modulo on it to play there',
+        ),
         _ when device.online => (_what(theirs), null),
         _ when chosen => (
           devices.cantReach ? "Can't be reached" : 'Reconnecting',
@@ -345,7 +350,7 @@ class DevicesList extends ConsumerWidget {
         what: what,
         said: said,
         mark: switch (theirs) {
-          _ when !device.online => null,
+          _ when !device.online || device.asleep => null,
           null => null,
           _ => device.playing ? _Mark.playing : _Mark.paused,
         },

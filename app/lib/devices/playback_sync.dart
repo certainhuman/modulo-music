@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
-import 'package:flutter/widgets.dart' show AppLifecycleListener;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/devices/device_choice.dart';
@@ -22,6 +23,7 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_follow.dart';
+import 'package:modulo/system/background_presence.dart';
 
 /// Music on its way from one device to another: it plays on where it was
 /// until the other is heard from.
@@ -237,7 +239,18 @@ class PlaybackSync {
         _attempts = 0;
         _reconsider();
       },
-      onHide: _reportNow,
+      onShow: () {
+        _hidden = false;
+        unawaited(_sayAsleep());
+      },
+      onHide: () {
+        _hidden = true;
+        _reportNow();
+        // Said again as it goes: Android starts what keeps it ready as it
+        // leaves the screen, if it knows by then that it is wanted.
+        _tellPresence();
+        unawaited(_sayAsleep());
+      },
     );
     _reconsider();
   }
@@ -345,6 +358,9 @@ class PlaybackSync {
   };
 
   final Ref _ref;
+  late final BackgroundPresence _presence = _ref.read(
+    backgroundPresenceProvider,
+  );
   late final RemoteLink _link;
   late final AppLifecycleListener _lifecycle;
   late final StreamSubscription<Duration> _positions;
@@ -362,6 +378,16 @@ class PlaybackSync {
 
   /// Another copy of the app, signed in as this device, took over.
   bool _replaced = false;
+
+  /// Whether the app is out of sight.
+  bool _hidden = switch (WidgetsBinding.instance.lifecycleState) {
+    AppLifecycleState.hidden || AppLifecycleState.paused => true,
+    _ => false,
+  };
+
+  /// What the server was last told: that music sent here can't start, as
+  /// the app is out of sight where nothing keeps it awake.
+  bool _asleepTold = false;
 
   // What this device has told, to tell only what changed.
   List<QueueItem>? _queue;
@@ -451,6 +477,7 @@ class PlaybackSync {
 
   void _reconsider() {
     if (!_ref.read(onlineProvider)) _unsupported = false;
+    _tellPresence();
     if (_wanted) {
       if (_channel == null && !_connecting) unawaited(_connect());
     } else {
@@ -487,6 +514,7 @@ class PlaybackSync {
       log('Could not open the devices channel: $error', name: 'modulo.devices');
       if (error.status == 404) {
         _unsupported = true;
+        _tellPresence();
       } else {
         _tryAgainLater();
       }
@@ -663,6 +691,9 @@ class PlaybackSync {
         // Whatever it was told before may not have reached it.
         _told = null;
         _reportNow();
+        // A new connection starts out awake.
+        _asleepTold = false;
+        unawaited(_sayAsleep());
         unawaited(_replaceStandInName());
       case 'device':
         final json = frame['device'];
@@ -731,6 +762,28 @@ class PlaybackSync {
         _queueToSend = true;
         _told = null;
     }
+  }
+
+  // --- Out of sight ---------------------------------------------------------
+
+  /// Tells the platform whether the app wants to stay where its other
+  /// devices can reach it, out of sight too: while it is signed in to a
+  /// server that keeps devices in touch, even one not reachable just now.
+  void _tellPresence() {
+    final reachable =
+        !_disposed && !_unsupported && _ref.read(sessionProvider).value != null;
+    unawaited(_presence.reachable(reachable));
+  }
+
+  /// Tells the server, and so the account's other devices, whether music
+  /// sent here can start: not out of sight where nothing keeps the app
+  /// awake, such as in a phone's browser.
+  Future<void> _sayAsleep() async {
+    final asleep = _hidden && !await _presence.canPlayHidden();
+    final channel = _channel;
+    if (_disposed || channel == null || asleep == _asleepTold) return;
+    _asleepTold = asleep;
+    channel.send(jsonEncode({'type': 'asleep', 'asleep': asleep}));
   }
 
   // --- The clocks -------------------------------------------------------------
@@ -1885,6 +1938,7 @@ class PlaybackSync {
 
   void dispose() {
     _disposed = true;
+    unawaited(_presence.reachable(false));
     _follower.stop();
     if (_link.send == command) {
       _link

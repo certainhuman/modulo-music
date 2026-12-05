@@ -706,6 +706,45 @@ async fn only_an_offline_device_of_ones_own_can_be_removed() {
 }
 
 #[tokio::test]
+async fn a_device_out_of_sight_says_it_is_asleep_until_it_is_back() {
+    let h = Harness::start().await;
+    let (mut pc, _) = h.connect(ADMIN_TOKEN, "windows").await;
+    let (mut phone, welcome) = h.connect(PHONE_TOKEN, "web").await;
+    let phone_id = welcome["device_id"].as_str().unwrap().to_owned();
+    // Awake, it says nothing of it.
+    let came = receive(&mut pc).await;
+    assert!(came["device"].get("asleep").is_none(), "{came}");
+
+    send(&mut phone, json!({"type": "asleep", "asleep": true})).await;
+    let told = receive(&mut pc).await;
+    assert_eq!(told["device"]["id"], phone_id.as_str());
+    assert_eq!(told["device"]["asleep"], true);
+    assert_eq!(told["device"]["online"], true);
+    let (_, list) = h
+        .http(reqwest::Method::GET, "/devices", ADMIN_TOKEN, None)
+        .await;
+    assert_eq!(device(&list["items"], &phone_id)["asleep"], true);
+    // Said again, it is no news.
+    send(&mut phone, json!({"type": "asleep", "asleep": true})).await;
+    quiet(&mut pc).await;
+    quiet(&mut phone).await;
+
+    send(&mut phone, json!({"type": "asleep", "asleep": false})).await;
+    let told = receive(&mut pc).await;
+    assert!(told["device"].get("asleep").is_none(), "{told}");
+
+    // A new connection starts out awake, and one gone is not asleep.
+    send(&mut phone, json!({"type": "asleep", "asleep": true})).await;
+    receive(&mut pc).await;
+    let (_phone, _) = h.connect(PHONE_TOKEN, "web").await;
+    let back = receive(&mut pc).await;
+    assert_eq!(back["device"]["online"], true);
+    assert!(back["device"].get("asleep").is_none(), "{back}");
+    let (_, welcome) = h.connect(ADMIN_TOKEN, "windows").await;
+    assert!(device(&welcome["devices"], &phone_id).get("asleep").is_none());
+}
+
+#[tokio::test]
 async fn a_device_can_be_renamed() {
     let h = Harness::start().await;
     let (mut pc, _) = h.connect(ADMIN_TOKEN, "windows").await;

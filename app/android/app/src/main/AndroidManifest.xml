@@ -55,6 +55,12 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+        <!-- Keeps the app ready in the background with no music of its own,
+             so that the account's other devices can move music here. -->
+        <service
+            android:name=".ReadyService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
         <!-- Headset and Bluetooth buttons, also while the app is closed. -->
         <receiver
             android:name="com.ryanheise.audioservice.MediaButtonReceiver"

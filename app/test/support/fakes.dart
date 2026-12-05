@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/stream_quality.dart';
+import 'package:modulo/system/background_presence.dart';
 import 'package:modulo/system/system_media_session.dart';
 
 /// A response the real server gave, saved under `test/fixtures`.
@@ -3715,6 +3716,7 @@ class FakeDeviceHub {
     String name = 'studio-pc',
     String platform = 'windows',
     bool online = true,
+    bool asleep = false,
     Map<String, dynamic>? state,
     Duration updatedAgo = Duration.zero,
     Duration seenAgo = Duration.zero,
@@ -3724,6 +3726,7 @@ class FakeDeviceHub {
       'name': name,
       'platform': platform,
       'online': online,
+      if (asleep) 'asleep': true,
       'state': state,
       'updated_ms_ago': state == null ? null : updatedAgo.inMilliseconds,
       'seen_ms_ago': online ? 0 : seenAgo.inMilliseconds,
@@ -3836,6 +3839,22 @@ class FakeDeviceHub {
       'id': 'from-$from',
     });
   }
+}
+
+/// What the device the app runs on can do out of sight, as a test sets it,
+/// and what the app asked of it.
+class FakePresence implements BackgroundPresence {
+  /// Whether music sent here out of sight can start: as on a desktop.
+  bool playsHidden = true;
+
+  /// What the app said each time of staying reachable, latest last.
+  final reachableSaid = <bool>[];
+
+  @override
+  Future<void> reachable(bool on) async => reachableSaid.add(on);
+
+  @override
+  Future<bool> canPlayHidden() async => playsHidden;
 }
 
 /// A track as devices tell each other of it, for [fakePlayerState].

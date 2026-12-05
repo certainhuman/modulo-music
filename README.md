@@ -243,9 +243,9 @@ under `/api/v1`:
 | `POST /auth/sign-in` | Sign in. Same body; answers with `{"token", "user"}`, or with `"cookie": true`, sets the session cookie and answers `{"user"}`. See Web app. Open to all. |
 | `GET /auth/me`, `POST /auth/sign-out` | The signed-in account; end this session. |
 | `POST /auth/password` | Change your own password. Body: `{"current_password", "new_password"}`. |
-| `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, what it plays (`state`: its `queue`, `index`, `position_ms`, `playing`, `error` while it could not play, and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
+| `GET /devices` | Your devices that are online, or have something to carry on from: each with its `id`, `name`, `platform`, whether it is `online`, `asleep` while it is online but can't start music sent to it (left out otherwise), what it plays (`state`: its `queue`, `index`, `position_ms`, `playing`, `error` while it could not play, and the rest) and how old that is (`updated_ms_ago`). `this_device` is the one asking. See Playing on other devices. |
 | `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
-| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. It also carries listen parties (see Listen parties). |
+| `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. An app out of sight where nothing keeps it awake sends `{"type": "asleep", "asleep": true}`, and `false` once back; each new connection starts awake. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. It also carries listen parties (see Listen parties). |
 | `DELETE /devices/{id}` | Take one of your devices that is offline off the list until it connects again: what it last played is forgotten, and it stays signed in. Your other devices are told (`device_removed`, with `"reason": "removed"`), and a party it hosted ends. 409 `device_online` for a device that is online, the one asking included; 404 for one that is not yours. |
 | Listen party frames | On the same WebSocket. `clock {t}` is answered `clock {t, now}`, to compare clocks. A device starts a party with `party_start {mode}` (`host`, `add` or `everyone`: who besides the host may change the music), and as its host sends `party_mode {mode}` and `party_end`; any device on the server joins one with `party_join {code}` (its six letters and digits, in either case, spaces and dashes left out) and leaves with `party_leave`. The server sends `party` (the party: its `code`, host, mode, those listening as `people`, and what the host plays) to the host and those listening whenever it changes, `party_state` to those listening whenever the host says what it plays (its `position_at` is when, by the server's clock), `party_ended {reason}` and `party_refused {reason}` (`no_party` for a code no party has). The host sends `party_share` to give the party a link and `party_unshare` to take it back (`not_host` from anyone else); the party the host is sent then has `link` (`{url, guests}`, `guests` being how many listen by it), and what those listening are sent never has. A listener's commands reach the host's device as far as the mode allows (`command_failed` `not_allowed` otherwise); the host's answers reach them back. The welcome carries the device's `party`. Parties are kept in memory only. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Each listed is `{"id", "username", "is_admin", "disabled", "created_at", "last_seen_at", "devices"}`: when a signed-in device of it was last heard from, to within five minutes, and how many there are. Your own cannot be deleted (409 `cannot_delete_self`). Administrators only. |
@@ -1626,13 +1626,20 @@ phone signed in with an earlier version of the app, as "localhost
 
 Some limits:
 
-- Android lets a phone off screen start playing from elsewhere once it
-  has played something since Modulo was opened, also when its music has
-  moved to another device since. Before that it refuses, and the phone
-  says so, to open Modulo on it first. A minute or so off screen it is
-  then frozen and cannot answer at all, though it can look online for
-  another. A command that reaches it more than 15 seconds late, as it
-  wakes, is not done; a long queue on a slow connection is allowed longer.
+- On Android, Modulo stays ready off screen, so music can move to a
+  phone with its screen off or another app in front. While it has no
+  music of its own, a quiet notification, "Ready for your other devices",
+  says so (otherwise the music's own notification does). Swiped away from
+  the recent apps, it stops, and the phone shows as offline a minute or
+  so later. A command that reaches a phone more than 15 seconds late, as
+  it wakes, is not done; a long queue on a slow connection is allowed
+  longer.
+- A phone's browser puts Modulo to sleep once it is out of sight, and
+  nothing can keep it awake. The list says so ("Asleep · open Modulo on
+  it"), and sends it nothing it could not start until it is opened again;
+  what it had can still play here. An app on a computer plays minimized
+  as it does in sight, and so does a browser tab in the background once
+  it has been clicked since it loaded.
 - Of a very long queue, devices tell each other of the part around what
   plays, up to 2000 tracks or about 900 KB, and moving it moves that part.
 - Devices with older versions of the app work with newer ones, without

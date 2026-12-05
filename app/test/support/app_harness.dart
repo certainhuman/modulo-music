@@ -17,6 +17,7 @@ import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/shell/window_frame.dart';
+import 'package:modulo/system/background_presence.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -41,6 +42,7 @@ class TestApp {
 
   final FakeServer server;
   final engine = FakeEngine();
+  final presence = FakePresence();
   final tokens = MemoryTokenStore();
 
   /// What the app has saved for use without the server.
@@ -126,6 +128,7 @@ Future<TestApp> pumpApp(
         // time pass.
         clockProvider.overrideWithValue(() => tester.binding.clock.now()),
         syncConnectorProvider.overrideWithValue(app.server.devices.connect),
+        backgroundPresenceProvider.overrideWithValue(app.presence),
         tokenStoreProvider.overrideWithValue(app.tokens),
         offlineStoreProvider.overrideWithValue(app.offline),
         deviceNameProvider.overrideWithValue(deviceName),

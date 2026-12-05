@@ -389,6 +389,14 @@ async fn handle(
             state.devices.party_leave(account, device);
             None
         }
+        // Out of sight where music sent to it can't start, or back.
+        Some("asleep") => {
+            let asleep = frame.get("asleep").and_then(Value::as_bool).unwrap_or(false);
+            state
+                .devices
+                .set_asleep(account, device, connection, asleep);
+            None
+        }
         Some("state") => {
             let parsed = match serde_json::from_value::<StateFrame>(Value::Object(frame)) {
                 Ok(parsed) => parsed.state,

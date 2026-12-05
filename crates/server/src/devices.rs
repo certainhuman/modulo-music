@@ -162,6 +162,11 @@ pub struct DeviceView {
     pub updated_ms_ago: Option<u64>,
     /// How long ago the device was last connected; zero while it is.
     pub seen_ms_ago: u64,
+    /// The device is online but out of sight where nothing keeps it awake,
+    /// as a phone's browser in the background is, so music sent to it can't
+    /// start until it is opened again. Left out while it is not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asleep: bool,
 }
 
 /// A frame for one connection, or word that it must end.
@@ -188,6 +193,8 @@ struct Device {
     updated_at: Option<i64>,
     /// Unix milliseconds when the device was last connected.
     seen_at: i64,
+    /// As the device last said, on this connection: see [`DeviceView`].
+    asleep: bool,
 }
 
 impl Device {
@@ -208,6 +215,7 @@ impl Device {
             state,
             updated_ms_ago: self.updated_at.map(|at| ago(now, at)),
             seen_ms_ago: if online { 0 } else { ago(now, self.seen_at) },
+            asleep: online && self.asleep,
         }
     }
 }
@@ -373,6 +381,7 @@ impl Devices {
                     state,
                     updated_at,
                     seen_at: updated_at.unwrap_or(last_used_at.saturating_mul(1000)),
+                    asleep: false,
                 },
             );
         }
@@ -432,11 +441,14 @@ impl Devices {
             state: None,
             updated_at: None,
             seen_at: now,
+            asleep: false,
         });
         if let Some(old) = device.connection.take() {
             let _ = old.sender.try_send(Outgoing::Replaced);
         }
         device.connection = Some(Connection { id, sender });
+        // Awake, until it says otherwise.
+        device.asleep = false;
         device.name = name.to_owned();
         if platform.is_some() {
             device.platform = platform;
@@ -497,6 +509,7 @@ impl Devices {
             return None;
         }
         device.connection = None;
+        device.asleep = false;
         device.seen_at = now;
         let frame = device_frame(&device.view(session, now, false));
         found.broadcast(&frame, Some(session));
@@ -686,6 +699,31 @@ impl Devices {
         if hub.joined_by(account).is_some_and(|(_, on)| on == session) {
             hub.leave_party(account, Some("left"));
         }
+    }
+
+    /// Takes what a device says of whether it is asleep (see
+    /// [`DeviceView`]), and tells the account's other devices if that has
+    /// changed.
+    pub fn set_asleep(&self, account: Uuid, session: Uuid, connection: ConnectionId, asleep: bool) {
+        let now = now_ms();
+        let mut hub = self.lock();
+        let Some(found) = hub.accounts.get_mut(&account) else {
+            return;
+        };
+        let Some(device) = found.devices.get_mut(&session) else {
+            return;
+        };
+        if device
+            .connection
+            .as_ref()
+            .is_none_or(|current| current.id != connection.0)
+            || device.asleep == asleep
+        {
+            return;
+        }
+        device.asleep = asleep;
+        let frame = device_frame(&device.view(session, now, false));
+        found.broadcast(&frame, Some(session));
     }
 
     /// Takes what a device says it plays now, tells the account's other
@@ -878,6 +916,7 @@ impl Devices {
             state: None,
             updated_at: None,
             seen_at: now,
+            asleep: false,
         });
         device.name = name.to_owned();
         let frame = device_frame(&device.view(session, now, false));

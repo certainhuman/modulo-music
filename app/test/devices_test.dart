@@ -356,6 +356,99 @@ void main() {
     expect(find.text('Kitchen tablet'), findsNothing);
   });
 
+  testWidgets('a device asleep out of sight says so, and is sent nothing '
+      'it could not start', (tester) async {
+    final server = FakeServer();
+    server.devices.setDevice(
+      'phone',
+      name: 'Galaxy S24',
+      platform: 'web',
+      asleep: true,
+      state: fakePlayerState(playing: false),
+    );
+    await pumpApp(tester, desktop, server: server);
+    await _openDevices(tester);
+    Finder inList(Finder matching) =>
+        find.descendant(of: find.byType(DevicesList), matching: matching);
+    final semantics = tester.ensureSemantics();
+    expect(inList(find.text('Asleep · open Modulo on it')), findsOneWidget);
+    expect(
+      tester.getSemantics(inList(find.text('Galaxy S24'))).label,
+      contains('Asleep: open Modulo on it to play there'),
+    );
+    semantics.dispose();
+    expect(inList(find.text('Move to it')), findsNothing);
+    expect(inList(find.text('Control')), findsNothing);
+    await tester.tap(inList(find.text('Galaxy S24')));
+    await tester.pumpAndSettle();
+    expect(server.devices.commands, isEmpty);
+    expect(_playback(tester).remote, isNull);
+    // What it has can still play here.
+    expect(find.byTooltip('Play "Lucky" here'), findsOneWidget);
+
+    // Opened again, it is like any other.
+    server.devices.setDevice(
+      'phone',
+      name: 'Galaxy S24',
+      platform: 'web',
+      state: fakePlayerState(playing: false),
+    );
+    await tester.pumpAndSettle();
+    expect(inList(find.text('Asleep · open Modulo on it')), findsNothing);
+    await tester.tap(inList(find.text('Galaxy S24')));
+    await tester.pumpAndSettle();
+    expect(_playback(tester).remote?.id, 'phone');
+  });
+
+  testWidgets('out of sight where nothing keeps it awake, this device says '
+      'it is asleep, and awake again once back', (tester) async {
+    final app = await pumpApp(tester, phone);
+    final hub = app.server.devices;
+    List<Object?> said() => [
+      for (final frame in hub.sent)
+        if (frame['type'] == 'asleep') frame['asleep'],
+    ];
+    Future<void> go(List<AppLifecycleState> states) async {
+      for (final state in states) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump();
+      await tester.pump();
+    }
+
+    const away = [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+    const back = [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ];
+    // Kept awake, as a desktop app is, or a phone by its service: nothing
+    // to say.
+    await go(away);
+    await go(back);
+    expect(said(), isEmpty);
+
+    app.presence.playsHidden = false;
+    await go(away);
+    expect(said(), [true]);
+    await go(back);
+    expect(said(), [true, false]);
+  });
+
+  testWidgets('signed in, the app asks to stay where its other devices '
+      'reach it, out of sight too; signed out, no longer', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    expect(app.presence.reachableSaid.last, isTrue);
+    await openSettings(tester);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(app.presence.reachableSaid.last, isFalse);
+  });
+
   testWidgets('playing it here carries on from where the other device is, '
       'and pauses it there once it plays here', (tester) async {
     final server = FakeServer();

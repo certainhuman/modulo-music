@@ -2,6 +2,12 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+/// The color at [lightness] (0 to 1), [chroma] and [hue] (in degrees) in
+/// OKLCH, where every hue at one lightness looks equally light: with less
+/// chroma, where needed, until a screen can show it.
+Color oklch(double lightness, double chroma, double hue) =>
+    _fromOklch(lightness, chroma, hue * math.pi / 180);
+
 /// Five shades of one color, deepest to palest, for what moves to be drawn
 /// in: the accent's, a cover's own, or any other color's. The deep ones turn
 /// a little toward blue and the pale ones toward white, as light does, so
@@ -76,39 +82,8 @@ class Shades {
     final chroma = math.sqrt(greenRed * greenRed + blueYellow * blueYellow);
     final hue = math.atan2(blueYellow, greenRed);
 
-    // Back again, with less color until a screen can show it.
-    Color color(double lightness, double chroma, double hue) {
-      for (var tries = 0; ; tries++) {
-        final a = chroma * math.cos(hue);
-        final b = chroma * math.sin(hue);
-        final l = math.pow(lightness + 0.3963377774 * a + 0.2158037573 * b, 3);
-        final m = math.pow(lightness - 0.1055613458 * a - 0.0638541728 * b, 3);
-        final s = math.pow(lightness - 0.0894841775 * a - 1.291485548 * b, 3);
-        final rgb = [
-          4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-          -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-          -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-        ];
-        if (tries > 14 || rgb.every((v) => v > -0.002 && v < 1.002)) {
-          int channel(double value) {
-            final v = value.clamp(0.0, 1.0);
-            return (255 *
-                    (v <= 0.0031308
-                        ? 12.92 * v
-                        : 1.055 * math.pow(v, 1 / 2.4) - 0.055))
-                .round();
-          }
-
-          return Color.fromARGB(
-            255,
-            channel(rgb[0]),
-            channel(rgb[1]),
-            channel(rgb[2]),
-          );
-        }
-        chroma *= 0.92;
-      }
-    }
+    Color color(double lightness, double chroma, double hue) =>
+        _fromOklch(lightness, chroma, hue);
 
     const degree = math.pi / 180;
     return Shades._(
@@ -128,5 +103,40 @@ class Shades {
       ink: color(0.17, math.min(chroma, 0.05), hue + 14 * degree),
       well: color(0.27, math.min(chroma, 0.06), hue + 18 * degree),
     );
+  }
+}
+
+/// The color at [lightness], [chroma] and [hue] (in radians) in OKLCH, with
+/// less chroma until a screen can show it.
+Color _fromOklch(double lightness, double chroma, double hue) {
+  for (var tries = 0; ; tries++) {
+    final a = chroma * math.cos(hue);
+    final b = chroma * math.sin(hue);
+    final l = math.pow(lightness + 0.3963377774 * a + 0.2158037573 * b, 3);
+    final m = math.pow(lightness - 0.1055613458 * a - 0.0638541728 * b, 3);
+    final s = math.pow(lightness - 0.0894841775 * a - 1.291485548 * b, 3);
+    final rgb = [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ];
+    if (tries > 14 || rgb.every((v) => v > -0.002 && v < 1.002)) {
+      int channel(double value) {
+        final v = value.clamp(0.0, 1.0);
+        return (255 *
+                (v <= 0.0031308
+                    ? 12.92 * v
+                    : 1.055 * math.pow(v, 1 / 2.4) - 0.055))
+            .round();
+      }
+
+      return Color.fromARGB(
+        255,
+        channel(rgb[0]),
+        channel(rgb[1]),
+        channel(rgb[2]),
+      );
+    }
+    chroma *= 0.92;
   }
 }

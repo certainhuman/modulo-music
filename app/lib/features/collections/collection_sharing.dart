@@ -6,6 +6,7 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/account_picture.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
 /// Everyone else on the server, and who may do what with a collection.
@@ -184,16 +185,6 @@ class _CollectionSharingState extends ConsumerState<CollectionSharing> {
   }
 }
 
-/// A color for [name], the same each time and on every device: the one a
-/// listen party shows them in.
-Color _colorOf(String name) {
-  var hash = 0;
-  for (final unit in name.codeUnits) {
-    hash = (hash * 31 + unit) & 0x7fffffff;
-  }
-  return HSLColor.fromAHSL(1, (hash % 360).toDouble(), 0.45, 0.72).toColor();
-}
-
 /// Not shared, Listen or Change, side by side.
 class _Levels extends StatelessWidget {
   const _Levels({required this.chosen, required this.onChosen});
@@ -260,17 +251,7 @@ class _PersonRow extends StatelessWidget {
               height: 40,
               child: Row(
                 children: [
-                  CircleAvatar(
-                    radius: 11,
-                    backgroundColor: _colorOf(name),
-                    child: Text(
-                      name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: Palette.onAccent,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
+                  AccountPicture(person.id, size: 22),
                   const SizedBox(width: Space.md),
                   Expanded(
                     child: Text(

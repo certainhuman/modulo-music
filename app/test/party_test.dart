@@ -16,6 +16,7 @@ import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/widgets/account_picture.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -661,6 +662,27 @@ void main() {
       );
       // Their names are said once: not "Listening" under each.
       expect(inList(find.text('Listening')), findsNothing);
+      // Each with their account's picture, faded while away.
+      AccountPicture pictureOf(String id) => tester.widget<AccountPicture>(
+        inList(
+          find.byWidgetPredicate(
+            (widget) => widget is AccountPicture && widget.accountId == id,
+          ),
+        ),
+      );
+      expect(pictureOf('account-alex').size, 26);
+      double fadeOf(String id) => tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.byWidget(pictureOf(id)),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          )
+          .opacity;
+      expect(fadeOf('account-alex'), 1);
+      expect(fadeOf('account-robin'), 0.35);
 
       // With everyone gone, its code is given out again, and nothing is
       // counted.
@@ -694,6 +716,15 @@ void main() {
       expect(inList(find.text('You can add songs')), findsOneWidget);
       final sam = inList(find.bySemanticsLabel('sam, host'));
       expect(sam, findsOneWidget);
+      expect(
+        inList(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is AccountPicture && widget.accountId == 'account-sam',
+          ),
+        ),
+        findsOneWidget,
+      );
       expect(inList(find.bySemanticsLabel('alex')), findsOneWidget);
       expect(inList(find.bySemanticsLabel('robin, away')), findsOneWidget);
       expect(inList(find.bySemanticsLabel(RegExp('^admin'))), findsNothing);

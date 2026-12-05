@@ -438,7 +438,7 @@ class MoreButton extends StatefulWidget {
   /// What the menu is of, over it on a phone.
   final MenuSubject? subject;
 
-  /// Shown in place of the "…", as the account button's initial is.
+  /// Shown in place of the "…", as the account button's picture is.
   final Widget? child;
 
   /// Done as it opens, before its entries are made.

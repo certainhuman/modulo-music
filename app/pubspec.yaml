@@ -56,6 +56,9 @@ dependencies:
   # The browser's own APIs, for the web app: its media element's sound, and
   # pictures handed to the browser by address.
   web: ^1.1.1
+  # SHA-256 of an account's id, which its picture is drawn from. Already in
+  # the build through other packages.
+  crypto: ^3.0.6
 dev_dependencies:
   flutter_test:
     sdk: flutter

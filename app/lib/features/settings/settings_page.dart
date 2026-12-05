@@ -23,6 +23,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/account_picture.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/playback/radio.dart';
@@ -141,25 +142,11 @@ class _AccountTile extends ConsumerWidget {
     final user = ref.watch(sessionProvider).value?.user;
     if (user == null) return const SizedBox.shrink();
     final online = ref.watch(onlineProvider);
-    final theme = Theme.of(context);
-    final colors = ModuloColors.of(context);
     final name = user.username;
     return Column(
       children: [
         ListTile(
-          leading: CircleAvatar(
-            radius: 18,
-            backgroundColor: colors.accent,
-            foregroundColor: colors.onAccent,
-            child: ExcludeSemantics(
-              child: Text(
-                name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: colors.onAccent,
-                ),
-              ),
-            ),
-          ),
+          leading: AccountPicture(user.id, size: 36),
           title: Text(name),
           subtitle: Text(user.isAdmin ? 'Administrator' : 'Signed in'),
           trailing: OutlinedButton(

@@ -10,7 +10,7 @@ import 'package:modulo/shell/adaptive_shell.dart' show desktopBreakpoint;
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_list.dart';
-import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/widgets/account_picture.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/features/share/share_links.dart';
 
@@ -30,10 +30,10 @@ class CornerRoom extends InheritedWidget {
   bool updateShouldNotify(CornerRoom oldWidget) => room != oldWidget.room;
 }
 
-/// The signed-in person's initial, in a circle: opens Settings, and for
-/// administrators Administration, or signs them out. While upgrades they
-/// asked for wait or are under way, it is marked with how many and how far
-/// along, and its menu's way to them says how they are going.
+/// The signed-in person's picture: opens Settings, and for administrators
+/// Administration, or signs them out. While upgrades they asked for wait or
+/// are under way, it is marked with how many and how far along, and its
+/// menu's way to them says how they are going.
 class AccountButton extends ConsumerWidget {
   const AccountButton({super.key, this.size = 32, this.padding = 4});
 
@@ -48,8 +48,6 @@ class AccountButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colors = ModuloColors.of(context);
     final user = ref.watch(sessionProvider).value?.user;
     final name = user?.username ?? '';
     final shell = context;
@@ -127,17 +125,7 @@ class AccountButton extends ConsumerWidget {
       child: UpgradesMark(
         child: Padding(
           padding: EdgeInsets.all(padding),
-          child: CircleAvatar(
-            radius: size / 2,
-            backgroundColor: colors.accent,
-            foregroundColor: colors.onAccent,
-            child: Text(
-              name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: colors.onAccent,
-              ),
-            ),
-          ),
+          child: AccountPicture(user?.id ?? '', size: size),
         ),
       ),
     );

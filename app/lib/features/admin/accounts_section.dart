@@ -12,6 +12,7 @@ import 'package:modulo/server/admin_models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/widgets/account_picture.dart';
 
 /// The accounts on the server: adding to them, renaming any, and changing,
 /// disabling and deleting any but one's own.
@@ -272,8 +273,10 @@ class _AccountTileState extends ConsumerState<_AccountTile> {
         'Created ${formatDay(created)}',
     ];
     return ListTile(
-      leading: Icon(
-        account.disabled ? Icons.person_off_outlined : Icons.person_outline,
+      // Faded while disabled, which the line under the name says.
+      leading: Opacity(
+        opacity: account.disabled ? 0.35 : 1,
+        child: AccountPicture(user.id),
       ),
       title: field == null
           ? Text(name)

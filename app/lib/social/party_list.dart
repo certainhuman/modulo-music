@@ -13,6 +13,7 @@ import 'package:modulo/shell/player_showing.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/account_picture.dart';
 
 bool _inPlayer(BuildContext context) =>
     context.findAncestorWidgetOfExactType<FullPlayer>() != null;
@@ -288,7 +289,11 @@ class _PartyListState extends ConsumerState<PartyList> {
         _linkRow(party, sync),
         _Modes(chosen: party.mode, onChosen: sync.setPartyMode),
         for (final person in party.people)
-          _Person(name: person.username, away: !person.online),
+          _Person(
+            name: person.username,
+            account: person.accountId,
+            away: !person.online,
+          ),
         if (guests > 0)
           _Person(
             name: guests == 1 ? '1 by link' : '$guests by link',
@@ -316,10 +321,20 @@ class _PartyListState extends ConsumerState<PartyList> {
           ),
         ),
         _Code(party: party),
-        _Person(name: party.hostName, away: !party.host.online, note: 'host'),
+        _Person(
+          name: party.hostName,
+          // Older servers did not say whose account the host is.
+          account: party.hostAccount.isEmpty ? null : party.hostAccount,
+          away: !party.host.online,
+          note: 'host',
+        ),
         for (final person in party.people)
           if (person.accountId != me)
-            _Person(name: person.username, away: !person.online),
+            _Person(
+              name: person.username,
+              account: person.accountId,
+              away: !person.online,
+            ),
       ];
     }
     const padding = EdgeInsets.symmetric(
@@ -663,28 +678,29 @@ class _Modes extends StatelessWidget {
   }
 }
 
-/// Someone in the party, on one line: the first letter of their name on a
-/// color of their own, their name, and whether they are away.
+/// Someone in the party, on one line: their picture, their name, and
+/// whether they are away.
 class _Person extends StatelessWidget {
-  const _Person({required this.name, this.away = false, this.icon, this.note});
+  const _Person({
+    required this.name,
+    this.account,
+    this.away = false,
+    this.icon,
+    this.note,
+  });
 
   final String name;
+
+  /// Their account's id, which their picture is drawn from.
+  final String? account;
+
   final bool away;
 
-  /// In place of their letter, for those who are not one person.
+  /// In place of a picture, for those who are not one person.
   final IconData? icon;
 
   /// A word after the name, as for the host.
   final String? note;
-
-  /// A color for [name], the same each time and on every device.
-  static Color colorOf(String name) {
-    var hash = 0;
-    for (final unit in name.codeUnits) {
-      hash = (hash * 31 + unit) & 0x7fffffff;
-    }
-    return HSLColor.fromAHSL(1, (hash % 360).toDouble(), 0.45, 0.72).toColor();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -700,18 +716,10 @@ class _Person extends StatelessWidget {
             foregroundColor: colors.textSecondary,
             child: Icon(icon, size: 16),
           )
-        : CircleAvatar(
-            radius: 13,
+        : Opacity(
             // Faded while away, as their name is.
-            backgroundColor: colorOf(name).withValues(alpha: away ? 0.35 : 1),
-            foregroundColor: Palette.onAccent,
-            child: Text(
-              name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: Palette.onAccent,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+            opacity: away ? 0.35 : 1,
+            child: AccountPicture(account ?? name, size: 26),
           );
     return Semantics(
       label: [name, ?note, if (away) 'away'].join(', '),

@@ -1076,24 +1076,51 @@ class _Lyrics extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ShaderMask(
     blendMode: BlendMode.dstIn,
-    shaderCallback: (rect) {
-      final top = math.min(0.2, 64 / math.max(1, rect.height));
-      final foot = math.min(0.3, 160 / math.max(1, rect.height));
-      return LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: const [
-          Color(0x00FFFFFF),
-          Color(0xFFFFFFFF),
-          Color(0xFFFFFFFF),
-          Color(0x00FFFFFF),
-        ],
-        stops: [0, top, 1 - foot, 1],
-      ).createShader(rect);
-    },
+    shaderCallback: (rect) => _fadeEnds(rect, top: 64, foot: 160),
     // Their first line under where they fade, and their last over it.
     child: const LyricsView(large: true, lead: 64, tail: 120),
   );
+}
+
+/// A mask for [rect] that fades what it is over out towards its top, over
+/// [top], and its foot, over [foot], or a fifth and three tenths of its
+/// height where that is less.
+///
+/// What is cut off at an edge is gone before it gets there: the fade eases
+/// out, and the last fifth of it is clear, so that a line starting just
+/// above the edge shows nothing of itself rather than a sliver of its top.
+Shader _fadeEnds(Rect rect, {double top = 0, required double foot}) {
+  final height = math.max(1.0, rect.height);
+  top = math.min(top, height * 0.2);
+  foot = math.min(foot, height * 0.3);
+  const steps = 8;
+  final colors = <Color>[];
+  final stops = <double>[];
+  void at(double y, double shown) {
+    colors.add(Colors.white.withValues(alpha: shown));
+    stops.add(y / height);
+  }
+
+  // Smoothstep: still at both ends, where it meets the clear and the rest.
+  double eased(double t) => t * t * (3 - 2 * t);
+  if (top > 0) {
+    for (var i = 0; i <= steps; i++) {
+      final t = i / steps;
+      at(top * (0.2 + 0.8 * t), eased(t));
+    }
+  } else {
+    at(0, 1);
+  }
+  for (var i = steps; i >= 0; i--) {
+    final t = i / steps;
+    at(height - foot * (0.2 + 0.8 * t), eased(t));
+  }
+  return LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: colors,
+    stops: stops,
+  ).createShader(rect);
 }
 
 /// The column at the right: what is up next, the devices or the listen
@@ -1206,19 +1233,7 @@ class _SideColumn extends ConsumerWidget {
           Expanded(
             child: ShaderMask(
               blendMode: BlendMode.dstIn,
-              shaderCallback: (rect) {
-                final foot = math.min(0.3, 110 / math.max(1, rect.height));
-                return LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: const [
-                    Color(0xFFFFFFFF),
-                    Color(0xFFFFFFFF),
-                    Color(0x00FFFFFF),
-                  ],
-                  stops: [0, 1 - foot, 1],
-                ).createShader(rect);
-              },
+              shaderCallback: (rect) => _fadeEnds(rect, foot: 110),
               child: SetLarge(
                 by: large,
                 child: KeyedSubtree(

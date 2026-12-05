@@ -14,6 +14,7 @@ import 'package:modulo/social/party.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/account_picture.dart';
+import 'package:modulo/widgets/set_large.dart';
 
 bool _inPlayer(BuildContext context) =>
     context.findAncestorWidgetOfExactType<FullPlayer>() != null;
@@ -139,16 +140,30 @@ class PartyButton extends ConsumerWidget {
   }
 }
 
+/// What the listen party is called in a heading over its list, where it
+/// has one: see [PartyList.headed].
+String partyHeading(PartyState state) => switch (state.party) {
+  null => 'Listen together',
+  _ when state.hosting => 'Listen party',
+  final party => "${party.hostName}'s listen party",
+};
+
 /// The listen party: starting one, or joining one with its code; in the
 /// one this device hosts, its code to give, what everyone listening may do
 /// and who listens; in one it listens to, whose it is, how it keeps up,
 /// its code and who else listens.
 class PartyList extends ConsumerStatefulWidget {
-  const PartyList({super.key, this.atFoot = false});
+  const PartyList({super.key, this.atFoot = false, this.headed = false});
 
   /// On a phone: at the foot of the room it has, by the player's controls,
   /// where a thumb reaches it, rather than at its top.
   final bool atFoot;
+
+  /// Under a heading that names it already ([partyHeading]), as in the
+  /// full player in a wide window: its first line then has only what there
+  /// is to say of the party and what is done with it, and what is under
+  /// that starts where the heading does.
+  final bool headed;
 
   @override
   ConsumerState<PartyList> createState() => _PartyListState();
@@ -245,6 +260,7 @@ class _PartyListState extends ConsumerState<PartyList> {
         _Row(
           icon: Icons.groups_outlined,
           title: 'Listen together',
+          named: widget.headed,
           subtitle: 'Start a party, or join one with its code',
           trailing: FilledButton.tonal(
             style: _compact,
@@ -261,6 +277,7 @@ class _PartyListState extends ConsumerState<PartyList> {
         _Row(
           icon: Icons.groups,
           title: 'Listen party',
+          named: widget.headed,
           subtitle: listening == 0
               ? 'Give others the code to join'
               : '$listening listening',
@@ -285,20 +302,26 @@ class _PartyListState extends ConsumerState<PartyList> {
                   child: const Text('End'),
                 ),
         ),
-        _Code(party: party),
+        _Code(party: party, flush: widget.headed),
         _linkRow(party, sync),
-        _Modes(chosen: party.mode, onChosen: sync.setPartyMode),
-        for (final person in party.people)
-          _Person(
-            name: person.username,
-            account: person.accountId,
-            away: !person.online,
-          ),
-        if (guests > 0)
-          _Person(
-            name: guests == 1 ? '1 by link' : '$guests by link',
-            icon: Icons.link,
-          ),
+        _Modes(
+          chosen: party.mode,
+          onChosen: sync.setPartyMode,
+          flush: widget.headed,
+        ),
+        ..._people(context, [
+          for (final person in party.people)
+            _Person(
+              name: person.username,
+              account: person.accountId,
+              away: !person.online,
+            ),
+          if (guests > 0)
+            _Person(
+              name: guests == 1 ? '1 by link' : '$guests by link',
+              icon: Icons.link,
+            ),
+        ]),
       ];
     } else {
       _ending = false;
@@ -309,6 +332,7 @@ class _PartyListState extends ConsumerState<PartyList> {
         _Row(
           icon: Icons.groups,
           title: "${party.hostName}'s listen party",
+          named: widget.headed,
           subtitle: !party.host.online
               ? 'Waiting for ${party.hostName}'
               : state.sittingOut
@@ -320,21 +344,23 @@ class _PartyListState extends ConsumerState<PartyList> {
             child: const Text('Leave'),
           ),
         ),
-        _Code(party: party),
-        _Person(
-          name: party.hostName,
-          // Older servers did not say whose account the host is.
-          account: party.hostAccount.isEmpty ? null : party.hostAccount,
-          away: !party.host.online,
-          note: 'host',
-        ),
-        for (final person in party.people)
-          if (person.accountId != me)
-            _Person(
-              name: person.username,
-              account: person.accountId,
-              away: !person.online,
-            ),
+        _Code(party: party, flush: widget.headed),
+        ..._people(context, [
+          _Person(
+            name: party.hostName,
+            // Older servers did not say whose account the host is.
+            account: party.hostAccount.isEmpty ? null : party.hostAccount,
+            away: !party.host.online,
+            note: 'host',
+          ),
+          for (final person in party.people)
+            if (person.accountId != me)
+              _Person(
+                name: person.username,
+                account: person.accountId,
+                away: !person.online,
+              ),
+        ]),
       ];
     }
     const padding = EdgeInsets.symmetric(
@@ -365,6 +391,29 @@ class _PartyListState extends ConsumerState<PartyList> {
 /// The host's party's link: a way to share one, or the one shared, how
 /// many listen by it, and taking it back.
 extension on _PartyListState {
+  /// [people] as the list has them: a line each; or, set large, as in a
+  /// wide window's player, side by side, each a picture with a name under
+  /// it.
+  List<Widget> _people(BuildContext context, List<_Person> people) {
+    final large = SetLarge.of(context);
+    if (large <= 1 || people.isEmpty) return people;
+    return [
+      Padding(
+        padding: EdgeInsets.fromLTRB(
+          Space.sm,
+          Space.md * large,
+          Space.sm,
+          Space.sm,
+        ),
+        child: Wrap(
+          spacing: Space.lg * large,
+          runSpacing: Space.md,
+          children: [for (final person in people) person.stacked()],
+        ),
+      ),
+    ];
+  }
+
   Widget _linkRow(Party party, PlaybackSync sync) {
     final link = party.link;
     if (link == null) {
@@ -404,9 +453,13 @@ extension on _PartyListState {
 
 /// A party's code, large enough to read out, and a button that copies it.
 class _Code extends StatefulWidget {
-  const _Code({required this.party});
+  const _Code({required this.party, this.flush = false});
 
   final Party party;
+
+  /// Starting where the list does, rather than under a row's name: see
+  /// [PartyList.headed].
+  final bool flush;
 
   @override
   State<_Code> createState() => _CodeState();
@@ -438,8 +491,14 @@ class _CodeState extends State<_Code> {
     final theme = Theme.of(context);
     final code = widget.party.spacedCode;
     if (code.isEmpty) return const SizedBox.shrink();
+    final large = SetLarge.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(_inset, 0, Space.xs, Space.xs),
+      padding: EdgeInsets.fromLTRB(
+        widget.flush ? Space.sm : _insetOf(context),
+        0,
+        Space.xs,
+        Space.xs,
+      ),
       child: Row(
         children: [
           Expanded(
@@ -448,10 +507,17 @@ class _CodeState extends State<_Code> {
               excludeSemantics: true,
               child: SelectableText(
                 code,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  letterSpacing: 2,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+                // Set large, it is what the party is known by.
+                style:
+                    (large > 1
+                            ? theme.textTheme.headlineLarge?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              )
+                            : theme.textTheme.headlineSmall)
+                        ?.copyWith(
+                          letterSpacing: 2 * large,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
               ),
             ),
           ),
@@ -534,8 +600,9 @@ class _JoinWithCodeState extends State<_JoinWithCode> {
           const between = Space.lg;
           // As wide as a thumb's press, narrower only where they would not
           // fit, as on the narrowest phones.
+          final large = SetLarge.of(context);
           final width = math.min(
-            44.0,
+            44.0 * large,
             (constraints.maxWidth - 4 * gap - between) / _length,
           );
           Widget box(int index) {
@@ -543,7 +610,7 @@ class _JoinWithCodeState extends State<_JoinWithCode> {
                 _focus.hasFocus && index == math.min(typed.length, _length - 1);
             return Container(
               width: width,
-              height: 52,
+              height: 52 * large,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: colors.selected,
@@ -633,17 +700,29 @@ class _JoinWithCodeState extends State<_JoinWithCode> {
 /// What the host lets all those listening do: three choices, the one
 /// chosen said in a few words under them.
 class _Modes extends StatelessWidget {
-  const _Modes({required this.chosen, required this.onChosen});
+  const _Modes({
+    required this.chosen,
+    required this.onChosen,
+    this.flush = false,
+  });
 
   final PartyMode chosen;
   final void Function(PartyMode mode) onChosen;
+
+  /// As for [_Code.flush].
+  final bool flush;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(_inset, Space.sm, Space.sm, Space.xs),
+      padding: EdgeInsets.fromLTRB(
+        flush ? Space.sm : _insetOf(context),
+        Space.sm,
+        Space.sm,
+        Space.xs,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -687,7 +766,22 @@ class _Person extends StatelessWidget {
     this.away = false,
     this.icon,
     this.note,
+    this.upright = false,
   });
+
+  /// The same, as a picture with the name under it, to stand side by side
+  /// with others where they are set large.
+  _Person stacked() => _Person(
+    name: name,
+    account: account,
+    away: away,
+    icon: icon,
+    note: note,
+    upright: true,
+  );
+
+  /// Whether the name is under the picture, not beside it.
+  final bool upright;
 
   final String name;
 
@@ -709,18 +803,41 @@ class _Person extends StatelessWidget {
     final icon = this.icon;
     final note = this.note;
     final quiet = theme.textTheme.bodySmall?.copyWith(color: colors.textMuted);
+    // Larger where the names are, and larger again standing on its own.
+    final across = 26.0 * SetLarge.of(context) * (upright ? 1.3 : 1);
     final face = icon != null
         ? CircleAvatar(
-            radius: 13,
+            radius: across / 2,
             backgroundColor: colors.selected,
             foregroundColor: colors.textSecondary,
-            child: Icon(icon, size: 16),
+            child: Icon(icon, size: across * 0.6),
           )
         : Opacity(
             // Faded while away, as their name is.
             opacity: away ? 0.35 : 1,
-            child: AccountPicture(account ?? name, size: 26),
+            child: AccountPicture(account ?? name, size: across),
           );
+    if (upright) {
+      return Semantics(
+        label: [name, ?note, if (away) 'away'].join(', '),
+        excludeSemantics: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            face,
+            const SizedBox(height: Space.xs),
+            Text(
+              name,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: away ? colors.textMuted : colors.textSecondary,
+              ),
+            ),
+            if (note != null || away)
+              Text([?note, if (away) 'away'].join(', '), style: quiet),
+          ],
+        ),
+      );
+    }
     return Semantics(
       label: [name, ?note, if (away) 'away'].join(', '),
       excludeSemantics: true,
@@ -730,7 +847,10 @@ class _Person extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: Space.sm),
           child: Row(
             children: [
-              SizedBox(width: 24, child: Center(child: face)),
+              SizedBox(
+                width: 24 * SetLarge.of(context),
+                child: Center(child: face),
+              ),
               const SizedBox(width: Space.md),
               Expanded(
                 child: Text.rich(
@@ -759,8 +879,10 @@ class _Person extends StatelessWidget {
   }
 }
 
-/// How far in what is under a row starts: under its name.
-const _inset = Space.sm + 24 + Space.md;
+/// How far in what is under a row starts: under its name, past its icon,
+/// which is larger where things are set large.
+double _insetOf(BuildContext context) =>
+    Space.sm + 24 * SetLarge.of(context) + Space.md;
 
 final _compact = ButtonStyle(
   visualDensity: VisualDensity.compact,
@@ -777,12 +899,17 @@ class _Row extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.trailing,
+    this.named = false,
   });
 
   final IconData icon;
   final String title;
   final String? subtitle;
   final Widget? trailing;
+
+  /// Whether a heading over the list has said [title] already: the line
+  /// is then what is under it, and what is done.
+  final bool named;
 
   @override
   Widget build(BuildContext context) {
@@ -797,20 +924,23 @@ class _Row extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 4),
         child: Row(
           children: [
-            Icon(icon, color: quiet),
-            const SizedBox(width: Space.md),
+            if (!named) ...[
+              Icon(icon, color: quiet, size: 24 * SetLarge.of(context)),
+              const SizedBox(width: Space.md),
+            ],
             Expanded(
               child: MergeSemantics(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.titleSmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    if (!named)
+                      Text(
+                        title,
+                        style: theme.textTheme.titleSmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     if (subtitle != null)
                       Text(
                         subtitle,

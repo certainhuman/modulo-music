@@ -1471,9 +1471,15 @@ In a window, the full player fills it, over the cover blurred: the cover,
 large, with the title, the artist and album under it (each opening its
 page, the player making way; a right click on them has the track's menu),
 and the lyrics beside it, set large, a line of them played from when it is
-pressed, which the pointer over it says. A panel at the right has what is
-up next, or the devices or the listen party, for as long as one is asked
-for. The bars that move with the music have a band of their own along the
+pressed, which the pointer over it says. At the right, for as long as one
+is asked for, is what is up next, or the devices or the listen party: a
+column set large, as the lyrics are, on the backdrop itself with nothing
+drawn around it, larger and wider in a larger window, and fading at its
+foot. Its heading names it, and for what is up next says how many songs
+and minutes wait, with **Clear** beside it; a song there is its cover and
+names until the pointer is on it, and then has what takes it out and what
+it is dragged by. A party's code is the largest thing in its column, and
+those in it are their pictures in a row, names under them. The bars that move with the music have a band of their own along the
 foot, which the cover, its names and the lyrics all keep above. At rest
 there is nothing else but a line along the foot for how far the song is,
 and what plays next, with its cover. One line of controls comes with the
@@ -1483,12 +1489,12 @@ keyboard's focus in it. It is in three: at its start, under the track's
 names, what is done with the track (the heart, "Add to playlist" and its
 menu); apart from that, playing, with the seek bar and, in a wider window,
 shuffle and repeat; and at its end the player's own, the buttons that turn
-the lyrics and the panel on and off (as L, Q and D do), the volume, and
+the lyrics and the column on and off (as L, Q and D do), the volume, and
 the one that closes the player, as the arrow at the top left and Esc do.
 Whatever is lit in it is lit in the cover's color. The cover takes the room of what is
 off, and a song with no lyrics has the cover in the middle, its lyrics
 button saying why. Whether the lyrics show is kept for next time. In a
-window too narrow for both, the panel has the lyrics' room. On Windows,
+window too narrow for both, the column has the lyrics' room. On Windows,
 F11 has it over the whole screen, with nothing of the window or the
 taskbar around it; F11 or Esc brings the window back where it was, the
 player still in it, and closing the player does too. On a phone, it says
@@ -1550,7 +1556,7 @@ what your other devices play. **Devices** is by the volume in the player
 bar, at the foot of the full player on a phone (and on the mini player
 while it controls another device), and in the account menu. The devices are part of the player, and nothing opens
 over it to show them: in a window they are a panel beside the page, like
-Up next and Lyrics, or the panel of the full-screen player where the window
+Up next and Lyrics, or the column of the full-screen player where the window
 is too narrow for the one beside the page; on a phone they show in the full
 player, in the
 cover's place, at its foot where a thumb reaches them, and the mini
@@ -1662,7 +1668,7 @@ one device plays, in step. It has its own button, by **Devices** in the
 full player (on a phone, at its foot), and in the player bar where there
 is room for it beside the volume or while this device is in a party; the
 account menu leads to it too. It shows as the devices do, in the panel
-beside the page or in the player (in a window, in its panel), and
+beside the page or in the player (in a window, in its column), and
 nothing opens over it. The button and the tab are the one place the
 player shows the party: lit while this device keeps up with one, and
 marked with how many listen to the one it hosts; pointed at, the button

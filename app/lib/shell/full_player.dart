@@ -29,6 +29,7 @@ import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/finger_drag.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/set_large.dart';
 import 'package:modulo/widgets/song_line.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/linked_text.dart';
@@ -2464,6 +2465,12 @@ class _QueueTile extends ConsumerWidget {
       ),
       menu: trailing.isEmpty
           ? null
+          // Set large, as in a wide window's player, a row is its cover
+          // and names until it is pointed at.
+          : SetLarge.of(context) > 1
+          ? RevealOnRowHover(
+              child: Row(mainAxisSize: MainAxisSize.min, children: trailing),
+            )
           : Row(mainAxisSize: MainAxisSize.min, children: trailing),
       contextMenu: menu,
       onTap: onTap,

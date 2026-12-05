@@ -6,6 +6,7 @@ import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/set_large.dart';
 import 'package:modulo/widgets/settling_width.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
@@ -260,7 +261,8 @@ class _TrackRowState extends State<TrackRow> {
       ),
       TrackCover(:final art) => ArtImage(
         source: art,
-        size: TrackCover.size,
+        // Larger where the row's text is, as in a wide window's player.
+        size: TrackCover.size * SetLarge.of(context),
         icon: Icons.music_note,
         shaded: widget.busy || current,
         overlay: widget.busy
@@ -269,7 +271,9 @@ class _TrackRowState extends State<TrackRow> {
             ? CoverMark(
                 child: PlayingMark(
                   playing: widget.playing,
-                  size: CoverMark.playing(TrackCover.size),
+                  size: CoverMark.playing(
+                    TrackCover.size * SetLarge.of(context),
+                  ),
                 ),
               )
             : null,

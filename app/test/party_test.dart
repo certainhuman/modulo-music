@@ -510,6 +510,18 @@ void main() {
             .color,
         Theme.of(tester.element(button)).colorScheme.primary,
       );
+
+      // Asked for there, it is named once: by the heading over it.
+      await tester.tap(inPlayer);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(FullPlayer),
+          matching: find.text("sam's listen party"),
+        ),
+        findsOneWidget,
+      );
+      expect(inList(find.text("sam's listen party")), findsNothing);
     });
 
     testWidgets('on a phone it is at the foot of the player, by the '

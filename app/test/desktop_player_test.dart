@@ -1,6 +1,7 @@
 // The full player in a wide window: the cover with the track's names and
-// the lyrics, large, filling the window, with a panel for what is up next,
-// the devices or the listen party while one is asked for. One line of
+// the lyrics, large, filling the window, with a column for what is up
+// next, the devices or the listen party while one is asked for, set large
+// on the backdrop itself. One line of
 // controls comes with the pointer and goes when it rests; its buttons, and
 // L, Q and D, turn the lyrics and the panel on and off. Where the window
 // can, F11 has it over the whole screen.
@@ -27,6 +28,8 @@ import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/linked_text.dart';
+import 'package:modulo/widgets/set_large.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -235,7 +238,7 @@ void main() {
     expect(app.preferences.getBool('player_lyrics'), isTrue);
   });
 
-  testWidgets('the devices and the listen party have the panel when asked '
+  testWidgets('the devices and the listen party have the column when asked '
       'for, one at a time', (tester) async {
     await _play(tester);
     await _open(tester);
@@ -263,6 +266,178 @@ void main() {
     expect(_inPlayer(find.byType(PartyList)), findsNothing);
     expect(_inPlayer(find.byType(QueueView)), findsNothing);
     expect(_inPlayer(find.byType(DevicesList)), findsNothing);
+  });
+
+  testWidgets('what is up next is a column on the backdrop itself, with '
+      'nothing drawn around it, under a heading that says how much of it '
+      'there is', (tester) async {
+    await _play(tester);
+    await _open(tester);
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+
+    // No card: nothing between it and the backdrop has a color or an
+    // outline of its own.
+    final around = tester.widgetList<Material>(
+      find.ancestor(
+        of: find.byType(QueueView),
+        matching: find.descendant(
+          of: find.byType(DesktopPlayer),
+          matching: find.byType(Material),
+        ),
+      ),
+    );
+    expect(around, isNotEmpty);
+    for (final material in around) {
+      expect(material.type, MaterialType.transparency);
+    }
+
+    // Named once, by its heading, with how many songs wait beside it.
+    final next = _container(tester).read(playbackProvider).upNext.length;
+    expect(next, greaterThan(1));
+    expect(_inPlayer(find.text('Up next')), findsOneWidget);
+    expect(_inPlayer(find.textContaining('$next songs')), findsOneWidget);
+    expect(_inPlayer(find.text('Now playing')), findsNothing);
+
+    // Cleared from there, after which it says nothing of how many.
+    await tester.tap(_inPlayer(find.text('Clear')));
+    await tester.pumpAndSettle();
+    expect(_container(tester).read(playbackProvider).upNext, isEmpty);
+    expect(
+      _inPlayer(find.textContaining(RegExp(r'^\d+ songs?'))),
+      findsNothing,
+    );
+    expect(_inPlayer(find.text('Clear')), findsNothing);
+  });
+
+  testWidgets('the column is set large, its covers with its names, and '
+      'larger and wider in a larger window', (tester) async {
+    await _play(tester);
+    await _open(tester);
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+
+    double by() => tester.widget<SetLarge>(_inPlayer(find.byType(SetLarge))).by;
+    final row = find.descendant(
+      of: find.byType(QueueView),
+      matching: find.text('Subterranean Homesick Alien'),
+    );
+    double coverOfRow() => tester
+        .widget<ArtImage>(
+          find
+              .descendant(
+                of: find.byType(QueueView),
+                matching: find.byType(ArtImage),
+              )
+              .first,
+        )
+        .size;
+    double headingSize() =>
+        tester.widget<Text>(_inPlayer(find.text('Up next'))).style!.fontSize!;
+    double width() => tester.getSize(_inPlayer(find.byType(QueueView))).width;
+
+    final small = by();
+    expect(small, greaterThan(1));
+    // A row's cover is as much larger as its names are.
+    expect(coverOfRow(), TrackCover.size * small);
+    expect(
+      MediaQuery.textScalerOf(tester.element(row)).scale(10),
+      closeTo(10 * small, 0.01),
+    );
+    final heading = headingSize();
+    final narrow = width();
+
+    // The window of a 4K screen at 125%.
+    resize(tester, const Size(3072, 1728));
+    await tester.pumpAndSettle();
+    expect(by(), greaterThan(small));
+    expect(coverOfRow(), TrackCover.size * by());
+    expect(headingSize(), greaterThan(heading));
+    expect(width(), greaterThan(narrow));
+    // Still beside the lyrics, which keep the most of the window.
+    final lyrics = tester.getRect(_inPlayer(find.byType(LyricsView)));
+    expect(
+      tester.getRect(_inPlayer(find.byType(QueueView))).left,
+      greaterThan(lyrics.right),
+    );
+    expect(lyrics.width, greaterThan(width()));
+  });
+
+  testWidgets('a row of what is up next is its cover and names until it is '
+      'pointed at, and then has what takes it out and moves it', (
+    tester,
+  ) async {
+    await _play(tester);
+    await _open(tester);
+    await tester.tap(_inPlayer(find.byTooltip('Up next')));
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pumpAndSettle();
+
+    final row = _inPlayer(find.text('Subterranean Homesick Alien'));
+    final remove = find
+        .descendant(
+          of: find.byType(QueueView),
+          matching: find.byTooltip('Remove from the queue'),
+        )
+        .first;
+    double shown() => tester
+        .widget<AnimatedOpacity>(
+          find
+              .ancestor(of: remove, matching: find.byType(AnimatedOpacity))
+              .first,
+        )
+        .opacity;
+    expect(shown(), 0);
+    await mouse.moveTo(tester.getCenter(row));
+    await tester.pumpAndSettle();
+    expect(shown(), 1);
+    await mouse.moveTo(const Offset(300, 300));
+    await tester.pumpAndSettle();
+    expect(shown(), 0);
+
+    // Pointed at again and pressed, it takes the song out.
+    await mouse.moveTo(tester.getCenter(row));
+    await tester.pumpAndSettle();
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);
+  });
+
+  testWidgets('the devices and the party are set in the column as what is '
+      'up next is, each named once, by its heading', (tester) async {
+    await _play(tester);
+    await _open(tester);
+    Finder inParty(Finder finder) =>
+        find.descendant(of: find.byType(PartyList), matching: finder);
+
+    await tester.tap(_inPlayer(find.byTooltip('Devices')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.text('Devices')), findsOneWidget);
+    expect(
+      SetLarge.of(tester.element(_inPlayer(find.byType(DevicesList)))),
+      greaterThan(1),
+    );
+
+    // The heading names the party; the list under it does not again.
+    await tester.tap(_inPlayer(find.byTooltip('Listen party')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.text('Listen together')), findsOneWidget);
+    expect(inParty(find.text('Listen together')), findsNothing);
+    await tester.tap(inParty(find.bySemanticsLabel('Start a listen party')));
+    await tester.pumpAndSettle();
+    expect(_inPlayer(find.text('Listen party')), findsOneWidget);
+    expect(inParty(find.text('Listen party')), findsNothing);
+    // Its code is the largest thing in it, to be read out across a room.
+    final code = inParty(find.text('ABC 234'));
+    final heading = tester.widget<Text>(_inPlayer(find.text('Listen party')));
+    expect(
+      MediaQuery.textScalerOf(tester.element(code))
+          .scale(tester.widget<EditableText>(code).style.fontSize!),
+      greaterThan(heading.style!.fontSize!),
+    );
   });
 
   testWidgets('opened on the devices, as by the bar in a window with no '
@@ -1024,6 +1199,24 @@ void main() {
     await tester.tap(_inPlayer(find.byTooltip('Up next')));
     await tester.pumpAndSettle();
     await pointAt(_inPlayer(find.text('Subterranean Homesick Alien')));
+    // What comes to a row with the pointer.
+    await pointAt(
+      find
+          .descendant(
+            of: find.byType(QueueView),
+            matching: find.byTooltip('Remove from the queue'),
+          )
+          .first,
+    );
+    await tester.tap(_inPlayer(find.byTooltip('Devices')));
+    await tester.pumpAndSettle();
+    await pointAt(_inPlayer(find.byType(DevicesList)));
+    await tester.tap(_inPlayer(find.byTooltip('Listen party')));
+    await tester.pumpAndSettle();
+    await pointAt(_inPlayer(find.bySemanticsLabel('Start a listen party')));
+    await tester.tap(_inPlayer(find.bySemanticsLabel('Start a listen party')));
+    await tester.pumpAndSettle();
+    await pointAt(_inPlayer(find.text('ABC 234')));
     await tester.tap(_inPlayer(find.byTooltip('More')));
     await tester.pumpAndSettle();
     await pointAt(find.text('Go to album'));

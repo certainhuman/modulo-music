@@ -13,6 +13,7 @@ import 'package:modulo/shell/player_showing.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/set_large.dart';
 
 bool _inPlayer(BuildContext context) =>
     context.findAncestorWidgetOfExactType<FullPlayer>() != null;
@@ -499,8 +500,9 @@ class _DeviceTile extends StatelessWidget {
   /// The device's own controls, for the one the app controls.
   final Widget? controls;
 
-  /// How far in what is under a row starts: under its name.
-  static const _inset = Space.sm + 24 + Space.md;
+  /// How wide a device's icon is; and, set large, the round mark it is in.
+  static const _icon = 24.0;
+  static const _mark = 34.0;
 
   /// How much of a row what tapping it does may take, and the other thing
   /// it offers: with large text they are made to fit, so that the name
@@ -514,6 +516,12 @@ class _DeviceTile extends StatelessWidget {
     final colors = ModuloColors.of(context);
     final primary = theme.colorScheme.primary;
     final quiet = offline ? colors.textMuted : colors.textSecondary;
+    // Set large, as in a wide window's player, its icon is in a round mark
+    // of its own, as tall as its two lines.
+    final large = SetLarge.of(context);
+    final leading = large > 1 ? _mark * large : _icon;
+    // How far in what is under a row starts: under its name.
+    final inset = Space.sm + leading + Space.md;
     final Widget? trailing;
     if (waiting) {
       trailing = WaitingMark(
@@ -580,13 +588,34 @@ class _DeviceTile extends StatelessWidget {
                     // The other thing it offers, if any, is right beside.
                     padding: EdgeInsets.fromLTRB(
                       Space.sm,
-                      6,
+                      6 * large,
                       beside ? 6 : Space.sm,
-                      6,
+                      6 * large,
                     ),
                     child: Row(
                       children: [
-                        Icon(icon, color: chosen ? primary : quiet),
+                        if (large > 1)
+                          Container(
+                            width: leading,
+                            height: leading,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: chosen
+                                  ? primary.withValues(alpha: 0.22)
+                                  : const Color(0x14FFFFFF),
+                            ),
+                            child: Icon(
+                              icon,
+                              size: leading * 0.5,
+                              color: chosen
+                                  ? primary
+                                  : offline
+                                  ? colors.textMuted
+                                  : theme.colorScheme.onSurface,
+                            ),
+                          )
+                        else
+                          Icon(icon, color: chosen ? primary : quiet),
                         const SizedBox(width: Space.md),
                         Expanded(
                           child: Column(
@@ -607,7 +636,7 @@ class _DeviceTile extends StatelessWidget {
                                     if (mark != null) ...[
                                       PlayingMark(
                                         playing: mark == _Mark.playing,
-                                        size: 16,
+                                        size: 16 * large,
                                         color: chosen ? primary : quiet,
                                       ),
                                       const SizedBox(width: 6),
@@ -688,7 +717,7 @@ class _DeviceTile extends StatelessWidget {
               ),
             if (controls != null)
               Padding(
-                padding: const EdgeInsets.only(left: _inset, right: Space.sm),
+                padding: EdgeInsets.only(left: inset, right: Space.sm),
                 child: controls,
               ),
           ],

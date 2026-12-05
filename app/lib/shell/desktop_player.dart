@@ -33,15 +33,17 @@ import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/play_button.dart';
+import 'package:modulo/widgets/set_large.dart';
 import 'package:modulo/widgets/song_line.dart';
 
 /// The full player in a wide window.
 ///
 /// The cover and the lyrics fill the window, over the cover blurred: the
 /// cover with the track's names under it, the lyrics beside it, large, and
-/// at the right a panel with what is up next, the devices or the listen
-/// party for as long as one is asked for. The cover has the room of what
-/// is not there. Along the foot are bars that move with the music, in a
+/// at the right what is up next, the devices or the listen party for as
+/// long as one is asked for: a column set large, as the lyrics are, on the
+/// backdrop itself, with nothing drawn around it. The cover has the room
+/// of what is not there. Along the foot are bars that move with the music, in a
 /// band of their own that the cover, the names and the lyrics all keep
 /// above. At rest there is nothing else but a line along the foot for how
 /// far the song is, and what plays next, with its cover. One line of
@@ -592,7 +594,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                             child: rises(
                               Opacity(
                                 opacity: _beside.transform(_side.value),
-                                child: _SidePanel(side: _sideShown),
+                                child: _SideColumn(side: _sideShown),
                               ),
                             ),
                           ),
@@ -743,7 +745,11 @@ class _Places {
   }) {
     final edge = _Places.edge(size);
     final room = math.max(0.0, size.height - _top - type.foot);
-    const panelWidth = 360.0;
+    // Wider in a wider window, as its type is larger there; in one too
+    // narrow for the lyrics beside it, it has their room.
+    final panelWidth = size.width < DesktopPanels.from
+        ? (size.width * 0.42).clamp(320.0, 400.0)
+        : (size.width * 0.23).clamp(380.0, 560.0);
     final panel = Rect.fromLTWH(
       size.width - edge - panelWidth,
       _top,
@@ -845,6 +851,10 @@ class _Places {
 
   /// How far it keeps from the window's sides.
   static double edge(Size size) => (size.width * 0.045).clamp(40.0, 140.0);
+
+  /// How many times larger than on a page the column at the right is set:
+  /// more in a higher window, as the lyrics are, to be read from as far.
+  static double large(Size size) => 1.3 * (size.height / 1080).clamp(0.85, 1.4);
 
   /// The largest the cover is drawn in a window of [size].
   static double largestCoverIn(Size size, _Type type) {
@@ -1086,67 +1096,106 @@ class _Lyrics extends StatelessWidget {
   );
 }
 
-/// The panel at the right: what is up next, the devices or the listen
-/// party, under a heading.
-class _SidePanel extends ConsumerWidget {
-  const _SidePanel({required this.side});
+/// The column at the right: what is up next, the devices or the listen
+/// party, under a heading. It is set large ([SetLarge]), as the lyrics
+/// beside it are, on the backdrop itself: nothing is drawn around it, and
+/// it fades at its foot where the lyrics do.
+class _SideColumn extends ConsumerWidget {
+  const _SideColumn({required this.side});
 
   final StageSide side;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final some = ref.watch(
-      playbackProvider.select((state) => state.upNext.isNotEmpty),
+    final colors = ModuloColors.of(context);
+    final large = _Places.large(MediaQuery.sizeOf(context));
+    final next = side == StageSide.queue
+        ? ref.watch(playbackProvider.select((state) => state.upNext))
+        : const <QueueItem>[];
+    final title = switch (side) {
+      StageSide.queue => 'Up next',
+      StageSide.devices => 'Devices',
+      StageSide.party => partyHeading(ref.watch(partyProvider)),
+    };
+    // How much of it there is, beside its name.
+    final minutes = next
+        .fold<Duration>(
+          Duration.zero,
+          (sum, item) => sum + (item.track.duration ?? Duration.zero),
+        )
+        .inMinutes;
+    final note = next.isEmpty
+        ? null
+        : [
+            next.length == 1 ? '1 song' : '${next.length} songs',
+            if (minutes > 0) '$minutes min',
+          ].join(' · ');
+    final quiet = theme.textTheme.bodyMedium?.copyWith(
+      fontSize: 11 * large,
+      color: colors.textSecondary,
     );
+    // Material, for the rows' ink; with no color of its own.
     return Material(
-      // Material rather than a plain color: rows' ink shows on it.
-      color: const Color(0x40000000),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Radii.panel),
-        side: const BorderSide(color: Color(0x12FFFFFF)),
-      ),
-      clipBehavior: Clip.antiAlias,
+      type: MaterialType.transparency,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: _Places.strip,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(
-                start: Space.lg,
-                end: Space.sm,
-              ),
+          Padding(
+            padding: const EdgeInsetsDirectional.only(
+              start: Space.lg,
+              end: Space.sm,
+              bottom: Space.sm,
+            ),
+            // As high whichever it is, with a button in it or not, so that
+            // what is under it starts on one line.
+            child: SizedBox(
+              height: math.max(40, 32 * large),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
+                  // All the room but the button's, which is so at its end.
                   Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        switch (side) {
-                          StageSide.queue => 'Up next',
-                          StageSide.devices => 'Devices',
-                          StageSide.party => 'Listen party',
-                        },
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              title,
+                              style: theme.textTheme.headlineSmall?.copyWith(
+                                fontSize: 18.5 * large,
+                                fontWeight: FontWeight.w800,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        if (note != null) ...[
+                          SizedBox(width: Space.sm * large),
+                          // On the heading's line, a little under its middle.
+                          Padding(
+                            padding: EdgeInsets.only(top: 4 * large),
+                            child: Text(note, style: quiet, maxLines: 1),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  if (side == StageSide.queue && some)
+                  if (next.isNotEmpty)
                     TextButton(
                       onPressed: ref
                           .read(playbackProvider.notifier)
                           .clearUpNext,
                       style: TextButton.styleFrom(
                         minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         padding: const EdgeInsets.symmetric(
                           horizontal: Space.md,
                         ),
-                        foregroundColor: ModuloColors.of(context).textSecondary,
+                        foregroundColor: colors.textSecondary,
+                        textStyle: quiet?.copyWith(fontWeight: FontWeight.w600),
                       ),
                       child: const Text('Clear'),
                     ),
@@ -1155,13 +1204,32 @@ class _SidePanel extends ConsumerWidget {
             ),
           ),
           Expanded(
-            child: KeyedSubtree(
-              key: ValueKey(side),
-              child: switch (side) {
-                StageSide.queue => const QueueView(bare: true),
-                StageSide.devices => const DevicesList(),
-                StageSide.party => const PartyList(),
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (rect) {
+                final foot = math.min(0.3, 110 / math.max(1, rect.height));
+                return LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: const [
+                    Color(0xFFFFFFFF),
+                    Color(0xFFFFFFFF),
+                    Color(0x00FFFFFF),
+                  ],
+                  stops: [0, 1 - foot, 1],
+                ).createShader(rect);
               },
+              child: SetLarge(
+                by: large,
+                child: KeyedSubtree(
+                  key: ValueKey(side),
+                  child: switch (side) {
+                    StageSide.queue => const QueueView(bare: true),
+                    StageSide.devices => const DevicesList(),
+                    StageSide.party => const PartyList(headed: true),
+                  },
+                ),
+              ),
             ),
           ),
         ],

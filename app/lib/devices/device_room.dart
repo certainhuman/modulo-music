@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/device_glyph.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/device_parts.dart';
 import 'package:modulo/devices/devices_list.dart';
@@ -10,9 +12,9 @@ import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
-import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/motion.dart';
@@ -23,7 +25,7 @@ import 'package:modulo/widgets/set_large.dart';
 class RoomDevice {
   const RoomDevice({
     required this.name,
-    required this.icon,
+    required this.platform,
     this.device,
     this.song,
     this.playing = false,
@@ -37,7 +39,9 @@ class RoomDevice {
   /// The device as the server tells of it; `null` for this one.
   final RemoteDevice? device;
   final String name;
-  final IconData icon;
+
+  /// What it says it is: see [DeviceLook].
+  final String? platform;
 
   /// What it has: plays, has paused, or last played.
   final QueueItem? song;
@@ -85,7 +89,7 @@ List<RoomDevice> roomDevicesOf(
   return [
     RoomDevice(
       name: hereName,
-      icon: platformIcon(thisPlatform),
+      platform: thisPlatform,
       song: local.current,
       playing: local.playing && local.current != null,
       controlled: remote == null,
@@ -98,7 +102,7 @@ List<RoomDevice> roomDevicesOf(
         return RoomDevice(
           device: device,
           name: device.name,
-          icon: platformIcon(device.platform),
+          platform: device.platform,
           song: device.state?.current,
           playing: device.playing && device.hasQueue,
           online: device.online,
@@ -145,14 +149,40 @@ class DeviceRoom extends ConsumerStatefulWidget {
 }
 
 class _DeviceRoomState extends ConsumerState<DeviceRoom> {
-  /// The device tapped last, by [RoomDevice.key].
+  /// The device tapped last that it did not take control of, by
+  /// [RoomDevice.key]: one away, which says why it can't be controlled,
+  /// or the one controlled already, which shows its volume.
   String? _chosen;
 
   /// Whether the devices that are away show, past [roomHolds].
   bool _awayShown = false;
 
-  void _choose(RoomDevice device) =>
+  /// Tapped, a device becomes the one the player controls: this one, to
+  /// stop controlling another, or another that can be sent to. The one
+  /// controlled already shows its volume, and one asleep or gone says why
+  /// it can't be.
+  void _tap(RoomDevice device) {
+    final sync = ref.read(playbackSyncProvider);
+    if (device.controlled || !device.takes) {
       setState(() => _chosen = _chosen == device.key ? null : device.key);
+      return;
+    }
+    if (device.here) {
+      sync.controlThisDevice();
+    } else {
+      unawaited(sync.control(device.device!));
+    }
+    setState(() => _chosen = null);
+  }
+
+  /// What can be done with [device], as its menu: none where nothing can.
+  MenuEntries? _menuOf(RoomDevice device) {
+    if (_actsFor(context, ref, device).acts.isEmpty) return null;
+    return (_) => [
+      for (final act in _actsFor(context, ref, device).acts)
+        MenuAction(act.label, act.run, icon: act.icon),
+    ];
+  }
 
   /// Moves [song] to [target], or brings it here.
   void _drop(DeviceSong song, RoomDevice target) {
@@ -196,7 +226,8 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
 
     final station = _StationKit(
       chosen: chosen?.key,
-      onTap: _choose,
+      onTap: _tap,
+      menuOf: _menuOf,
       onDrop: _drop,
       onPlay: (playable, target) => dropOnDevice(
         ref,
@@ -208,8 +239,18 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
       ),
       atFoot: widget.atFoot,
     );
-    final room = others.length <= roomHolds
-        ? _Arc(here: here, others: others, kit: station)
+    final arc = others.length <= roomHolds;
+    final chosenActs = chosen == null ? null : _actsFor(context, ref, chosen);
+    final room = arc
+        ? _Arc(
+            here: here,
+            others: others,
+            kit: station,
+            marks: [
+              for (final act in chosenActs?.acts ?? const <_Act>[])
+                if (act.way == _Way.cancel) act,
+            ],
+          )
         : _Grid(
             here: here,
             others: others,
@@ -219,24 +260,46 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
             onAway: () => setState(() => _awayShown = !_awayShown),
           );
     final remote = playback.remote;
-    final choices = chosen == null
-        ? (note ??
-              _Note(
-                remote != null && !remote.hasQueue && remote.online
-                    ? 'Music you play will play on ${remote.name}.'
-                    : widget.atFoot
-                    ? 'Drag the song to a device, or tap one'
-                    : 'Drag a song onto a device, or click one.',
-                center: true,
-                color: colors.textMuted,
-              ))
-        : _Choices(
-            key: ValueKey(chosen.key),
-            device: chosen,
-            here: here,
-            atFoot: widget.atFoot,
-            volume: widget.volume,
-          );
+    final controlled = others
+        .where((device) => device.controlled && !device.lost)
+        .firstOrNull;
+    final hint = _Note(
+      remote != null && !remote.hasQueue && remote.online
+          ? 'Music you play will play on ${remote.name}.'
+          : widget.atFoot
+          ? 'Tap a device to control it, or drag the song to it'
+          : 'Click a device to control it, or drag a song onto it.',
+      center: true,
+      color: colors.textMuted,
+    );
+    final Widget choices;
+    if (chosen != null) {
+      choices = _Chosen(
+        key: ValueKey(chosen.key),
+        said: chosenActs!.said,
+        // As a phone's own buttons are for the phone.
+        volume: widget.volume && chosen.controlled && !chosen.lost,
+        atFoot: widget.atFoot,
+      );
+    } else if (note != null) {
+      choices = note;
+    } else if (controlled != null && widget.volume) {
+      // The volume of the one controlled, as a phone's own buttons are for
+      // the phone.
+      choices = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (remote != null && !remote.hasQueue) hint,
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: Space.sm),
+            child: DeviceVolume(),
+          ),
+        ],
+      );
+    } else {
+      choices = hint;
+    }
     if (widget.atFoot) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -285,6 +348,7 @@ class _StationKit {
   const _StationKit({
     required this.chosen,
     required this.onTap,
+    required this.menuOf,
     required this.onDrop,
     required this.onPlay,
     required this.atFoot,
@@ -292,6 +356,10 @@ class _StationKit {
 
   final String? chosen;
   final void Function(RoomDevice device) onTap;
+
+  /// What can be done with a device, as the menu it opens when
+  /// right-clicked or held.
+  final MenuEntries? Function(RoomDevice device) menuOf;
   final void Function(DeviceSong song, RoomDevice target) onDrop;
 
   /// Something dragged from elsewhere: a song, an album.
@@ -301,11 +369,19 @@ class _StationKit {
 
 /// Up to [roomHolds] others, in an arc around this device at the foot.
 class _Arc extends StatelessWidget {
-  const _Arc({required this.here, required this.others, required this.kit});
+  const _Arc({
+    required this.here,
+    required this.others,
+    required this.kit,
+    required this.marks,
+  });
 
   final RoomDevice here;
   final List<RoomDevice> others;
   final _StationKit kit;
+
+  /// Marks on a device, as to cancel music on its way.
+  final List<_Act> marks;
 
   /// How tall the arc is where it is not given all the room there is.
   static double heightFor(BuildContext context, int count) {
@@ -378,6 +454,28 @@ class _Arc extends StatelessWidget {
             }(),
         ];
         final controlledAt = others.indexWhere((device) => device.controlled);
+        Offset? placeOf(String key) {
+          if (key == 'here') return centre;
+          final at = others.indexWhere((device) => device.key == key);
+          return at < 0 ? null : places[at];
+        }
+
+        double radiusOf(String key) => key == 'here' ? hereRadius : radius;
+        final chips = [
+          for (final act in marks)
+            if (placeOf(act.from) case final from?)
+              Positioned(
+                left:
+                    from.dx +
+                    radiusOf(act.from) *
+                        (act.way == _Way.remove ? -0.85 : 0.85),
+                top: from.dy - radiusOf(act.from) * 0.85,
+                child: FractionalTranslation(
+                  translation: const Offset(-0.5, -0.5),
+                  child: _Mark(act: act),
+                ),
+              ),
+        ];
         return Stack(
           clipBehavior: Clip.none,
           children: [
@@ -413,6 +511,7 @@ class _Arc extends StatelessWidget {
               nameWidth: 120 * large,
               kit: kit,
             ),
+            ...chips,
           ],
         );
       },
@@ -603,7 +702,11 @@ class _AwayRow extends StatelessWidget {
                 for (final device in away.take(5))
                   Padding(
                     padding: const EdgeInsets.only(left: 2),
-                    child: Icon(device.icon, size: 16, color: colors.textMuted),
+                    child: DeviceGlyph(
+                      device.platform,
+                      size: 16,
+                      color: colors.textMuted,
+                    ),
                   ),
               ],
             ),
@@ -685,6 +788,9 @@ class _Station extends StatelessWidget {
       ?what,
       if (device.controlled && !device.here) 'controlled',
     ].join(', ');
+    final menu = kit.menuOf(device);
+    final subject = MenuSubject(title: device.name);
+
     final round = DragTarget<Object>(
       onWillAcceptWithDetails: (details) => switch (details.data) {
         DeviceSong(:final from) => from.key != device.key && device.takes,
@@ -765,10 +871,14 @@ class _Station extends StatelessWidget {
                         ]
                       : null,
                 ),
-                child: Icon(
-                  device.lost ? Icons.link_off : device.icon,
-                  size: radius * 0.75,
-                  color: ink,
+                child: Center(
+                  child: device.lost
+                      ? Icon(Icons.link_off, size: radius * 0.75, color: ink)
+                      : DeviceGlyph(
+                          device.platform,
+                          size: radius * 0.8,
+                          color: ink,
+                        ),
                 ),
               ),
             ],
@@ -819,6 +929,16 @@ class _Station extends StatelessWidget {
       selected: chosen,
       label: said,
       onTap: () => kit.onTap(device),
+      onTapHint: device.here
+          ? (device.controlled ? null : 'stop controlling the other device')
+          : device.takes && !device.controlled
+          ? 'control it'
+          : null,
+      onLongPress: menu == null
+          ? null
+          : () =>
+                showMenuAt(context, centerOf(context), menu, subject: subject),
+      onLongPressHint: 'show what can be done with it',
       excludeSemantics: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -834,10 +954,14 @@ class _Station extends StatelessWidget {
                   top: _Station.above(radius),
                   child: Material(
                     type: MaterialType.transparency,
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => kit.onTap(device),
-                      child: round,
+                    child: ContextMenuArea(
+                      entries: menu,
+                      subject: subject,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => kit.onTap(device),
+                        child: round,
+                      ),
                     ),
                   ),
                 ),
@@ -1136,18 +1260,43 @@ class _Note extends StatelessWidget {
   );
 }
 
-/// Something that can be done with a device: a word or two on its button,
-/// and the rest said when pointed at and to assistive technology.
-class _Act {
-  const _Act(this.label, this.says, this.run, {this.icon, this.main = false});
+/// Where something that can be done with a device goes in the room: the
+/// way the music goes. [here] is from a device to this one, [there] from
+/// this one to a device, and [bar] down to the player, which then controls
+/// that device; [cancel] and [remove] are marks on the device itself.
+enum _Way { here, there, bar, cancel, remove }
 
+/// Something that can be done with a device: in its menu, and some also
+/// as a mark on it or an arrow from its player.
+class _Act {
+  const _Act(
+    this.label,
+    this.says,
+    this.run, {
+    required this.way,
+    required this.from,
+  });
+
+  /// What it is called in the menu, and to find it by.
   final String label;
+
+  /// What it does, in full: said when pointed at, where it is a mark or an
+  /// arrow.
   final String says;
   final VoidCallback run;
-  final IconData? icon;
+  final _Way way;
 
-  /// The likeliest wanted, drawn filled.
-  final bool main;
+  /// The device it starts from, by [RoomDevice.key]: where the music comes
+  /// from, or goes to for [_Way.there]; the one controlled for [_Way.bar].
+  final String from;
+
+  IconData get icon => switch (way) {
+    _Way.here => Icons.call_received_rounded,
+    _Way.there => Icons.call_made_rounded,
+    _Way.bar when from == 'here' => Icons.devices,
+    _Way.bar => Icons.settings_remote_outlined,
+    _Way.cancel || _Way.remove => Icons.close,
+  };
 }
 
 /// How far into its song a device is, as minutes and seconds.
@@ -1156,414 +1305,226 @@ String _at(Duration position) {
   return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
 }
 
-/// What can be done with the device chosen in the room: by the thumb on a
-/// phone, a row of buttons; elsewhere, its own player too, which works
-/// without the player leaving the device it is on.
-class _Choices extends ConsumerWidget {
-  const _Choices({
-    super.key,
-    required this.device,
-    required this.here,
-    required this.atFoot,
-    required this.volume,
-  });
-
-  final RoomDevice device;
-  final RoomDevice here;
-  final bool atFoot;
-  final bool volume;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colors = ModuloColors.of(context);
-    final sync = ref.read(playbackSyncProvider);
-    final playback = ref.watch(playbackProvider);
-    final devices = ref.watch(devicesProvider);
-    final now = ref.watch(clockProvider)();
-    final remote = playback.remote;
-    final mine = (musicSource(playback) == null
-        ? (playback.here ?? playback).current
-        : musicSource(playback)!.state?.current);
-    final thisOne = isPhone(context) ? 'this phone' : 'this device';
-    final acts = <_Act>[];
-    String? said;
-    final other = device.device;
-    if (device.moving) {
-      acts.add(_Act('Cancel', 'Cancel moving', sync.cancelMove));
-    } else if (other == null) {
-      if (remote != null) {
-        if (remote.hasQueue) {
-          // What is paused there comes here paused.
-          final paused = !remote.playing;
-          final title = remote.state!.current!.track.title;
-          acts.add(
-            _Act(
-              paused ? 'Bring it here' : 'Play it here',
-              paused ? 'Bring "$title" here, paused' : 'Play "$title" here',
-              () => sync.moveHere(remote, play: paused ? null : true),
-              icon: Icons.download_rounded,
-              main: true,
-            ),
-          );
-        }
-        acts.add(
-          _Act(
-            'Use $thisOne',
-            'Stop controlling ${remote.name} and use $thisOne',
-            sync.controlThisDevice,
-          ),
-        );
-      }
-    } else if (device.lost) {
-      final position = other.positionAt(now);
-      if (other.hasQueue) {
-        acts.add(
-          _Act(
-            'Play it here from ${_at(position)}',
-            'Play "${other.state!.current!.track.title}" here from where it '
-                'stopped',
-            () => sync.moveHere(other, play: true),
-            icon: Icons.download_rounded,
-            main: true,
-          ),
-        );
-      }
-      acts.add(
-        _Act(
-          'Use $thisOne',
-          'Stop controlling ${other.name} and use $thisOne',
-          sync.controlThisDevice,
-        ),
-      );
-      // Its round says so already.
-    } else if (!device.online) {
-      final ago = agoInWords(now.difference(other.seenAt));
-      said = [?device.song?.track.title, 'last played $ago'].join(' · ');
-      if (other.hasQueue) {
-        acts.add(
-          _Act(
-            'Play it here',
-            'Play "${other.state!.current!.track.title}" here',
-            () => sync.moveHere(other, play: true),
-            icon: Icons.download_rounded,
-            main: true,
-          ),
-        );
-      }
-      if (ref.watch(onlineProvider) && devices.connected) {
-        acts.add(
-          _Act(
-            "Remove until it's back",
-            "Take it off the list until it's back",
-            () => sync.forget(other),
-            icon: Icons.close,
-          ),
-        );
-      }
-    } else if (device.asleep) {
-      said = 'Asleep: open Modulo on it to play there';
-      if (other.hasQueue) {
-        acts.add(
-          _Act(
-            'Play it here',
-            'Play "${other.state!.current!.track.title}" here',
-            () => sync.moveHere(other, play: true),
-            icon: Icons.download_rounded,
-            main: true,
-          ),
-        );
-      }
-    } else {
-      final theirs = other.state?.current;
-      if (theirs != null) {
-        acts.add(
-          _Act(
-            'Play it here',
-            'Play "${theirs.track.title}" here',
-            () => sync.moveHere(other, play: true),
-            icon: Icons.download_rounded,
-            main: !device.controlled,
-          ),
-        );
-      }
-      // Also to an empty device the player controls: what waits here.
-      if (mine != null &&
-          (!device.controlled || theirs == null) &&
-          (theirs == null || theirs.track.id != mine.track.id)) {
-        acts.add(
-          _Act(
-            theirs == null
-                ? 'Play "${mine.track.title}" on it'
-                : 'Play mine on it',
-            theirs == null
-                ? 'Play "${mine.track.title}" on ${other.name}'
-                : 'Play "${mine.track.title}" on ${other.name} instead',
-            () => sync.moveTo(other),
-            main: theirs == null,
-          ),
-        );
-      }
-      if (device.controlled) {
-        acts.add(
-          _Act(
-            'Use $thisOne',
-            'Stop controlling ${other.name} and use $thisOne',
-            sync.controlThisDevice,
-          ),
-        );
-      } else {
-        acts.add(
-          _Act(
-            'Control',
-            'Control ${other.name} from the player, moving nothing',
-            () => sync.control(other),
-            icon: Icons.settings_remote_outlined,
-          ),
-        );
-      }
-    }
-
-    final buttons = Wrap(
-      spacing: Space.sm,
-      runSpacing: Space.xs,
-      alignment: atFoot ? WrapAlignment.center : WrapAlignment.start,
-      children: [
-        for (final act in acts)
-          // A node of its own, for the tooltip's to be listed under.
-          Semantics(
-            container: true,
-            child: Tooltip(
-              message: act.says,
-              child: act.main
-                  ? FilledButton.icon(
-                      onPressed: act.run,
-                      icon: act.icon == null ? null : Icon(act.icon, size: 18),
-                      label: Text(act.label, maxLines: 1),
-                    )
-                  : OutlinedButton.icon(
-                      onPressed: act.run,
-                      icon: act.icon == null ? null : Icon(act.icon, size: 18),
-                      label: Text(act.label, maxLines: 1),
-                    ),
-            ),
-          ),
-      ],
-    );
-    final showsVolume = volume && device.controlled && !device.lost;
-    final head = said == null
-        ? null
-        : Text(
-            said,
-            textAlign: atFoot ? TextAlign.center : TextAlign.start,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: device.lost
-                  ? theme.colorScheme.error
-                  : colors.textSecondary,
-            ),
-          );
-    final ownPlayer =
-        !atFoot &&
-            other != null &&
-            device.online &&
-            !device.asleep &&
-            other.hasQueue
-        ? _DevicePlayer(device: other)
-        : null;
-    return Semantics(
-      container: true,
-      label: device.name,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ?ownPlayer,
-          if (head != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: Space.xs),
-              child: head,
-            ),
-          if (acts.isNotEmpty)
-            Padding(
-              padding: EdgeInsets.only(top: ownPlayer == null ? 0 : Space.sm),
-              child: buttons,
-            ),
-          if (showsVolume)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: Space.sm),
-              child: DeviceVolume(),
-            ),
-        ],
-      ),
+/// What can be done with [device], chosen in the room, and what more there
+/// is to say of it. Read as it is asked for, so it serves a menu too.
+({List<_Act> acts, String? said}) _actsFor(
+  BuildContext context,
+  WidgetRef ref,
+  RoomDevice device,
+) {
+  final sync = ref.read(playbackSyncProvider);
+  final playback = ref.read(playbackProvider);
+  final devices = ref.read(devicesProvider);
+  final now = ref.read(clockProvider)();
+  final remote = playback.remote;
+  final source = musicSource(playback);
+  final mine = source == null
+      ? (playback.here ?? playback).current
+      : source.state?.current;
+  final acts = <_Act>[];
+  String? said;
+  final other = device.device;
+  // The player lets go of it, and what it plays is left there; named
+  // where it is offered by this device rather than by that one.
+  _Act stopControlling(String name, {bool named = false}) => _Act(
+    named ? 'Stop controlling $name' : 'Stop controlling',
+    'Stop controlling $name, leaving its music there',
+    sync.controlThisDevice,
+    way: _Way.bar,
+    from: 'here',
+  );
+  _Act playHere(RemoteDevice from, {String? at}) {
+    final title = from.state!.current!.track.title;
+    return _Act(
+      at == null ? 'Play "$title" here' : 'Play "$title" here from $at',
+      at == null
+          ? 'Play "$title" here'
+          : 'Play "$title" here from where it stopped',
+      () => sync.moveHere(from, play: true),
+      way: _Way.here,
+      from: from.id,
     );
   }
+
+  if (device.moving) {
+    acts.add(
+      _Act(
+        'Cancel moving',
+        'Cancel moving',
+        sync.cancelMove,
+        way: _Way.cancel,
+        from: device.key,
+      ),
+    );
+  } else if (other == null) {
+    if (remote != null) {
+      if (remote.hasQueue) {
+        // What is paused there comes here paused.
+        final paused = !remote.playing;
+        final title = remote.state!.current!.track.title;
+        acts.add(
+          _Act(
+            paused ? 'Bring "$title" here' : 'Play "$title" here',
+            paused ? 'Bring "$title" here, paused' : 'Play "$title" here',
+            () => sync.moveHere(remote, play: paused ? null : true),
+            way: _Way.here,
+            from: remote.id,
+          ),
+        );
+      }
+      acts.add(stopControlling(remote.name, named: true));
+    }
+  } else if (device.lost) {
+    if (other.hasQueue) {
+      acts.add(playHere(other, at: _at(other.positionAt(now))));
+    }
+    acts.add(stopControlling(other.name));
+  } else if (!device.online) {
+    final ago = agoInWords(now.difference(other.seenAt));
+    said = [?device.song?.track.title, 'last played $ago'].join(' · ');
+    if (other.hasQueue) acts.add(playHere(other));
+    if (ref.read(onlineProvider) && devices.connected) {
+      acts.add(
+        _Act(
+          "Remove until it's back",
+          "Take it off the list until it's back",
+          () => sync.forget(other),
+          way: _Way.remove,
+          from: other.id,
+        ),
+      );
+    }
+  } else if (device.asleep) {
+    said = 'Asleep: open Modulo on it to play there';
+    if (other.hasQueue) acts.add(playHere(other));
+  } else {
+    final theirs = other.state?.current;
+    if (theirs != null) acts.add(playHere(other));
+    // Also to an empty device the player controls: what waits here.
+    if (mine != null &&
+        (!device.controlled || theirs == null) &&
+        (theirs == null || theirs.track.id != mine.track.id)) {
+      final title = mine.track.title;
+      acts.add(
+        _Act(
+          theirs == null
+              ? 'Play "$title" on it'
+              : 'Play "$title" on it instead',
+          theirs == null
+              ? 'Play "$title" on ${other.name}'
+              : 'Play "$title" on ${other.name} instead',
+          () => sync.moveTo(other),
+          way: _Way.there,
+          from: other.id,
+        ),
+      );
+    }
+    acts.add(
+      device.controlled
+          ? stopControlling(other.name)
+          : _Act(
+              'Control',
+              'Control ${other.name} from the player',
+              () => sync.control(other),
+              way: _Way.bar,
+              from: other.id,
+            ),
+    );
+  }
+  return (acts: acts, said: said);
 }
 
-/// Another device's own player, under the room: what it plays, how far
-/// along, and its controls and volume, sent to it without the player
-/// leaving the device it is on.
-class _DevicePlayer extends ConsumerWidget {
-  const _DevicePlayer({required this.device});
+/// A mark on a device, as to cancel music on its way to it: small to look
+/// at, and as large as a thumb needs to press.
+class _Mark extends StatelessWidget {
+  const _Mark({required this.act});
 
-  final RemoteDevice device;
+  final _Act act;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+  Widget build(BuildContext context) {
     final colors = ModuloColors.of(context);
-    final sync = ref.read(playbackSyncProvider);
-    final song = device.state!.current!;
-    final clock = ref.read(clockProvider);
-    final volume = device.state?.volume;
-    return Material(
-      color: colors.raised,
-      borderRadius: BorderRadius.circular(Radii.panel),
-      child: Padding(
-        padding: const EdgeInsets.all(Space.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                ArtImage(source: song.art, size: 48, icon: Icons.music_note),
-                const SizedBox(width: Space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        song.track.title,
-                        style: theme.textTheme.titleSmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+    return Semantics(
+      key: ValueKey('act ${act.label}'),
+      container: true,
+      child: Tooltip(
+        message: act.says,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkResponse(
+            onTap: act.run,
+            radius: 24,
+            child: Semantics(
+              label: act.says,
+              excludeSemantics: true,
+              button: true,
+              child: SizedBox.square(
+                dimension: 48,
+                child: Center(
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: colors.selected,
+                      shape: CircleBorder(
+                        side: BorderSide(color: colors.hover, width: 1.5),
                       ),
-                      Text(
-                        [
-                          song.track.artist,
-                          song.albumTitle,
-                        ].where((part) => part.isNotEmpty).join(' · '),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.textSecondary,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(5),
+                      child: Icon(
+                        Icons.close,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: Space.sm),
-            SizedBox(
-              height: 4,
-              child: Ticking(
-                running: device.playing,
-                builder: (context, seconds) => CustomPaint(
-                  painter: _Along(
-                    device: device,
-                    clock: clock,
-                    seconds: seconds,
-                    color: theme.colorScheme.onSurface,
-                    track: colors.hover,
+                    ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: Space.xs),
-            Row(
-              children: [
-                IconButton(
-                  tooltip: 'Previous on ${device.name}',
-                  icon: const Icon(Icons.skip_previous_rounded),
-                  onPressed: () => sync.command(device, 'previous'),
-                ),
-                IconButton.filled(
-                  tooltip: device.playing
-                      ? 'Pause ${device.name}'
-                      : 'Play on ${device.name}',
-                  style: IconButton.styleFrom(
-                    backgroundColor: theme.colorScheme.onSurface,
-                    foregroundColor: colors.panel,
-                  ),
-                  icon: Icon(
-                    device.playing
-                        ? Icons.pause_rounded
-                        : Icons.play_arrow_rounded,
-                  ),
-                  onPressed: () =>
-                      sync.command(device, device.playing ? 'pause' : 'resume'),
-                ),
-                IconButton(
-                  tooltip: 'Next on ${device.name}',
-                  icon: const Icon(Icons.skip_next_rounded),
-                  onPressed: () => sync.command(device, 'next'),
-                ),
-                if (volume != null) ...[
-                  const Spacer(),
-                  Icon(Icons.volume_up, size: 18, color: colors.textSecondary),
-                  SizedBox(
-                    width: 110,
-                    child: Semantics(
-                      label: 'Volume of ${device.name}',
-                      child: SliderOverlay(
-                        child: Slider(
-                          value: volume.clamp(0, 1),
-                          semanticFormatterCallback: (value) =>
-                              '${(value * 100).round()}%',
-                          onChanged: (level) =>
-                              sync.command(device, 'volume', {'level': level}),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// How far along its song a device is, as a line.
-class _Along extends CustomPainter {
-  _Along({
-    required this.device,
-    required this.clock,
-    required this.seconds,
-    required this.color,
-    required this.track,
-  }) : super(repaint: seconds);
+/// What there is to say under the room of the device chosen in it: why
+/// one asleep or gone can't be controlled, and what it last played; and,
+/// for the one controlled, its [volume].
+class _Chosen extends StatelessWidget {
+  const _Chosen({
+    super.key,
+    required this.said,
+    required this.volume,
+    required this.atFoot,
+  });
 
-  final RemoteDevice device;
-  final DateTime Function() clock;
-  final ValueListenable<double> seconds;
-  final Color color;
-  final Color track;
+  final String? said;
+  final bool volume;
+  final bool atFoot;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final length = device.state?.length ?? Duration.zero;
-    final along = length > Duration.zero
-        ? (device.positionAt(clock()).inMilliseconds / length.inMilliseconds)
-              .clamp(0.0, 1.0)
-        : 0.0;
-    final radius = Radius.circular(size.height / 2);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, radius),
-      Paint()..color = track,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Offset.zero & Size(size.width * along, size.height),
-        radius,
-      ),
-      Paint()..color = color,
+  Widget build(BuildContext context) {
+    final said = this.said;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (said != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Space.xs),
+            child: Text(
+              said,
+              textAlign: atFoot ? TextAlign.center : TextAlign.start,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: ModuloColors.of(context).textSecondary),
+            ),
+          ),
+        if (volume)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: Space.sm),
+            child: DeviceVolume(),
+          ),
+      ],
     );
   }
-
-  @override
-  bool shouldRepaint(_Along oldDelegate) => oldDelegate.device != device;
 }

@@ -14,6 +14,7 @@ import 'package:modulo/features/collections/collection_shelves.dart';
 import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
+import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -1063,9 +1064,9 @@ class _LibraryRow extends ConsumerWidget {
         final messenger = ScaffoldMessenger.of(context);
         try {
           final items = await details.data.items();
-          await ref.read(playlistEditorProvider).addAll(playlist.id, [
-            for (final item in items) item.track.id,
-          ]);
+          await ref
+              .read(playlistEditorProvider)
+              .addAll(playlist.id, await catalogTrackIds(ref, items));
           messenger
             ..hideCurrentSnackBar()
             ..showSnackBar(

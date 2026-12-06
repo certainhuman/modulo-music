@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -17,6 +18,7 @@ class Shortcut {
     required this.art,
     required this.place,
     this.play,
+    this.drag,
   });
 
   final String title;
@@ -25,6 +27,9 @@ class Shortcut {
 
   /// Plays it without opening it, where that can be done from here.
   final VoidCallback? play;
+
+  /// What it is picked up as, with a pointer in a window.
+  final Playable? drag;
 }
 
 /// The places most likely wanted next, two to four across as the width
@@ -121,7 +126,7 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
     final play = shortcut.play;
     final narrow = _ShortcutTile.narrowIn(context);
     final height = _ShortcutTile.heightIn(context);
-    return MouseRegion(
+    final tile = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: Material(
@@ -186,5 +191,9 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
         ),
       ),
     );
+    return switch (shortcut.drag) {
+      final drag? => PlayableDrag(playable: drag, child: tile),
+      null => tile,
+    };
   }
 }

@@ -70,7 +70,7 @@ class NowPlayingBar extends ConsumerWidget {
       compact ? const _MiniPlayer() : const _PlayerBar();
 }
 
-class _PlayerBar extends StatefulWidget {
+class _PlayerBar extends ConsumerWidget {
   const _PlayerBar();
 
   static const _height = 88.0;
@@ -80,49 +80,48 @@ class _PlayerBar extends StatefulWidget {
   static const _left = (_height - _foot - _TrackSummary.cover) / 2 + _foot;
 
   @override
-  State<_PlayerBar> createState() => _PlayerBarState();
-}
-
-class _PlayerBarState extends State<_PlayerBar> {
-  // Where the line about where the music is runs between.
-  final _cover = GlobalKey();
-  final _button = GlobalKey();
-
-  @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: ModuloColors.of(context).canvas,
-    child: SizedBox(
-      height: _PlayerBar._height,
-      child: RemoteLineAnchors(
-        cover: _cover,
-        button: _button,
-        child: Stack(
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(
-                _PlayerBar._left,
-                0,
-                Space.lg,
-                _PlayerBar._foot,
-              ),
-              child: Row(
-                children: [
-                  Expanded(flex: 3, child: _TrackSummary()),
-                  SizedBox(width: Space.lg),
-                  Expanded(flex: 4, child: _Playing()),
-                  SizedBox(width: Space.lg),
-                  Expanded(flex: 3, child: _Extras()),
-                ],
-              ),
-            ),
-            Positioned.fill(
-              child: RemoteLine(cover: _cover, button: _button),
-            ),
-          ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    // While the music is not simply here, a thin line over the bar in the
+    // accent, or in the color of something wrong once the device can't be
+    // reached.
+    final where = whereLine(
+      ref.watch(playbackProvider),
+      ref.watch(devicesProvider),
+      inPlayer: true,
+      onPhone: false,
+    );
+    final canvas = ModuloColors.of(context).canvas;
+    // Over the bar, taking no room from it.
+    return AnimatedContainer(
+      duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
+      color: canvas,
+      foregroundDecoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(
+            color: where == null
+                ? canvas.withValues(alpha: 0)
+                : whereColor(context, where),
+            width: 2,
+          ),
         ),
       ),
-    ),
-  );
+      child: const SizedBox(
+        height: _height,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
+          child: Row(
+            children: [
+              Expanded(flex: 3, child: _TrackSummary()),
+              SizedBox(width: Space.lg),
+              Expanded(flex: 4, child: _Playing()),
+              SizedBox(width: Space.lg),
+              Expanded(flex: 3, child: _Extras()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Cover, title and who made it, and the heart.
@@ -155,13 +154,10 @@ class _TrackSummary extends ConsumerWidget {
               // The full player's cover comes out of this one.
               child: PlayingCoverOrigin(
                 inBar: true,
-                child: KeyedSubtree(
-                  key: RemoteLineAnchors.maybeOf(context)?.cover,
-                  // Picked up, what plays, to move it to another device.
-                  child: PlayableDrag(
-                    playable: Playable.current(current),
-                    child: art,
-                  ),
+                // Picked up, what plays, to move it to another device.
+                child: PlayableDrag(
+                  playable: Playable.current(current),
+                  child: art,
                 ),
               ),
             ),
@@ -207,8 +203,10 @@ class _TrackSummary extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                       )
                     else
-                      // Where it plays, while that is not simply here.
+                      // Where it plays is the name at the bar's end, and
+                      // the line over the bar; here only what was dropped.
                       PlaysWhere(
+                        where: false,
                         otherwise: LinkedText(
                           playingParts(current),
                           style: theme.textTheme.bodySmall,
@@ -317,7 +315,7 @@ class _WaysOut extends ConsumerWidget {
               ),
               onPressed: sync.controlThisDevice,
               child: const Text(
-                'Use this device',
+                'Stop controlling',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -335,7 +333,7 @@ const _button = 40.0;
 /// How wide the devices button is at most as the name of a device.
 /// How wide the devices button is at most as the name of a device: a
 /// longer name is cut.
-const _named = 184.0;
+const _named = 184.0 + pillStopWidth;
 
 /// How wide the devices button is as [name]: its mark, the name, and
 /// their room.
@@ -348,8 +346,9 @@ double _pillWidth(BuildContext context, String name) {
   )..layout();
   final width = text.width;
   text.dispose();
-  // The mark, the gap after it, the padding either side, and the margin.
-  return width + 18 + 8 + Space.md * 2 + 4;
+  // The mark, the gap after it, the padding, the end that stops it, and
+  // the margin.
+  return width + 18 + 8 + Space.md + Space.xs + pillStopWidth + 4;
 }
 
 /// The least the volume's slider is worth having at.
@@ -375,8 +374,6 @@ class _Extras extends StatelessWidget {
           final always = ref.watch(
             partyProvider.select((party) => party.party != null),
           );
-          // While the music is elsewhere, the devices button is the name
-          // of the device it plays on.
           // While the music is elsewhere, the devices button is the name
           // of the device it plays on: as wide as that name.
           final name =

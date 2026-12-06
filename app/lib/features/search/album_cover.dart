@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/list_actions.dart';
@@ -131,6 +132,30 @@ List<MenuEntry> releaseMenu(
   ];
 }
 
+/// An album that may not be in the catalog, to pick up, its songs fetched
+/// when it is dropped as its play button would play them: as the catalog
+/// has it, if it has it, or else as adding it would bring it in, which
+/// streams, so only while the server can. [catalogId] or [musicbrainzId]
+/// is given, as for [releaseMenu].
+Playable? releasePlayable(
+  BuildContext context,
+  WidgetRef ref, {
+  required String title,
+  String? catalogId,
+  String? musicbrainzId,
+}) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (catalogId != null) {
+    return Playable.catalogAlbum(container, catalogId, title: title);
+  }
+  if (musicbrainzId == null || !ref.watch(canStreamProvider)) return null;
+  return Playable(
+    title: title,
+    items: () => releaseGroupItems(container, musicbrainzId),
+    art: ArtSource.releaseGroup(musicbrainzId),
+  );
+}
+
 /// An album that may not be in the catalog, as a cover: one of an artist's
 /// releases, one suggested, one found. Marked if it is in the library, it
 /// opens as the library has it or as adding it would bring it in. Its play
@@ -173,6 +198,13 @@ class AlbumCover extends ConsumerWidget {
         (null, final id?) => ArtSource.album(id),
         _ => null,
       },
+      drag: releasePlayable(
+        context,
+        ref,
+        title: title,
+        catalogId: catalogId,
+        musicbrainzId: musicbrainzId,
+      ),
       title: title,
       titleLines: titleLines,
       detail: detail,

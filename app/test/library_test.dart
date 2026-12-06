@@ -3,11 +3,13 @@
 // it; and following artists.
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';
@@ -1075,5 +1077,41 @@ void main() {
     await tester.tap(find.text('OK Computer'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('on a phone, a playlist or album row held by assistive '
+      'technology opens its menu, said with the rest of the row', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final server = FakeServer()..addPlaylist('Mix', [nightDriveTrackId]);
+    await pumpApp(
+      tester,
+      phone,
+      server: server,
+      libraryView: LibraryView.playlists,
+    );
+    Future<void> holdByAssistiveTechnology(String title) async {
+      final row = tester.getSemantics(find.text(title).first);
+      expect(
+        row.getSemanticsData().hasAction(SemanticsAction.longPress),
+        isTrue,
+      );
+      row.owner!.performAction(row.id, SemanticsAction.longPress);
+      await tester.pumpAndSettle();
+      // The menu, with the devices at its top.
+      expect(find.byType(PlayOnRow), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.byType(PlayOnRow), findsNothing);
+    }
+
+    await holdByAssistiveTechnology('Mix');
+    ProviderScope.containerOf(tester.element(find.byType(ModuloApp)))
+        .read(libraryOptionsProvider.notifier)
+        .showAlbumsAsGrid(grid: false);
+    await _show(tester, 'Albums');
+    await holdByAssistiveTechnology('OK Computer');
+    semantics.dispose();
   });
 }

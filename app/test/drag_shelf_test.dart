@@ -8,7 +8,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show Slider;
+import 'package:material_ui/material_ui.dart'
+    show ListTile, Row, Slider, TextField;
 import 'package:modulo/app.dart';
 import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/devices/playback_sync.dart';
@@ -72,6 +73,29 @@ String _titleOf(Map<String, dynamic> command) {
   final index = (command['index'] as num?)?.toInt() ?? 0;
   return (queue[index] as Map<String, dynamic>)['track']['title'] as String;
 }
+
+/// The MusicBrainz recording of the "Karma Police" by Pierce the Veil in
+/// `search_tracks.json`, which the catalog has not got.
+const _karmaPoliceCover = '06b3d902-e913-4ba5-bc65-d1f77c43ed3e';
+
+/// Searches for [words] among [kind], as typed into Search.
+Future<void> _search(
+  WidgetTester tester,
+  String words, {
+  String kind = 'Albums',
+}) async {
+  await tester.tap(inNavigation('Search'));
+  await tester.pumpAndSettle();
+  await tapChip(tester, kind);
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField), words);
+  await tester.testTextInput.receiveAction(TextInputAction.search);
+  await tester.pumpAndSettle();
+}
+
+/// The row of a search's results showing [text].
+Finder _result(String text) =>
+    find.ancestor(of: find.text(text), matching: find.byType(ListTile));
 
 void main() {
   group('in a window', () {
@@ -163,6 +187,31 @@ void main() {
       expect(enqueue['action'], 'enqueue');
       expect(enqueue['at'], 1);
       await tester.pump(_noticeGone);
+
+      // On a song's lower half, after it; on its upper half, before it.
+      for (final (dy, at, after) in const [
+        (0.8, 2, 'The Tourist'),
+        (0.2, 1, 'Lucky'),
+      ]) {
+        final again = await _pickUp(
+          tester,
+          find.text('Paranoid Android').first,
+        );
+        await _over(again, tester, 'studio-pc');
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.pump();
+        final song = _inShelf(find.text('The Tourist'));
+        final box = tester.getRect(
+          find.ancestor(of: song, matching: find.byType(Row)).first,
+        );
+        await again.moveTo(Offset(box.left + 40, box.top + box.height * dy));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(_inShelf(find.text('Put them after $after')), findsOneWidget);
+        await again.up();
+        await tester.pumpAndSettle();
+        expect(hub.commands.last['at'], at);
+        await tester.pump(_noticeGone);
+      }
     });
 
     testWidgets('with Shift held, a device adds it to its queue', (
@@ -244,7 +293,8 @@ void main() {
         'device and the slider of the volume both have room', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
       server.devices.setDevice('pc', state: fakePlayerState());
-      await pumpApp(tester, const Size(1600, 900), server: server);
+      // Wide for the test's font, whose every letter is a square.
+      await pumpApp(tester, const Size(1800, 900), server: server);
       await tester.pumpAndSettle();
       final device = _container(tester).read(devicesProvider).devices['pc']!;
       await _container(tester).read(playbackSyncProvider).control(device);
@@ -285,6 +335,70 @@ void main() {
         find.text('Added "Paranoid Android" to "Late night".'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a song found in a search plays on the device it is dropped '
+        'on, made ready and added as tapping it would', (tester) async {
+      final server = FakeServer()..streamingAvailable = true;
+      final hub = server.devices..setDevice('pc');
+      await pumpApp(tester, desktop, server: server);
+      await _search(tester, 'karma police', kind: 'Songs');
+
+      final gesture = await _pickUp(
+        tester,
+        find.descendant(
+          of: _result('Pierce the Veil · on The Jaws of Life · 4:28'),
+          matching: find.text('Karma Police'),
+        ),
+      );
+      expect(_inShelf(find.text('Play next')), findsOneWidget);
+      // Not before it is dropped.
+      expect(server.listens, isEmpty);
+      await _over(gesture, tester, 'studio-pc');
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final play = hub.commands.last;
+      expect(play['action'], 'play');
+      expect(_titleOf(play), 'Karma Police');
+      expect(server.readyChecks, [_karmaPoliceCover]);
+      expect(server.listens, [_karmaPoliceCover]);
+      // The song alone, as the catalog now has it.
+      final queue = play['queue'] as List<dynamic>;
+      expect(queue, hasLength(1));
+      expect(
+        (queue.single as Map<String, dynamic>)['track']['id'],
+        'listened-$_karmaPoliceCover',
+      );
+      await tester.pump(_noticeGone);
+    });
+
+    testWidgets('an album found in a search, not in the library, plays on '
+        'the device it is dropped on, as its page would play it', (
+      tester,
+    ) async {
+      final server = FakeServer()..streamingAvailable = true;
+      final hub = server.devices..setDevice('pc');
+      await pumpApp(tester, desktop, server: server);
+      await _search(tester, 'radiohead');
+
+      final gesture = await _pickUp(tester, find.text('Pablo Honey').first);
+      expect(_inShelf(find.text('Add to queue')), findsOneWidget);
+      // Not before it is dropped.
+      expect(server.previews, isEmpty);
+      await _over(gesture, tester, 'studio-pc');
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final play = hub.commands.last;
+      expect(play['action'], 'play');
+      expect(_titleOf(play), 'You');
+      // Each of its songs streams by its recording; nothing was added.
+      final queue = (play['queue'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(queue, hasLength(12));
+      expect(queue.every((item) => item['recording'] != null), isTrue);
+      expect(server.previews, [pabloHoneyMusicbrainzId]);
+      expect(server.imports, isEmpty);
+      await tester.pump(_noticeGone);
     });
   });
 

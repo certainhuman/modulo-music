@@ -9,6 +9,7 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/device_glyph.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/device_room.dart';
@@ -19,6 +20,7 @@ import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
+import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/features/share/share_links.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -105,15 +107,30 @@ class Playable {
   }
 
   /// An album, its songs fetched when it is dropped.
-  factory Playable.album(ProviderContainer container, Album album) => Playable(
-    title: album.title,
+  factory Playable.album(ProviderContainer container, Album album) =>
+      Playable.catalogAlbum(
+        container,
+        album.id,
+        title: album.title,
+        count: album.trackCount ?? 1,
+      );
+
+  /// An album of the catalog known by its ID and [title], as one found or
+  /// suggested is, its songs fetched when it is dropped.
+  factory Playable.catalogAlbum(
+    ProviderContainer container,
+    String albumId, {
+    required String title,
+    int count = 1,
+  }) => Playable(
+    title: title,
     items: () async =>
-        albumItems(await container.read(albumProvider(album.id).future)),
-    art: ArtSource.album(album.id),
-    count: album.trackCount ?? 1,
-    share: (ShareKind.album, album.id),
-    radio: AlbumSeed(album.id),
-    albumId: album.id,
+        albumItems(await container.read(albumProvider(albumId).future)),
+    art: ArtSource.album(albumId),
+    count: count,
+    share: (ShareKind.album, albumId),
+    radio: AlbumSeed(albumId),
+    albumId: albumId,
   );
 
   final String title;
@@ -482,9 +499,9 @@ class _DragShelfState extends ConsumerState<DragShelf> {
   Future<void> _toPlaylist(Playable playable, Playlist playlist) async {
     try {
       final items = await playable.items();
-      await ref.read(playlistEditorProvider).addAll(playlist.id, [
-        for (final item in items) item.track.id,
-      ]);
+      await ref
+          .read(playlistEditorProvider)
+          .addAll(playlist.id, await catalogTrackIds(ref, items));
       _say('Added "${playable.title}" to "${playlist.name}".');
     } on ServerException catch (error) {
       _say(error.message);
@@ -538,7 +555,7 @@ class _DragShelfState extends ConsumerState<DragShelf> {
           if (!mounted) return;
           await showAddToPlaylist(context, (
             what: playable.title,
-            trackIds: () => [for (final item in items) item.track.id],
+            trackIds: () => catalogTrackIds(ref, items),
           ));
         },
         opens: const _Playlists(),
@@ -759,7 +776,7 @@ class _DragShelfState extends ConsumerState<DragShelf> {
                                 !device.here
                           ? '${device.name} · replaces its song'
                           : 'Play on ${device.name}',
-                      icon: device.icon,
+                      icon: Icons.devices,
                       device: device,
                       opens: playable.current ? null : _Queue(device.key),
                       onOver: _over,
@@ -918,12 +935,22 @@ class _TargetState extends State<_Target> {
                               : Clip.antiAlias,
                           child:
                               widget.picture ??
-                              Icon(
-                                widget.icon,
-                                color: over || here
-                                    ? accent
-                                    : theme.colorScheme.onSurface,
-                              ),
+                              switch (widget.device) {
+                                final device? => Center(
+                                  child: DeviceGlyph(
+                                    device.platform,
+                                    color: over || here
+                                        ? accent
+                                        : theme.colorScheme.onSurface,
+                                  ),
+                                ),
+                                null => Icon(
+                                  widget.icon,
+                                  color: over || here
+                                      ? accent
+                                      : theme.colorScheme.onSurface,
+                                ),
+                              },
                         ),
                       ),
                       if (song != null)
@@ -964,9 +991,11 @@ class _TargetState extends State<_Target> {
   }
 }
 
-/// A device's queue, opened on the shelf: what plays, and what comes next,
-/// with a place to drop between each.
-class _QueueDrop extends StatelessWidget {
+/// A device's queue, opened on the shelf: what plays, and what comes next.
+/// Dropped on a song's upper half, it goes in before that song, and on its
+/// lower half after it, as a line between them shows; never before what
+/// plays.
+class _QueueDrop extends StatefulWidget {
   const _QueueDrop({
     required this.device,
     required this.playback,
@@ -982,9 +1011,19 @@ class _QueueDrop extends StatelessWidget {
   final VoidCallback onLeft;
 
   @override
+  State<_QueueDrop> createState() => _QueueDropState();
+}
+
+class _QueueDropState extends State<_QueueDrop> {
+  /// Where it would go, as a place in the queue, while it is over one.
+  int? _at;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
+    final device = widget.device;
+    final playback = widget.playback;
     final (queue, index) = switch (device.device) {
       null => (
         (playback.here ?? playback).queue,
@@ -997,31 +1036,100 @@ class _QueueDrop extends StatelessWidget {
     };
     final from = index.clamp(0, queue.length);
     final shown = queue.skip(from).take(6).toList();
-    Widget gap(int at, String after) => DragTarget<Playable>(
+
+    // A place to drop: it goes in at [at], which is after [after].
+    Widget place(int at, String after, {Widget? child}) => DragTarget<Playable>(
       onWillAcceptWithDetails: (_) {
-        onOver('Put them after $after');
+        setState(() => _at = at);
+        widget.onOver('Put them after $after');
         return true;
       },
-      onLeave: (_) => onLeft(),
-      onAcceptWithDetails: (_) {
-        onLeft();
-        onDrop(at);
+      onLeave: (_) {
+        if (_at == at) setState(() => _at = null);
+        widget.onLeft();
       },
-      builder: (context, candidates, _) => AnimatedContainer(
-        duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
-        height: candidates.isEmpty ? 10 : 18,
-        alignment: Alignment.center,
-        child: candidates.isEmpty
-            ? null
-            : Container(
-                height: 3,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primary,
-                  borderRadius: BorderRadius.circular(2),
+      onAcceptWithDetails: (_) {
+        setState(() => _at = null);
+        widget.onLeft();
+        widget.onDrop(at);
+      },
+      builder: (context, _, _) => child ?? const SizedBox.expand(),
+    );
+
+    // The line where it would go.
+    Widget line(int at) => AnimatedContainer(
+      duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
+      height: _at == at ? 14 : 6,
+      alignment: Alignment.center,
+      child: _at == at
+          ? Container(
+              height: 3,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            )
+          : null,
+    );
+
+    final rows = <Widget>[];
+    for (final (offset, item) in shown.indexed) {
+      final at = from + offset;
+      final title = Row(
+        children: [
+          SizedBox(
+            width: 20,
+            child: offset == 0
+                ? PlayingMark(playing: device.playing, size: 14)
+                : Text(
+                    '$offset',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.textMuted,
+                    ),
+                  ),
+          ),
+          ArtImage(source: item.art, size: 26, icon: Icons.music_note),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Text(
+              item.track.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: offset == 0 ? theme.colorScheme.primary : null,
+              ),
+            ),
+          ),
+          Text(
+            item.track.artist,
+            style: theme.textTheme.bodySmall?.copyWith(color: colors.textMuted),
+          ),
+        ],
+      );
+      // Before the one playing is after it, as nothing goes ahead of it.
+      final before = offset == 0 ? at + 1 : at;
+      final beforeSays = offset == 0
+          ? item.track.title
+          : shown[offset - 1].track.title;
+      rows
+        ..add(
+          Stack(
+            children: [
+              title,
+              Positioned.fill(
+                child: Column(
+                  children: [
+                    Expanded(child: place(before, beforeSays)),
+                    Expanded(child: place(at + 1, item.track.title)),
+                  ],
                 ),
               ),
-      ),
-    );
+            ],
+          ),
+        )
+        ..add(place(at + 1, item.track.title, child: line(at + 1)));
+    }
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         Space.lg,
@@ -1041,44 +1149,9 @@ class _QueueDrop extends StatelessWidget {
             ),
           ),
           if (shown.isEmpty)
-            gap(from, 'nothing: it starts')
+            place(from, 'nothing: it starts', child: line(from))
           else
-            for (final (offset, item) in shown.indexed) ...[
-              Row(
-                children: [
-                  SizedBox(
-                    width: 20,
-                    child: offset == 0
-                        ? PlayingMark(playing: device.playing, size: 14)
-                        : Text(
-                            '$offset',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.textMuted,
-                            ),
-                          ),
-                  ),
-                  ArtImage(source: item.art, size: 26, icon: Icons.music_note),
-                  const SizedBox(width: Space.md),
-                  Expanded(
-                    child: Text(
-                      item.track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: offset == 0 ? theme.colorScheme.primary : null,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    item.track.artist,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.textMuted,
-                    ),
-                  ),
-                ],
-              ),
-              gap(from + offset + 1, item.track.title),
-            ],
+            ...rows,
         ],
       ),
     );
@@ -1304,11 +1377,13 @@ class PlayOnRow extends ConsumerWidget {
                                       ),
                                     ),
                                   ),
-                                  child: Icon(
-                                    device.icon,
-                                    color: lit
-                                        ? accent
-                                        : theme.colorScheme.onSurface,
+                                  child: Center(
+                                    child: DeviceGlyph(
+                                      device.platform,
+                                      color: lit
+                                          ? accent
+                                          : theme.colorScheme.onSurface,
+                                    ),
                                   ),
                                 ),
                               ),

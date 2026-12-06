@@ -14,6 +14,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
+import 'package:modulo/widgets/actions_menu.dart' show PhoneMenuScope;
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -73,9 +74,14 @@ Finder _item(String label) => find.byWidgetPredicate(
   },
 );
 
-/// A phone's menu sheet's row, by its words.
-Finder _inSheet(String text) =>
-    find.descendant(of: find.byType(BottomSheet), matching: find.text(text));
+/// A phone's menu's row, by its words: in its sheet, or over the page,
+/// where holding a song that can be picked up opens it.
+Finder _inSheet(String text) => find.descendant(
+  of: find.byWidgetPredicate(
+    (widget) => widget is BottomSheet || widget is PhoneMenuScope,
+  ),
+  matching: find.text(text),
+);
 
 Finder _row(String text) =>
     find.ancestor(of: find.text(text), matching: find.byType(ListTile)).first;

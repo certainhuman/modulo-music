@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/album_cover.dart';
@@ -442,7 +443,7 @@ class _AlbumTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
-    return ListTile(
+    final row = ListTile(
       leading: ArtTakeoff(
         size: 52,
         picture: (size, standIn) => ArtImage(
@@ -474,6 +475,16 @@ class _AlbumTile extends ConsumerWidget {
         );
       },
     );
+    return switch (releasePlayable(
+      context,
+      ref,
+      title: album.title,
+      catalogId: catalogId,
+      musicbrainzId: album.musicbrainzId,
+    )) {
+      final playable? => PlayableDrag(playable: playable, child: row),
+      null => row,
+    };
   }
 }
 
@@ -523,7 +534,32 @@ class _TrackTile extends ConsumerWidget {
     final trackId =
         ref.watch(foundTracksProvider.select((found) => found[key]?.trackId)) ??
         track.trackId;
+    // As the queue would hold it.
+    final item = QueueItem.upcoming(
+      Upcoming(
+        musicbrainzId: track.musicbrainzId,
+        title: track.title,
+        artist: track.artist,
+        artists: track.artists,
+        duration: track.duration,
+      ),
+      albumTitle: album?.title ?? '',
+      albumMusicbrainzId: album?.musicbrainzId,
+    );
+    final container = ProviderScope.containerOf(context, listen: false);
     return TrackRow(
+      // Picked up, it is the song as tapping it starts it.
+      drag: streaming
+          ? songPlayable(
+              item,
+              trackId: trackId,
+              items: () async => [
+                await container
+                    .read(playbackProvider.notifier)
+                    .readyFound(track),
+              ],
+            )
+          : null,
       current: isCurrent,
       playing: isCurrent && playing,
       busy: starting,
@@ -574,21 +610,10 @@ class _TrackTile extends ConsumerWidget {
               title: album.title,
               catalogId: albumId,
             ),
-      // As the queue would hold it.
       contextMenu: (context) => songMenu(
         context,
         ref,
-        QueueItem.upcoming(
-          Upcoming(
-            musicbrainzId: track.musicbrainzId,
-            title: track.title,
-            artist: track.artist,
-            artists: track.artists,
-            duration: track.duration,
-          ),
-          albumTitle: album?.title ?? '',
-          albumMusicbrainzId: album?.musicbrainzId,
-        ),
+        item,
         album: album == null
             ? null
             : AlbumPlace(
@@ -987,7 +1012,7 @@ class _TopAlbum extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
-    return _TopCard(
+    final card = _TopCard(
       art: ArtTakeoff(
         size: 96,
         picture: (size, standIn) => ArtImage(
@@ -1011,6 +1036,16 @@ class _TopAlbum extends ConsumerWidget {
         );
       },
     );
+    return switch (releasePlayable(
+      context,
+      ref,
+      title: album.title,
+      catalogId: catalogId,
+      musicbrainzId: album.musicbrainzId,
+    )) {
+      final playable? => PlayableDrag(playable: playable, child: card),
+      null => card,
+    };
   }
 }
 

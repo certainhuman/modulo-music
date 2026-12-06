@@ -170,6 +170,11 @@ List<Shortcut> _shortcuts(
     art: CoverArt(ArtSource.album(id)),
     place: AlbumPlace(catalogId: id, musicbrainzId: musicbrainzId),
     play: () => playCatalogAlbum(actingOf(context), id, title: title),
+    drag: Playable.catalogAlbum(
+      ProviderScope.containerOf(context),
+      id,
+      title: title,
+    ),
   );
 
   if (favorites.isNotEmpty) {

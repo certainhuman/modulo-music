@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/semantics.dart' show SemanticsNode;
+import 'package:flutter/semantics.dart' show SemanticsAction, SemanticsNode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -111,18 +111,32 @@ Finder station(String name) => find
     )
     .first;
 
-/// Whether the device called [name] is the one chosen, whose buttons show.
+/// Whether the device called [name] is the one chosen: one away, or the one
+/// controlled, showing its volume.
 bool isChosen(WidgetTester tester, String name) =>
     tester.widget<Semantics>(station(name)).properties.selected ?? false;
 
 /// Chooses the device called [name] among the devices, by tapping it,
-/// unless it is chosen already: what can be done with it shows.
+/// unless it is chosen already: one away, or the one controlled. Any other,
+/// tapped, would be controlled.
 Future<void> choose(WidgetTester tester, String name) async {
   await openDevices(tester);
   if (isChosen(tester, name)) return;
   await tester.tap(
     find.descendant(of: station(name), matching: find.byType(InkWell)).first,
   );
+  await tester.pumpAndSettle();
+}
+
+/// Taps the device called [name]: it takes control of one it can.
+Future<void> tapDevice(WidgetTester tester, String name) async {
+  await openDevices(tester);
+  final round = find
+      .descendant(of: station(name), matching: find.byType(InkWell))
+      .first;
+  await tester.ensureVisible(round);
+  await tester.pumpAndSettle();
+  await tester.tap(round);
   await tester.pumpAndSettle();
 }
 
@@ -136,22 +150,39 @@ Future<void> tapInList(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
-/// Chooses the device called [name] and presses its button saying [label].
-Future<void> press(WidgetTester tester, String name, String label) async {
-  await choose(tester, name);
-  await tapInList(tester, inList(find.text(label)));
+/// Opens the menu of the device called [name]: right-clicked, or held on a
+/// phone.
+Future<void> openMenu(WidgetTester tester, String name) async {
+  await openDevices(tester);
+  final round = find
+      .descendant(of: station(name), matching: find.byType(InkWell))
+      .first;
+  await tester.ensureVisible(round);
+  await tester.pumpAndSettle();
+  if (isPhone(tester.element(round))) {
+    await tester.longPress(round);
+  } else {
+    await tester.tap(round, buttons: kSecondaryButton);
+  }
+  await tester.pumpAndSettle();
 }
 
-/// Moves the music in the player to the device called [name], by the button
-/// of it that does: `Play "<title>" on it`, or `Play mine on it` where it
-/// has music of its own.
-Future<void> moveTo(WidgetTester tester, String name) async {
-  await choose(tester, name);
-  await tapInList(
-    tester,
-    inList(find.textContaining(RegExp(r'^Play (".*"|mine) on it$'))),
-  );
+/// The entry saying [label] in the menu open: all of it, or a pattern.
+Finder menuEntry(Pattern label) =>
+    (label is String ? find.text(label) : find.textContaining(label)).last;
+
+/// Opens the menu of the device called [name] and presses [label] in it.
+Future<void> press(WidgetTester tester, String name, Pattern label) async {
+  await openMenu(tester, name);
+  await tester.tap(menuEntry(label));
+  await tester.pumpAndSettle();
 }
+
+/// Moves the music in the player to the device called [name], from its
+/// menu: `Play "<title>" on it`, and `instead` where it has music of its
+/// own.
+Future<void> moveTo(WidgetTester tester, String name) =>
+    press(tester, name, RegExp(r'^Play ".*" on it( instead)?$'));
 
 /// Has the app control the device with [id] without its list.
 Future<void> control(WidgetTester tester, [String id = 'pc']) async {
@@ -1207,14 +1238,9 @@ void main() {
         state: playingParanoid(playing: false, positionMs: 90000),
       );
       await tester.pumpAndSettle();
-      // Paused there, it comes back paused, as its button says, from where
-      // it was paused.
-      await choose(tester, 'This device');
-      expect(
-        find.byTooltip('Bring "Paranoid Android" here, paused'),
-        findsOneWidget,
-      );
-      await tapInList(tester, inList(find.text('Bring it here')));
+      // Paused there, it comes back paused, as its menu says, from where it
+      // was paused.
+      await press(tester, 'This device', 'Bring "Paranoid Android" here');
 
       expect(playbackOf(tester).remote, isNull);
       expect(playbackOf(tester).playing, isFalse);
@@ -1229,14 +1255,17 @@ void main() {
         ..setDevice('pc', state: fakePlayerState(positionMs: 61000));
       final app = await pumpApp(tester, desktop, server: server);
       await control(tester);
-      await press(tester, 'This device', 'Play it here');
+      await press(tester, 'This device', RegExp(r'^Play ".*" here$'));
 
       expect(playbackOf(tester).remote, isNull);
       expect(app.engine.queue, hasLength(2));
       expect(hub.commands, isEmpty);
-      app.engine.reportPosition(const Duration(milliseconds: 61700));
+      // From where it was there as it was asked for.
+      final opened = app.engine.openedAt;
+      expect(opened, greaterThan(const Duration(seconds: 61)));
+      app.engine.reportPosition(opened + const Duration(milliseconds: 700));
       await tester.pumpAndSettle();
-      app.engine.reportPosition(const Duration(milliseconds: 62100));
+      app.engine.reportPosition(opened + const Duration(milliseconds: 1100));
       await tester.pumpAndSettle();
       expect(hub.commands.single['action'], 'pause');
     });
@@ -1249,7 +1278,7 @@ void main() {
       // Playing something of its own, it is controlled, nothing moved.
       await press(tester, 'studio-pc', 'Control');
       expect(playbackOf(tester).remote?.id, 'pc');
-      await press(tester, 'This device', 'Use this device');
+      await press(tester, 'This device', 'Stop controlling studio-pc');
 
       expect(playbackOf(tester).remote, isNull);
       expect(app.engine.calls, isNot(contains('pause')));
@@ -1268,7 +1297,7 @@ void main() {
         ..setDevice('pc', state: fakePlayerState(queue: [entry]));
       final app = await pumpApp(tester, desktop, server: server);
       await control(tester);
-      await press(tester, 'This device', 'Play it here');
+      await press(tester, 'This device', RegExp(r'^Play ".*" here$'));
 
       expect(app.engine.queue, isEmpty);
       expect(hub.commands, isEmpty);
@@ -1285,8 +1314,7 @@ void main() {
       final app = await pumpApp(tester, desktop, server: server);
       await playHere(tester);
       await control(tester);
-      await choose(tester, 'This device');
-      await tapInList(tester, find.byTooltip('Play "Only streamed" here'));
+      await press(tester, 'This device', 'Play "Only streamed" here');
 
       expect(app.engine.calls, isNot(contains('pause')));
       expect(controllerOf(tester).localState.playing, isTrue);
@@ -1300,7 +1328,7 @@ void main() {
       final hub = server.devices..setDevice('pc', state: fakePlayerState());
       final app = await pumpApp(tester, desktop, server: server);
       await control(tester);
-      await press(tester, 'This device', 'Play it here');
+      await press(tester, 'This device', RegExp(r'^Play ".*" here$'));
 
       app.engine.reportError('The decoder gave up.');
       await tester.pumpAndSettle();
@@ -1321,11 +1349,7 @@ void main() {
         ..setDevice('pc', state: fakePlayerState(playing: false));
       final app = await pumpApp(tester, desktop, server: server);
       await playHere(tester);
-      await choose(tester, 'studio-pc');
-      await tapInList(
-        tester,
-        find.byTooltip('Control studio-pc from the player, moving nothing'),
-      );
+      await tapDevice(tester, 'studio-pc');
 
       expect(hub.commands, isEmpty);
       expect(app.engine.calls, isNot(contains('pause')));
@@ -1337,12 +1361,7 @@ void main() {
       final hub = server.devices..setDevice('pc', state: fakePlayerState());
       await pumpApp(tester, desktop, server: server);
       await playHere(tester);
-      await choose(tester, 'studio-pc');
-      expect(inList(find.text('Play mine on it')), findsOneWidget);
-      await tapInList(
-        tester,
-        find.byTooltip('Play "Paranoid Android" on studio-pc instead'),
-      );
+      await press(tester, 'studio-pc', 'Play "Paranoid Android" on it instead');
       expect(hub.commands.single['action'], 'play');
 
       // Not answered, what it plays of its own is left to play.
@@ -1374,14 +1393,37 @@ void main() {
       expect(playbackOf(tester).remote?.id, 'tablet');
     });
 
+    testWidgets('controlling stops by the end of the name in the bar', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      final hub = server.devices..setDevice('pc', state: fakePlayerState());
+      await pumpApp(tester, desktop, server: server);
+      await control(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NowPlayingBar),
+          matching: find.byTooltip('Stop controlling studio-pc'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).remote, isNull);
+      expect(hub.commands, isEmpty);
+    });
+
     testWidgets('can be canceled on its way', (tester) async {
       final server = FakeServer();
       final hub = server.devices..setDevice('pc');
       final app = await pumpApp(tester, desktop, server: server);
       await playHere(tester);
       await moveTo(tester, 'studio-pc');
-      await openDevices(tester);
-      await tester.tap(find.byTooltip('Cancel moving'));
+      // By the end of the device's name in the bar.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NowPlayingBar),
+          matching: find.byTooltip('Cancel moving'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(hub.commands.last['action'], 'pause');
@@ -1796,7 +1838,7 @@ void main() {
       await tester.pumpAndSettle();
       // The device out of touch is chosen by itself, with the way back.
       expect(isChosen(tester, 'studio-pc'), isTrue);
-      await tapInList(tester, inList(find.text('Use this phone')));
+      await press(tester, 'studio-pc', 'Stop controlling');
       expect(playbackOf(tester).remote, isNull);
     });
 
@@ -1834,7 +1876,7 @@ void main() {
       );
 
       // Back to this device, which has what it played.
-      await press(tester, 'This phone', 'Use this phone');
+      await press(tester, 'This phone', 'Stop controlling studio-pc');
       expect(playbackOf(tester).remote, isNull);
       expect(inPlayer(find.text('Paranoid Android')), findsWidgets);
     });
@@ -1883,7 +1925,7 @@ void main() {
       // Still there, saying that it is on its way, and how to call it off.
       expect(panel, findsOneWidget);
       expect(inList(find.text('Moving here…')), findsOneWidget);
-      expect(find.byTooltip('Cancel moving'), findsOneWidget);
+      expect(inList(find.byTooltip('Cancel moving')), findsOneWidget);
 
       hub.setDevice('pc', state: playingParanoid());
       await tester.pumpAndSettle();
@@ -1950,8 +1992,7 @@ void main() {
       await tester.tap(find.byType(DevicesButton));
       await tester.pumpAndSettle();
       expect(inPlayer(find.text('Nothing playing')), findsOneWidget);
-      await choose(tester, 'studio-pc');
-      await tapInList(tester, find.byTooltip('Play "Lucky" here'));
+      await press(tester, 'studio-pc', 'Play "Lucky" here');
       final moving = ProviderScope.containerOf(
         tester.element(find.byType(ModuloApp)),
       ).read(devicesProvider).moving;
@@ -1990,8 +2031,8 @@ void main() {
         greaterThan(phone.height * 0.3),
       );
 
-      // Chosen, it offers to play what plays here on it.
-      await tester.tap(
+      // Held, it offers to play what plays here on it.
+      await tester.longPress(
         find
             .descendant(
               of: station('studio-pc'),
@@ -2001,7 +2042,7 @@ void main() {
       );
       await aWhile();
       expect(tester.takeException(), isNull);
-      await tester.tap(inList(find.text('Play "Paranoid Android" on it')));
+      await tester.tap(menuEntry('Play "Paranoid Android" on it'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(hub.commands.last['action'], 'play');
       expect(find.byTooltip('Cancel moving'), findsOneWidget);
@@ -2072,7 +2113,7 @@ void main() {
       await control(tester);
       hub.setDevice('pc', online: false);
       await tester.pumpAndSettle();
-      expect(find.text('Use this device'), findsOneWidget);
+      expect(find.text('Stop controlling'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -2162,11 +2203,12 @@ void main() {
         Tristate.isTrue,
       );
       expect(row().label, isNot(contains('Volume')));
-      expect(row().label, isNot(contains('Use this phone')));
+      expect(row().label, isNot(contains('Stop controlling')));
       expect(inList(find.byType(Slider)), findsOneWidget);
+      // What it offers is its menu, which a long press opens.
       expect(
-        find.byTooltip('Stop controlling studio-pc and use this phone'),
-        findsOneWidget,
+        row().getSemanticsData().hasAction(SemanticsAction.longPress),
+        isTrue,
       );
       semantics.dispose();
     });
@@ -2303,14 +2345,9 @@ void main() {
       ]) {
         await pointAt(target);
       }
-      // The one controlled, chosen: what it offers, and its own player.
+      // The one controlled, chosen.
       await choose(tester, 'studio-pc');
-      for (final target in [
-        find.byTooltip('Stop controlling studio-pc and use this device'),
-        find.byTooltip('Next on studio-pc'),
-        inList(find.byType(Slider)),
-        station('This device'),
-      ]) {
+      for (final target in [station('studio-pc'), station('This device')]) {
         await pointAt(target.first);
       }
       // What is chosen happens with the list there, under the pointer.

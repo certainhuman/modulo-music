@@ -1317,7 +1317,14 @@ class _PlaylistRow extends ConsumerWidget {
       subject: subject,
       longPress: false,
       child: ListTile(
-        leading: CollectionArtView(art: playlist.art, size: 48),
+        // Held by assistive technology, where a finger held on it picks it
+        // up, it opens the menu: said with the rest of the row.
+        leading: phone
+            ? Semantics(
+                onLongPress: open,
+                child: CollectionArtView(art: playlist.art, size: 48),
+              )
+            : CollectionArtView(art: playlist.art, size: 48),
         title: Text(
           playlist.name,
           maxLines: 1,
@@ -1335,7 +1342,7 @@ class _PlaylistRow extends ConsumerWidget {
     return HeldDrag(
       playable: playable,
       openHeld: () => open(held: true),
-      child: Semantics(onLongPress: open, child: row),
+      child: row,
     );
   }
 }
@@ -1505,11 +1512,31 @@ class _AlbumRow extends ConsumerWidget {
       detail: Text(album.artist),
       art: ArtImage(source: ArtSource.album(album.id), size: 44),
     );
-    return ContextMenuArea(
+    final playable = Playable.album(ProviderScope.containerOf(context), album);
+    // On a phone the row opens the same menu when held, with the devices at
+    // its top; moved while held, it is picked up.
+    final phone = isPhone(context);
+    void open({bool held = false}) => showMenuAt(
+      context,
+      centerOf(context),
+      menu,
+      subject: subject,
+      top: phone ? PlayOnRow(playable: playable) : null,
+      target: phone ? playableMenuRow : null,
+      held: held,
+      over: held ? HeldGhost(playable: playable) : null,
+    );
+    final row = ContextMenuArea(
       entries: menu,
       subject: subject,
       longPress: false,
-      child: _tile(context, ref, theme, menu, subject),
+      child: _tile(context, ref, theme, menu, open: open, held: phone),
+    );
+    if (!phone) return PlayableDrag(playable: playable, child: row);
+    return HeldDrag(
+      playable: playable,
+      openHeld: () => open(held: true),
+      child: row,
     );
   }
 
@@ -1517,19 +1544,23 @@ class _AlbumRow extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     ThemeData theme,
-    MenuEntries menu,
-    MenuSubject subject,
-  ) {
-    return ListTile(
-      leading: ArtTakeoff(
-        size: 48,
-        tag: ArtSource.album(album.id),
-        picture: (size, standIn) => ArtImage(
-          source: ArtSource.album(album.id),
-          size: size,
-          standIn: standIn,
-        ),
+    MenuEntries menu, {
+    required VoidCallback open,
+    required bool held,
+  }) {
+    final cover = ArtTakeoff(
+      size: 48,
+      tag: ArtSource.album(album.id),
+      picture: (size, standIn) => ArtImage(
+        source: ArtSource.album(album.id),
+        size: size,
+        standIn: standIn,
       ),
+    );
+    return ListTile(
+      // Held by assistive technology, where a finger held on it picks it
+      // up, it opens the menu: said with the rest of the row.
+      leading: held ? Semantics(onLongPress: open, child: cover) : cover,
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [album.artist, ?album.year].join(' · '),
@@ -1569,10 +1600,8 @@ class _AlbumRow extends ConsumerWidget {
         ArtTakeoff.from(context);
         onTap();
       },
-      // Held, as a phone opens a menu: with the row, for assistive
-      // technology.
-      onLongPress: () =>
-          showMenuAt(context, centerOf(context), menu, subject: subject),
+      // Held, what picks it up answers, and opens the menu.
+      onLongPress: held ? null : open,
     );
   }
 }

@@ -116,9 +116,9 @@ Widget whereMark(WhereLine line, Color color, {double size = 14}) => line.waits
         color: color,
       );
 
-/// Leaves the device that is out of touch for this one.
-class _UseThisDevice extends ConsumerWidget {
-  const _UseThisDevice({this.forThumb = false});
+/// Stops controlling the device that is out of touch, leaving it be.
+class _StopControlling extends ConsumerWidget {
+  const _StopControlling({this.forThumb = false});
 
   /// As high as a thumb needs, rather than as a line of text.
   final bool forThumb;
@@ -137,7 +137,7 @@ class _UseThisDevice extends ConsumerWidget {
     ),
     onPressed: ref.read(playbackSyncProvider).controlThisDevice,
     child: const Text(
-      'Use this device',
+      'Stop controlling',
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
     ),
@@ -215,7 +215,7 @@ class PlayingElsewhere extends ConsumerWidget {
             ),
           ),
         ),
-        if (line.outOfTouch) _UseThisDevice(forThumb: forThumb),
+        if (line.outOfTouch) _StopControlling(forThumb: forThumb),
       ],
     );
   }
@@ -341,7 +341,7 @@ class PlayingElsewhereCard extends ConsumerWidget {
                   constraints: BoxConstraints(
                     maxWidth: constraints.maxWidth / 2,
                   ),
-                  child: const _UseThisDevice(forThumb: true),
+                  child: const _StopControlling(forThumb: true),
                 ),
             ],
           ),

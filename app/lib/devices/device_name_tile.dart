@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/device_glyph.dart';
 import 'package:modulo/auth/session.dart';
-import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/server/server_api.dart';
@@ -19,7 +19,7 @@ class DeviceNameTile extends ConsumerWidget {
     final String name = known ?? ref.watch(deviceNameProvider);
     final online = ref.watch(onlineProvider);
     return ListTile(
-      leading: Icon(platformIcon(thisPlatform)),
+      leading: DeviceGlyph(thisPlatform),
       title: const Text('Device name'),
       subtitle: Text(online ? name : "$name\nCan't be changed offline"),
       isThreeLine: !online,

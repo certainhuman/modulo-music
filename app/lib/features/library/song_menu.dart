@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
@@ -53,6 +54,42 @@ Future<Track> bringInSong(WidgetRef ref, QueueItem item) async {
   final added = await api.listenLink(page, source);
   found.learn(linkKey(source), (trackId: added.id, albumId: null));
   return added;
+}
+
+/// The catalog's tracks for [items], as a playlist holds them: those it
+/// has not got yet brought in first, as playing them would.
+Future<List<String>> catalogTrackIds(
+  WidgetRef ref,
+  List<QueueItem> items,
+) async {
+  final found = ref.read(foundTracksProvider);
+  return [
+    for (final item in items)
+      knownTrackId(found, item) ?? (await bringInSong(ref, item)).id,
+  ];
+}
+
+/// A song the catalog may not have yet, to pick up: as [item], or as
+/// [items] gives it where its row plays it so. [trackId] is its track
+/// where the catalog is known to have it, as for [songMenu].
+Playable songPlayable(
+  QueueItem item, {
+  String? trackId,
+  FutureOr<List<QueueItem>> Function()? items,
+}) {
+  final known = trackId ?? (item.isUpcoming ? null : item.track.id);
+  return Playable(
+    title: item.track.title,
+    items: items ?? () => [item],
+    art: item.art,
+    share: known == null ? null : (ShareKind.song, known),
+    radio: switch ((item.recording, known)) {
+      (final recording?, _) => RecordingSeed(recording),
+      (null, final id?) => TrackSeed(id),
+      _ => null,
+    },
+    radioFirst: item,
+  );
 }
 
 /// The page of [item]'s album, where it has one to open.

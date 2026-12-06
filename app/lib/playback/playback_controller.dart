@@ -1081,28 +1081,34 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// The server first makes sure it can be played: if it cannot, this
   /// throws saying why, and what was playing carries on.
   Future<void> playFound(TrackSearchResult found) async {
-    final server = ref.read(serverApiProvider);
     final starting = ref.read(startingProvider.notifier)
       ..start(found.musicbrainzId);
     try {
-      await server.ready(found.musicbrainzId);
-      final track = await server.listen(found.musicbrainzId);
-      final album = found.album;
+      final item = await readyFound(found);
       final playsOn = state.remote?.id;
-      await playList([
-        QueueItem(
-          track: track,
-          albumTitle: album?.title ?? '',
-          albumId: album?.catalogId,
-          albumMusicbrainzId: album?.musicbrainzId,
-        ),
-      ], startAt: 0);
+      await playList([item], startAt: 0);
       // Finding the rest takes MusicBrainz a moment, so the song is not
       // kept waiting for it.
-      unawaited(_queueRestOfAlbum(found, track, playsOn));
+      unawaited(_queueRestOfAlbum(found, item.track, playsOn));
     } finally {
       starting.done(found.musicbrainzId);
     }
+  }
+
+  /// A song found in a search, as [playFound] plays it: the server makes
+  /// sure it can be played, and adds it as a song on its own. If it cannot
+  /// be played, this throws saying why.
+  Future<QueueItem> readyFound(TrackSearchResult found) async {
+    final server = ref.read(serverApiProvider);
+    await server.ready(found.musicbrainzId);
+    final track = await server.listen(found.musicbrainzId);
+    final album = found.album;
+    return QueueItem(
+      track: track,
+      albumTitle: album?.title ?? '',
+      albumId: album?.catalogId,
+      albumMusicbrainzId: album?.musicbrainzId,
+    );
   }
 
   /// Queues the songs after [found] on its album, behind [track], which

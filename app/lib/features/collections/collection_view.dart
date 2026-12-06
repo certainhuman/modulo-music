@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/features/collections/collection_sharing.dart';
 import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
@@ -550,7 +551,7 @@ class _ItemRow extends ConsumerWidget {
       item: item,
       canEdit: canEdit,
     );
-    return Material(
+    final row = Material(
       type: MaterialType.transparency,
       child: InkWell(
         onTap: () => openPlace(ref, itemPlace(item)),
@@ -598,6 +599,14 @@ class _ItemRow extends ConsumerWidget {
         ),
       ),
     );
+    // Picked up by its handle, it moves in the collection instead.
+    return switch (item.album) {
+      final album? => PlayableDrag(
+        playable: Playable.album(ProviderScope.containerOf(context), album),
+        child: row,
+      ),
+      null => row,
+    };
   }
 }
 
@@ -619,6 +628,7 @@ class _ItemCover extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => switch (item) {
     CollectionItem(:final album?) => CoverTile(
       art: ArtSource.album(album.id),
+      drag: Playable.album(ProviderScope.containerOf(context), album),
       title: album.title,
       detail: album.artist,
       titleLines: 1,

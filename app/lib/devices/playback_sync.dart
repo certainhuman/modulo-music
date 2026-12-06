@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/widgets.dart'
     show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/devices/device_glyph.dart';
+import 'package:modulo/devices/this_device.dart';
 import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
@@ -185,10 +186,11 @@ final deviceNoticeProvider = NotifierProvider<DeviceNotices, DeviceNotice?>(
   DeviceNotices.new,
 );
 
-/// What kind of device this is, as other devices are told: it picks the
-/// icon they show for it.
-String get thisPlatform =>
-    kIsWeb ? 'web' : defaultTargetPlatform.name.toLowerCase();
+/// What kind of device this is, as other devices are told: its system and
+/// shape, as `windows/laptop`, which pick the icon they show for it (see
+/// [DeviceLook]). Found out once.
+String get thisPlatform => _thisPlatform;
+final String _thisPlatform = describeThisDevice();
 
 /// Keeps the devices channel open while the app is signed in and online:
 /// tells the server what this device plays, keeps [devicesProvider] up to
@@ -634,8 +636,8 @@ class PlaybackSync {
     if (_outOfTouchSaid?.isActive ?? false) return;
     _outOfTouchSaid = Timer(const Duration(seconds: 3), () {});
     _say(
-      'Lost touch with ${device.name}. To play here, choose Use this '
-      'device.',
+      'Lost touch with ${device.name}. Play it here, or stop controlling '
+      'it.',
     );
   }
 

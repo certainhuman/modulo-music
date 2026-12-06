@@ -1,8 +1,6 @@
-import 'dart:math' as math;
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/device_glyph.dart';
 import 'package:modulo/devices/device_room.dart';
 import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/devices/device_models.dart';
@@ -15,7 +13,6 @@ import 'package:modulo/shell/player_showing.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
-import 'package:modulo/widgets/motion.dart';
 
 bool _inPlayer(BuildContext context) =>
     context.findAncestorWidgetOfExactType<FullPlayer>() != null;
@@ -48,27 +45,6 @@ String whereItPlays(RemoteDevice remote) => switch (remote) {
   _ when remote.playing => 'Playing on ${remote.name}',
   _ => 'Paused on ${remote.name}',
 };
-
-/// Where the player bar's line about where the music is starts and ends:
-/// at the cover of what plays, and at the devices button.
-class RemoteLineAnchors extends InheritedWidget {
-  const RemoteLineAnchors({
-    super.key,
-    required this.cover,
-    required this.button,
-    required super.child,
-  });
-
-  final GlobalKey cover;
-  final GlobalKey button;
-
-  static RemoteLineAnchors? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<RemoteLineAnchors>();
-
-  @override
-  bool updateShouldNotify(RemoteLineAnchors oldWidget) =>
-      cover != oldWidget.cover || button != oldWidget.button;
-}
 
 /// What the devices button says when pointed at with the music here: the
 /// other devices that are playing, and how many more there are.
@@ -103,6 +79,9 @@ String devicesTip(DevicesState devices) {
 /// going round while the music moves. On a phone, where there is no room
 /// for a name, the devices are lit and marked at their corner. In words,
 /// it says so when pointed at, and to assistive technology.
+/// How wide the end of the devices button is that stops what it names.
+const pillStopWidth = 32.0;
+
 class DevicesButton extends ConsumerWidget {
   const DevicesButton({super.key, this.size = 20, this.forThumb = false});
 
@@ -132,7 +111,6 @@ class DevicesButton extends ConsumerWidget {
         (inPlayer
             ? ref.watch(playerShowingProvider) == PlayerShowing.devices
             : ref.watch(rightPanelProvider) == RightPanel.devices);
-    final anchor = RemoteLineAnchors.maybeOf(context)?.button;
     if (where != null && !forThumb) {
       final color = whereColor(context, where);
       final moving = devices.moving;
@@ -141,39 +119,78 @@ class DevicesButton extends ConsumerWidget {
           : remote?.name ?? 'Another device';
       final icon = where.waits
           ? SmallSpinner(size: 16, label: where.text)
-          : Icon(
-              where.outOfTouch
-                  ? Icons.link_off
-                  : platformIcon(
-                      moving != null
-                          ? devices.devices[moving.to]?.platform
-                          : remote?.platform,
-                    ),
+          : where.outOfTouch
+          ? const Icon(Icons.link_off, size: 18)
+          : DeviceGlyph(
+              moving != null
+                  ? devices.devices[moving.to]?.platform
+                  : remote?.platform,
               size: 18,
             );
+      final sync = ref.read(playbackSyncProvider);
+      // Its end stops it: the move, or controlling the device.
+      final VoidCallback stop;
+      final String stopSays;
+      if (moving != null) {
+        stop = sync.cancelMove;
+        stopSays = 'Cancel moving';
+      } else {
+        stop = sync.controlThisDevice;
+        stopSays = 'Stop controlling $name';
+      }
       return Semantics(
         liveRegion: !MediaQuery.supportsAnnounceOf(context),
         child: Padding(
-          key: anchor,
           padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Tooltip(
-            message: '${where.text}. Devices',
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: color,
-                backgroundColor: color.withValues(alpha: open ? 0.26 : 0.16),
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: Space.md),
-                maximumSize: const Size(180, 40),
-                textStyle: Theme.of(context).textTheme.labelLarge,
-              ),
-              icon: icon,
-              // Said, as it is shown, of the button: whether they show.
-              label: Semantics(
-                selected: beside ? open : null,
-                child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-              onPressed: () => showDevices(context, toggle: true),
+          child: Material(
+            color: color.withValues(alpha: open ? 0.26 : 0.16),
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Tooltip(
+                    message: '${where.text}. Devices',
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: color,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsetsDirectional.only(
+                          start: Space.md,
+                          end: Space.xs,
+                        ),
+                        maximumSize: const Size(180, 40),
+                        textStyle: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      icon: icon,
+                      // Said, as it is shown, of the button: whether they
+                      // show.
+                      label: Semantics(
+                        selected: beside ? open : null,
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      onPressed: () => showDevices(context, toggle: true),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: stopSays,
+                  icon: const Icon(Icons.close, size: 16),
+                  color: color,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: pillStopWidth,
+                    height: 40,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: stop,
+                ),
+              ],
             ),
           ),
         ),
@@ -208,7 +225,6 @@ class DevicesButton extends ConsumerWidget {
       _ => null,
     };
     return IconButton(
-      key: anchor,
       tooltip: where?.text ?? (forThumb ? 'Devices' : devicesTip(devices)),
       isSelected: beside ? open : null,
       iconSize: size,
@@ -247,176 +263,24 @@ class DevicesButton extends ConsumerWidget {
   }
 }
 
-/// A line along the top of the player bar from the cover of what plays to
-/// the devices button, while the music is on another device: its dashes
-/// flow while it plays there, and it breaks, in the color of something
-/// wrong, once that device can't be reached. Nothing otherwise.
-class RemoteLine extends ConsumerStatefulWidget {
-  const RemoteLine({super.key, required this.cover, required this.button});
-
-  final GlobalKey cover;
-  final GlobalKey button;
-
-  @override
-  ConsumerState<RemoteLine> createState() => _RemoteLineState();
-}
-
-class _RemoteLineState extends ConsumerState<RemoteLine> {
-  final _self = GlobalKey();
-
-  @override
-  Widget build(BuildContext context) {
-    final playback = ref.watch(playbackProvider);
-    final devices = ref.watch(devicesProvider);
-    final remote = playback.remote;
-    if (remote == null || devices.moving != null) return const SizedBox();
-    final scheme = Theme.of(context).colorScheme;
-    final broken = !remote.online && devices.cantReach;
-    final color = broken ? scheme.error : scheme.primary;
-    return IgnorePointer(
-      child: Ticking(
-        running: remote.playing && !broken,
-        builder: (context, seconds) => CustomPaint(
-          key: _self,
-          painter: _BarLine(
-            self: _self,
-            cover: widget.cover,
-            button: widget.button,
-            color: color,
-            broken: broken,
-            seconds: seconds,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BarLine extends CustomPainter {
-  _BarLine({
-    required this.self,
-    required this.cover,
-    required this.button,
-    required this.color,
-    required this.broken,
-    required this.seconds,
-  }) : super(repaint: seconds);
-
-  final GlobalKey self;
-  final GlobalKey cover;
-  final GlobalKey button;
-  final Color color;
-  final bool broken;
-  final ValueListenable<double> seconds;
-
-  Rect? _rectOf(GlobalKey key, RenderBox me) {
-    // Not findRenderObject, which asserts that what it is called on is in
-    // the tree: in the frame what the line runs to goes, its key still finds
-    // it, taken out, until the frame ends.
-    final box = (key.currentContext as Element?)?.renderObject;
-    if (box is! RenderBox || !box.hasSize || !box.attached) return null;
-    final origin = box.localToGlobal(Offset.zero, ancestor: me);
-    return origin & box.size;
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final me = self.currentContext?.findRenderObject();
-    if (me is! RenderBox) return;
-    final from = _rectOf(cover, me);
-    final to = _rectOf(button, me);
-    if (from == null || to == null) return;
-    const top = 3.0;
-    final points = [
-      Offset(from.center.dx, from.top),
-      Offset(from.center.dx, top),
-      Offset(to.center.dx, top),
-      Offset(to.center.dx, to.top),
-    ];
-    final path = Path()..moveTo(points[0].dx, points[0].dy);
-    for (final point in points.skip(1)) {
-      path.lineTo(point.dx, point.dy);
-    }
-    if (!broken) {
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 6
-          ..strokeJoin = StrokeJoin.round
-          ..color = color.withValues(alpha: 0.18),
-      );
-    }
-    final dash = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round
-      ..color = color;
-    const on = 4.0;
-    const off = 8.0;
-    final shift = broken ? 0.0 : (seconds.value * 20) % (on + off);
-    // Where it breaks: between what plays and the controls.
-    final gap = from.right + Space.xl;
-    for (final metric in path.computeMetrics()) {
-      for (var at = -on + shift; at < metric.length; at += on + off) {
-        final start = math.max(0.0, at);
-        final end = math.min(metric.length, at + on);
-        if (end <= start) continue;
-        final where = metric.getTangentForOffset(start)!.position;
-        if (broken && (where.dx - gap).abs() < 18 && where.dy < 6) continue;
-        final segment = metric.extractPath(start, end);
-        canvas.drawPath(
-          segment,
-          broken && where.dx > gap
-              ? (Paint()
-                  ..style = PaintingStyle.stroke
-                  ..strokeWidth = 2
-                  ..strokeCap = StrokeCap.round
-                  ..color = color.withValues(alpha: 0.45))
-              : dash,
-        );
-      }
-    }
-    if (broken) {
-      final centre = Offset(gap, top + 1);
-      canvas.drawCircle(centre, 10, Paint()..color = const Color(0xFF2A1615));
-      canvas.drawCircle(
-        centre,
-        10,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5
-          ..color = color,
-      );
-      final icon = TextPainter(
-        text: TextSpan(
-          text: String.fromCharCode(Icons.link_off.codePoint),
-          style: TextStyle(
-            fontFamily: Icons.link_off.fontFamily,
-            package: Icons.link_off.fontPackage,
-            fontSize: 13,
-            color: color,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      icon.paint(canvas, centre - Offset(icon.width / 2, icon.height / 2));
-    }
-  }
-
-  @override
-  bool shouldRepaint(_BarLine oldDelegate) => true;
-}
-
 /// What the player says in place of who made what plays while the music
 /// is not simply here (see [whereLine]): in the accent, or in the color of
 /// something wrong once the device can't be reached. [otherwise] while
 /// there is nothing to say.
+///
+/// After something is dropped on a device, it says so for a while, with
+/// Undo; with [where] off, that is all it says.
 class PlaysWhere extends ConsumerWidget {
-  const PlaysWhere({super.key, required this.otherwise, this.style});
+  const PlaysWhere({
+    super.key,
+    required this.otherwise,
+    this.style,
+    this.where = true,
+  });
 
   final Widget otherwise;
   final TextStyle? style;
+  final bool where;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -460,6 +324,7 @@ class PlaysWhere extends ConsumerWidget {
         ],
       );
     }
+    if (!where) return otherwise;
     final line = whereLine(
       ref.watch(playbackProvider),
       ref.watch(devicesProvider),
@@ -487,14 +352,6 @@ class PlaysWhere extends ConsumerWidget {
     );
   }
 }
-
-/// The icon for a kind of device.
-IconData platformIcon(String? platform) => switch (platform) {
-  'android' || 'ios' => Icons.smartphone,
-  'windows' || 'linux' || 'macos' => Icons.computer,
-  'web' => Icons.language,
-  _ => Icons.devices_other,
-};
 
 /// How long ago, in a few words.
 String agoInWords(Duration ago) => switch (ago) {

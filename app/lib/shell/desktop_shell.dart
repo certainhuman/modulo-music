@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/features/upgrades/upgrades_status.dart';
 import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/destination.dart';
@@ -95,85 +96,103 @@ class DesktopShell extends ConsumerWidget {
       backgroundColor: colors.canvas,
       // Clear of what a phone or tablet keeps for itself at its edges: the
       // status bar, a camera, the gesture bar. A desktop keeps nothing.
-      body: SafeArea(
-        bottom: false,
-        child: WindowDragArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, 0),
-            child: _Sliding(
-              panel: panel,
-              page: ref.read(sidePanelSlidingProvider),
-              builder: (context, shown, at) {
-                final taken = _Sliding._all * Motion.leave.transform(at);
-                // What the top of the page keeps free at its end: for the
-                // account button, or for the window's buttons as far as
-                // they are over the page and not over the panel.
-                final pageRoom = ownTitleBar
-                    ? math.max(
-                        Space.xl,
-                        SeamlessButtons.fromPanelEnd + Space.md - taken,
-                      )
-                    : AccountButton.cornerRoom;
-                final gap = math.min(taken, Space.sm);
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    sidebar,
-                    const SizedBox(width: Space.sm),
-                    Expanded(
-                      child: rounded(
-                        Stack(
-                          children: [
-                            Positioned.fill(
-                              child: CornerRoom(room: pageRoom, child: page),
-                            ),
-                            if (!ownTitleBar)
-                              const Positioned(
-                                top: Space.sm,
-                                right: Space.md,
-                                child: AccountButton(),
+      // While something is dragged, the shelf of where it can go rises
+      // over the foot of the page.
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: SafeArea(
+              bottom: false,
+              child: WindowDragArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.sm,
+                    Space.sm,
+                    Space.sm,
+                    0,
+                  ),
+                  child: _Sliding(
+                    panel: panel,
+                    page: ref.read(sidePanelSlidingProvider),
+                    builder: (context, shown, at) {
+                      final taken = _Sliding._all * Motion.leave.transform(at);
+                      // What the top of the page keeps free at its end: for the
+                      // account button, or for the window's buttons as far as
+                      // they are over the page and not over the panel.
+                      final pageRoom = ownTitleBar
+                          ? math.max(
+                              Space.xl,
+                              SeamlessButtons.fromPanelEnd + Space.md - taken,
+                            )
+                          : AccountButton.cornerRoom;
+                      final gap = math.min(taken, Space.sm);
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          sidebar,
+                          const SizedBox(width: Space.sm),
+                          Expanded(
+                            child: rounded(
+                              Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: CornerRoom(
+                                      room: pageRoom,
+                                      child: page,
+                                    ),
+                                  ),
+                                  if (!ownTitleBar)
+                                    const Positioned(
+                                      top: Space.sm,
+                                      right: Space.md,
+                                      child: AccountButton(),
+                                    ),
+                                ],
                               ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (shown != null) ...[
-                      SizedBox(width: gap),
-                      // As wide as it is open all the way, in its place at
-                      // the window's edge, and cut off at its own as that
-                      // moves: nothing in it moves or is laid out again,
-                      // and nothing passes under the window's buttons. It
-                      // fades in as it opens, and out before it closes.
-                      SizedBox(
-                        width: taken - gap,
-                        child: rounded(
-                          OverflowBox(
-                            alignment: AlignmentDirectional.topEnd,
-                            minWidth: _Sliding.width,
-                            maxWidth: _Sliding.width,
-                            child: Opacity(
-                              opacity: _Sliding.shows.transform(at),
-                              child: ownTitleBar
-                                  ? NowPlayingPanel(
-                                      panel: shown,
-                                      endRoom: SeamlessButtons.fromPanelEnd,
-                                      hideAtStart: true,
-                                      // Its heading in line with the
-                                      // window's buttons over it.
-                                      top: Space.xs,
-                                    )
-                                  : NowPlayingPanel(panel: shown),
                             ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ],
-                );
-              },
+                          if (shown != null) ...[
+                            SizedBox(width: gap),
+                            // As wide as it is open all the way, in its place at
+                            // the window's edge, and cut off at its own as that
+                            // moves: nothing in it moves or is laid out again,
+                            // and nothing passes under the window's buttons. It
+                            // fades in as it opens, and out before it closes.
+                            SizedBox(
+                              width: taken - gap,
+                              child: rounded(
+                                OverflowBox(
+                                  alignment: AlignmentDirectional.topEnd,
+                                  minWidth: _Sliding.width,
+                                  maxWidth: _Sliding.width,
+                                  child: Opacity(
+                                    opacity: _Sliding.shows.transform(at),
+                                    child: ownTitleBar
+                                        ? NowPlayingPanel(
+                                            panel: shown,
+                                            endRoom:
+                                                SeamlessButtons.fromPanelEnd,
+                                            hideAtStart: true,
+                                            // Its heading in line with the
+                                            // window's buttons over it.
+                                            top: Space.xs,
+                                          )
+                                        : NowPlayingPanel(panel: shown),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
+          const Positioned(left: 0, right: 0, bottom: 0, child: DragShelf()),
+        ],
       ),
       // In this slot rather than in the body so that passing messages
       // appear above the player, not over its controls.

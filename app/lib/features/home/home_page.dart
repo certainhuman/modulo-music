@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/list_actions.dart';
@@ -62,6 +63,7 @@ class HomePage extends ConsumerWidget {
             final album = added[index];
             return CoverTile(
               art: ArtSource.album(album.id),
+              drag: Playable.album(ProviderScope.containerOf(context), album),
               title: album.title,
               detail: album.artist,
               titleLines: 1,

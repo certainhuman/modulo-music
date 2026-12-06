@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/collections/collection_shelves.dart';
@@ -1040,6 +1041,12 @@ Widget _collectionCover(
 }) => CoverTile(
   key: ValueKey(place),
   art: null,
+  drag: Playable.playlist(
+    ProviderScope.containerOf(context),
+    place,
+    title: title,
+    art: art,
+  ),
   picture: (size, standIn) =>
       CollectionArtView(art: art, size: size, standIn: standIn),
   title: title,
@@ -1285,7 +1292,27 @@ class _PlaylistRow extends ConsumerWidget {
       detail: Text(detail),
       art: CollectionArtView(art: playlist.art, size: 44),
     );
-    return ContextMenuArea(
+    final playable = Playable.playlist(
+      ProviderScope.containerOf(context),
+      PlaylistPlace(playlist.id),
+      title: playlist.name,
+      art: playlist.art,
+      count: playlist.trackCount,
+    );
+    // On a phone the row opens the same menu when held, with the devices at
+    // its top; moved while held, it is picked up.
+    final phone = isPhone(context);
+    void open({bool held = false}) => showMenuAt(
+      context,
+      centerOf(context),
+      menu,
+      subject: subject,
+      top: phone ? PlayOnRow(playable: playable) : null,
+      target: phone ? playableMenuRow : null,
+      held: held,
+      over: held ? HeldGhost(playable: playable) : null,
+    );
+    final row = ContextMenuArea(
       entries: menu,
       subject: subject,
       longPress: false,
@@ -1297,14 +1324,18 @@ class _PlaylistRow extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(detail),
-        // On a phone the row opens the same menu when held.
-        trailing: isPhone(context)
+        trailing: phone
             ? null
             : MoreButton(tooltip: 'Playlist options', entries: menu),
         onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
-        onLongPress: () =>
-            showMenuAt(context, centerOf(context), menu, subject: subject),
+        onLongPress: phone ? null : open,
       ),
+    );
+    if (!phone) return PlayableDrag(playable: playable, child: row);
+    return HeldDrag(
+      playable: playable,
+      openHeld: () => open(held: true),
+      child: Semantics(onLongPress: open, child: row),
     );
   }
 }
@@ -1382,6 +1413,7 @@ Widget _albumCover(
 ) => CoverTile(
   key: ValueKey(album.id),
   art: ArtSource.album(album.id),
+  drag: Playable.album(ProviderScope.containerOf(context), album),
   title: album.title,
   detail: album.artist,
   badge: albumBadge(

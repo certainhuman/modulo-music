@@ -262,11 +262,14 @@ class PlayingElsewhereCard extends ConsumerWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          Text(
-            whereItPlays(device),
-            style: theme.textTheme.bodySmall?.copyWith(color: color),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          // What a drop just did, with Undo, while that is said.
+          PlaysWhere(
+            otherwise: Text(
+              whereItPlays(device),
+              style: theme.textTheme.bodySmall?.copyWith(color: color),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       );

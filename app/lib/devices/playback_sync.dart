@@ -1185,10 +1185,13 @@ class PlaybackSync {
         final items = queueFromJson(command['items']);
         // Into an empty queue, it starts playing.
         final starts = controller.localState.queue.isEmpty;
+        final at = number('at');
         final added = await controller.enqueue(
           items,
           next: command['next'] == true,
           here: true,
+          // Where it was asked for, in the part of the queue told of.
+          at: at < 0 ? null : _window.start + at,
         );
         if (added == 0) return "It can't play any of that just now.";
         if (starts) {
@@ -1412,6 +1415,17 @@ class PlaybackSync {
         if (arguments['level'] case final num level) {
           _sendVolume(device, level.toDouble());
         }
+      case 'enqueue' when arguments['at'] is num:
+        // At a place in its queue: each lot after the one before.
+        var at = (arguments['at'] as num).toInt();
+        for (final lot in QueueWindow.lots(queueFromJson(arguments['items']))) {
+          _ask(device, 'enqueue', {
+            'items': [for (final item in lot) queueItemToJson(item)],
+            'next': false,
+            'at': at,
+          });
+          at += lot.length;
+        }
       case 'enqueue':
         final next = arguments['next'] == true;
         final lots = QueueWindow.lots(queueFromJson(arguments['items']));
@@ -1579,20 +1593,35 @@ class PlaybackSync {
   /// Moves the music in the player, this device's or the one's the app
   /// controls, to [device], which the app then controls. Paused music
   /// moves paused.
-  Future<void> moveTo(RemoteDevice device) async {
+  ///
+  /// What moves is the music in the player, unless it is another's: what
+  /// device [from] has, or this one's own with [fromHere]. The player only
+  /// follows music that was in it; music moved between two others leaves
+  /// it where it was.
+  Future<void> moveTo(
+    RemoteDevice device, {
+    RemoteDevice? from,
+    bool fromHere = false,
+  }) async {
     final playback = _ref.read(playbackProvider);
-    final from = musicSource(playback);
-    if (from?.id == device.id) return;
+    final inPlayer = musicSource(playback);
+    final RemoteDevice? source = fromHere
+        ? null
+        : from == null
+        ? inPlayer
+        : _devices.devices[from.id] ?? from;
+    if (source?.id == device.id) return;
+    final follow = source?.id == inPlayer?.id;
     final now = _ref.read(clockProvider)();
     final PlayerSnapshot music;
-    if (from == null) {
+    if (source == null) {
       music = _ownSnapshot();
     } else {
-      final played = from.state;
+      final played = source.state;
       if (played == null) return;
       music = played.copyWith(
-        position: from.positionAt(now),
-        playing: from.playing,
+        position: source.positionAt(now),
+        playing: source.playing,
       );
     }
     if (music.current == null) return;
@@ -1603,10 +1632,11 @@ class PlaybackSync {
     if (sent == null) return _sayOutOfTouch(device);
     final move = _Move(
       music: fitted,
-      from: from,
+      from: source,
       to: device,
       command: sent.id,
       handed: _devices.handedTo,
+      follow: follow,
     );
     _move = move;
     move.timers.addAll([
@@ -1629,6 +1659,45 @@ class PlaybackSync {
     _devices = _devices.copyWith(
       moving: () => Moving(name: device.name, to: device.id),
     );
+  }
+
+  /// Starts [items] on [device], or on this device where it is `null`, in
+  /// place of what it plays. The player stays on the device it was on,
+  /// unless it is this one they start on: it comes back here. Returns what
+  /// puts back what was replaced, where something was.
+  Future<void Function()?> playOn(
+    RemoteDevice? device,
+    List<QueueItem> items, {
+    int startAt = 0,
+  }) async {
+    if (items.isEmpty) return null;
+    if (device == null) {
+      final before = _ownSnapshot();
+      cancelMove();
+      await _controller.playList(items, startAt: startAt, here: true);
+      _controller.controlThisDevice();
+      if (before.current == null) return null;
+      return () => unawaited(_controller.playSnapshot(before));
+    }
+    final there = _devices.devices[device.id] ?? device;
+    final said = there.state;
+    final before = said?.current == null
+        ? null
+        : said!.copyWith(
+            position: there.positionAt(_ref.read(clockProvider)()),
+            playing: there.playing,
+          );
+    _calledOff.remove(device.id);
+    _ask(
+      device,
+      'play',
+      QueueWindow.fit(
+        PlayerSnapshot(queue: items, index: startAt, playing: true),
+      ).toJson(),
+    );
+    return () => before == null
+        ? _ask(device, 'pause', const {})
+        : _ask(device, 'play', QueueWindow.fit(before).toJson());
   }
 
   /// Brings what [device] plays, or last played, to this device, from where
@@ -1770,6 +1839,12 @@ class PlaybackSync {
       }
     } else if (fromNow != null && fromNow.playing) {
       _send(fromNow, 'pause', const {});
+    }
+    if (!move.follow) {
+      // Moved between devices the player was not on: it stays where it
+      // was, and what moved stops where it came from.
+      if (from == null) await _controller.pause(here: true);
+      return;
     }
     final fromHere = from == null || move.handed == from.id;
     final controlled = _controller.control(device, pauseHere: from == null);
@@ -2001,7 +2076,11 @@ class _Move {
     this.command,
     this.wasControlled = false,
     this.handed,
+    this.follow = true,
   });
+
+  /// Whether the player goes with it: only where it was the music in it.
+  final bool follow;
 
   /// What moves, as it was.
   final PlayerSnapshot music;

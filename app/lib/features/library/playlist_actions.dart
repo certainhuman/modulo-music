@@ -24,7 +24,7 @@ import 'package:modulo/shell/sidebar_pins.dart';
 
 /// The songs of a playlist, or of the favorite songs at [place], as the
 /// queue holds them.
-Future<List<QueueItem>> _songsOf(
+Future<List<QueueItem>> playlistSongs(
   ProviderContainer container,
   Place place,
 ) async => [
@@ -54,7 +54,7 @@ Future<void> playPlaylist(
   final (:container, :messenger) = actingOf(context);
   final List<QueueItem> songs;
   try {
-    songs = await _songsOf(container, place);
+    songs = await playlistSongs(container, place);
   } on ServerException catch (error) {
     messenger.showSnackBar(SnackBar(content: Text(error.message)));
     return;
@@ -261,7 +261,7 @@ List<MenuEntry> playlistMenu(
       context,
       ref,
       what: name,
-      items: () => _songsOf(container, place),
+      items: () => playlistSongs(container, place),
     ),
     radioMenuItem(context, ref, PlaylistSeed(id), title: name),
     const MenuDivider(),
@@ -357,7 +357,7 @@ List<MenuEntry> favoritesMenu(BuildContext context, WidgetRef ref) {
       context,
       ref,
       what: 'favorite songs',
-      items: () => _songsOf(container, place),
+      items: () => playlistSongs(container, place),
     ),
     const MenuDivider(),
     ...pinEntries(context, ref, const Pin.favorites()),

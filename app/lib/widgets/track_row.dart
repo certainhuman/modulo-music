@@ -1,4 +1,6 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/typography.dart';
@@ -149,10 +151,15 @@ class TrackRow extends StatefulWidget {
     this.busyLabel,
     this.album,
     this.wideSubtitle,
+    this.drag,
   });
 
   final String title;
   final TrackLeading leading;
+
+  /// What the row is picked up as, with a pointer in a window, to drop on a
+  /// device or on what to do with it.
+  final Playable? drag;
 
   /// Who made it, its album, or why it cannot be played.
   final Widget? subtitle;
@@ -299,6 +306,10 @@ class _TrackRowState extends State<TrackRow> {
         TrackNumber() => null,
       },
     );
+    // On a phone, holding a row opens its menu as ever, which then has the
+    // devices it can play on at its top; and moving the finger while still
+    // holding it picks it up, to drop on them or on the menu's rows.
+    final held = widget.enabled && isPhone(context) ? widget.drag : null;
     final openMenu = contextMenu == null
         ? null
         : () => showMenuAt(
@@ -306,12 +317,27 @@ class _TrackRowState extends State<TrackRow> {
             centerOf(context),
             contextMenu,
             subject: subject(),
+            top: held == null ? null : PlayOnRow(playable: held),
+            target: held == null ? null : playableMenuRow,
+          );
+    // Opened by holding it, over the page, so that it can still be moved.
+    final openHeld = contextMenu == null || held == null
+        ? null
+        : () => showMenuAt(
+            context,
+            centerOf(context),
+            contextMenu,
+            subject: subject(),
+            top: PlayOnRow(playable: held),
+            target: playableMenuRow,
+            held: true,
+            over: HeldGhost(playable: held),
           );
     final meta = theme.textTheme.bodySmall?.copyWith(
       color: widget.enabled ? colors.textSecondary : colors.textMuted,
       fontFeatures: tabularFigures,
     );
-    return MouseRegion(
+    final Widget row = MouseRegion(
       onEnter: (_) => _hovered.value = true,
       onExit: (_) => _hovered.value = false,
       child: RowHover(
@@ -365,7 +391,15 @@ class _TrackRowState extends State<TrackRow> {
                   selected: widget.current,
                   // Close together, as a track list is read down.
                   visualDensity: const VisualDensity(vertical: -2),
-                  leading: _leading(context),
+                  // Held by assistive technology, where a finger held on it
+                  // picks it up, it opens the menu: said with the rest of
+                  // the row.
+                  leading: held == null
+                      ? _leading(context)
+                      : Semantics(
+                          onLongPress: openMenu,
+                          child: _leading(context),
+                        ),
                   title: Text(
                     widget.title,
                     maxLines: 1,
@@ -428,7 +462,8 @@ class _TrackRowState extends State<TrackRow> {
                     ],
                   ),
                   onTap: widget.onTap,
-                  onLongPress: openMenu,
+                  // Held, what picks it up answers, and opens the menu.
+                  onLongPress: held == null ? openMenu : null,
                 );
               },
             ),
@@ -436,6 +471,36 @@ class _TrackRowState extends State<TrackRow> {
         ),
       ),
     );
+    if (held != null) {
+      final dragging = ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(draggingProvider.notifier);
+      return LongPressDraggable<Playable>(
+        data: held,
+        hapticFeedbackOnStart: true,
+        onDragStarted: () {
+          dragging.start(held);
+          openHeld?.call();
+        },
+        // Drawn by the menu, which is over where a drag draws its own.
+        onDragUpdate: (details) => heldAt.value = details.globalPosition,
+        onDragEnd: (_) {
+          heldAt.value = null;
+          dragging.end();
+        },
+        feedback: const SizedBox.shrink(),
+        childWhenDragging: Opacity(opacity: 0.3, child: row),
+        child: row,
+      );
+    }
+    return switch (widget.drag) {
+      final drag? when widget.enabled => PlayableDrag(
+        playable: drag,
+        child: row,
+      ),
+      _ => row,
+    };
   }
 }
 

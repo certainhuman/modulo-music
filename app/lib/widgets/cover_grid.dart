@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridGeometry, SliverGridLayout;
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -203,7 +204,11 @@ class CoverTile extends StatefulWidget {
     this.menuTooltip = 'More',
     this.onPlay,
     this.picture,
+    this.drag,
   });
+
+  /// What it is picked up as, with a pointer in a window.
+  final Playable? drag;
 
   final ArtSource? art;
 
@@ -253,8 +258,11 @@ class _CoverTileState extends State<CoverTile> {
     final menu = widget.menu;
     // A round one's name is under the middle of the photo.
     final centered = widget.circle;
-    // On a phone the cover opens the same menu when held.
+    // On a phone the cover opens the same menu when held; with something
+    // to play, the menu has the devices at its top, and moving the finger
+    // while still holding it picks it up.
     final button = menu != null && !isPhone(context);
+    final held = menu != null && isPhone(context) ? widget.drag : null;
     final onPlay = widget.onPlay;
     final quick = Motion.reduced(context) ? Duration.zero : Motion.hover;
     // Made as a menu opens.
@@ -270,7 +278,7 @@ class _CoverTileState extends State<CoverTile> {
             circle: widget.circle,
           ),
     );
-    return MouseRegion(
+    final Widget tile = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       // Its menu from the keyboard too, as on Windows, once it has the
@@ -298,7 +306,8 @@ class _CoverTileState extends State<CoverTile> {
               ArtTakeoff.from(context);
               widget.onTap();
             },
-            onLongPress: menu == null
+            // Held, what picks it up answers, and opens the menu.
+            onLongPress: menu == null || held != null
                 ? null
                 : () => showMenuAt(
                     context,
@@ -438,5 +447,27 @@ class _CoverTileState extends State<CoverTile> {
         ),
       ),
     );
+    if (held != null) {
+      void openMenu({bool asHeld = false}) => showMenuAt(
+        context,
+        centerOf(context),
+        menu!,
+        subject: subject(),
+        top: PlayOnRow(playable: held),
+        target: playableMenuRow,
+        held: asHeld,
+        over: asHeld ? HeldGhost(playable: held) : null,
+      );
+      return HeldDrag(
+        playable: held,
+        openHeld: () => openMenu(asHeld: true),
+        // Held, as assistive technology does it, it opens the menu.
+        child: Semantics(onLongPress: openMenu, child: tile),
+      );
+    }
+    return switch (widget.drag) {
+      final drag? => PlayableDrag(playable: drag, child: tile),
+      null => tile,
+    };
   }
 }

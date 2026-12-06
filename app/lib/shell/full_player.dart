@@ -462,35 +462,21 @@ class _NothingPlaying extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  Space.lg,
-                  Space.sm,
-                  Space.lg,
-                  Space.md,
+              // Controlling another device, the devices themselves say
+              // which, by the thumb.
+              if (remote == null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.lg,
+                    Space.sm,
+                    Space.lg,
+                    Space.md,
+                  ),
+                  child: Text(
+                    'Nothing playing',
+                    style: theme.textTheme.titleLarge,
+                  ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      remote == null
-                          ? 'Nothing playing'
-                          : 'Nothing playing on $remote',
-                      style: theme.textTheme.titleLarge,
-                    ),
-                    if (remote != null) ...[
-                      const SizedBox(height: Space.xs),
-                      Text(
-                        'Music you play will play there.',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: ModuloColors.of(context).textSecondary,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
               // On a phone, at the foot, where a thumb reaches them.
               Expanded(
                 child: party
@@ -614,12 +600,14 @@ class _Titles extends ConsumerWidget {
             overflow: TextOverflow.ellipsis,
           ),
           if (error == null)
-            LinkedText(
-              playingParts(current),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: ModuloColors.of(context).textSecondary,
+            PlaysWhere(
+              otherwise: LinkedText(
+                playingParts(current),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: ModuloColors.of(context).textSecondary,
+                ),
+                onOpen: () => Navigator.of(context).pop(),
               ),
-              onOpen: () => Navigator.of(context).pop(),
             )
           else
             Text(
@@ -1114,7 +1102,12 @@ class _PlayingFrom extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final station = ref.watch(playbackProvider.select((state) => state.radio));
+    final remote = ref.watch(
+      playbackProvider.select((state) => state.remote?.name),
+    );
     final (from, name) = switch (station) {
+      // Another device's music: where it plays matters more than from.
+      _ when remote != null => ('PLAYING ON', remote),
       final station? => ('PLAYING FROM RADIO', stationName(station)),
       null => ('PLAYING FROM ALBUM', current.albumTitle),
     };

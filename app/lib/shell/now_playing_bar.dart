@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
+import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/favorite_button.dart';
@@ -68,7 +70,7 @@ class NowPlayingBar extends ConsumerWidget {
       compact ? const _MiniPlayer() : const _PlayerBar();
 }
 
-class _PlayerBar extends StatelessWidget {
+class _PlayerBar extends StatefulWidget {
   const _PlayerBar();
 
   static const _height = 88.0;
@@ -78,19 +80,44 @@ class _PlayerBar extends StatelessWidget {
   static const _left = (_height - _foot - _TrackSummary.cover) / 2 + _foot;
 
   @override
+  State<_PlayerBar> createState() => _PlayerBarState();
+}
+
+class _PlayerBarState extends State<_PlayerBar> {
+  // Where the line about where the music is runs between.
+  final _cover = GlobalKey();
+  final _button = GlobalKey();
+
+  @override
   Widget build(BuildContext context) => ColoredBox(
     color: ModuloColors.of(context).canvas,
-    child: const SizedBox(
-      height: _height,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
-        child: Row(
+    child: SizedBox(
+      height: _PlayerBar._height,
+      child: RemoteLineAnchors(
+        cover: _cover,
+        button: _button,
+        child: Stack(
           children: [
-            Expanded(flex: 3, child: _TrackSummary()),
-            SizedBox(width: Space.lg),
-            Expanded(flex: 4, child: _Playing()),
-            SizedBox(width: Space.lg),
-            Expanded(flex: 3, child: _Extras()),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(
+                _PlayerBar._left,
+                0,
+                Space.lg,
+                _PlayerBar._foot,
+              ),
+              child: Row(
+                children: [
+                  Expanded(flex: 3, child: _TrackSummary()),
+                  SizedBox(width: Space.lg),
+                  Expanded(flex: 4, child: _Playing()),
+                  SizedBox(width: Space.lg),
+                  Expanded(flex: 3, child: _Extras()),
+                ],
+              ),
+            ),
+            Positioned.fill(
+              child: RemoteLine(cover: _cover, button: _button),
+            ),
           ],
         ),
       ),
@@ -126,7 +153,17 @@ class _TrackSummary extends ConsumerWidget {
               borderRadius: BorderRadius.circular(Radii.cover),
               onTap: () => showFullPlayer(context),
               // The full player's cover comes out of this one.
-              child: PlayingCoverOrigin(inBar: true, child: art),
+              child: PlayingCoverOrigin(
+                inBar: true,
+                child: KeyedSubtree(
+                  key: RemoteLineAnchors.maybeOf(context)?.cover,
+                  // Picked up, what plays, to move it to another device.
+                  child: PlayableDrag(
+                    playable: Playable.current(current),
+                    child: art,
+                  ),
+                ),
+              ),
             ),
           )
         else
@@ -170,9 +207,12 @@ class _TrackSummary extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                       )
                     else
-                      LinkedText(
-                        playingParts(current),
-                        style: theme.textTheme.bodySmall,
+                      // Where it plays, while that is not simply here.
+                      PlaysWhere(
+                        otherwise: LinkedText(
+                          playingParts(current),
+                          style: theme.textTheme.bodySmall,
+                        ),
                       ),
                   ],
                 ),
@@ -194,36 +234,123 @@ class _TrackSummary extends ConsumerWidget {
   }
 }
 
-/// Shuffle, the transport and repeat, over the seek bar.
-class _Playing extends StatelessWidget {
+/// Shuffle, the transport and repeat, over the seek bar; or, while the
+/// device the player controls can't be reached, over the two ways out:
+/// playing on here from where it got to, and back to this device.
+class _Playing extends ConsumerWidget {
   const _Playing();
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 720),
-      child: Column(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final remote = ref.watch(playbackProvider.select((state) => state.remote));
+    final cantReach = ref.watch(
+      devicesProvider.select((devices) => devices.cantReach),
+    );
+    final lost = remote != null && !remote.online && cantReach;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ShuffleButton(size: 20),
+                SizedBox(width: Space.sm),
+                TransportControls(),
+                SizedBox(width: Space.sm),
+                RepeatButton(size: 20),
+              ],
+            ),
+            if (lost) _WaysOut(remote: remote) else const SeekBar(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Where the device the player controls can't be reached: play on here
+/// from where it got to, or go back to this device.
+class _WaysOut extends ConsumerWidget {
+  const _WaysOut({required this.remote});
+
+  final RemoteDevice remote;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sync = ref.read(playbackSyncProvider);
+    final at = remote.positionAt(ref.watch(clockProvider)()).inSeconds;
+    final where = '${at ~/ 60}:${(at % 60).toString().padLeft(2, '0')}';
+    // As high as the seek bar they stand in for, nearly.
+    const dense = VisualDensity(vertical: -4);
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      // Each as wide as there is room for, with large text.
+      child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              ShuffleButton(size: 20),
-              SizedBox(width: Space.sm),
-              TransportControls(),
-              SizedBox(width: Space.sm),
-              RepeatButton(size: 20),
-            ],
+          if (remote.hasQueue) ...[
+            Flexible(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  visualDensity: dense,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => sync.moveHere(remote, play: true),
+                icon: const Icon(Icons.download_rounded, size: 18),
+                label: Text(
+                  'Play it here from $where',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            const SizedBox(width: Space.sm),
+          ],
+          Flexible(
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                visualDensity: dense,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: sync.controlThisDevice,
+              child: const Text(
+                'Use this device',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ),
-          SeekBar(),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// How wide a compact icon button in the bar is.
 const _button = 40.0;
+
+/// How wide the devices button is at most as the name of a device.
+/// How wide the devices button is at most as the name of a device: a
+/// longer name is cut.
+const _named = 184.0;
+
+/// How wide the devices button is as [name]: its mark, the name, and
+/// their room.
+double _pillWidth(BuildContext context, String name) {
+  final text = TextPainter(
+    text: TextSpan(text: name, style: Theme.of(context).textTheme.labelLarge),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final width = text.width;
+  text.dispose();
+  // The mark, the gap after it, the padding either side, and the margin.
+  return width + 18 + 8 + Space.md * 2 + 4;
+}
 
 /// The least the volume's slider is worth having at.
 const _slider = 64.0;
@@ -248,7 +375,20 @@ class _Extras extends StatelessWidget {
           final always = ref.watch(
             partyProvider.select((party) => party.party != null),
           );
-          final room = constraints.maxWidth - ((panels ? 3 : 0) + 3) * _button;
+          // While the music is elsewhere, the devices button is the name
+          // of the device it plays on.
+          // While the music is elsewhere, the devices button is the name
+          // of the device it plays on: as wide as that name.
+          final name =
+              ref.watch(
+                devicesProvider.select((state) => state.moving?.name),
+              ) ??
+              ref.watch(playbackProvider.select((state) => state.remote?.name));
+          final named = name == null
+              ? _button
+              : math.min(_named, _pillWidth(context, name));
+          final room =
+              constraints.maxWidth - ((panels ? 3 : 0) + 2) * _button - named;
           final withParty = always || room - _button >= _slider;
           // The volume's slider has what the buttons leave, up to its own
           // width, and goes where that is too little to move it by.
@@ -269,7 +409,8 @@ class _Extras extends StatelessWidget {
                 PanelButton(panel: RightPanel.queue, icon: Icons.queue_music),
               ],
               if (withParty) const PartyButton(),
-              const DevicesButton(),
+              // As the name of a device, as wide as the rest leave it.
+              const Flexible(child: DevicesButton()),
               VolumeControl(slider: slider),
               const _FullScreen(),
             ],
@@ -439,7 +580,12 @@ class MiniPlayerSummary extends StatelessWidget {
     this.error,
     this.art,
     this.names,
+    this.where = false,
   });
+
+  /// Whether it is what plays, and so says where it plays while that is
+  /// not simply here, in place of who made it.
+  final bool where;
 
   /// How large the cover is.
   static const artSize = 40.0;
@@ -494,7 +640,10 @@ class MiniPlayerSummary extends StatelessWidget {
     final names = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [title, artist],
+      children: [
+        title,
+        if (where && error == null) PlaysWhere(otherwise: artist) else artist,
+      ],
     );
     return Row(
       children: [
@@ -710,6 +859,7 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
                   page: (context, item, playing) => MiniPlayerSummary(
                     item: item,
                     error: playing ? error : null,
+                    where: playing,
                   ),
                 ),
               ),

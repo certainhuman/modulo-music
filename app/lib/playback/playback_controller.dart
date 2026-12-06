@@ -767,10 +767,14 @@ class PlaybackController extends Notifier<PlaybackState> {
   ///
   /// While the app controls another device they go into that one's queue,
   /// unless they are to go in [here], as another device asked.
+  ///
+  /// [at] puts them at that place in the queue instead, as where they were
+  /// dropped in it.
   Future<int> enqueue(
     List<QueueItem> items, {
     required bool next,
     bool here = false,
+    int? at,
   }) async {
     if (items.isEmpty) return 0;
     final remote = here ? null : state.remote;
@@ -778,6 +782,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       final asked = ref.read(remoteLinkProvider).command(remote, 'enqueue', {
         'items': [for (final item in items) queueItemToJson(item)],
         'next': next,
+        'at': ?at,
       });
       return asked ? items.length : 0;
     }
@@ -799,15 +804,24 @@ class PlaybackController extends Notifier<PlaybackState> {
       await playList(playable, startAt: 0, here: here);
       return playable.length;
     }
-    final at = next ? local.index + 1 : _endOfWhatWasChosen();
+    final place =
+        at?.clamp(0, local.queue.length) ??
+        (next ? local.index + 1 : _endOfWhatWasChosen());
+    // What plays keeps playing: anything put in before it moves it along.
+    final index = place <= local.index ? local.index + playable.length : null;
     _local = local.copyWith(
-      queue: [...local.queue.take(at), ...playable, ...local.queue.skip(at)],
+      queue: [
+        ...local.queue.take(place),
+        ...playable,
+        ...local.queue.skip(place),
+      ],
+      index: index,
     );
     _unshuffled?.addAll(playable);
     final headers = ref.read(serverApiProvider).authHeaders;
     for (final (offset, item) in playable.indexed) {
       await _engine.insert(
-        at + offset,
+        place + offset,
         _urlOf(item),
         headers: headers,
         stored: _storedOnServer(item),

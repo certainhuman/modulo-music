@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/server/models.dart';
 import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/collections/collection_shelves.dart';
@@ -125,9 +127,13 @@ class _Item {
     required this.art,
     required this.place,
     this.menu,
+    this.playlist,
   });
 
   final Pin pin;
+
+  /// The playlist it is, where songs dropped on it can be added to it.
+  final Playlist? playlist;
 
   /// What a right click or the menu key on its row offers.
   final MenuEntries? menu;
@@ -234,6 +240,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
           art: playlist.art,
           place: PlaylistPlace(playlist.id),
           menu: (context) => playlistMenu(context, ref, playlist),
+          playlist: playlist.canEdit ? playlist : null,
         ),
       for (final album in albums)
         _Item(
@@ -1045,6 +1052,53 @@ class _LibraryRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final playlist = item.playlist;
+    final row = _row(context, ref);
+    if (playlist == null) return row;
+    // Songs dropped on a playlist of one's own are added to it.
+    return DragTarget<Playable>(
+      onWillAcceptWithDetails: (details) =>
+          !details.data.current || details.data.song != null,
+      onAcceptWithDetails: (details) async {
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          final items = await details.data.items();
+          await ref.read(playlistEditorProvider).addAll(playlist.id, [
+            for (final item in items) item.track.id,
+          ]);
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Added "${details.data.title}" to "${playlist.name}".',
+                ),
+              ),
+            );
+        } on ServerException catch (error) {
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(error.message)));
+        }
+      },
+      builder: (context, candidates, _) => candidates.isEmpty
+          ? row
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(Radii.cover),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.primary,
+                  width: 2,
+                ),
+                color: Theme.of(context).colorScheme.primary
+                    .withValues(alpha: 0.12),
+              ),
+              child: row,
+            ),
+    );
+  }
+
+  Widget _row(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     return _FoldedTooltip(

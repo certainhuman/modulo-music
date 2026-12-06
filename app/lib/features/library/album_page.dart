@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/artist/more_by.dart';
 import 'package:modulo/features/collections/add_to_collection.dart';
@@ -438,6 +439,7 @@ class _TrackTile extends ConsumerWidget {
     );
 
     return TrackRow(
+      drag: Playable.song(listed),
       enabled: saved || (online && (track.isPlayable || streaming)),
       current: isCurrent,
       playing: isCurrent && playing,

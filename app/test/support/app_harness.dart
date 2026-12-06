@@ -226,10 +226,24 @@ Finder orPlayerIcon(String label, Finder words) {
 }
 
 /// A devices button saying [words] when pointed at: where the music is,
-/// when that is not here, which the player says nowhere else.
+/// when that is not here, which the player says nowhere else. In a window,
+/// where the button is then the name of the device, it says "Devices" after
+/// that; at rest there, the devices playing come after "Devices", a line
+/// each.
 Finder devicesSaying(String words) => find.descendant(
   of: find.byType(DevicesButton),
-  matching: find.byTooltip(words),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is Tooltip &&
+        switch (widget.message) {
+          final message? =>
+            message == words ||
+                message == '$words. Devices' ||
+                message.startsWith('$words\n'),
+          null => false,
+        },
+    description: 'tooltip saying "$words"',
+  ),
 );
 
 /// One of the chips that choose what a page shows: the library's lists,

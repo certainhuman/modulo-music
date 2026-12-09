@@ -1,4 +1,5 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/drag_shelf.dart';
 import 'package:modulo/art/art.dart';
@@ -266,26 +267,84 @@ class _TrackRowState extends State<TrackRow> {
                 ),
         ),
       ),
-      TrackCover(:final art) => ArtImage(
-        source: art,
-        // Larger where the row's text is, as in a wide window's player.
-        size: TrackCover.size * SetLarge.of(context),
-        icon: Icons.music_note,
-        shaded: widget.busy || current,
-        overlay: widget.busy
-            ? CoverMark(child: SmallSpinner(size: 18, label: widget.busyLabel))
-            : current
-            ? CoverMark(
-                child: PlayingMark(
-                  playing: widget.playing,
-                  size: CoverMark.playing(
-                    TrackCover.size * SetLarge.of(context),
+      TrackCover(:final art) => _whole(
+        TrackCover.size * SetLarge.of(context),
+        ArtImage(
+          source: art,
+          // Larger where the row's text is, as in a wide window's player.
+          size: TrackCover.size * SetLarge.of(context),
+          icon: Icons.music_note,
+          shaded: widget.busy || current,
+          overlay: widget.busy
+              ? CoverMark(
+                  child: SmallSpinner(size: 18, label: widget.busyLabel),
+                )
+              : current
+              ? CoverMark(
+                  child: PlayingMark(
+                    playing: widget.playing,
+                    size: CoverMark.playing(
+                      TrackCover.size * SetLarge.of(context),
+                    ),
                   ),
-                ),
-              )
-            : null,
+                )
+              : null,
+        ),
       ),
     };
+  }
+
+  /// How tall a list tile lets what leads it be, as close together as
+  /// these are: anything taller it squeezes.
+  static const _leadingLimit = 48.0;
+
+  /// A [cover] that is [size] across, all of it: set large it is taller
+  /// than a tile allows, so it is given the tile's limit to lay out in and
+  /// drawn past it, the tile being made tall enough for it (see
+  /// [_tileHeight]).
+  static Widget _whole(double size, Widget cover) => size <= _leadingLimit
+      ? cover
+      : SizedBox(
+          width: size,
+          height: _leadingLimit,
+          child: OverflowBox(minHeight: size, maxHeight: size, child: cover),
+        );
+
+  /// How tall the row is at least, where its cover is set larger than a
+  /// tile allows: the cover, with as much over and under it as the rest
+  /// of the row is larger by. `null` where the tile's own height does.
+  double? _tileHeight(BuildContext context) {
+    if (widget.leading is! TrackCover) return null;
+    final large = SetLarge.of(context);
+    final size = TrackCover.size * large;
+    return size <= _leadingLimit ? null : size + 10 * large;
+  }
+
+  /// What the tile keeps over and under its words for the row to be as
+  /// tall as [_tileHeight] says: with words this large a tile is as tall
+  /// as they are and what it keeps around them, whatever height it is
+  /// asked for. `null` where the tile's own does.
+  double? _tileRoom(BuildContext context) {
+    final height = _tileHeight(context);
+    if (height == null) return null;
+    final tile = ListTileTheme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? style) {
+      final painter = TextPainter(
+        text: TextSpan(text: ' ', style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    final words =
+        line(tile.titleTextStyle) +
+        (widget.subtitle == null ? 0 : line(tile.subtitleTextStyle));
+    return math.max(tile.minVerticalPadding ?? 4, (height - words) / 2);
   }
 
   @override
@@ -306,10 +365,9 @@ class _TrackRowState extends State<TrackRow> {
         TrackNumber() => null,
       },
     );
-    // On a phone, holding a row opens its menu as ever, which then has the
-    // devices it can play on at its top; and moving the finger while still
-    // holding it picks it up, to drop on them or on the menu's rows.
-    final held = widget.enabled && isPhone(context) ? widget.drag : null;
+    // On a phone, holding a row opens its menu, which then has the devices
+    // it can play on at its top.
+    final playOn = widget.enabled && isPhone(context) ? widget.drag : null;
     final openMenu = contextMenu == null
         ? null
         : () => showMenuAt(
@@ -317,21 +375,7 @@ class _TrackRowState extends State<TrackRow> {
             centerOf(context),
             contextMenu,
             subject: subject(),
-            top: held == null ? null : PlayOnRow(playable: held),
-            target: held == null ? null : playableMenuRow,
-          );
-    // Opened by holding it, over the page, so that it can still be moved.
-    final openHeld = contextMenu == null || held == null
-        ? null
-        : () => showMenuAt(
-            context,
-            centerOf(context),
-            contextMenu,
-            subject: subject(),
-            top: PlayOnRow(playable: held),
-            target: playableMenuRow,
-            held: true,
-            over: HeldGhost(playable: held),
+            top: playOn == null ? null : PlayOnRow(playable: playOn),
           );
     final meta = theme.textTheme.bodySmall?.copyWith(
       color: widget.enabled ? colors.textSecondary : colors.textMuted,
@@ -391,15 +435,9 @@ class _TrackRowState extends State<TrackRow> {
                   selected: widget.current,
                   // Close together, as a track list is read down.
                   visualDensity: const VisualDensity(vertical: -2),
-                  // Held by assistive technology, where a finger held on it
-                  // picks it up, it opens the menu: said with the rest of
-                  // the row.
-                  leading: held == null
-                      ? _leading(context)
-                      : Semantics(
-                          onLongPress: openMenu,
-                          child: _leading(context),
-                        ),
+                  minTileHeight: _tileHeight(context),
+                  minVerticalPadding: _tileRoom(context),
+                  leading: _leading(context),
                   title: Text(
                     widget.title,
                     maxLines: 1,
@@ -462,8 +500,7 @@ class _TrackRowState extends State<TrackRow> {
                     ],
                   ),
                   onTap: widget.onTap,
-                  // Held, what picks it up answers, and opens the menu.
-                  onLongPress: held == null ? openMenu : null,
+                  onLongPress: openMenu,
                 );
               },
             ),
@@ -471,29 +508,7 @@ class _TrackRowState extends State<TrackRow> {
         ),
       ),
     );
-    if (held != null) {
-      final dragging = ProviderScope.containerOf(
-        context,
-        listen: false,
-      ).read(draggingProvider.notifier);
-      return LongPressDraggable<Playable>(
-        data: held,
-        hapticFeedbackOnStart: true,
-        onDragStarted: () {
-          dragging.start(held);
-          openHeld?.call();
-        },
-        // Drawn by the menu, which is over where a drag draws its own.
-        onDragUpdate: (details) => heldAt.value = details.globalPosition,
-        onDragEnd: (_) {
-          heldAt.value = null;
-          dragging.end();
-        },
-        feedback: const SizedBox.shrink(),
-        childWhenDragging: Opacity(opacity: 0.3, child: row),
-        child: row,
-      );
-    }
+    // Picked up with a pointer; a finger scrolls, and holds for the menu.
     return switch (widget.drag) {
       final drag? when widget.enabled => PlayableDrag(
         playable: drag,

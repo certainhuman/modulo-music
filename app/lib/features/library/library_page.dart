@@ -1300,31 +1300,21 @@ class _PlaylistRow extends ConsumerWidget {
       count: playlist.trackCount,
     );
     // On a phone the row opens the same menu when held, with the devices at
-    // its top; moved while held, it is picked up.
+    // its top.
     final phone = isPhone(context);
-    void open({bool held = false}) => showMenuAt(
+    void open() => showMenuAt(
       context,
       centerOf(context),
       menu,
       subject: subject,
       top: phone ? PlayOnRow(playable: playable) : null,
-      target: phone ? playableMenuRow : null,
-      held: held,
-      over: held ? HeldGhost(playable: playable) : null,
     );
     final row = ContextMenuArea(
       entries: menu,
       subject: subject,
       longPress: false,
       child: ListTile(
-        // Held by assistive technology, where a finger held on it picks it
-        // up, it opens the menu: said with the rest of the row.
-        leading: phone
-            ? Semantics(
-                onLongPress: open,
-                child: CollectionArtView(art: playlist.art, size: 48),
-              )
-            : CollectionArtView(art: playlist.art, size: 48),
+        leading: CollectionArtView(art: playlist.art, size: 48),
         title: Text(
           playlist.name,
           maxLines: 1,
@@ -1335,15 +1325,11 @@ class _PlaylistRow extends ConsumerWidget {
             ? null
             : MoreButton(tooltip: 'Playlist options', entries: menu),
         onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
-        onLongPress: phone ? null : open,
+        onLongPress: open,
       ),
     );
-    if (!phone) return PlayableDrag(playable: playable, child: row);
-    return HeldDrag(
-      playable: playable,
-      openHeld: () => open(held: true),
-      child: row,
-    );
+    // Picked up with a pointer; a finger scrolls, and holds for the menu.
+    return phone ? row : PlayableDrag(playable: playable, child: row);
   }
 }
 
@@ -1514,30 +1500,23 @@ class _AlbumRow extends ConsumerWidget {
     );
     final playable = Playable.album(ProviderScope.containerOf(context), album);
     // On a phone the row opens the same menu when held, with the devices at
-    // its top; moved while held, it is picked up.
+    // its top.
     final phone = isPhone(context);
-    void open({bool held = false}) => showMenuAt(
+    void open() => showMenuAt(
       context,
       centerOf(context),
       menu,
       subject: subject,
       top: phone ? PlayOnRow(playable: playable) : null,
-      target: phone ? playableMenuRow : null,
-      held: held,
-      over: held ? HeldGhost(playable: playable) : null,
     );
     final row = ContextMenuArea(
       entries: menu,
       subject: subject,
       longPress: false,
-      child: _tile(context, ref, theme, menu, open: open, held: phone),
+      child: _tile(context, ref, theme, menu, open: open),
     );
-    if (!phone) return PlayableDrag(playable: playable, child: row);
-    return HeldDrag(
-      playable: playable,
-      openHeld: () => open(held: true),
-      child: row,
-    );
+    // Picked up with a pointer; a finger scrolls, and holds for the menu.
+    return phone ? row : PlayableDrag(playable: playable, child: row);
   }
 
   Widget _tile(
@@ -1546,7 +1525,6 @@ class _AlbumRow extends ConsumerWidget {
     ThemeData theme,
     MenuEntries menu, {
     required VoidCallback open,
-    required bool held,
   }) {
     final cover = ArtTakeoff(
       size: 48,
@@ -1558,9 +1536,7 @@ class _AlbumRow extends ConsumerWidget {
       ),
     );
     return ListTile(
-      // Held by assistive technology, where a finger held on it picks it
-      // up, it opens the menu: said with the rest of the row.
-      leading: held ? Semantics(onLongPress: open, child: cover) : cover,
+      leading: cover,
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [album.artist, ?album.year].join(' · '),
@@ -1600,8 +1576,7 @@ class _AlbumRow extends ConsumerWidget {
         ArtTakeoff.from(context);
         onTap();
       },
-      // Held, what picks it up answers, and opens the menu.
-      onLongPress: held ? null : open,
+      onLongPress: open,
     );
   }
 }

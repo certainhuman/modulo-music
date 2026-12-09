@@ -245,12 +245,18 @@ void main() {
 
     await tester.tap(_inPlayer(find.byTooltip('Up next')));
     await tester.pumpAndSettle();
-    final panel = tester.getRect(_inPlayer(find.byType(QueueView)));
+    // What is up next has its heading in its list, under the songs that
+    // played; the others are under theirs, in the same column.
+    final queue = tester.getRect(_inPlayer(find.byType(QueueView)));
 
     await tester.tap(_inPlayer(find.byTooltip('Devices')));
     await tester.pumpAndSettle();
     expect(_inPlayer(find.byType(QueueView)), findsNothing);
-    expect(tester.getRect(_inPlayer(find.byType(DevicesList))), panel);
+    final panel = tester.getRect(_inPlayer(find.byType(DevicesList)));
+    expect(panel.left, queue.left);
+    expect(panel.right, queue.right);
+    expect(panel.bottom, queue.bottom);
+    expect(panel.top, greaterThan(queue.top));
     expect(_inPlayer(find.text('Devices')), findsOneWidget);
     // The lyrics stay beside the cover.
     expect(_inPlayer(find.byType(LyricsView)), findsOneWidget);
@@ -326,7 +332,9 @@ void main() {
         .widget<ArtImage>(
           find
               .descendant(
-                of: find.byType(QueueView),
+                of: find
+                    .ancestor(of: row, matching: find.byType(ListTile))
+                    .first,
                 matching: find.byType(ArtImage),
               )
               .first,

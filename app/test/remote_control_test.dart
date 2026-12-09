@@ -862,6 +862,75 @@ void main() {
       expect(devicesSaying('Playing on studio-pc'), findsWidgets);
     });
 
+    group('played here from where it went out of touch', () {
+      /// Controls studio-pc, which then goes out of touch while playing,
+      /// and plays what it had here from where it was last heard.
+      Future<TestApp> takeItHere(WidgetTester tester, FakeServer server) async {
+        final hub = server.devices
+          ..setDevice('pc', state: fakePlayerState(positionMs: 30000));
+        final app = await pumpApp(tester, desktop, server: server);
+        await control(tester);
+        hub.setDevice(
+          'pc',
+          online: false,
+          state: fakePlayerState(positionMs: 30000),
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('Play it here from'));
+        await tester.pumpAndSettle();
+        app.engine.reportPosition(
+          app.engine.openedAt + const Duration(milliseconds: 500),
+        );
+        await tester.pumpAndSettle();
+        expect(playbackOf(tester).remote, isNull);
+        // Nothing can reach it yet.
+        expect(hub.commands, isEmpty);
+        return app;
+      }
+
+      testWidgets('back and still playing it there, it is paused', (
+        tester,
+      ) async {
+        final server = FakeServer();
+        await takeItHere(tester, server);
+        final hub = server.devices;
+        // What the server says of it as it connects is what it said before
+        // it went, which does not count.
+        hub.setDevice(
+          'pc',
+          state: fakePlayerState(positionMs: 30000),
+          updatedAgo: const Duration(minutes: 2),
+        );
+        await tester.pumpAndSettle();
+        expect(hub.commands, isEmpty);
+        // What it says once back, a song further on in the same queue.
+        hub.setDevice('pc', state: fakePlayerState(index: 1));
+        await tester.pumpAndSettle();
+        expect(hub.commands.single['action'], 'pause');
+        expect(hub.commands.single['to'], 'pc');
+        // Once: what it says after that is its own.
+        hub.setDevice('pc', state: fakePlayerState(index: 1));
+        await tester.pumpAndSettle();
+        expect(hub.commands, hasLength(1));
+      });
+
+      testWidgets('back playing something else, it is left be', (tester) async {
+        final server = FakeServer();
+        await takeItHere(tester, server);
+        final hub = server.devices;
+        hub.setDevice(
+          'pc',
+          state: fakePlayerState(
+            queue: [fakeQueueEntry('other-1', 'Something else')],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(hub.commands, isEmpty);
+      });
+    });
+
     testWidgets('a device signed out is left, and said', (tester) async {
       final server = FakeServer();
       final hub = server.devices..setDevice('pc', state: fakePlayerState());

@@ -556,30 +556,17 @@ class _MoreButtonState extends State<MoreButton> {
 /// pressed: the same entries a row's or a cover's "…" offers. On a phone it
 /// comes up from the foot of the screen, saying what it is of: [subject].
 ///
-/// On a phone, [top] goes over its rows, and [target] wraps each row that
-/// can be pressed, with the label and what pressing it does: see
-/// [showPhoneMenu].
+/// On a phone, [top] goes over its rows: see [showPhoneMenu].
 Future<void> showMenuAt(
   BuildContext context,
   Offset at,
   MenuEntries entries, {
   MenuSubject? subject,
   Widget? top,
-  MenuRowWrap? target,
-  bool held = false,
-  Widget? over,
 }) async {
   // On a phone, a sheet from the foot of the screen, under the thumb.
   if (isPhone(context)) {
-    return showPhoneMenu(
-      context,
-      entries,
-      subject: subject,
-      top: top,
-      target: target,
-      held: held,
-      over: over,
-    );
+    return showPhoneMenu(context, entries, subject: subject, top: top);
   }
   final overlay = Overlay.of(context, rootOverlay: true);
   final box = overlay.context.findRenderObject()! as RenderBox;
@@ -676,50 +663,15 @@ class ContextMenuArea extends StatelessWidget {
 /// under the thumb, saying what it is of, with a row for each.
 ///
 /// [top] goes over the rows, under what it is of: the devices a song can
-/// play on, say. [target] wraps each row that can be pressed, given its
-/// label and what pressing it does, as rows something held can be dropped
-/// on are.
-///
-/// [held] is for a menu opened by holding what it is of, which may then be
-/// moved while still held: it opens over the page rather than as a route
-/// of its own, as a route would end the hold. [over] goes over it all, as
-/// what is held is drawn under the finger.
+/// play on, say.
 Future<void> showPhoneMenu(
   BuildContext context,
   MenuEntries entries, {
   MenuSubject? subject,
   Widget? top,
-  MenuRowWrap? target,
-  bool held = false,
-  Widget? over,
 }) async {
   final items = entries(context);
   final media = MediaQuery.of(context);
-  if (held) {
-    final overlay = Overlay.of(context, rootOverlay: true);
-    final done = Completer<VoidCallback?>();
-    final entry = OverlayEntry(
-      builder: (_) => _HeldMenu(
-        onClose: (run) {
-          if (!done.isCompleted) done.complete(run);
-        },
-        over: over,
-        child: _PhoneMenu(
-          items: items,
-          subject: subject,
-          top: top,
-          target: target,
-        ),
-      ),
-    );
-    overlay.insert(entry);
-    final run = await done.future;
-    entry
-      ..remove()
-      ..dispose();
-    run?.call();
-    return;
-  }
   // On a screen as short as a phone on its side, the rows are a little
   // shorter and the sheet may reach the top, so that every row of the
   // longest menus is on screen at once. Upright, it leaves a strip of the
@@ -737,144 +689,11 @@ Future<void> showPhoneMenu(
           ? media.size.height - media.padding.top
           : media.size.height - media.padding.top - kToolbarHeight,
     ),
-    builder: (context) => _PhoneMenu(
-      items: items,
-      subject: subject,
-      short: short,
-      top: top,
-      target: target,
-    ),
+    builder: (context) =>
+        _PhoneMenu(items: items, subject: subject, short: short, top: top),
   );
   run?.call();
 }
-
-/// How a phone's menu closes, doing what was chosen in it, if anything: by
-/// popping its route, or, opened by holding, by its own way.
-class PhoneMenuScope extends InheritedWidget {
-  const PhoneMenuScope({
-    super.key,
-    required this.onClose,
-    required super.child,
-  });
-
-  final void Function(VoidCallback? run) onClose;
-
-  /// Closes the menu around [context], then does [run].
-  static void close(BuildContext context, VoidCallback? run) {
-    final scope = context.getInheritedWidgetOfExactType<PhoneMenuScope>();
-    scope == null ? Navigator.of(context).pop(run) : scope.onClose(run);
-  }
-
-  @override
-  bool updateShouldNotify(PhoneMenuScope oldWidget) =>
-      onClose != oldWidget.onClose;
-}
-
-/// A phone's menu opened by holding what it is of: over the page, rather
-/// than as a route of its own, rising from the foot as the sheet does,
-/// closed by a tap beside it or the back button.
-class _HeldMenu extends StatefulWidget {
-  const _HeldMenu({required this.onClose, required this.child, this.over});
-
-  final void Function(VoidCallback? run) onClose;
-  final Widget child;
-  final Widget? over;
-
-  @override
-  State<_HeldMenu> createState() => _HeldMenuState();
-}
-
-class _HeldMenuState extends State<_HeldMenu> with WidgetsBindingObserver {
-  var _shown = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _shown = true);
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  Future<bool> didPopRoute() async {
-    widget.onClose(null);
-    return true;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final reduced = Motion.reduced(context);
-    final sheet = Theme.of(context).bottomSheetTheme;
-    return PhoneMenuScope(
-      onClose: widget.onClose,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              onTap: () => widget.onClose(null),
-              child: AnimatedOpacity(
-                opacity: _shown ? 1 : 0,
-                duration: reduced ? Duration.zero : Motion.sheet,
-                child: const ColoredBox(color: Colors.black54),
-              ),
-            ),
-          ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: AnimatedSlide(
-              offset: _shown || reduced ? Offset.zero : const Offset(0, 1),
-              duration: reduced ? Duration.zero : Motion.sheet,
-              curve: Motion.enter,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: 640,
-                  maxHeight:
-                      media.size.height - media.padding.top - kToolbarHeight,
-                ),
-                child: Material(
-                  color: sheet.modalBackgroundColor ?? sheet.backgroundColor,
-                  shape:
-                      sheet.shape ??
-                      const RoundedRectangleBorder(
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(Radii.sheet),
-                        ),
-                      ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Where the sheet's handle would be.
-                      const SizedBox(height: 22),
-                      Flexible(child: widget.child),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          ?widget.over,
-        ],
-      ),
-    );
-  }
-}
-
-/// Wraps a row of a phone's menu that can be pressed: [label] is its
-/// words, and [run] closes the menu and does what it does.
-typedef MenuRowWrap = Widget Function(
-  String label,
-  VoidCallback run,
-  Widget row,
-);
 
 class _PhoneMenu extends StatelessWidget {
   const _PhoneMenu({
@@ -882,13 +701,11 @@ class _PhoneMenu extends StatelessWidget {
     this.subject,
     this.short = false,
     this.top,
-    this.target,
   });
 
   final List<MenuEntry> items;
   final MenuSubject? subject;
   final Widget? top;
-  final MenuRowWrap? target;
 
   /// On a short screen: shorter rows, thinner lines, and no handle.
   final bool short;
@@ -967,30 +784,24 @@ class _PhoneMenu extends StatelessWidget {
         ):
           if (divide) rows.add(Divider(height: short ? 1 : Space.sm + 1));
           divide = false;
-          final made = row(
-            label: label,
-            icon: icon,
-            onTap: enabled ? () => PhoneMenuScope.close(context, run) : null,
-            trailing: brief == null ? null : Flexible(child: _Brief(brief)),
-          );
           rows.add(
-            target != null && enabled
-                ? target!(label, () => PhoneMenuScope.close(context, run), made)
-                : made,
+            row(
+              label: label,
+              icon: icon,
+              onTap: enabled ? () => Navigator.of(context).pop(run) : null,
+              trailing: brief == null ? null : Flexible(child: _Brief(brief)),
+            ),
           );
         case MenuChooser(:final label, :final icon, :final run, :final enabled):
           if (divide) rows.add(Divider(height: short ? 1 : Space.sm + 1));
           divide = false;
-          final made = row(
-            label: label,
-            icon: icon,
-            onTap: enabled ? () => PhoneMenuScope.close(context, run) : null,
-            trailing: Icon(Icons.chevron_right, color: colors.textSecondary),
-          );
           rows.add(
-            target != null && enabled
-                ? target!(label, () => PhoneMenuScope.close(context, run), made)
-                : made,
+            row(
+              label: label,
+              icon: icon,
+              onTap: enabled ? () => Navigator.of(context).pop(run) : null,
+              trailing: Icon(Icons.chevron_right, color: colors.textSecondary),
+            ),
           );
       }
     }

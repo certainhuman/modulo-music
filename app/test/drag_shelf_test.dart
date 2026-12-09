@@ -404,22 +404,20 @@ void main() {
 
   group('on a phone', () {
     testWidgets('holding a song opens its menu, with the devices it can play '
-        'on at its top; let go without moving, it is the menu', (tester) async {
+        'on at its top', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
       final hub = server.devices..setDevice('pc');
       await pumpApp(tester, phone, server: server);
       await _openOkComputer(tester);
 
-      final gesture = await tester.startGesture(
-        tester.getCenter(find.text('Paranoid Android').first),
-      );
-      await tester.pump(const Duration(milliseconds: 700));
+      await tester.longPress(find.text('Paranoid Android').first);
       await tester.pumpAndSettle();
       expect(find.text('PLAY ON'), findsOneWidget);
-      expect(find.text('This phone'), findsOneWidget);
-      await gesture.up();
-      await tester.pumpAndSettle();
+      // Not this phone, where the menu's own rows play it.
+      expect(find.text('This phone'), findsNothing);
       expect(find.text('Play next'), findsOneWidget);
+      // Held, nothing is picked up.
+      expect(_container(tester).read(draggingProvider), isNull);
 
       await tester.tap(find.text('studio-pc'));
       await tester.pumpAndSettle();
@@ -429,48 +427,55 @@ void main() {
       await tester.pump(_noticeGone);
     });
 
-    testWidgets('moved while held, it drops on a row of the menu', (
-      tester,
-    ) async {
-      await pumpApp(tester, phone);
+    testWidgets('while another device is controlled, Play on has this '
+        'phone and not that one', (tester) async {
+      final server = FakeServer()..streamingAvailable = true;
+      server.devices
+        ..setDevice('pc', state: fakePlayerState())
+        ..setDevice('tab', name: 'Tablet', state: fakePlayerState());
+      await pumpApp(tester, phone, server: server);
+      final pc = _container(tester).read(devicesProvider).devices['pc']!;
+      await _container(tester).read(playbackSyncProvider).control(pc);
+      await tester.pumpAndSettle();
       await _openOkComputer(tester);
 
-      final gesture = await tester.startGesture(
-        tester.getCenter(find.text('Paranoid Android').first),
-      );
-      await tester.pump(const Duration(milliseconds: 700));
+      await tester.longPress(find.text('Paranoid Android').first);
       await tester.pumpAndSettle();
-      await gesture.moveBy(const Offset(0, 40));
-      await tester.pump();
-      await gesture.moveTo(tester.getCenter(find.text('Add to queue')));
-      await tester.pump();
-      await gesture.up();
-      await tester.pumpAndSettle();
-      // Into an empty queue, it plays.
-      expect(find.text('Add to queue'), findsNothing);
-      expect(
-        _container(tester).read(playbackProvider).current?.track.title,
-        'Paranoid Android',
-      );
+      expect(find.text('PLAY ON'), findsOneWidget);
+      expect(find.text('This phone'), findsOneWidget);
+      expect(find.text('Tablet'), findsOneWidget);
+      expect(find.text('studio-pc'), findsNothing);
     });
 
-    testWidgets('an album held in the library has the devices too, and '
-        'moved, drops on one', (tester) async {
+    testWidgets('a finger moved on a song scrolls the page, picking up '
+        'nothing', (tester) async {
+      await pumpApp(tester, phone);
+      await _openOkComputer(tester);
+      final song = find.text('Paranoid Android').first;
+      final before = tester.getTopLeft(song).dy;
+      final gesture = await tester.startGesture(tester.getCenter(song));
+      for (var step = 0; step < 8; step++) {
+        await gesture.moveBy(const Offset(0, -20));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(_container(tester).read(draggingProvider), isNull);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('PLAY ON'), findsNothing);
+      expect(tester.getTopLeft(song).dy, lessThan(before));
+    });
+
+    testWidgets('an album held in the library has the devices too', (
+      tester,
+    ) async {
       final server = FakeServer()..streamingAvailable = true;
       final hub = server.devices..setDevice('pc');
       await pumpApp(tester, phone, server: server);
 
-      final gesture = await tester.startGesture(
-        tester.getCenter(find.text('OK Computer').first),
-      );
-      await tester.pump(const Duration(milliseconds: 700));
+      await tester.longPress(find.text('OK Computer').first);
       await tester.pumpAndSettle();
       expect(find.text('PLAY ON'), findsOneWidget);
-      await gesture.moveBy(const Offset(0, 40));
-      await tester.pump();
-      await gesture.moveTo(tester.getCenter(find.text('studio-pc')));
-      await tester.pump();
-      await gesture.up();
+      await tester.tap(find.text('studio-pc'));
       await tester.pumpAndSettle();
       expect(hub.commands.last['action'], 'play');
       expect(_titleOf(hub.commands.last), 'Paranoid Android');
@@ -481,27 +486,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Started on studio-pc'), findsOneWidget);
       expect(find.text('Undo'), findsOneWidget);
-      await tester.pump(_noticeGone);
-    });
-
-    testWidgets('moved while held, it drops on a device', (tester) async {
-      final server = FakeServer()..streamingAvailable = true;
-      final hub = server.devices..setDevice('pc');
-      await pumpApp(tester, phone, server: server);
-      await _openOkComputer(tester);
-
-      final gesture = await tester.startGesture(
-        tester.getCenter(find.text('Paranoid Android').first),
-      );
-      await tester.pump(const Duration(milliseconds: 700));
-      await tester.pumpAndSettle();
-      await gesture.moveBy(const Offset(0, 40));
-      await tester.pump();
-      await gesture.moveTo(tester.getCenter(find.text('studio-pc')));
-      await tester.pump();
-      await gesture.up();
-      await tester.pumpAndSettle();
-      expect(hub.commands.last['action'], 'play');
       await tester.pump(_noticeGone);
     });
   });

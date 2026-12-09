@@ -259,10 +259,9 @@ class _CoverTileState extends State<CoverTile> {
     // A round one's name is under the middle of the photo.
     final centered = widget.circle;
     // On a phone the cover opens the same menu when held; with something
-    // to play, the menu has the devices at its top, and moving the finger
-    // while still holding it picks it up.
+    // to play, the menu has the devices it can play on at its top.
     final button = menu != null && !isPhone(context);
-    final held = menu != null && isPhone(context) ? widget.drag : null;
+    final playOn = menu != null && isPhone(context) ? widget.drag : null;
     final onPlay = widget.onPlay;
     final quick = Motion.reduced(context) ? Duration.zero : Motion.hover;
     // Made as a menu opens.
@@ -306,14 +305,14 @@ class _CoverTileState extends State<CoverTile> {
               ArtTakeoff.from(context);
               widget.onTap();
             },
-            // Held, what picks it up answers, and opens the menu.
-            onLongPress: menu == null || held != null
+            onLongPress: menu == null
                 ? null
                 : () => showMenuAt(
                     context,
                     centerOf(context),
                     menu,
                     subject: subject(),
+                    top: playOn == null ? null : PlayOnRow(playable: playOn),
                   ),
             onSecondaryTapUp: menu == null
                 ? null
@@ -447,24 +446,7 @@ class _CoverTileState extends State<CoverTile> {
         ),
       ),
     );
-    if (held != null) {
-      void openMenu({bool asHeld = false}) => showMenuAt(
-        context,
-        centerOf(context),
-        menu!,
-        subject: subject(),
-        top: PlayOnRow(playable: held),
-        target: playableMenuRow,
-        held: asHeld,
-        over: asHeld ? HeldGhost(playable: held) : null,
-      );
-      return HeldDrag(
-        playable: held,
-        openHeld: () => openMenu(asHeld: true),
-        // Held, as assistive technology does it, it opens the menu.
-        child: Semantics(onLongPress: openMenu, child: tile),
-      );
-    }
+    // Picked up with a pointer; a finger scrolls, and holds for the menu.
     return switch (widget.drag) {
       final drag? => PlayableDrag(playable: drag, child: tile),
       null => tile,

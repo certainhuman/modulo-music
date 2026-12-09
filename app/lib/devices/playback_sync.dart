@@ -463,6 +463,10 @@ class PlaybackSync {
   /// device's ID: see [_checkCalledOff].
   final _calledOff = <String, PlayerSnapshot>{};
 
+  /// What was brought here from a device out of touch, by that device's ID,
+  /// and when: see [_checkTakenFrom].
+  final _takenFrom = <String, ({PlayerSnapshot music, DateTime at})>{};
+
   DevicesState get _devices => _ref.read(devicesProvider);
 
   set _devices(DevicesState state) =>
@@ -678,6 +682,7 @@ class PlaybackSync {
                 ),
           },
         );
+        _devices.devices.values.forEach(_checkTakenFrom);
         final remote = _ref.read(playbackProvider).remote;
         if (remote != null) {
           // Back in touch, if it is there.
@@ -712,6 +717,7 @@ class PlaybackSync {
         }
         _checkThere(device);
         _checkCalledOff(device, was: was);
+        _checkTakenFrom(device);
       case 'device_removed':
         final id = frame['id'];
         final gone = _devices.devices[id];
@@ -1477,6 +1483,7 @@ class PlaybackSync {
     // Asked to play after all.
     if (const {'play', 'resume', 'jump'}.contains(action)) {
       _calledOff.remove(device.id);
+      _takenFrom.remove(device.id);
     }
     final sent = _send(device, action, arguments);
     if (sent == null) return _sayOutOfTouch(device);
@@ -1857,7 +1864,29 @@ class PlaybackSync {
   void _arrivedHere(_Move move) {
     _endMove();
     final from = _devices.devices[move.from!.id] ?? move.from!;
-    if (move.music.playing && from.playing) _send(from, 'pause', const {});
+    if (!move.music.playing) return;
+    if (from.playing) {
+      _send(from, 'pause', const {});
+    } else if (!from.online) {
+      // Out of touch, it may be playing on there: paused once heard from.
+      _takenFrom[from.id] = (music: move.music, at: _ref.read(clockProvider)());
+    }
+  }
+
+  /// What was brought here from a device out of touch may have played on
+  /// there. Heard from again, still playing it, the device is paused: only
+  /// what it says once back counts, not what it said before it went, which
+  /// the server tells first. Playing something else, it is left be.
+  void _checkTakenFrom(RemoteDevice device) {
+    final taken = _takenFrom[device.id];
+    final said = device.state;
+    if (taken == null || !device.online || said == null) return;
+    if (!device.heardAt.isAfter(taken.at)) return;
+    _takenFrom.remove(device.id);
+    if (device.playing &&
+        taken.music.queue.any((item) => _sameSong(item, said.current))) {
+      _send(device, 'pause', const {});
+    }
   }
 
   /// Music being moved did not get there: it plays on where it was.

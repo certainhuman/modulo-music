@@ -178,7 +178,7 @@ class NowPlayingPanel extends ConsumerWidget {
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
-                RightPanel.queue => const QueueView(),
+                RightPanel.queue => const QueueView(spread: true),
                 RightPanel.lyrics => const LyricsView(),
                 RightPanel.nowPlaying => _NowPlaying(current: current),
               },

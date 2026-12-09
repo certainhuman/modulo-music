@@ -964,15 +964,9 @@ void main() {
   });
 
   group('on a phone', () {
-    /// The sheet a phone's menu comes up in: a page of its own, or, opened
-    /// by holding a song, which may then be moved, over the page.
-    Finder inSheet(Finder what) => find.descendant(
-      of: find.byWidgetPredicate(
-        (widget) => widget is BottomSheet || widget is PhoneMenuScope,
-        description: "a phone's menu",
-      ),
-      matching: what,
-    );
+    /// The sheet a phone's menu comes up in.
+    Finder inSheet(Finder what) =>
+        find.descendant(of: find.byType(BottomSheet), matching: what);
 
     /// A row of the sheet, by its label.
     Finder sheetRow(String label) => find
@@ -989,16 +983,9 @@ void main() {
       await tester.longPress(find.text('Paranoid Android'));
       await tester.pumpAndSettle();
 
-      // Under the thumb: over the tabs, down to the foot of the screen; over
-      // the page, not a page of its own, so that the song held can still be
-      // moved.
-      expect(find.byType(BottomSheet), findsNothing);
-      final sheet = find
-          .descendant(
-            of: find.byType(PhoneMenuScope),
-            matching: find.byType(Material),
-          )
-          .first;
+      // Under the thumb: over the tabs, down to the foot of the screen.
+      final sheet = find.byType(BottomSheet);
+      expect(sheet, findsOneWidget);
       expect(tester.getBottomLeft(sheet).dy, phone.height);
       // What it is of, over the rows.
       expect(inSheet(find.text('Paranoid Android')), findsOneWidget);
@@ -1049,7 +1036,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(BottomSheet), findsNothing);
-      expect(find.byType(PhoneMenuScope), findsNothing);
       expect(_queued(tester), ['Paranoid Android']);
     });
 

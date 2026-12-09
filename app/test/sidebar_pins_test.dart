@@ -6,7 +6,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:modulo/widgets/actions_menu.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/shell/sidebar.dart';
@@ -266,13 +265,7 @@ void main() {
     await pumpApp(tester, phone, libraryView: LibraryView.albums);
     await tester.longPress(find.text('OK Computer'));
     await tester.pumpAndSettle();
-    // Held, a cover's menu comes up over the page, as it can then be moved.
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is BottomSheet || widget is PhoneMenuScope,
-      ),
-      findsOneWidget,
-    );
+    expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.text('Pin to sidebar'), findsNothing);
   });
 }

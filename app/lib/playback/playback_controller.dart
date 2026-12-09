@@ -1572,8 +1572,22 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// the app controls another device.
   PlaybackState get _local => state.here ?? state;
 
-  set _local(PlaybackState local) =>
-      state = state.remote == null ? local : state._beside(local);
+  set _local(PlaybackState local) {
+    final now = local.current;
+    // When each song began to play here, for what played to say how long
+    // ago: kept on the song itself, so a song gone from the queue takes it
+    // with it.
+    if (now != null && !identical(now, _local.current)) {
+      _beganAt[now] = ref.read(clockProvider)();
+    }
+    state = state.remote == null ? local : state._beside(local);
+  }
+
+  final _beganAt = Expando<DateTime>('began at');
+
+  /// When [item] last began to play on this device, while the app has
+  /// run; `null` for a song another device played, or one not played yet.
+  DateTime? beganAt(QueueItem item) => _beganAt[item];
 
   /// Whether this device's own playback goes on while the app controls
   /// another: the system's media controls are then still its.

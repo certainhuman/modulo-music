@@ -31,7 +31,6 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
-import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 
@@ -1200,84 +1199,9 @@ class _PlaylistsDrop extends ConsumerWidget {
   }
 }
 
-/// The rows of a song's menu that take a song: on a phone, while it is
-/// held and moved, it can be dropped on them.
-const _takesASong = {
-  'Play next',
-  'Add to queue',
-  'Start radio',
-  'Add to playlist',
-  'Share link',
-};
-
-/// For a phone's menu of something that can be played: while it is held
-/// and moved, the rows that take a song are places to drop it, outlined in
-/// the accent and filled while it is over one, and the others fade.
-Widget playableMenuRow(String label, VoidCallback run, Widget row) =>
-    _MenuRowTarget(label: label, run: run, row: row);
-
-class _MenuRowTarget extends ConsumerWidget {
-  const _MenuRowTarget({
-    required this.label,
-    required this.run,
-    required this.row,
-  });
-
-  final String label;
-  final VoidCallback run;
-  final Widget row;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Only once what is held is moved: held still, it is the menu as ever.
-    return ValueListenableBuilder<Offset?>(
-      valueListenable: heldAt,
-      builder: (context, at, _) => _build(
-        context,
-        dragging: ref.watch(draggingProvider) != null && at != null,
-      ),
-    );
-  }
-
-  Widget _build(BuildContext context, {required bool dragging}) {
-    if (!_takesASong.contains(label)) {
-      return AnimatedOpacity(
-        opacity: dragging ? 0.35 : 1,
-        duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
-        child: row,
-      );
-    }
-    final accent = Theme.of(context).colorScheme.primary;
-    return DragTarget<Playable>(
-      onAcceptWithDetails: (_) => run(),
-      builder: (context, candidates, _) {
-        final over = candidates.isNotEmpty;
-        return AnimatedContainer(
-          duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
-          margin: EdgeInsets.symmetric(
-            horizontal: dragging ? Space.sm : 0,
-            vertical: dragging ? 2 : 0,
-          ),
-          decoration: BoxDecoration(
-            color: over ? accent.withValues(alpha: 0.16) : null,
-            borderRadius: BorderRadius.circular(Radii.panel),
-            border: dragging
-                ? Border.all(
-                    color: over ? accent : accent.withValues(alpha: 0.45),
-                    width: over ? 2 : 1.5,
-                  )
-                : null,
-          ),
-          child: row,
-        );
-      },
-    );
-  }
-}
-
 /// "Play on", over the menu of something that can be played on a phone:
-/// the devices it can play on, a tap each, which are also places to drop
-/// it on while it is held and moved.
+/// the other devices it can play on, a tap each. The one the player plays
+/// on is left out, as the menu's own rows play it there.
 class PlayOnRow extends ConsumerWidget {
   const PlayOnRow({super.key, required this.playable});
 
@@ -1292,16 +1216,16 @@ class PlayOnRow extends ConsumerWidget {
       ref.watch(devicesProvider),
       hereName: 'This phone',
     );
+    // Not the one the player plays on, where the menu's own rows play it.
     final targets = [
       for (final device in all)
-        if (device.takes) device,
+        if (device.takes && !device.controlled) device,
     ];
-    // Only this phone: nowhere else to play it.
-    if (targets.length < 2) return const SizedBox.shrink();
+    if (targets.isEmpty) return const SizedBox.shrink();
     void play(RoomDevice device) {
       final messenger = ScaffoldMessenger.maybeOf(context);
-      PhoneMenuScope.close(
-        context,
+      // The menu closes, and then it plays.
+      Navigator.of(context).pop(
         () => dropOnDevice(
           ref,
           playable,
@@ -1339,193 +1263,54 @@ class PlayOnRow extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: Space.md),
             children: [
               for (final device in targets)
-                DragTarget<Playable>(
-                  onAcceptWithDetails: (_) => play(device),
-                  builder: (context, candidates, _) {
-                    final over = candidates.isNotEmpty;
-                    final accent = theme.colorScheme.primary;
-                    final lit = over || device.here && device.controlled;
-                    return SizedBox(
-                      width: 84,
-                      child: Semantics(
-                        button: true,
-                        label: 'Play "${playable.title}" on ${device.name}',
-                        excludeSemantics: true,
-                        onTap: () => play(device),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(Radii.panel),
-                          onTap: () => play(device),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              AnimatedScale(
-                                scale: over ? 1.15 : 1,
-                                duration: Motion.reduced(context)
-                                    ? Duration.zero
-                                    : Motion.hover,
-                                child: Container(
-                                  width: 52,
-                                  height: 52,
-                                  decoration: ShapeDecoration(
-                                    color: lit
-                                        ? accent.withValues(alpha: 0.16)
-                                        : colors.hover,
-                                    shape: CircleBorder(
-                                      side: BorderSide(
-                                        color: lit ? accent : colors.selected,
-                                        width: over ? 2 : 1.5,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Center(
-                                    child: DeviceGlyph(
-                                      device.platform,
-                                      color: lit
-                                          ? accent
-                                          : theme.colorScheme.onSurface,
-                                    ),
-                                  ),
+                SizedBox(
+                  width: 84,
+                  child: Semantics(
+                    button: true,
+                    label: 'Play "${playable.title}" on ${device.name}',
+                    excludeSemantics: true,
+                    onTap: () => play(device),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(Radii.panel),
+                      onTap: () => play(device),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: ShapeDecoration(
+                              color: colors.hover,
+                              shape: CircleBorder(
+                                side: BorderSide(
+                                  color: colors.selected,
+                                  width: 1.5,
                                 ),
                               ),
-                              const SizedBox(height: Space.xs),
-                              Text(
-                                device.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: lit ? accent : null,
-                                ),
+                            ),
+                            child: Center(
+                              child: DeviceGlyph(
+                                device.platform,
+                                color: theme.colorScheme.onSurface,
                               ),
-                            ],
+                            ),
                           ),
-                        ),
+                          const SizedBox(height: Space.xs),
+                          Text(
+                            device.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ],
                       ),
-                    );
-                  },
+                    ),
+                  ),
                 ),
             ],
           ),
         ),
       ],
-    );
-  }
-}
-
-/// What is held on a phone, under the finger: the row lifted, its cover
-/// and its name.
-class LiftedRow extends StatelessWidget {
-  const LiftedRow({super.key, required this.playable, required this.width});
-
-  final Playable playable;
-  final double width;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Transform.rotate(
-      angle: -0.03,
-      child: Material(
-        color: ModuloColors.of(context).selected,
-        elevation: 12,
-        shadowColor: Colors.black,
-        borderRadius: BorderRadius.circular(Radii.panel),
-        child: SizedBox(
-          width: width,
-          height: 56,
-          child: Row(
-            children: [
-              const SizedBox(width: Space.md),
-              playable.picture?.call(36) ??
-                  ArtImage(
-                    source: playable.art,
-                    size: 36,
-                    icon: Icons.music_note,
-                  ),
-              const SizedBox(width: Space.md),
-              Expanded(
-                child: Text(
-                  playable.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
-                ),
-              ),
-              const SizedBox(width: Space.md),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Where the finger holding something on a phone is, while it moves it.
-final heldAt = ValueNotifier<Offset?>(null);
-
-/// What is held on a phone, drawn under the finger as it moves: over the
-/// menu opened by holding it, which is over where a drag draws its own.
-class HeldGhost extends StatelessWidget {
-  const HeldGhost({super.key, required this.playable});
-
-  final Playable playable;
-
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ValueListenableBuilder<Offset?>(
-      valueListenable: heldAt,
-      builder: (context, at, _) {
-        if (at == null) return const SizedBox.shrink();
-        final width = MediaQuery.sizeOf(context).width - Space.lg * 2;
-        return Stack(
-          children: [
-            // Above the finger, so what it is over shows.
-            Positioned(
-              left: Space.lg,
-              top: at.dy - 96,
-              child: LiftedRow(playable: playable, width: width),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-}
-
-/// On a phone: [child], whose menu [openHeld] opens when it is held, as
-/// ever, over the page; moved while still held, it is picked up as
-/// [playable], to drop on the devices at the menu's top or on its rows.
-/// [openMenu] opens the menu as assistive technology holds it.
-class HeldDrag extends ConsumerWidget {
-  const HeldDrag({
-    super.key,
-    required this.playable,
-    required this.openHeld,
-    required this.child,
-  });
-
-  final Playable playable;
-  final VoidCallback openHeld;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final dragging = ref.read(draggingProvider.notifier);
-    return LongPressDraggable<Playable>(
-      data: playable,
-      hapticFeedbackOnStart: true,
-      onDragStarted: () {
-        dragging.start(playable);
-        openHeld();
-      },
-      // Drawn by the menu, which is over where a drag draws its own.
-      onDragUpdate: (details) => heldAt.value = details.globalPosition,
-      onDragEnd: (_) {
-        heldAt.value = null;
-        dragging.end();
-      },
-      feedback: const SizedBox.shrink(),
-      childWhenDragging: Opacity(opacity: 0.3, child: child),
-      child: child,
     );
   }
 }

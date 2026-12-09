@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,7 @@ import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/player_showing.dart';
+import 'package:modulo/shell/queue_deck.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
@@ -2301,16 +2303,40 @@ class _StationLine extends StatelessWidget {
 
 /// What is playing and what plays after it, which can be reordered by
 /// dragging, taken out, jumped to, or cleared.
-class QueueView extends ConsumerWidget {
-  const QueueView({super.key, this.bare = false});
+class QueueView extends ConsumerStatefulWidget {
+  const QueueView({
+    super.key,
+    this.bare = false,
+    this.spread = false,
+    this.heading,
+  });
 
-  /// With neither the track playing nor a heading over what is up next: in
-  /// a wide window's player, whose panel has the heading, beside the track
-  /// itself, large.
+  /// With [bare], what heads what is up next: under the played songs,
+  /// which are over it, and going with the list as it scrolls.
+  final Widget? heading;
+
+  /// For a mouse: the played songs behind what plays are spread, each to
+  /// be clicked and dragged, rather than lifted by holding them.
+  final bool spread;
+
+  /// With neither the track playing nor a heading of its own over what is
+  /// up next: in a wide window's player, which gives it a [heading], beside
+  /// the track itself, large. The played songs are over that heading, with
+  /// no card for what plays in front of them.
   final bool bare;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<QueueView> createState() => _QueueViewState();
+}
+
+class _QueueViewState extends ConsumerState<QueueView> {
+  /// Joins the list to the deck at its head: pulled down at its top, the
+  /// list gives the pull to the deck, which opens with the finger.
+  final _pull = DeckPull();
+
+  @override
+  Widget build(BuildContext context) {
+    final bare = widget.bare;
     final theme = Theme.of(context);
     final playback = ref.watch(playbackProvider);
     final controller = ref.read(playbackProvider.notifier);
@@ -2337,98 +2363,198 @@ class QueueView extends ConsumerWidget {
       ),
     );
 
-    return ReorderableListView.builder(
-      buildDefaultDragHandles: false,
-      header: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (current != null && !bare) ...[
-            heading('Now playing'),
-            _QueueTile(
-              item: current,
-              playing: true,
-              menu: (context) =>
-                  TrackMenu.forPlaying(context, ref, current, leaving: leaving),
-            ),
-          ],
-          if (playback.radio case final station?)
-            _StationLine(station: station, onStop: controller.stopRadio),
-          if (!bare)
-            heading(
-              'Up next',
-              action: upNext.isEmpty
-                  ? null
-                  : OutlinedButton(
-                      onPressed: controller.clearUpNext,
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 32),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+    return LayoutBuilder(
+      builder: (context, constraints) => Listener(
+        // A wheel turned up with the list at its top opens the deck, as a
+        // finger pulling it down does.
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent) _pull.wheeled(event.scrollDelta.dy);
+        },
+        child: NotificationListener<ScrollUpdateNotification>(
+          // Scrolled down by a wheel, where no finger drags it, the open
+          // deck closes too.
+          onNotification: (note) {
+            if (note.depth == 0) _pull.scrolled();
+            if (note.depth == 0 &&
+                note.dragDetails == null &&
+                (note.scrollDelta ?? 0) > 0) {
+              _pull.scrolledDown();
+            }
+            return false;
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ReorderableListView.builder(
+                // Dragged even where it is too short to scroll, as a list is when it
+                // is given no physics: a drag on it is never the player's.
+                physics: bare
+                    ? null
+                    : DeckPullPhysics(
+                        _pull,
+                        parent: const AlwaysScrollableScrollPhysics(),
                       ),
-                      child: const Text('Clear'),
+                buildDefaultDragHandles: false,
+                header: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // What plays as a card, what played stacked behind it; not beside
+                    // the track set large, which is what plays already.
+                    if (current != null)
+                      QueueDeck(
+                        leaving: leaving,
+                        pull: _pull,
+                        viewport: constraints.maxHeight,
+                        spread: widget.spread,
+                        front: !bare,
+                      ),
+                    if (bare)
+                      if (widget.heading case final heading?)
+                        Padding(
+                          // Clear of the played songs over it.
+                          padding: EdgeInsets.only(
+                            top: playback.index > 0 ? Space.md : 0,
+                          ),
+                          child: heading,
+                        ),
+                    if (playback.radio case final station?)
+                      _StationLine(
+                        station: station,
+                        onStop: controller.stopRadio,
+                      ),
+                    if (!bare)
+                      heading(
+                        'Up next',
+                        action: upNext.isEmpty
+                            ? null
+                            : OutlinedButton(
+                                onPressed: controller.clearUpNext,
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 32),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                ),
+                                child: const Text('Clear'),
+                              ),
+                      ),
+                    if (upNext.isEmpty)
+                      // Out of the way of a played song carried here, which
+                      // goes where it was.
+                      ValueListenableBuilder<DeckCarry?>(
+                        valueListenable: _pull.carrying,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                          child: Text(
+                            playback.radio != null
+                                ? 'More radio songs are coming.'
+                                : 'Empty. Add songs with Play next, Add to queue '
+                                      'or Start radio.',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        builder: (context, carry, child) {
+                          final shown = carry?.to == null
+                              ? child!
+                              : const SizedBox(width: double.infinity);
+                          // An animation of no length cannot be laid out.
+                          if (Motion.reduced(context)) return shown;
+                          return AnimatedSize(
+                            duration: Motion.hover,
+                            alignment: Alignment.topCenter,
+                            child: shown,
+                          );
+                        },
+                      ),
+                    // Closing as the first of what was next rises to play,
+                    // so that the rest glide up after it.
+                    ValueListenableBuilder<double>(
+                      valueListenable: _pull.gap,
+                      builder: (context, gap, _) => SizedBox(height: gap),
                     ),
-            ),
-          if (upNext.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: Text(
-                playback.radio != null
-                    ? 'More radio songs are coming.'
-                    : 'Empty. Add songs with Play next, Add to queue or Start '
-                          'radio.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  ],
+                ),
+                // Where one carried out of the deck goes, past the last.
+                footer: UpNextEnd(pull: _pull),
+                itemCount: upNext.length,
+                // `to` is the place among the rows once the dragged one is lifted
+                // out, which is how the controller counts it too.
+                onReorderItem: (from, to) =>
+                    controller.moveInQueue(start + from, start + to),
+                itemBuilder: (context, index) {
+                  final item = upNext[index];
+                  return Dismissible(
+                    key: ObjectKey(item),
+                    direction: DismissDirection.endToStart,
+                    background: ColoredBox(
+                      color: theme.colorScheme.errorContainer,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 24),
+                          child: Icon(
+                            Icons.remove_circle_outline,
+                            color: theme.colorScheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ),
+                    onDismissed: (_) =>
+                        controller.removeFromQueue(start + index),
+                    child: UpNextSlot(
+                      pull: _pull,
+                      index: start + index,
+                      child: _QueueTile(
+                        item: item,
+                        onTap: () => controller.jumpTo(start + index),
+                        menu: (context) => [
+                          ...queuedSongMenu(
+                            context,
+                            ref,
+                            item,
+                            leaving: leaving,
+                          ),
+                          const MenuDivider(),
+                          MenuAction(
+                            'Remove from the queue',
+                            () => controller.removeFromQueue(start + index),
+                            icon: Icons.remove_circle_outline,
+                          ),
+                        ],
+                        trailing: [
+                          IconButton(
+                            tooltip: 'Remove from the queue',
+                            icon: const Icon(Icons.close),
+                            onPressed: () =>
+                                controller.removeFromQueue(start + index),
+                          ),
+                          DragHandle(index: index),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              // A played song carried out of the deck, as the row it is to be.
+              DeckCarryLayer(
+                pull: _pull,
+                row: (item) => _QueueTile(
+                  item: item,
+                  trailing: [
+                    IconButton(icon: const Icon(Icons.close), onPressed: () {}),
+                    const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Icon(Icons.drag_handle),
+                    ),
+                  ],
                 ),
               ),
-            ),
-        ],
+            ],
+          ),
+        ),
       ),
-      itemCount: upNext.length,
-      // `to` is the place among the rows once the dragged one is lifted
-      // out, which is how the controller counts it too.
-      onReorderItem: (from, to) =>
-          controller.moveInQueue(start + from, start + to),
-      itemBuilder: (context, index) {
-        final item = upNext[index];
-        return Dismissible(
-          key: ObjectKey(item),
-          direction: DismissDirection.endToStart,
-          background: ColoredBox(
-            color: theme.colorScheme.errorContainer,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 24),
-                child: Icon(
-                  Icons.remove_circle_outline,
-                  color: theme.colorScheme.onErrorContainer,
-                ),
-              ),
-            ),
-          ),
-          onDismissed: (_) => controller.removeFromQueue(start + index),
-          child: _QueueTile(
-            item: item,
-            onTap: () => controller.jumpTo(start + index),
-            menu: (context) => [
-              ...queuedSongMenu(context, ref, item, leaving: leaving),
-              const MenuDivider(),
-              MenuAction(
-                'Remove from the queue',
-                () => controller.removeFromQueue(start + index),
-                icon: Icons.remove_circle_outline,
-              ),
-            ],
-            trailing: [
-              IconButton(
-                tooltip: 'Remove from the queue',
-                icon: const Icon(Icons.close),
-                onPressed: () => controller.removeFromQueue(start + index),
-              ),
-              DragHandle(index: index),
-            ],
-          ),
-        );
-      },
     );
   }
 }
@@ -2436,16 +2562,12 @@ class QueueView extends ConsumerWidget {
 class _QueueTile extends ConsumerWidget {
   const _QueueTile({
     required this.item,
-    this.playing = false,
     this.onTap,
     this.trailing = const [],
     this.menu,
   });
 
   final QueueItem item;
-
-  /// Whether it is the track the player has.
-  final bool playing;
   final VoidCallback? onTap;
   final List<Widget> trailing;
 
@@ -2454,11 +2576,7 @@ class _QueueTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final moving =
-        playing && ref.watch(playbackProvider.select((state) => state.playing));
     return TrackRow(
-      current: playing,
-      playing: moving,
       leading: TrackCover(item.art),
       title: item.track.title,
       subtitle: Text(

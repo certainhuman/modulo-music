@@ -12,10 +12,12 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/silences.dart';
 import 'package:modulo/playback/stream_quality.dart';
 
 export 'package:modulo/playback/playback_engine.dart' show Repeat;
@@ -547,6 +549,9 @@ class PlaybackController extends Notifier<PlaybackState> {
     ];
     listenSelf((_, _) => _publish());
     ref.listen(levelingProvider, (_, _) => unawaited(_level()));
+    final silences = SongSilences(ref.read(levelsLibraryProvider));
+    _silences = silences;
+    ref.onDispose(silences.close);
     ref.listen(
       streamQualityProvider,
       (_, quality) => unawaited(_engine.setQuality(quality)),
@@ -1857,10 +1862,62 @@ class PlaybackController extends Notifier<PlaybackState> {
     final step = position - _position;
     _position = position;
     _keepGoingNearTheEnd(position);
+    _skipSilence(position);
     if (!local.playing || step <= Duration.zero) return;
     if (step > const Duration(seconds: 2)) return;
     _listened += step;
     _countIfHeardEnough();
+  }
+
+  // --- Silences ---------------------------------------------------------------
+
+  /// The silences of the songs around what plays here, while they are to
+  /// be skipped.
+  SongSilences? _silences;
+
+  /// The silence last skipped, and when: not again while the engine is on
+  /// its way past it.
+  ({QueueItem item, Duration to, DateTime at})? _skipped;
+
+  /// Which levels go with [item] as this device plays it: those of the
+  /// audio saved here where it plays from that, and otherwise of what the
+  /// server streams.
+  LevelsKey _levelsOf(QueueItem item) => (
+    track: item.track.id,
+    rendition: ref.read(downloadsProvider).renditionFor(item.track.id),
+  );
+
+  /// With silences skipped ([skipSilencesProvider]): in the one a song
+  /// starts or ends with, this device's playback goes on from the end of it. The silences of what plays, and
+  /// of what plays next so that it can start past its own, are found out
+  /// as they are needed.
+  void _skipSilence(Duration position) {
+    final silences = _silences;
+    final local = _local;
+    final current = local.current;
+    if (silences == null || current == null || current.isUpcoming) return;
+    if (!local.playing || !ref.read(skipSilencesProvider)) return;
+    final key = _levelsOf(current);
+    final next = local.index + 1 < local.queue.length
+        ? local.queue[local.index + 1]
+        : null;
+    final nextKey = next == null || next.isUpcoming ? null : _levelsOf(next);
+    final known = silences.of(key);
+    if (known == null || (nextKey != null && silences.of(nextKey) == null)) {
+      silences.want([key, ?nextKey]);
+    }
+    if (known == null) return;
+    final to = pastSilence(known, position);
+    if (to == null) return;
+    final now = ref.read(clockProvider)();
+    if (_skipped case final skipped?
+        when identical(skipped.item, current) &&
+            skipped.to == to &&
+            now.difference(skipped.at) < const Duration(seconds: 2)) {
+      return;
+    }
+    _skipped = (item: current, to: to, at: now);
+    unawaited(seek(to, here: true));
   }
 
   /// Once per song, near its end, makes sure something follows it: the

@@ -28,6 +28,7 @@ import 'package:modulo/widgets/account_picture.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/silences.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -81,6 +82,7 @@ class SettingsPage extends ConsumerWidget {
                           const _LevelingTile(),
                           const _StreamQualityTile(),
                           const _AutoplayTile(),
+                          const _SkipSilencesTile(),
                           const _VisualizerTile(),
                           if (!keyboard) const _SeekLyricsTile(),
                         ],
@@ -399,6 +401,23 @@ class _AutoplayTile extends ConsumerWidget {
     subtitle: const Text('Plays similar songs when the queue ends.'),
     value: ref.watch(autoplayProvider),
     onChanged: ref.read(autoplayProvider.notifier).set,
+  );
+}
+
+/// Whether a long silence at the start or the end of a song is skipped.
+class _SkipSilencesTile extends ConsumerWidget {
+  const _SkipSilencesTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
+    secondary: const Icon(Icons.fast_forward),
+    title: const Text('Skip silences'),
+    subtitle: const Text(
+      'Jumps over 3 seconds or more of silence at the start or end of a '
+      'song.',
+    ),
+    value: ref.watch(skipSilencesProvider),
+    onChanged: ref.read(skipSilencesProvider.notifier).set,
   );
 }
 

@@ -1861,13 +1861,17 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               children: [
                 arrives(
                   Padding(
-                    padding: const EdgeInsets.only(left: Space.xs),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.xs),
                     child: Row(
                       children: [
                         _CloseButton(onPressed: widget.onClose),
                         Expanded(
                           child: Center(child: _PlayingFrom(current: current)),
                         ),
+                        // As much at its other end as the way out takes at
+                        // this one, so that it is over the middle of the
+                        // cover under it.
+                        const SizedBox(width: kMinInteractiveDimension),
                       ],
                     ),
                   ),

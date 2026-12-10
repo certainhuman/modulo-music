@@ -375,6 +375,15 @@ void main() {
             tester.getCenter(_inPlayer(find.byTooltip('Pause'))).dx,
             greaterThan(width / 2),
           );
+          // What it plays from is over the middle of the cover, not off
+          // to one side of it for the way out beside it.
+          expect(
+            tester.getCenter(_inPlayer(find.textContaining('PLAYING FROM'))).dx,
+            closeTo(
+              tester.getCenter(_inPlayer(find.byType(ArtImage)).last).dx,
+              1,
+            ),
+          );
           await _showEach(tester);
         });
 

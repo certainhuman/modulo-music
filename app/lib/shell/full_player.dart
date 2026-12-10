@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -2334,6 +2333,17 @@ class _QueueViewState extends ConsumerState<QueueView> {
   /// list gives the pull to the deck, which opens with the finger.
   final _pull = DeckPull();
 
+  /// Spread, the played songs are part of the list, over what plays: it
+  /// starts scrolled to where the last few of them show, and keeps its
+  /// place as they come and go.
+  DeckScrollController? _scroll;
+
+  @override
+  void dispose() {
+    _scroll?.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final bare = widget.bare;
@@ -2348,6 +2358,15 @@ class _QueueViewState extends ConsumerState<QueueView> {
     final leaving = ModalRoute.of(context) is FullPlayerRoute
         ? () => Navigator.of(context).pop()
         : null;
+    if (widget.spread && current != null) {
+      _scroll ??= DeckScrollController(
+        rest: QueueDeck.restOffset(
+          context,
+          played: playback.index,
+          front: !bare,
+        ),
+      );
+    }
     Widget heading(String text, {Widget? action}) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
       child: Row(
@@ -2364,197 +2383,194 @@ class _QueueViewState extends ConsumerState<QueueView> {
     );
 
     return LayoutBuilder(
-      builder: (context, constraints) => Listener(
-        // A wheel turned up with the list at its top opens the deck, as a
-        // finger pulling it down does.
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent) _pull.wheeled(event.scrollDelta.dy);
-        },
-        child: NotificationListener<ScrollUpdateNotification>(
-          // Scrolled down by a wheel, where no finger drags it, the open
-          // deck closes too.
-          onNotification: (note) {
-            if (note.depth == 0) _pull.scrolled();
-            if (note.depth == 0 &&
-                note.dragDetails == null &&
-                (note.scrollDelta ?? 0) > 0) {
-              _pull.scrolledDown();
-            }
-            return false;
-          },
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              ReorderableListView.builder(
-                // Dragged even where it is too short to scroll, as a list is when it
-                // is given no physics: a drag on it is never the player's.
-                physics: bare
-                    ? null
-                    : DeckPullPhysics(
-                        _pull,
-                        parent: const AlwaysScrollableScrollPhysics(),
-                      ),
-                buildDefaultDragHandles: false,
-                header: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // What plays as a card, what played stacked behind it; not beside
-                    // the track set large, which is what plays already.
-                    if (current != null)
-                      QueueDeck(
-                        leaving: leaving,
-                        pull: _pull,
-                        viewport: constraints.maxHeight,
-                        spread: widget.spread,
-                        front: !bare,
-                      ),
-                    if (bare)
-                      if (widget.heading case final heading?)
-                        Padding(
-                          // Clear of the played songs over it.
-                          padding: EdgeInsets.only(
-                            top: playback.index > 0 ? Space.md : 0,
-                          ),
-                          child: heading,
+      builder: (context, constraints) =>
+          NotificationListener<ScrollUpdateNotification>(
+            // Scrolled down by a wheel, where no finger drags it, the open
+            // deck closes too.
+            onNotification: (note) {
+              if (note.depth == 0 &&
+                  note.dragDetails == null &&
+                  (note.scrollDelta ?? 0) > 0) {
+                _pull.scrolledDown();
+              }
+              return false;
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ReorderableListView.builder(
+                  scrollController: _scroll,
+                  // Dragged even where it is too short to scroll, as a list is when it
+                  // is given no physics: a drag on it is never the player's.
+                  physics: bare
+                      ? null
+                      : DeckPullPhysics(
+                          _pull,
+                          parent: const AlwaysScrollableScrollPhysics(),
                         ),
-                    if (playback.radio case final station?)
-                      _StationLine(
-                        station: station,
-                        onStop: controller.stopRadio,
-                      ),
-                    if (!bare)
-                      heading(
-                        'Up next',
-                        action: upNext.isEmpty
-                            ? null
-                            : OutlinedButton(
-                                onPressed: controller.clearUpNext,
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(0, 32),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
+                  buildDefaultDragHandles: false,
+                  header: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // What plays as a card, what played stacked behind it; not beside
+                      // the track set large, which is what plays already.
+                      if (current != null)
+                        QueueDeck(
+                          leaving: leaving,
+                          pull: _pull,
+                          viewport: constraints.maxHeight,
+                          spread: widget.spread,
+                          front: !bare,
+                        ),
+                      if (bare)
+                        if (widget.heading case final heading?)
+                          Padding(
+                            // Clear of the played songs over it.
+                            padding: EdgeInsets.only(
+                              top: playback.index > 0 ? Space.md : 0,
+                            ),
+                            child: heading,
+                          ),
+                      if (playback.radio case final station?)
+                        _StationLine(
+                          station: station,
+                          onStop: controller.stopRadio,
+                        ),
+                      if (!bare)
+                        heading(
+                          'Up next',
+                          action: upNext.isEmpty
+                              ? null
+                              : OutlinedButton(
+                                  onPressed: controller.clearUpNext,
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(0, 32),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
                                   ),
+                                  child: const Text('Clear'),
                                 ),
-                                child: const Text('Clear'),
+                        ),
+                      if (upNext.isEmpty)
+                        // Out of the way of a played song carried here, which
+                        // goes where it was.
+                        ValueListenableBuilder<DeckCarry?>(
+                          valueListenable: _pull.carrying,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                            child: Text(
+                              playback.radio != null
+                                  ? 'More radio songs are coming.'
+                                  : 'Empty. Add songs with Play next, Add to queue '
+                                        'or Start radio.',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
                               ),
+                            ),
+                          ),
+                          builder: (context, carry, child) {
+                            final shown = carry?.to == null
+                                ? child!
+                                : const SizedBox(width: double.infinity);
+                            // An animation of no length cannot be laid out.
+                            if (Motion.reduced(context)) return shown;
+                            return AnimatedSize(
+                              duration: Motion.hover,
+                              alignment: Alignment.topCenter,
+                              child: shown,
+                            );
+                          },
+                        ),
+                      // Closing as the first of what was next rises to play,
+                      // so that the rest glide up after it.
+                      ValueListenableBuilder<double>(
+                        valueListenable: _pull.gap,
+                        builder: (context, gap, _) => SizedBox(height: gap),
                       ),
-                    if (upNext.isEmpty)
-                      // Out of the way of a played song carried here, which
-                      // goes where it was.
-                      ValueListenableBuilder<DeckCarry?>(
-                        valueListenable: _pull.carrying,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                          child: Text(
-                            playback.radio != null
-                                ? 'More radio songs are coming.'
-                                : 'Empty. Add songs with Play next, Add to queue '
-                                      'or Start radio.',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
+                    ],
+                  ),
+                  // Where one carried out of the deck goes, past the last.
+                  footer: UpNextEnd(pull: _pull),
+                  itemCount: upNext.length,
+                  // `to` is the place among the rows once the dragged one is lifted
+                  // out, which is how the controller counts it too.
+                  onReorderItem: (from, to) =>
+                      controller.moveInQueue(start + from, start + to),
+                  itemBuilder: (context, index) {
+                    final item = upNext[index];
+                    return Dismissible(
+                      key: ObjectKey(item),
+                      direction: DismissDirection.endToStart,
+                      background: ColoredBox(
+                        color: theme.colorScheme.errorContainer,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 24),
+                            child: Icon(
+                              Icons.remove_circle_outline,
+                              color: theme.colorScheme.onErrorContainer,
                             ),
                           ),
                         ),
-                        builder: (context, carry, child) {
-                          final shown = carry?.to == null
-                              ? child!
-                              : const SizedBox(width: double.infinity);
-                          // An animation of no length cannot be laid out.
-                          if (Motion.reduced(context)) return shown;
-                          return AnimatedSize(
-                            duration: Motion.hover,
-                            alignment: Alignment.topCenter,
-                            child: shown,
-                          );
-                        },
                       ),
-                    // Closing as the first of what was next rises to play,
-                    // so that the rest glide up after it.
-                    ValueListenableBuilder<double>(
-                      valueListenable: _pull.gap,
-                      builder: (context, gap, _) => SizedBox(height: gap),
-                    ),
-                  ],
-                ),
-                // Where one carried out of the deck goes, past the last.
-                footer: UpNextEnd(pull: _pull),
-                itemCount: upNext.length,
-                // `to` is the place among the rows once the dragged one is lifted
-                // out, which is how the controller counts it too.
-                onReorderItem: (from, to) =>
-                    controller.moveInQueue(start + from, start + to),
-                itemBuilder: (context, index) {
-                  final item = upNext[index];
-                  return Dismissible(
-                    key: ObjectKey(item),
-                    direction: DismissDirection.endToStart,
-                    background: ColoredBox(
-                      color: theme.colorScheme.errorContainer,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 24),
-                          child: Icon(
-                            Icons.remove_circle_outline,
-                            color: theme.colorScheme.onErrorContainer,
-                          ),
+                      onDismissed: (_) =>
+                          controller.removeFromQueue(start + index),
+                      child: UpNextSlot(
+                        pull: _pull,
+                        index: start + index,
+                        child: _QueueTile(
+                          item: item,
+                          onTap: () => controller.jumpTo(start + index),
+                          menu: (context) => [
+                            ...queuedSongMenu(
+                              context,
+                              ref,
+                              item,
+                              leaving: leaving,
+                            ),
+                            const MenuDivider(),
+                            MenuAction(
+                              'Remove from the queue',
+                              () => controller.removeFromQueue(start + index),
+                              icon: Icons.remove_circle_outline,
+                            ),
+                          ],
+                          trailing: [
+                            IconButton(
+                              tooltip: 'Remove from the queue',
+                              icon: const Icon(Icons.close),
+                              onPressed: () =>
+                                  controller.removeFromQueue(start + index),
+                            ),
+                            DragHandle(index: index),
+                          ],
                         ),
                       ),
-                    ),
-                    onDismissed: (_) =>
-                        controller.removeFromQueue(start + index),
-                    child: UpNextSlot(
-                      pull: _pull,
-                      index: start + index,
-                      child: _QueueTile(
-                        item: item,
-                        onTap: () => controller.jumpTo(start + index),
-                        menu: (context) => [
-                          ...queuedSongMenu(
-                            context,
-                            ref,
-                            item,
-                            leaving: leaving,
-                          ),
-                          const MenuDivider(),
-                          MenuAction(
-                            'Remove from the queue',
-                            () => controller.removeFromQueue(start + index),
-                            icon: Icons.remove_circle_outline,
-                          ),
-                        ],
-                        trailing: [
-                          IconButton(
-                            tooltip: 'Remove from the queue',
-                            icon: const Icon(Icons.close),
-                            onPressed: () =>
-                                controller.removeFromQueue(start + index),
-                          ),
-                          DragHandle(index: index),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-              // A played song carried out of the deck, as the row it is to be.
-              DeckCarryLayer(
-                pull: _pull,
-                row: (item) => _QueueTile(
-                  item: item,
-                  trailing: [
-                    IconButton(icon: const Icon(Icons.close), onPressed: () {}),
-                    const Padding(
-                      padding: EdgeInsets.all(8),
-                      child: Icon(Icons.drag_handle),
-                    ),
-                  ],
+                    );
+                  },
                 ),
-              ),
-            ],
+                // A played song carried out of the deck, as the row it is to be.
+                DeckCarryLayer(
+                  pull: _pull,
+                  row: (item) => _QueueTile(
+                    item: item,
+                    trailing: [
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () {},
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: Icon(Icons.drag_handle),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
     );
   }
 }

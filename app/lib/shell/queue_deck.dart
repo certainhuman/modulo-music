@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show PointerDeviceKind, lerpDouble;
+import 'dart:ui' show PointerDeviceKind, clampDouble, lerpDouble;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
@@ -29,11 +29,15 @@ import 'package:modulo/widgets/set_large.dart';
 /// [DeckPull]). Open, a card tapped plays from there.
 ///
 /// Held on a phone, the stack lifts so that each card shows its name and
-/// when it played; let go on one, and it plays from there. Where a mouse
-/// points rather than a finger holds, the stack is [spread] like that
-/// always, and nothing moves for the pointer being over it: a card is
-/// clicked to play from it, and the count over the stack opens the deck,
-/// as turning a wheel up at the top of the list does.
+/// when it played; let go on one, and it plays from there.
+///
+/// Where a mouse points rather than a finger holds, the deck is [spread]:
+/// nothing opens or closes. Every played song is a card over what plays,
+/// each showing its name and when it played, and they are part of the
+/// list: it rests with the last three showing (see [restOffset] and
+/// [DeckScrollController]), and scrolled up, a wheel's turn at a time as
+/// anything is scrolled, the ones before them come into view. A card is
+/// clicked to play from it, and nothing moves for being pointed at.
 ///
 /// A played song is carried out of the deck to play again: dragged with a
 /// mouse, by its handle in the open deck, or slid down out of the held
@@ -56,10 +60,34 @@ class QueueDeck extends ConsumerStatefulWidget {
   /// the last of them whole, over whatever heads what is next.
   final bool front;
 
-  /// For a mouse: the stack shows each card's name and when it played
-  /// without being held, and each is clicked, dragged and has its menu as
-  /// a row would.
+  /// For a mouse: every played song is a card over what plays, showing
+  /// its name and when it played without being held, and each is clicked,
+  /// dragged and has its menu as a row would. They are scrolled to, and
+  /// nothing opens.
   final bool spread;
+
+  /// How far down a list a [spread] deck heads rests, with [played] songs
+  /// behind what plays: the last three of them showing over it, and an
+  /// edge of the one before, to say there are more above.
+  static double restOffset(
+    BuildContext context, {
+    required int played,
+    bool front = true,
+  }) {
+    final shown = math.min(played, _QueueDeckState._spreadShown);
+    if (shown <= _QueueDeckState._shown) return 0;
+    final large = SetLarge.of(context);
+    final strip = 2 * _edgeFor(MediaQuery.textScalerOf(context));
+    return (front ? Space.sm : 0) +
+        (played > shown ? _QueueDeckState._earlier : 0) +
+        _QueueDeckState._spreadRoom * large +
+        (shown - _QueueDeckState._shown) * strip -
+        _QueueDeckState._peek;
+  }
+
+  /// How much of a stacked card shows over the next, at rest.
+  static double _edgeFor(TextScaler scaler) =>
+      math.max(20.0, scaler.scale(14) + 6);
 
   /// Puts the player away, for a menu's entry that goes to another page.
   final VoidCallback? leaving;
@@ -99,13 +127,6 @@ class DeckPull {
   /// The list was scrolled down some other way than by a finger on it, as
   /// by a mouse's wheel: the deck closes.
   void scrolledDown() => _deck?._scrolledDown();
-
-  /// The list moved, however it was moved.
-  void scrolled() => _deck?._scrolled();
-
-  /// A wheel was turned over the list, by [dy] down: turned up with the
-  /// list at its top already, the deck opens.
-  void wheeled(double dy) => _deck?._wheeled(dy);
 
   /// A played song picked up out of the deck: where it would go among what
   /// is next, for the rows there to part around it.
@@ -427,6 +448,66 @@ class _DeckCarryLayerState extends State<DeckCarryLayer> {
   );
 }
 
+/// What scrolls a list headed by a spread [QueueDeck]: it starts at
+/// [rest], no further than the list goes, and stays where it is as the
+/// played songs over what plays come and go.
+class DeckScrollController extends ScrollController {
+  DeckScrollController({required double rest})
+    : super(initialScrollOffset: rest, keepScrollOffset: false);
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _DeckScrollPosition(
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    keepScrollOffset: keepScrollOffset,
+    oldPosition: oldPosition,
+    debugLabel: debugLabel,
+  );
+}
+
+class _DeckScrollPosition extends ScrollPositionWithSingleContext {
+  _DeckScrollPosition({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+    super.debugLabel,
+  });
+
+  /// Moved to keep its place, or not laid out yet: it is to be within the
+  /// list once that is known, at once and with no springing back to it.
+  bool _settles = true;
+
+  /// What is over what plays grew by [by]: scrolled as much further, what
+  /// is on screen stays where it is.
+  void keepPlace(double by) {
+    if (!hasPixels || by == 0) return;
+    correctBy(by);
+    _settles = true;
+  }
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    if (_settles && hasPixels) {
+      _settles = false;
+      final within = clampDouble(pixels, minScrollExtent, maxScrollExtent);
+      if (within != pixels) {
+        correctPixels(within);
+        super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+        // Laid out for where it was: to be laid out again for where it is.
+        return false;
+      }
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+}
+
 /// A list's scrolling with a [QueueDeck] at its head: dragged at its top,
 /// it gives the drag to the deck, to open or to close, with nothing
 /// stretching or glowing meanwhile.
@@ -542,12 +623,18 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
   int? _over;
   bool _held = false;
 
-  /// When the list last moved: a wheel turned up to its top is not one
-  /// turned up at its top.
-  DateTime? _scrolledAt;
+  /// Spread: how far down the deck what plays is, as it was last laid
+  /// out. Where that changes, the list is scrolled by as much, so that
+  /// what is on screen stays where it is while the played songs over it
+  /// come and go.
+  double? _aboveWas;
 
-  /// How far the stack is lifted: all the way, where it is spread.
-  double get _lifted => widget.spread ? 1 : _lift.value;
+  /// Spread: how many played songs are drawn until more are asked for,
+  /// how much room is over them, and how much of the fourth back shows at
+  /// the top of the list as it rests.
+  static const _spreadShown = 60;
+  static const _spreadRoom = 8.0;
+  static const _peek = 10.0;
 
   /// How many more played songs are drawn than fit with what plays on
   /// screen: asked for, a lot at a time.
@@ -567,9 +654,6 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
   /// the open deck.
   static const _top = 8.0;
 
-  /// Spread, more: what opens the deck sits there, clear of the cards'
-  /// words.
-  double get _room => widget.spread ? 18 : _top;
   static const _heading = 44.0;
   static const _earlier = 36.0;
 
@@ -713,15 +797,24 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
     final layer = pull._layer?._rect;
     final aside =
         layer != null && (at.dx < layer.left - 80 || at.dx > layer.right + 80);
+    // By where the pointer is, which may be past where the row can be
+    // drawn: under the last of the list, it goes after the last.
+    final under = math.max(where.dy, at.dy);
     _carryPlace = where.dy > foot && !aside
-        ? pull._placeAt(where.dy) ?? ref.read(playbackProvider).queue.length
+        ? pull._placeAt(under) ?? ref.read(playbackProvider).queue.length
         : null;
     pull.carrying.value = DeckCarry(to: _carryPlace, room: room);
     _carryDrawn();
-    // Held at an end of the list, the list scrolls under it.
-    _scroller?.startAutoScrollIfNecessary(
-      Rect.fromCenter(center: at, width: 1, height: room),
-    );
+    // Held at an end of the list, the list scrolls under it: once it is
+    // under what plays, not while it is still among the played songs,
+    // which are at the list's top.
+    if (where.dy > foot) {
+      _scroller?.startAutoScrollIfNecessary(
+        Rect.fromCenter(center: at, width: 1, height: room),
+      );
+    } else {
+      _scroller?.stopAutoScroll();
+    }
   }
 
   /// Says where what is carried is to be drawn.
@@ -855,7 +948,7 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
     _carryEnded();
     if (!Motion.reduced(context)) _hole.reverse(from: 1);
     // The last of them gone, there is no deck to be open.
-    if (_count == 1 && _hidden == 0) _settle(false);
+    if (_count == 1 && _hidden == 0 && !widget.spread) _settle(false);
     // Counted as the queue is with it taken out: it is from before there.
     ref.read(playbackProvider.notifier).moveInQueue(entry.index, to - 1);
   }
@@ -927,31 +1020,18 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
   }
 
   void _scrolledDown() {
-    // Not as the list scrolls under a card carried out of it.
-    if (_carried != null) return;
+    // Spread, a list is only scrolled. Nor as it scrolls under a card
+    // carried out of it.
+    if (widget.spread || _carried != null) return;
     if (_open && _fits && _from == null) _settle(false);
   }
 
-  void _scrolled() => _scrolledAt = ref.read(clockProvider)();
-
-  void _wheeled(double dy) {
-    if (dy >= 0 || !_takes || !_stacked || _carried != null) return;
-    final position = Scrollable.maybeOf(context)?.position;
-    if (position == null || position.pixels > position.minScrollExtent) return;
-    // Not as the last of a scroll up to the top.
-    final moved = _scrolledAt;
-    if (moved != null &&
-        ref.read(clockProvider)().difference(moved) <
-            const Duration(milliseconds: 300)) {
-      return;
-    }
-    _settle(true);
-  }
-
   void _play(int index) {
-    setState(() => _over = null);
-    _lift.value = 0;
-    _settle(false);
+    if (!widget.spread) {
+      setState(() => _over = null);
+      _lift.value = 0;
+      _settle(false);
+    }
     ref.read(playbackProvider.notifier).jumpTo(index);
   }
 
@@ -977,7 +1057,22 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
       math.max(58.0, scaler.scale(34) + 24),
       58 * SetLarge.of(context),
     );
-    final edge = math.max(20.0, scaler.scale(14) + 6);
+    final edge = QueueDeck._edgeFor(scaler);
+    final controller = ref.read(playbackProvider.notifier);
+    final now = ref.read(clockProvider)();
+    String? agoOf(QueueItem item) => switch (controller.beganAt(item)) {
+      final at? => agoInWords(now.difference(at)),
+      null => null,
+    };
+    if (widget.spread) {
+      return _spread(
+        current: current,
+        all: all,
+        frontHeight: frontHeight,
+        strip: edge * 2,
+        agoOf: agoOf,
+      );
+    }
     // As many as leave what plays on screen, with a little of what is next.
     final room =
         (widget.viewport ?? double.infinity) -
@@ -995,21 +1090,11 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
     _hidden = hidden;
     final above = _heading + (hidden > 0 ? _earlier : 0);
     final openTop = above + count * (row + 6);
-    _span = math.max(
-      1,
-      openTop - (_room + edges * (widget.spread ? edge * 2 : edge)),
-    );
+    _span = math.max(1, openTop - (_top + edges * edge));
     _takes = count > 0;
     _fits =
         Space.sm + openTop + frontHeight <=
         (widget.viewport ?? double.infinity);
-    final controller = ref.read(playbackProvider.notifier);
-    final now = ref.read(clockProvider)();
-    String? agoOf(QueueItem item) => switch (controller.beganAt(item)) {
-      final at? => agoInWords(now.difference(at)),
-      null => null,
-    };
-
     // Set large, as the list it heads is: what is not words is larger too.
     final large = SetLarge.of(context);
     final headRoom = widget.front ? Space.sm : 0.0;
@@ -1019,7 +1104,7 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
         animation: Listenable.merge([_fan, _lift, _shift, _hole]),
         builder: (context, _) {
           final t = _fan.value;
-          final lift = _lifted;
+          final lift = _lift.value;
           final stackedEdge = lerpDouble(edge, edge * 2, lift)!;
           final insetBy = lerpDouble(10, 4, lift)!;
           // A song going behind, or coming forward: every card is a step
@@ -1037,7 +1122,7 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
           final open = _open;
           final openNow = openTop + (_holeShrank ? holeRoom : 0);
           // With nothing behind what plays, no room is kept over it.
-          final room = _room * large;
+          final room = _top * large;
           final top = count == 0 ? room * math.max(toGo, hole) : room;
           // Where a card [depth] back in the stack is: 0 is what plays.
           double topAt(double depth) =>
@@ -1054,9 +1139,7 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
           _nowFoot = headRoom + nowTop + frontHeight;
           final ghost = _shiftGhost;
 
-          // Spread, a card of the stack is clicked and dragged as one of
-          // the open deck is.
-          final plays = open || (widget.spread && stacked);
+          final plays = open;
 
           Widget card(int place) {
             final entry = played[place];
@@ -1255,7 +1338,7 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
                         ? front
                         : Opacity(opacity: 1 - toGo, child: front),
                   ),
-                if (stacked && count > 0 && !widget.spread)
+                if (stacked && count > 0)
                   Positioned(
                     top: 0,
                     left: 0,
@@ -1268,26 +1351,222 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
                       total: all.length,
                     ),
                   ),
-                // How many more there are; and, spread, what opens them.
-                if (stacked &&
-                    way == 0 &&
-                    hole == 0 &&
-                    (widget.spread ? count > 0 : all.length > edges))
+                // How many more there are.
+                if (stacked && way == 0 && hole == 0 && all.length > edges)
                   Positioned(
                     top: 0,
-                    right: edges * (widget.spread ? insetBy : 10.0) + Space.md,
-                    child: widget.spread
-                        ? _Count(
-                            all.length - edges,
-                            total: all.length,
-                            onOpen: () => _settle(true),
-                          )
-                        : IgnorePointer(child: _Count(all.length - edges)),
+                    right: edges * 10.0 + Space.md,
+                    child: IgnorePointer(child: _Count(all.length - edges)),
                   ),
               ],
             ),
           );
         },
+      ),
+    );
+  }
+
+  /// Keeps what is on screen where it is as what is over what plays comes
+  /// to [above] of the deck: the list is scrolled by as much as that grew.
+  void _keepPlace(double above) {
+    final was = _aboveWas;
+    _aboveWas = above;
+    if (was == null || was == above) return;
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position is _DeckScrollPosition) position.keepPlace(above - was);
+  }
+
+  /// The deck for a mouse: every played song a card over what plays, the
+  /// oldest at the top, none of it opening or closing. A song that ends
+  /// comes out from under what plays as the cards before it go up, and one
+  /// gone back to goes under it again; one carried out leaves a place that
+  /// closes. The list keeps its place through all of it ([_keepPlace]).
+  Widget _spread({
+    required QueueItem current,
+    required List<_Played> all,
+    required double frontHeight,
+    required double strip,
+    required String? Function(QueueItem item) agoOf,
+  }) {
+    final large = SetLarge.of(context);
+    final headRoom = widget.front ? Space.sm : 0.0;
+    final hidden = math.max(0, all.length - _spreadShown - _extra);
+    final played = all.sublist(hidden);
+    final count = played.length;
+    _count = count;
+    _hidden = hidden;
+    // Nothing of it is pulled open.
+    _takes = false;
+    _fits = true;
+    final earlier = hidden > 0 ? _earlier : 0.0;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(Space.md, headRoom, Space.md, 0),
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: Listenable.merge([_shift, _hole]),
+          builder: (context, _) {
+            final way = _shiftWay;
+            final toGo = _toGo;
+            final hole = _holeToGo;
+            final ghost = _shiftGhost;
+            // Each card's place, and how much of it is there: all of it
+            // but for one coming out from under what plays, one going back
+            // under it, and where one was carried out.
+            final slots = <({_Played? entry, QueueItem? item, double part})>[];
+            var holed = hole == 0;
+            for (var place = 0; place < count; place++) {
+              final entry = played[place];
+              if (!holed && entry.index >= _holeAt) {
+                slots.add((entry: null, item: null, part: hole));
+                holed = true;
+              }
+              final double part;
+              if (way == 1 && place == count - 1) {
+                part = 1 - toGo;
+              } else if (hole > 0 && !_holeShrank && place == 0) {
+                // One more than were drawn, in for the one carried out.
+                part = 1 - hole;
+              } else {
+                part = 1;
+              }
+              slots.add((entry: entry, item: entry.item, part: part));
+            }
+            if (!holed) slots.add((entry: null, item: null, part: hole));
+            if (way == -1 && toGo > 0) {
+              slots.add((entry: null, item: current, part: toGo));
+            }
+            final parts = slots.fold<double>(0, (sum, slot) => sum + slot.part);
+            // With nothing behind what plays, no room is kept over it.
+            final room = _spreadRoom * large * math.min(1.0, parts);
+            final nowTop = earlier + room + parts * strip;
+            _nowFoot = headRoom + nowTop + frontHeight;
+            _keepPlace(headRoom + nowTop);
+            if (slots.isEmpty && way == 0) {
+              return widget.front
+                  ? SizedBox(
+                      height: frontHeight,
+                      child: _NowCard(item: current, leaving: widget.leaving),
+                    )
+                  : const SizedBox.shrink();
+            }
+            // With no card in front of them, the nearest is the front.
+            final lead = widget.front ? 0.0 : 1.0;
+            final cards = <Widget>[];
+            var top = earlier + room;
+            var behind = parts;
+            for (final slot in slots) {
+              // How far back it is: 1 just behind what plays.
+              behind -= slot.part;
+              final depth = behind + 1;
+              final entry = slot.entry;
+              final item = slot.item;
+              if (item != null) {
+                final inset = (depth - lead).clamp(0.0, _shown.toDouble()) * 4;
+                final carried = identical(_carried?.item, item);
+                cards.add(
+                  Positioned(
+                    key: ValueKey(entry?.index ?? -1),
+                    top: top,
+                    left: inset,
+                    right: inset,
+                    // Its edge, and on under the next card's corners: all
+                    // of it, where nothing is in front of it.
+                    height: widget.front
+                        ? strip + 30
+                        : strip + 14 * (depth - 1).clamp(0.0, 1.0),
+                    child: Opacity(
+                      opacity:
+                          (carried ? 0.35 : 1) *
+                          (entry == null ? toGo : 1) *
+                          (widget.front ? 1 : slot.part.clamp(0.0, 1.0)),
+                      child: _DeckCard(
+                        item: item,
+                        open: 0,
+                        lift: 1,
+                        depth: depth.clamp(0.0, _shown.toDouble()),
+                        over: false,
+                        ago: agoOf(item),
+                        onTap: entry == null ? null : () => _play(entry.index),
+                        menu: entry == null
+                            ? null
+                            : (context) => queuedSongMenu(
+                                context,
+                                ref,
+                                item,
+                                leaving: widget.leaving,
+                              ),
+                        onCarry: entry == null || widget.pull == null
+                            ? null
+                            : (at, from) => _carry(entry, at, from),
+                        onCarryTo: _carryTo,
+                        onDrop: _drop,
+                      ),
+                    ),
+                  ),
+                );
+              }
+              top += slot.part * strip;
+            }
+            return SizedBox(
+              height: nowTop + frontHeight,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  if (hidden > 0)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: _earlier,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () => setState(() => _extra += _step),
+                          child: Text(
+                            'Show ${math.min(hidden, _step)} earlier',
+                          ),
+                        ),
+                      ),
+                    ),
+                  // Oldest first, so that each is over the one before.
+                  ...cards,
+                  if (widget.front) ...[
+                    // What was playing, fading where it was as the next
+                    // comes up in its place; or going down to the head of
+                    // what is next as one comes forward.
+                    if (ghost != null && toGo > 0)
+                      Positioned(
+                        top: way == 1
+                            ? nowTop
+                            : nowTop + (1 - toGo) * (frontHeight + 48),
+                        left: 0,
+                        right: 0,
+                        height: frontHeight,
+                        child: IgnorePointer(
+                          child: Opacity(
+                            opacity: toGo,
+                            child: _NowGhost(item: ghost, height: frontHeight),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      top: way == 1
+                          ? nowTop + toGo * frontHeight * 0.9
+                          : nowTop,
+                      left: 0,
+                      right: 0,
+                      height: frontHeight,
+                      child: Opacity(
+                        opacity: way == 0 ? 1 : 1 - toGo,
+                        child: _NowCard(item: current, leaving: widget.leaving),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1765,62 +2044,15 @@ class _NowGhost extends ConsumerWidget {
   }
 }
 
-/// How many more played songs there are than show as edges. Given
-/// [onOpen], it is what a mouse opens the deck with: [total] is how many
-/// played songs that shows.
+/// How many more played songs there are than show as edges.
 class _Count extends StatelessWidget {
-  const _Count(this.more, {this.total = 0, this.onOpen});
+  const _Count(this.more);
 
   final int more;
-  final int total;
-  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
     final colors = ModuloColors.of(context);
-    final style = Theme.of(context).textTheme.labelSmall
-        ?.copyWith(color: colors.textSecondary, fontWeight: FontWeight.w700);
-    if (onOpen != null) {
-      final shape = StadiumBorder(
-        side: BorderSide(color: colors.panel, width: 2),
-      );
-      // A node of its own, for what the tooltip shows to hang from.
-      return Semantics(
-        container: true,
-        button: true,
-        label: total == 1 ? '1 played song' : '$total played songs',
-        hint: 'show them',
-        onTap: onOpen,
-        child: Tooltip(
-          message: 'Show played songs',
-          child: ExcludeSemantics(
-            child: Material(
-              color: colors.selected,
-              shape: shape,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onOpen,
-                customBorder: shape,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(more > 0 ? 8 : 4, 2, 4, 2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (more > 0) Text('+$more', style: style),
-                      Icon(
-                        Icons.expand_more,
-                        size: 18 * SetLarge.of(context),
-                        color: colors.textSecondary,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
     return Container(
       height: 20,
       constraints: const BoxConstraints(minWidth: 26),

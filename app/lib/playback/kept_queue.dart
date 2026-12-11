@@ -8,6 +8,7 @@ import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -93,9 +94,10 @@ class KeptQueue {
         return;
       }
       final controller = _ref.read(playbackProvider.notifier);
-      // Which tracks are saved here, to play from the device without the
-      // server.
+      // Which tracks are saved or kept here, to play from the device
+      // without the server.
       await _ref.read(downloadsProvider.notifier).ready;
+      await _ref.read(songCacheProvider.notifier).ready;
       // Something played meanwhile, or the sign-in changed: that wins.
       if (controller.localState.queue.isNotEmpty || _account() != account) {
         return;

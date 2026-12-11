@@ -1,4 +1,5 @@
 import 'package:modulo/playback/stream_quality.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:web/web.dart' as web;
 
 /// In a web browser, the player fetches straight from the server: the
@@ -6,9 +7,13 @@ import 'package:web/web.dart' as web;
 ///
 /// With nothing between to time how fast songs arrive, Auto is High here.
 /// A browser that cannot play the Opus the server converts to is sent
-/// songs as they are, whatever the quality.
+/// songs as they are, whatever the quality. Nothing between sees the server
+/// go, either: the player's own failures say so.
 class StreamAddresses {
-  StreamAddresses(this.quality);
+  StreamAddresses(
+    this.quality, {
+    void Function(ServerUnreachableException error)? onUnreachable,
+  });
 
   final QualityPolicy quality;
 

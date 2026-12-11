@@ -7,11 +7,17 @@ import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/player_backend.dart';
 import 'package:modulo/playback/stream_addresses.dart';
 import 'package:modulo/playback/stream_quality.dart';
+import 'package:modulo/server/server_api.dart' show ServerUnreachableException;
 
 /// Plays audio through media_kit, which wraps libmpv on every platform but
 /// the web, where it plays through the browser's own media element.
+///
+/// It asks for songs at the most kbps [quality] says, and tells
+/// [onUnreachable] when the server could not be reached for one, as any
+/// request does.
 class MediaKitEngine implements PlaybackEngine {
-  MediaKitEngine() {
+  MediaKitEngine({QualityPolicy? quality, this.onUnreachable})
+    : quality = quality ?? QualityPolicy() {
     // Skipping or pausing before the sound starts is no error.
     allowInterruptedPlay(_player);
     // Opens the next track before the current one ends, so one that has to
@@ -57,7 +63,9 @@ class MediaKitEngine implements PlaybackEngine {
 
   /// The most kbps songs are asked for at, as the person's streaming
   /// quality and the connection say.
-  final quality = QualityPolicy();
+  final QualityPolicy quality;
+
+  final void Function(ServerUnreachableException error)? onUnreachable;
 
   /// The addresses given to libmpv of files the server keeps: only those
   /// can be sent at fewer kbps.
@@ -99,7 +107,10 @@ class MediaKitEngine implements PlaybackEngine {
   /// device that keeps its connections to the server open, because libmpv
   /// opens a new one for every jump within a file, and opening a file
   /// takes several.
-  late final _addresses = StreamAddresses(quality);
+  late final _addresses = StreamAddresses(
+    quality,
+    onUnreachable: (error) => onUnreachable?.call(error),
+  );
 
   /// What libmpv is to open for [url].
   Future<Media> _media(

@@ -12,6 +12,7 @@ import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/network_changes.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
@@ -67,6 +68,9 @@ const rememberedAdmin = '{"id":"user-1","username":"admin","is_admin":true}';
 /// With [browser] it runs as the web app does, with the token in the
 /// browser's cookie rather than in the app's token store. [overrides] go
 /// last, for what else a test needs of the device it runs on.
+///
+/// Songs are kept ahead of playing (see `SongCache`) only with
+/// [keepUpcomingSongs], so that what other tests play streams as it did.
 Future<TestApp> pumpApp(
   WidgetTester tester,
   Size size, {
@@ -82,6 +86,7 @@ Future<TestApp> pumpApp(
   String deviceName = 'test device',
   List<Override> overrides = const [],
   LibraryView? libraryView = LibraryView.albums,
+  bool keepUpcomingSongs = false,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -153,6 +158,8 @@ Future<TestApp> pumpApp(
           cookieSessionProvider.overrideWithValue(true),
           downloadsAvailableProvider.overrideWithValue(false),
         ],
+        if (!keepUpcomingSongs)
+          songCacheLimitProvider.overrideWith(_NoSongsKept.new),
         ...overrides,
       ],
       child: const ModuloApp(),
@@ -373,6 +380,12 @@ Finder get pageList => find
       ),
     )
     .first;
+
+/// No room for songs kept ahead, whatever the setting says.
+class _NoSongsKept extends SongCacheLimit {
+  @override
+  int build() => 0;
+}
 
 class _FoldedSidebar extends SidebarLayoutNotifier {
   @override

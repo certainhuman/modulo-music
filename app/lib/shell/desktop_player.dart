@@ -440,7 +440,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
       ref.listen(lyricsProvider(current.track.id), (_, _) => _aim());
     }
     final failed = ref.watch(
-      playbackProvider.select((state) => state.error != null),
+      playbackProvider.select((state) => state.notice != null),
     );
     // Whether the bars along the foot can show: they have a band of their
     // own then, whatever of them the song has just now.
@@ -1023,7 +1023,9 @@ class _Names extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final error = ref.watch(playbackProvider.select((state) => state.error));
+    final (notice, failure) = ref.watch(
+      playbackProvider.select((state) => (state.notice, state.error != null)),
+    );
     final middle = centered > 0.5;
     return Align(
       alignment: Alignment(centered - 1, -1),
@@ -1050,12 +1052,15 @@ class _Names extends ConsumerWidget {
               ),
               onOpen: () => Navigator.of(context).pop(),
             ),
-            if (error != null) ...[
+            // Why it could not play, or that it waits for the server.
+            if (notice != null) ...[
               const SizedBox(height: Space.sm),
               Text(
-                'Could not play: $error',
+                notice,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
+                  color: failure
+                      ? theme.colorScheme.error
+                      : ModuloColors.of(context).textSecondary,
                 ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,

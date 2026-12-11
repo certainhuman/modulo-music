@@ -11,7 +11,8 @@ import 'package:modulo/server/models.dart' show Json;
 /// Documents are the server's own JSON, saved as received. Audio is one file
 /// per track, named after the track's ID. A download in progress is a
 /// `.part` file, named after the track and the rendition, kept until it is
-/// complete even if the app closes in between.
+/// complete even if the app closes in between. Songs kept only to play
+/// next or played lately are in a folder of their own.
 class FileOfflineStore implements OfflineStore {
   FileOfflineStore(this.root);
 
@@ -20,6 +21,9 @@ class FileOfflineStore implements OfflineStore {
 
   Directory get _documents => Directory('${root.path}/documents');
   Directory get _audio => Directory('${root.path}/audio');
+
+  /// Songs kept to play next or played lately: see [cacheAudio].
+  Directory get _cached => Directory('${root.path}/cached');
 
   /// Pictures read lately, trimmed now and then.
   Directory get _art => Directory('${root.path}/art/cache');
@@ -328,6 +332,92 @@ class FileOfflineStore implements OfflineStore {
     return total;
   }
 
+  /// The track a file kept by [cacheAudio] is of, by its name, up to its
+  /// extension; `null` for one still being written.
+  static String? _cachedTrackOf(String name) {
+    if (name.endsWith('.tmp')) return null;
+    final end = name.lastIndexOf('.');
+    return end > 0 ? Uri.decodeComponent(name.substring(0, end)) : null;
+  }
+
+  /// The files kept by [cacheAudio] of [trackId].
+  Future<List<File>> _cachedFilesOf(String trackId) async {
+    final files = <File>[];
+    try {
+      if (!await _cached.exists()) return files;
+      await for (final entry in _cached.list()) {
+        if (entry is File &&
+            _cachedTrackOf(entry.uri.pathSegments.last) == trackId) {
+          files.add(entry);
+        }
+      }
+    } on FileSystemException {
+      // The folder went meanwhile.
+    }
+    return files;
+  }
+
+  @override
+  Future<Uri> cacheAudio(
+    String trackId,
+    Stream<List<int>> bytes, {
+    required String extension,
+  }) async {
+    await _cached.create(recursive: true);
+    final name = _savedName(trackId, extension);
+    final scratch = File('${_cached.path}/$name.tmp');
+    final file = await scratch.open(mode: FileMode.write);
+    try {
+      await for (final chunk in bytes) {
+        await file.writeFrom(chunk);
+      }
+    } on Object {
+      await file.close();
+      await _delete(scratch);
+      rethrow;
+    }
+    await file.close();
+    for (final other in await _cachedFilesOf(trackId)) {
+      await _delete(other);
+    }
+    return (await scratch.rename('${_cached.path}/$name')).absolute.uri;
+  }
+
+  @override
+  Future<Map<String, ({Uri location, int size})>> cachedAudio() async {
+    final kept = <String, ({Uri location, int size})>{};
+    try {
+      if (!await _cached.exists()) return kept;
+      await for (final entry in _cached.list()) {
+        if (entry is! File) continue;
+        final trackId = _cachedTrackOf(entry.uri.pathSegments.last);
+        if (trackId == null) {
+          // Left by a write cut short.
+          await _delete(entry);
+          continue;
+        }
+        try {
+          kept[trackId] = (
+            location: entry.absolute.uri,
+            size: await entry.length(),
+          );
+        } on FileSystemException {
+          // Removed meanwhile.
+        }
+      }
+    } on FileSystemException {
+      // The folder went meanwhile, as when everything is removed.
+    }
+    return kept;
+  }
+
+  @override
+  Future<void> removeCachedAudio(String trackId) async {
+    for (final file in await _cachedFilesOf(trackId)) {
+      await _delete(file);
+    }
+  }
+
   @override
   Future<void> clear() async {
     try {
@@ -362,6 +452,12 @@ class FileOfflineStore implements OfflineStore {
       if (await _art.exists()) await _art.delete(recursive: true);
     } on FileSystemException {
       // A picture still open elsewhere; the rest are gone.
+    }
+    try {
+      if (await _cached.exists()) await _cached.delete(recursive: true);
+    } on FileSystemException {
+      // A song still being played; the rest are gone, and it goes when
+      // the songs kept are next read.
     }
   }
 

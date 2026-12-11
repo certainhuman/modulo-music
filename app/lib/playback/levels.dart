@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -145,9 +146,9 @@ class LevelsFrame {
   bool get isRest => values.every((value) => value == 0);
 }
 
-/// Which levels go with what plays: the track's, of the rendition saved on
-/// this device when it plays from there, and otherwise (`rendition` null)
-/// of whatever the server streams for it.
+/// Which levels go with what plays: the track's, of the rendition saved or
+/// kept on this device when it plays from there, and otherwise (`rendition`
+/// null) of whatever the server streams for it.
 typedef LevelsKey = ({String track, String? rendition});
 
 /// The levels for what plays now: `null` when nothing does, or when it is
@@ -163,7 +164,8 @@ final currentLevelsKeyProvider = Provider<LevelsKey?>((ref) {
   );
   final rendition = remote
       ? null
-      : ref.watch(downloadsProvider.select((d) => d.renditionFor(track)));
+      : ref.watch(downloadsProvider.select((d) => d.renditionFor(track))) ??
+            ref.watch(songCacheProvider.select((c) => c.renditionOf(track)));
   return (track: track, rendition: rendition);
 });
 
@@ -235,14 +237,22 @@ class LevelsLibrary {
   /// Where the levels of [rendition] are kept on the device.
   static String documentFor(String rendition) => 'levels-$rendition';
 
-  /// The levels kept on the device for [rendition], if any.
+  /// Where they are kept for a song the song cache keeps: apart from those
+  /// of downloads, so that they go with the song, and on signing out.
+  static String cachedDocumentFor(String rendition) =>
+      'song-cache-levels-$rendition';
+
+  /// The levels kept on the device for [rendition], if any: with a
+  /// download, or with a song kept to play next.
   Future<Levels?> saved(String rendition) async {
-    final document = await _store.readDocument(documentFor(rendition));
-    if (document?['data'] case final String data) {
-      try {
-        return Levels.fromBytes(base64Decode(data));
-      } on FormatException {
-        return null;
+    for (final name in [documentFor(rendition), cachedDocumentFor(rendition)]) {
+      final document = await _store.readDocument(name);
+      if (document?['data'] case final String data) {
+        try {
+          return Levels.fromBytes(base64Decode(data));
+        } on FormatException {
+          continue;
+        }
       }
     }
     return null;
@@ -272,13 +282,20 @@ class LevelsLibrary {
   /// Keeps the levels of [track]'s [rendition] on the device, unless they
   /// are already. If the server is still working them out, or cannot be
   /// asked now, they are fetched the next time the track plays.
-  Future<void> keep(String track, String rendition) async {
-    if (await _store.readDocument(documentFor(rendition)) != null) return;
+  Future<void> keep(String track, String rendition) =>
+      _keepAs(documentFor(rendition), track, rendition);
+
+  /// Keeps them as [keep] does, with a song the song cache keeps.
+  Future<void> keepCached(String track, String rendition) =>
+      _keepAs(cachedDocumentFor(rendition), track, rendition);
+
+  Future<void> _keepAs(String name, String track, String rendition) async {
+    if (await _store.readDocument(name) != null) return;
     try {
       final bytes = await _api.levels(track, rendition: rendition);
       if (bytes == null) return;
       Levels.fromBytes(bytes);
-      await _write(rendition, bytes);
+      await _store.writeDocument(name, {'data': base64Encode(bytes)});
     } on LevelsPendingException {
       // Fetched when it plays.
     } on ServerException catch (error) {
@@ -299,6 +316,10 @@ class LevelsLibrary {
   /// Forgets the levels kept for [rendition].
   Future<void> forget(String rendition) =>
       _store.removeDocument(documentFor(rendition));
+
+  /// Forgets those kept with a song the song cache let go of.
+  Future<void> forgetCached(String rendition) =>
+      _store.removeDocument(cachedDocumentFor(rendition));
 
   Future<void> _write(String rendition, Uint8List bytes) => _store
       .writeDocument(documentFor(rendition), {'data': base64Encode(bytes)});

@@ -4,6 +4,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:modulo/server/server_api.dart'
+    show ServerUnreachableException, isStandIn;
+
 /// Stands between libmpv and the server, on this device's loopback.
 ///
 /// libmpv's FFmpeg opens a new connection for every jump within a file, and
@@ -42,6 +45,14 @@ import 'dart:typed_data';
 /// part way through: the converted file is another file. How fast the
 /// server's parts arrive goes to [onThroughput], to choose by.
 ///
+/// When the server cannot be reached for a part, as when the connection is
+/// refused or drops, or something else answers for the server, that goes
+/// to [onUnreachable] as any request's failure does, so that the app goes
+/// offline. A part of a file the server has begun to send is then asked
+/// for again, waiting longer each time, for [keepTrying]: libmpv plays on
+/// from what it has meanwhile, and a moment without signal costs nothing.
+/// Only after that does the answer end.
+///
 /// It listens on the loopback only, at a random path, and fetches only the
 /// addresses it was given: other apps on the device must not be able to use
 /// it to fetch through the person's sign-in.
@@ -51,6 +62,9 @@ class StreamProxy {
     this.freshFor = const Duration(seconds: 10),
     this.ceiling,
     this.onThroughput,
+    this.onUnreachable,
+    this.keepTrying = const Duration(seconds: 30),
+    this.firstRetry = const Duration(seconds: 1),
   }) : _client =
            client ??
            (HttpClient()
@@ -74,6 +88,25 @@ class StreamProxy {
   /// Told how many bytes of a part of a stored file arrived and how long
   /// they took, from the first, for parts of at least [measuredFrom].
   final void Function(int bytes, Duration took)? onThroughput;
+
+  /// Told each time the server could not be reached for a part.
+  final void Function(ServerUnreachableException error)? onUnreachable;
+
+  /// How long a part of a file the server has begun to send is asked for
+  /// again after the server could not be reached for it: about as long as
+  /// libmpv waits for more before it gives up on the file.
+  final Duration keepTrying;
+
+  /// How long it waits before asking again the first time; twice as long
+  /// each time after, up to [_longestWait].
+  final Duration firstRetry;
+
+  static const _longestWait = Duration(seconds: 4);
+
+  /// How long the server may take to answer a request for a part, and to
+  /// send the next bytes of one, before it is taken to be out of reach.
+  static const answerTimeout = Duration(seconds: 30);
+  static const stallTimeout = Duration(seconds: 20);
 
   /// The least of a part whose arrival is timed: less says more about how
   /// long the server takes to answer than about how fast it sends.
@@ -492,9 +525,13 @@ class StreamProxy {
     }
   }
 
-  /// Fetches [piece] of [resource] with the [range] given, once more if the
-  /// connection fails part way, and keeps what arrives in it.
+  /// Fetches [piece] of [resource] with the [range] given, and keeps what
+  /// arrives in it. If the connection fails it is asked for again from
+  /// where it got to: once, or, where the server could not be reached for
+  /// a file it has begun to send, for as long as [keepTrying].
   Future<void> _fill(_Resource resource, _Piece piece, String range) async {
+    Stopwatch? failing;
+    var wait = firstRetry;
     for (var attempt = 1; ; attempt++) {
       try {
         await _fillOnce(resource, piece, range);
@@ -507,10 +544,35 @@ class StreamProxy {
         piece.fail(error);
         return;
       } on Object catch (error) {
-        if (attempt >= 2 || piece.isAnswered && piece.outcome is _Refused) {
+        final refused = piece.isAnswered && piece.outcome is _Refused;
+        final unreachable = !refused && _outOfReach(error);
+        if (unreachable) {
+          onUnreachable?.call(
+            ServerUnreachableException(
+              'Could not reach the server for a song.',
+              timedOut: error is TimeoutException,
+              status: error is _StandIn ? error.status : null,
+            ),
+          );
+        }
+        final patient = unreachable && resource.identity != null;
+        failing ??= Stopwatch()..start();
+        if (refused ||
+            _closed ||
+            (patient ? failing.elapsed >= keepTrying : attempt >= 2)) {
           piece.fail(error);
           resource.pieces.remove(piece);
           return;
+        }
+        // Once more at once, as a connection let go of by the server just
+        // then needs; after that, a little later each time.
+        if (attempt >= 2) {
+          await Future<void>.delayed(wait);
+          wait = wait * 2 > _longestWait ? _longestWait : wait * 2;
+          if (piece.abandoned || _closed) {
+            piece.fail(const _Abandoned());
+            return;
+          }
         }
         // Again from where it got to.
         if (piece.received > 0) {
@@ -520,12 +582,24 @@ class StreamProxy {
     }
   }
 
+  /// Whether [error], from asking for a part, says that the server could
+  /// not be reached: the connection could not be made, dropped or went
+  /// quiet, or something else answered for the server.
+  static bool _outOfReach(Object error) =>
+      error is SocketException ||
+      error is TimeoutException ||
+      error is TlsException ||
+      error is _StandIn ||
+      error is _Lost ||
+      // The client's own, as when the connection closes part way through.
+      (error is HttpException && error is! _Mismatch);
+
   Future<void> _fillOnce(_Resource resource, _Piece piece, String range) async {
     _firstFetch(resource);
     final pinned = resource.rendition;
     final upstream = await _client.getUrl(resource.asked);
     _ask(upstream, resource, range);
-    final answer = await upstream.close();
+    final answer = await upstream.close().timeout(answerTimeout);
     if (piece.abandoned) {
       // Of a file let go of while it was asked for: nothing it says is of
       // the file now.
@@ -548,16 +622,23 @@ class StreamProxy {
     if (piece.isAnswered) {
       // A second attempt: the rest must follow on from what came, of the
       // same file.
+      if (answer.statusCode >= 400) {
+        final type = answer.headers.value(HttpHeaders.contentTypeHeader);
+        if (isStandIn(answer.statusCode, type, await _bodyOf(answer))) {
+          throw _StandIn(answer.statusCode);
+        }
+        throw const _Mismatch('The server did not send the rest of a part');
+      }
       if (sent == null ||
           sent.start != piece.start + piece.received ||
           identity != piece.identity) {
         await answer.drain<void>().catchError((_) {});
-        throw HttpException('The server did not send the rest of a part');
+        throw const _Mismatch('The server did not send the rest of a part');
       }
     } else if (sent != null && sent.length != null) {
       if (piece.isPlaced && sent.start != piece.start) {
         await answer.drain<void>().catchError((_) {});
-        throw HttpException('The server sent another part than asked for');
+        throw const _Mismatch('The server sent another part than asked for');
       }
       piece.identity = identity;
       resource.answered(
@@ -579,21 +660,32 @@ class StreamProxy {
         _fetchRestOfStreamed(resource, piece.end);
       }
     } else if (answer.statusCode >= 400) {
+      final type = answer.headers.value(HttpHeaders.contentTypeHeader);
+      final body = await _bodyOf(answer);
+      final standIn = isStandIn(answer.statusCode, type, body);
+      // Of a file the server has begun to send, something else answering
+      // for it means the server is out of reach for now, not that it
+      // refuses the rest.
+      if (standIn && resource.identity != null) {
+        throw _StandIn(answer.statusCode);
+      }
       if (pinned != null && resource.rendition == pinned) {
         // Gone, as when better audio replaced it: what the server has now
         // is asked for next.
         resource.rendition = null;
       }
-      final body = await answer.fold<BytesBuilder>(
-        BytesBuilder(copy: false),
-        (builder, bytes) => builder..add(bytes),
-      );
-      final refused = _Refused(
-        answer.statusCode,
-        answer.headers.value(HttpHeaders.contentTypeHeader),
-        body.takeBytes(),
-      );
+      final refused = _Refused(answer.statusCode, type, body);
       piece.answer(refused);
+      if (standIn) {
+        // Handed on to libmpv as it came, which fails at once rather than
+        // waiting; the app is told why.
+        onUnreachable?.call(
+          ServerUnreachableException(
+            'Could not reach the server for a song.',
+            status: refused.status,
+          ),
+        );
+      }
       throw HttpException('The server refused a part: ${refused.status}');
     } else {
       // The whole of it, or a part of something whose length is unknown:
@@ -606,7 +698,7 @@ class StreamProxy {
 
     final arriving = Stopwatch();
     final before = piece.received;
-    await for (final bytes in answer) {
+    await for (final bytes in answer.timeout(stallTimeout)) {
       // Leaving the answer closes its connection, so that what is asked
       // for instead has it all. libmpv, if it still reads this, is about to
       // open the file again.
@@ -615,7 +707,7 @@ class StreamProxy {
       piece.add(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
     }
     if (piece.received != piece.end - piece.start) {
-      throw HttpException('The server sent less of a part than it said');
+      throw const _Lost('The server sent less of a part than it said');
     }
     piece.finish();
     final arrived = piece.received - before;
@@ -624,6 +716,19 @@ class StreamProxy {
     if (resource.stored && arrived >= measuredFrom) {
       onThroughput?.call(arrived, arriving.elapsed);
     }
+  }
+
+  /// The most of an answer that is not the audio that is read: enough to
+  /// tell the server's words from a proxy's page.
+  static const _bodyLimit = 64 * 1024;
+
+  static Future<Uint8List> _bodyOf(HttpClientResponse answer) async {
+    final body = BytesBuilder(copy: false);
+    await for (final bytes in answer.timeout(stallTimeout)) {
+      body.add(bytes);
+      if (body.length >= _bodyLimit) break;
+    }
+    return body.takeBytes();
   }
 
   /// Lets go of kept parts beyond [kept], those of the files touched
@@ -858,6 +963,23 @@ class _NotRanged implements Exception {
 /// A part of a file let go of: see [_Resource.forget].
 class _Abandoned implements Exception {
   const _Abandoned();
+}
+
+/// Something other than the server answered for it: see [isStandIn].
+class _StandIn implements Exception {
+  const _StandIn(this.status);
+
+  final int status;
+}
+
+/// The connection ended before all of a part came.
+class _Lost extends HttpException {
+  const _Lost(super.message);
+}
+
+/// The server sent something other than what was asked for.
+class _Mismatch extends HttpException {
+  const _Mismatch(super.message);
 }
 
 /// Bytes `[start, end)` of a file, as they arrive.

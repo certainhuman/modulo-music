@@ -1,15 +1,20 @@
 import 'package:modulo/playback/stream_proxy.dart';
 import 'package:modulo/playback/stream_quality.dart';
+import 'package:modulo/server/server_api.dart';
 
 /// On a computer or phone, libmpv fetches what the server sends through a
 /// [StreamProxy], which keeps its connections to the server open, and asks
-/// for each song at the most kbps [quality] says as it starts.
+/// for each song at the most kbps [quality] says as it starts. That the
+/// server could not be reached for a song goes to [onUnreachable].
 class StreamAddresses {
-  StreamAddresses(this.quality)
-    : _proxy = StreamProxy(
-        ceiling: () => quality.ceiling,
-        onThroughput: quality.measured,
-      );
+  StreamAddresses(
+    this.quality, {
+    void Function(ServerUnreachableException error)? onUnreachable,
+  }) : _proxy = StreamProxy(
+         ceiling: () => quality.ceiling,
+         onThroughput: quality.measured,
+         onUnreachable: onUnreachable,
+       );
 
   final QualityPolicy quality;
   final StreamProxy _proxy;

@@ -130,29 +130,35 @@ void main() {
       ]);
     });
 
-    test('offline, only saved tracks are queued', () async {
+    test('offline, tracks with audio on the server are queued as well, to '
+        'play once it is back', () async {
       await saveTwoTracks();
       container.read(onlineProvider.notifier).set(online: false);
 
       await controller().playAlbum(_album, startTrackId: 'd');
       await settle();
 
+      // Not the one without audio anywhere.
       expect(engine.queue.map((url) => url.toString()), [
         'file:///saved/a.flac',
+        'http://server.test:4650/api/v1/catalog/tracks/b/stream',
         'file:///saved/d.flac',
       ]);
       expect(state().current?.track.id, 'd');
       expect((state().hasPrevious, state().hasNext), (true, false));
     });
 
-    test('offline, a track that is not saved cannot be started', () async {
+    test('offline, started at a track that is not saved, the next that is '
+        'plays', () async {
       await saveTwoTracks();
       container.read(onlineProvider.notifier).set(online: false);
 
       await controller().playAlbum(_album, startTrackId: 'b');
+      await settle();
 
-      expect(engine.queue, isEmpty);
-      expect(state().current, isNull);
+      expect(engine.queue, hasLength(3));
+      expect(state().current?.track.id, 'd');
+      expect(engine.current, 2);
     });
   });
 

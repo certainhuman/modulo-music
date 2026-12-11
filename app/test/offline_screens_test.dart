@@ -259,11 +259,12 @@ void main() {
         ],
       );
       await openSettings(tester);
-      final off = find.widgetWithText(ChoiceChip, 'Off');
+      // The download limit's, before the songs kept ahead's.
+      final off = find.widgetWithText(ChoiceChip, 'Off').first;
       await scrollTo(tester, off);
       expect(tester.widget<ChoiceChip>(off).selected, isTrue);
 
-      await tester.tap(find.widgetWithText(ChoiceChip, '2 GB'));
+      await tester.tap(find.widgetWithText(ChoiceChip, '2 GB').first);
       await tester.pumpAndSettle();
       expect(app.preferences.getInt('download_limit_gb'), 2);
 

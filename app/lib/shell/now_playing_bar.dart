@@ -111,7 +111,9 @@ class _TrackSummary extends ConsumerWidget {
     final current = ref.watch(
       playbackProvider.select((state) => state.current),
     );
-    final error = ref.watch(playbackProvider.select((state) => state.error));
+    final (notice, failure) = ref.watch(
+      playbackProvider.select((state) => (state.notice, state.error != null)),
+    );
     final art = ArtImage(
       source: current?.art,
       size: cover,
@@ -160,11 +162,15 @@ class _TrackSummary extends ConsumerWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (error != null)
+                    if (notice != null)
+                      // Why it could not play, or that it waits for the
+                      // server.
                       Text(
-                        'Could not play: $error',
+                        notice,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.error,
+                          color: failure
+                              ? theme.colorScheme.error
+                              : colors.textSecondary,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -436,7 +442,8 @@ class MiniPlayerSummary extends StatelessWidget {
   const MiniPlayerSummary({
     super.key,
     required this.item,
-    this.error,
+    this.notice,
+    this.failure = false,
     this.art,
     this.names,
   });
@@ -459,8 +466,12 @@ class MiniPlayerSummary extends StatelessWidget {
 
   final QueueItem item;
 
-  /// Why it could not be played, said in place of who made it.
-  final String? error;
+  /// Why it could not be played, or that it waits for the server, said in
+  /// place of who made it: see [PlaybackState.notice].
+  final String? notice;
+
+  /// Whether [notice] is a failure, shown as one.
+  final bool failure;
 
   final Widget Function(Widget art)? art;
 
@@ -471,7 +482,6 @@ class MiniPlayerSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final palette = ModuloColors.of(context);
-    final error = this.error;
     final art = ArtImage(
       source: item.art,
       size: artSize,
@@ -484,9 +494,11 @@ class MiniPlayerSummary extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
     );
     final artist = Text(
-      error == null ? item.track.artist : 'Could not play: $error',
+      notice ?? item.track.artist,
       style: theme.textTheme.bodySmall?.copyWith(
-        color: error == null ? palette.textSecondary : theme.colorScheme.error,
+        color: notice != null && failure
+            ? theme.colorScheme.error
+            : palette.textSecondary,
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -669,7 +681,9 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
     final colors = current.art == null
         ? null
         : ref.watch(artColorsProvider(current.art!)).value;
-    final error = ref.watch(playbackProvider.select((state) => state.error));
+    final (notice, failure) = ref.watch(
+      playbackProvider.select((state) => (state.notice, state.error != null)),
+    );
     final card = ArtColorsScope(
       colors: colors,
       child: Padding(
@@ -701,15 +715,13 @@ class _MiniPlayerState extends ConsumerState<_MiniPlayer> {
               summary: Semantics(
                 label: [
                   current.track.title,
-                  if (error != null)
-                    'Could not play: $error'
-                  else
-                    current.track.artist,
+                  notice ?? current.track.artist,
                 ].join('\n'),
                 child: QueuePager(
                   page: (context, item, playing) => MiniPlayerSummary(
                     item: item,
-                    error: playing ? error : null,
+                    notice: playing ? notice : null,
+                    failure: failure,
                   ),
                 ),
               ),

@@ -10,7 +10,9 @@ import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favorite_button.dart';
+import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/cover_flight.dart';
@@ -27,6 +29,7 @@ import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/finger_drag.dart';
 import 'package:modulo/widgets/play_button.dart';
@@ -601,7 +604,13 @@ class _Titles extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final error = ref.watch(playbackProvider.select((state) => state.error));
+    final (notice, failure) = ref.watch(
+      playbackProvider.select((state) => (state.notice, state.error != null)),
+    );
+    // Why it could not play, or that it waits for the server.
+    final noticeColor = failure
+        ? theme.colorScheme.error
+        : ModuloColors.of(context).textSecondary;
     if (folded) {
       final names = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -613,7 +622,7 @@ class _Titles extends ConsumerWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          if (error == null)
+          if (notice == null)
             LinkedText(
               playingParts(current),
               style: theme.textTheme.bodySmall?.copyWith(
@@ -623,10 +632,8 @@ class _Titles extends ConsumerWidget {
             )
           else
             Text(
-              'Could not play: $error',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
-              ),
+              notice,
+              style: theme.textTheme.bodySmall?.copyWith(color: noticeColor),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -651,13 +658,11 @@ class _Titles extends ConsumerWidget {
       ),
       onOpen: () => Navigator.of(context).pop(),
     );
-    final failed = error == null
+    final failed = notice == null
         ? null
         : Text(
-            'Could not play: $error',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.error,
-            ),
+            notice,
+            style: theme.textTheme.bodySmall?.copyWith(color: noticeColor),
             maxLines: failedLines,
             overflow: TextOverflow.ellipsis,
           );
@@ -1912,7 +1917,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                             );
                             final failed = ref.watch(
                               playbackProvider.select(
-                                (state) => state.error != null,
+                                (state) => state.notice != null,
                               ),
                             );
                             final (lines, failedLines) =
@@ -2214,7 +2219,9 @@ class _Likeness extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
-    final error = ref.watch(playbackProvider.select((state) => state.error));
+    final (notice, failure) = ref.watch(
+      playbackProvider.select((state) => (state.notice, state.error != null)),
+    );
     Widget leaves(Widget child) =>
         FadeTransition(opacity: progress.drive(_leaving), child: child);
     // The heart, play and progress go as the names go, up with the cover,
@@ -2238,7 +2245,8 @@ class _Likeness extends ConsumerWidget {
             backdrop: leaves,
             summary: MiniPlayerSummary(
               item: current,
-              error: error,
+              notice: notice,
+              failure: failure,
               art: (art) => MorphFlight(
                 progress: progress,
                 places: places,
@@ -2463,9 +2471,19 @@ class _QueueTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final moving =
         playing && ref.watch(playbackProvider.select((state) => state.playing));
+    // Without the server, one that needs it waits, grayed as on its album's
+    // page, and is passed over; this device's own playback only.
+    final waits =
+        ref.watch(playbackProvider.select((state) => state.remote == null)) &&
+        !ref.watch(onlineProvider) &&
+        !ref.watch(
+          audioOnDeviceProvider.select((audio) => audio.has(item.track.id)),
+        );
     return TrackRow(
       current: playing,
       playing: moving,
+      enabled: !waits,
+      availability: waits ? Availability.notDownloaded : null,
       leading: TrackCover(item.art),
       title: item.track.title,
       subtitle: Text(

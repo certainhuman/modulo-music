@@ -105,6 +105,11 @@ class QualityPolicy {
   }
 }
 
+/// How many kbps songs are asked for at, shared by the player and by what
+/// keeps songs to play next (see `SongCache`), so that a song kept is the
+/// audio it would have streamed.
+final qualityPolicyProvider = Provider<QualityPolicy>((ref) => QualityPolicy());
+
 /// The streaming quality the person chose, remembered between runs.
 class StreamQualitySetting extends Notifier<StreamQuality> {
   static const _key = 'stream_quality';

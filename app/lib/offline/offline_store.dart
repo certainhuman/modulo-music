@@ -73,11 +73,30 @@ abstract interface class OfflineStore {
   /// How many bytes the saved audio and its parts take up.
   Future<int> audioSize();
 
+  /// Keeps [trackId]'s audio apart from what is saved for good: a song kept
+  /// to play next, or played lately, which goes again when room is wanted
+  /// (see `SongCache`). It is none of [savedTracks] and not counted in
+  /// [audioSize]. Returns where it can be played from. If [bytes] ends in
+  /// an error nothing is kept, and the error is passed on.
+  Future<Uri> cacheAudio(
+    String trackId,
+    Stream<List<int>> bytes, {
+    required String extension,
+  });
+
+  /// Every track with audio kept by [cacheAudio]: where it plays from, and
+  /// how many bytes it takes up.
+  Future<Map<String, ({Uri location, int size})>> cachedAudio();
+
+  /// Removes the audio [cacheAudio] kept of [trackId], if any.
+  Future<void> removeCachedAudio(String trackId);
+
   /// Removes everything: documents, audio and pictures alike.
   Future<void> clear();
 
-  /// Removes every document but those [keepDocument] accepts, and every
-  /// picture but kept ones. Saved audio and its parts stay.
+  /// Removes every document but those [keepDocument] accepts, every
+  /// picture but kept ones, and the audio kept by [cacheAudio]. Saved audio
+  /// and its parts stay.
   Future<void> removeAllBut(bool Function(String name) keepDocument);
 
   /// A picture kept under [key], or `null`.
@@ -126,6 +145,10 @@ class MemoryOfflineStore implements OfflineStore {
   final art = <String, Uint8List>{};
   final keptArt = <String>{};
   final _locations = <String, Uri>{};
+
+  /// Audio kept by [cacheAudio], by track ID, and where each plays from.
+  final cached = <String, List<int>>{};
+  final _cachedLocations = <String, Uri>{};
 
   @override
   Future<void> writeDocument(String name, Json document) async {
@@ -225,6 +248,35 @@ class MemoryOfflineStore implements OfflineStore {
           .fold<int>(0, (sum, bytes) => sum + bytes.length);
 
   @override
+  Future<Uri> cacheAudio(
+    String trackId,
+    Stream<List<int>> bytes, {
+    required String extension,
+  }) async {
+    final received = <int>[];
+    await for (final chunk in bytes) {
+      received.addAll(chunk);
+    }
+    cached[trackId] = received;
+    return _cachedLocations[trackId] = Uri.parse(
+      'file:///cached/$trackId.$extension',
+    );
+  }
+
+  @override
+  Future<Map<String, ({Uri location, int size})>> cachedAudio() async => {
+    for (final MapEntry(key: trackId, value: location)
+        in _cachedLocations.entries)
+      trackId: (location: location, size: cached[trackId]?.length ?? 0),
+  };
+
+  @override
+  Future<void> removeCachedAudio(String trackId) async {
+    cached.remove(trackId);
+    _cachedLocations.remove(trackId);
+  }
+
+  @override
   Future<void> clear() async {
     documents.clear();
     written.clear();
@@ -233,6 +285,8 @@ class MemoryOfflineStore implements OfflineStore {
     _locations.clear();
     art.clear();
     keptArt.clear();
+    cached.clear();
+    _cachedLocations.clear();
   }
 
   @override
@@ -240,6 +294,8 @@ class MemoryOfflineStore implements OfflineStore {
     documents.removeWhere((name, _) => !keepDocument(name));
     written.removeWhere((name, _) => !documents.containsKey(name));
     art.removeWhere((key, _) => !keptArt.contains(key));
+    cached.clear();
+    _cachedLocations.clear();
   }
 
   @override

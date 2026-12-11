@@ -5,6 +5,7 @@ import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 
 /// How long the copy of a page looked at but not saved stays on the
@@ -14,12 +15,13 @@ const pagesKeptFor = Duration(days: 7);
 
 /// Removes the copies of pages (albums, playlists and lyrics) last written
 /// [pagesKeptFor] or more before [now], but for those of the library's
-/// albums, of the playlists listed, and of what is downloaded. Returns how
-/// many went.
+/// albums, of the playlists listed, of what is downloaded, and the lyrics
+/// of the songs kept to play next. Returns how many went.
 Future<int> removeOldPages(OfflineStore store, DateTime now) async {
   final kept = {
     ...await LibraryRepository.savedPages(store),
     ...await Downloads.keptDocuments(store),
+    ...await SongCache.keptDocuments(store),
   };
   var removed = 0;
   for (final MapEntry(key: name, value: written)

@@ -16,6 +16,7 @@ import 'package:modulo/offline/download_transport.dart';
 import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/playback_controller.dart' show clockProvider;
@@ -1344,10 +1345,12 @@ class Downloads extends Notifier<DownloadsState> {
   };
 
   /// Removes all saved audio. Downloading favorites is turned off too, or
-  /// they would come straight back.
+  /// they would come straight back. The songs kept to play next go as well:
+  /// what frees the device of music frees it of those.
   Future<void> removeAll() async {
     await _ready;
     if (_signIn == null) return;
+    await ref.read(songCacheProvider.notifier).removeAll();
     await ref.read(downloadFavoritesProvider.notifier).set(false);
     state = state.copyWith(collections: const {});
     for (final albumId in state.wanted.keys.toList()) {
@@ -1516,6 +1519,8 @@ class Downloads extends Notifier<DownloadsState> {
     final full = limit != null && size >= limit;
     if (size != state.size || full != state.full) {
       state = state.copyWith(size: size, full: full);
+      // What the downloads leave of their limit is the songs kept ahead's.
+      ref.read(songCacheProvider.notifier).downloadsMeasured();
     }
     return full;
   }

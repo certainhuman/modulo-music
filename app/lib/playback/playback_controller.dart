@@ -12,6 +12,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_engine.dart';
@@ -181,11 +182,28 @@ class PlaybackState {
     this.remote,
     this.here,
     this.startedBy,
+    this.waiting = false,
   });
 
   final List<QueueItem> queue;
   final int index;
   final bool playing;
+
+  /// Whether playback stopped where it needs the server, which cannot be
+  /// reached, and nothing after it is on this device: it waits there, and
+  /// goes on from there once the server is back.
+  final bool waiting;
+
+  /// What the player says in place of who made the track, if anything:
+  /// that it could not be played, and why, or that it waits for the
+  /// server. Only the first is a failure ([error]).
+  String? get notice => switch (error) {
+    final error? => 'Could not play: $error',
+    null when waiting => waitingNotice,
+    null => null,
+  };
+
+  static const waitingNotice = 'Waiting for the server';
 
   /// What happens at the end of a track.
   final Repeat repeat;
@@ -240,6 +258,7 @@ class PlaybackState {
     bool? shuffled,
     RadioStation? radio,
     bool clearRadio = false,
+    bool? waiting,
   }) => PlaybackState(
     queue: queue ?? this.queue,
     index: index ?? this.index,
@@ -252,6 +271,7 @@ class PlaybackState {
     remote: remote,
     here: here,
     startedBy: clearStartedBy ? null : startedBy ?? this.startedBy,
+    waiting: waiting ?? this.waiting,
   );
 
   /// The other device's state, with [here] as this device's own.
@@ -266,6 +286,7 @@ class PlaybackState {
     radio: radio,
     remote: remote,
     here: here,
+    waiting: waiting,
   );
 }
 
@@ -273,7 +294,15 @@ class PlaybackState {
 final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
 final playbackEngineProvider = Provider<PlaybackEngine>((ref) {
-  final engine = MediaKitEngine();
+  final engine = MediaKitEngine(
+    quality: ref.read(qualityPolicyProvider),
+    // As any request's failure to reach the server is.
+    onUnreachable: (error) {
+      if (ref.mounted) {
+        unawaited(ref.read(onlineProvider.notifier).unreachable(error));
+      }
+    },
+  );
   ref.onDispose(engine.dispose);
   return engine;
 });
@@ -287,6 +316,10 @@ final playbackPositionProvider = StreamProvider<Duration>((ref) {
   final remote = ref.watch(playbackProvider.select((state) => state.remote));
   if (remote != null) {
     return _positionOf(remote, ref.watch(clockProvider));
+  }
+  // Where it stopped to wait for the server, whatever the engine has.
+  if (ref.watch(playbackProvider.select((state) => state.waiting))) {
+    return Stream.value(ref.read(playbackProvider.notifier).localPosition);
   }
   final engine = ref.watch(playbackEngineProvider);
   // Where it was, until the engine next says: coming back from controlling
@@ -507,18 +540,52 @@ class PlaybackController extends Notifier<PlaybackState> {
         _local = _local.copyWith(duration: duration);
       }),
       _engine.index.listen((index) {
+        // While it waits for the server, the engine may pass over what it
+        // cannot open by itself: where playback goes on is decided here.
+        if (_heldAt != null) return;
         final local = _local;
+        final steered = _steered;
+        _steered = false;
         if (index != local.index && index >= 0 && index < local.queue.length) {
+          // A song from the server that ended well short of its end, by
+          // itself, was most likely cut off with the server.
+          final left = local.current;
+          final length = local.duration > Duration.zero
+              ? local.duration
+              : left?.track.duration;
+          final cut =
+              !steered &&
+              left != null &&
+              _fromServer(left) &&
+              length != null &&
+              _position > Duration.zero &&
+              length - _position > _cutShortBy;
+          final cutAt = _position;
+          final lostTouch = _lostTouch;
+          if (cut) _cut = (index: local.index, at: cutAt);
           _position = Duration.zero;
           _local = local.copyWith(index: index, duration: Duration.zero);
           _startListening();
           unawaited(_level());
           unawaited(_settleUpcoming(index));
           _keepGoing();
+          // Offline, the engine passes over what it cannot play only by
+          // failing to: one that needs the server is passed over here.
+          if (!_playableNow(local.queue[index])) {
+            unawaited(
+              _carryOn(index: index, at: Duration.zero, play: local.playing),
+            );
+          } else if (cut && lostTouch && ref.read(onlineProvider)) {
+            // Cut off by the server going for longer than the engine waits,
+            // and back by now: it goes on from where it was cut.
+            unawaited(_reopen(local.index, cutAt, play: local.playing));
+          }
         }
       }),
       _engine.position.listen(_heard),
       _engine.errors.listen((error) {
+        // Trying to open what it cannot have while it waits for the server.
+        if (_heldAt != null) return;
         // The engine opens the next track a little early. If that fails it
         // says so then, about a track that is not playing, and tries again
         // when the track is reached, saying so again if it still fails.
@@ -533,19 +600,43 @@ class PlaybackController extends Notifier<PlaybackState> {
         // the address; the server says why.
         final local = _local;
         final current = local.current;
+        final address = current == null ? null : _addressOf(current);
         final unopened =
-            current != null &&
-            _fromServer(current) &&
-            error.contains(_urlOf(current).toString());
-        _local = local.copyWith(
-          error: unopened ? 'The server could not send it.' : error,
-        );
-        _errorIndex = local.index;
-        if (unopened) unawaited(_explain(local.index));
+            address != null &&
+            (address.isScheme('http') || address.isScheme('https')) &&
+            error.contains(address.toString());
+        if (!unopened) {
+          _local = local.copyWith(error: error);
+          _errorIndex = local.index;
+          return;
+        }
+        if (!ref.read(onlineProvider)) {
+          // Not the track's doing: it carries on without the server.
+          unawaited(_carryOn(index: local.index, at: _position));
+          return;
+        }
+        _troubled = local.index;
+        unawaited(_explain(local.index));
       }),
       _system.commands.listen((command) => unawaited(_obey(command))),
     ];
-    listenSelf((_, _) => _publish());
+    listenSelf((before, now) {
+      _publish();
+      final was = before?.here ?? before;
+      final local = now.here ?? now;
+      if (!identical(was?.queue, local.queue) || was?.index != local.index) {
+        _keepAhead(local);
+      }
+    });
+    ref.listen(onlineProvider, (was, online) {
+      if (was == online) return;
+      online ? unawaited(_serverBack()) : _serverGone();
+    });
+    // Songs kept as they come play from the device.
+    ref.listen(
+      songCacheProvider.select((cache) => cache.songs),
+      (_, _) => unawaited(_useWhatIsKept()),
+    );
     ref.listen(levelingProvider, (_, _) => unawaited(_level()));
     ref.listen(
       streamQualityProvider,
@@ -607,22 +698,36 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Whether a track can be played now.
   bool Function(QueueItem) _canPlay() {
-    final downloads = ref.read(downloadsProvider);
+    final onDevice = ref.read(audioOnDeviceProvider);
     final online = ref.read(onlineProvider);
     // Without audio of its own, a track can still be streamed from a
     // source, while the server is there and can.
     final streaming = ref.read(canStreamProvider);
     return (item) =>
-        downloads.isSaved(item.track.id) ||
+        onDevice.has(item.track.id) ||
         (online && (item.track.isPlayable || streaming));
   }
 
+  /// Whether [item] plays without the server: downloaded, or kept to play
+  /// next (see [SongCache]).
+  bool _onDevice(QueueItem item) =>
+      ref.read(audioOnDeviceProvider).has(item.track.id);
+
+  /// Whether [item], in the queue, can play now: from this device, or from
+  /// the server while it can be reached.
+  bool _playableNow(QueueItem item) =>
+      _onDevice(item) || ref.read(onlineProvider);
+
   /// Plays [items] in order, starting with the one at [startAt].
   ///
-  /// Not all of them need be playable. Tracks saved on this device play
-  /// from there. The rest are streamed, so they are only queued while the
-  /// server can be reached, and tracks the server has no audio for are
-  /// never queued. If the one at [startAt] cannot be played, nothing is.
+  /// Not all of them need be playable. Tracks on this device play from
+  /// there. The rest are streamed: tracks the server has no audio for are
+  /// never queued, and if the one at [startAt] cannot be played, nothing
+  /// is. Without the server, those it has audio for are queued all the
+  /// same, to play once it is back, and it starts at the first at or after
+  /// [startAt] that this device has; with none, nothing plays. Asked only
+  /// to wait there ([play] false), it queues every one and waits at
+  /// [startAt].
   ///
   /// A radio station playing stops, unless [radio] is the one to play on.
   ///
@@ -678,18 +783,51 @@ class PlaybackController extends Notifier<PlaybackState> {
       );
       return;
     }
-    final canPlay = _canPlay();
-    if (!canPlay(items[startAt])) return;
-
-    final queue = items.where(canPlay).toList();
-    // By place in the list, not by track: a playlist can hold a track twice.
-    startAt = items.take(startAt).where(canPlay).length;
+    final List<QueueItem> queue;
+    var waits = false;
+    if (ref.read(onlineProvider)) {
+      final canPlay = _canPlay();
+      if (!canPlay(items[startAt])) return;
+      queue = items.where(canPlay).toList();
+      // By place in the list, not by track: a playlist can hold a track
+      // twice.
+      startAt = items.take(startAt).where(canPlay).length;
+    } else {
+      // Nothing is left out for needing the server: it plays once back.
+      // Only what has no audio there either, and as far as is known cannot
+      // stream, is, as it would be with the server; and nothing of a queue
+      // put back as it was.
+      final mayStream =
+          ref.read(capabilitiesProvider).value?.streaming ?? false;
+      bool keeps(QueueItem item) =>
+          !play ||
+          _onDevice(item) ||
+          item.track.isPlayable ||
+          item.isUpcoming ||
+          mayStream;
+      if (!keeps(items[startAt])) return;
+      queue = items.where(keeps).toList();
+      startAt = items.take(startAt).where(keeps).length;
+      if (!_onDevice(queue[startAt])) {
+        if (play) {
+          final first = _onDeviceFrom(queue, startAt);
+          if (first == null) return;
+          startAt = first;
+          at = Duration.zero;
+        } else {
+          waits = true;
+        }
+      }
+    }
 
     final server = ref.read(serverApiProvider);
     _position = at;
     _stopped = false;
     _unshuffled = null;
     _keptGoingFor = null;
+    _stopWaiting();
+    _steered = false;
+    if (waits) _heldAt = at;
     if (state.remote != null && play) _alongside = true;
     _local = PlaybackState(
       queue: queue,
@@ -697,13 +835,14 @@ class PlaybackController extends Notifier<PlaybackState> {
       repeat: _local.repeat,
       radio: radio,
       startedBy: startedBy,
+      waiting: waits,
     );
     _startListening();
     // Before opening, so the first track starts at its own level.
     await _level();
     await _orHeldBack(
       () => _engine.open(
-        [for (final item in queue) _urlOf(item)],
+        [for (final item in queue) _give(item)],
         startAt: startAt,
         // Only the streamed items use these; local files need no sign-in.
         headers: server.authHeaders,
@@ -808,7 +947,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     for (final (offset, item) in playable.indexed) {
       await _engine.insert(
         at + offset,
-        _urlOf(item),
+        _give(item),
         headers: headers,
         stored: _storedOnServer(item),
       );
@@ -924,7 +1063,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     }
     if (upNext.isNotEmpty) {
       await _engine.append(
-        [for (final item in upNext) _urlOf(item)],
+        [for (final item in upNext) _give(item)],
         headers: ref.read(serverApiProvider).authHeaders,
         stored: _storedOf(upNext),
       );
@@ -942,12 +1081,14 @@ class PlaybackController extends Notifier<PlaybackState> {
       return;
     }
     if (!here) _local = _local.copyWith(clearStartedBy: true);
-    if (index == shown.index) {
+    // Without the server, one that needs it cannot be played.
+    if (!_playableNow(_local.queue[index])) return;
+    if (index == _local.index && _heldAt == null) {
       await seek(Duration.zero, here: here);
       await _orHeldBack(_engine.play);
       return;
     }
-    await _orHeldBack(() => _engine.jump(index));
+    await _steer(index);
   }
 
   /// Puts what is up next in a random order, or back in the order it was.
@@ -1011,8 +1152,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   /// Whether [item] plays from the server, rather than from this device.
-  bool _fromServer(QueueItem item) =>
-      ref.read(downloadsProvider).saved[item.track.id] == null;
+  bool _fromServer(QueueItem item) => !_onDevice(item);
 
   /// Whether [item] plays from a file the server keeps, rather than one it
   /// streams from a source as it goes, or this device's own copy.
@@ -1026,26 +1166,42 @@ class PlaybackController extends Notifier<PlaybackState> {
   };
 
   /// Asks the server why it would not send the track at [index], and says
-  /// so, if that track's failure is still what is shown.
+  /// so, if it is still the one that failed. If the server could not be
+  /// asked, that is no failure of the track: playback carries on without
+  /// the server (see [_serverGone]).
   Future<void> _explain(int index) async {
     final item = _local.queue.elementAtOrNull(index);
     if (item == null) return;
-    final reason = await ref.read(serverApiProvider).whyNotSent(_urlOf(item));
-    if (reason == null || !ref.mounted) return;
-    if (_local.error != null && _errorIndex == index) {
-      _local = _local.copyWith(error: reason);
-    }
+    final reason = await ref
+        .read(serverApiProvider)
+        .whyNotSent(_addressOf(item));
+    if (!ref.mounted || _troubled != index) return;
+    _troubled = null;
+    if (!ref.read(onlineProvider)) return;
+    _errorIndex = index;
+    _local = _local.copyWith(error: reason ?? 'The server could not send it.');
   }
 
   /// Whether the engine's [error] names the address of a track in the queue
   /// other than the one playing.
   bool _aboutAnotherTrack(String error) {
     final current = _local.current;
-    if (current == null || error.contains(_urlOf(current).toString())) {
+    if (current == null || error.contains(_addressOf(current).toString())) {
       return false;
     }
-    return _local.queue.any((item) => error.contains(_urlOf(item).toString()));
+    return _local.queue.any(
+      (item) => error.contains(_addressOf(item).toString()),
+    );
   }
+
+  /// What the engine was given for each item in the queue: see [_give].
+  final _given = Expando<Uri>('address given');
+
+  /// Where [item] plays from, as the engine is given it, noted.
+  Uri _give(QueueItem item) => _given[item] = _urlOf(item);
+
+  /// Where the engine was given [item] to play from.
+  Uri _addressOf(QueueItem item) => _given[item] ?? _urlOf(item);
 
   /// Where [item] plays from: the device, the server, or for a song not
   /// yet added, the server's stream of the recording.
@@ -1053,7 +1209,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     final server = ref.read(serverApiProvider);
     final recording = item.recording;
     final (page, source) = (item.page, item.songSource);
-    return ref.read(downloadsProvider).saved[item.track.id] ??
+    return ref.read(audioOnDeviceProvider).locationOf(item.track.id) ??
         (recording != null
             ? server.listenUrl(recording, radio: item.fromRadio)
             : item.isUpcoming && page != null && source != null
@@ -1186,7 +1342,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     }
     _local = _local.copyWith(queue: [..._local.queue, ...items]);
     await _engine.append(
-      [for (final item in items) _urlOf(item)],
+      [for (final item in items) _give(item)],
       headers: ref.read(serverApiProvider).authHeaders,
       stored: _storedOf(items),
     );
@@ -1223,6 +1379,8 @@ class PlaybackController extends Notifier<PlaybackState> {
         picture: item.picture,
       );
       queue[at] = settled;
+      // The engine still has it where it was given.
+      _given[settled] = _given[item];
       final unshuffled = _unshuffled;
       if (unshuffled != null) {
         final at = unshuffled.indexWhere((was) => identical(was, item));
@@ -1379,8 +1537,19 @@ class PlaybackController extends Notifier<PlaybackState> {
           .where(_canPlay())
           .toList();
       if (queued.isEmpty) return;
+      // The queue may have run out meanwhile, as without the server: what
+      // comes now plays on from its end.
+      final ranOut =
+          !_local.playing &&
+          _heldAt == null &&
+          _reachedEnd &&
+          _local.index == _local.queue.length - 1;
       await _trimPlayed();
+      final first = _local.queue.length;
       await append(queued, here: true);
+      if (ranOut && _local.queue.length > first) {
+        await _orHeldBack(() => _engine.jump(first));
+      }
     } on ServerException catch (error) {
       log(
         'Could not get more songs for the radio',
@@ -1450,6 +1619,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Stops playing and empties the queue, as when signing out.
   Future<void> stop() async {
     controlThisDevice();
+    _stopWaiting();
     await _engine.stop();
     _position = Duration.zero;
     _unshuffled = null;
@@ -1463,25 +1633,37 @@ class PlaybackController extends Notifier<PlaybackState> {
       _guess(playing: false);
       return;
     }
+    // Waiting for the server, it then stays paused.
+    _playOnReturn = false;
     await _engine.pause();
   }
 
   /// Plays on, if there is anything to play. Another device that asked is
   /// [startedBy].
+  ///
+  /// Without the server, a track that needs it is passed over for the next
+  /// that this device has, or with none, waits for the server.
   Future<void> resume({bool here = false, String? startedBy}) async {
     if (!here && _toRemote('resume')) {
       _guess(playing: true);
       return;
     }
-    if (_local.current == null) return;
+    final current = _local.current;
+    if (current == null) return;
     // Played on by the person here, it is no other device's doing. And
-    // whether it may play is found out afresh.
+    // whether it plays is found out afresh.
+    _errorIndex = null;
     _local = _local.copyWith(
       startedBy: startedBy,
       clearStartedBy: startedBy == null,
-      clearError: _heldBackBy.contains(_local.error),
+      clearError: true,
     );
     if (state.remote != null) _alongside = true;
+    final held = _heldAt;
+    if (held != null || !_playableNow(current)) {
+      await _carryOn(index: _local.index, at: held ?? _position);
+      return;
+    }
     await _orHeldBack(_engine.play);
   }
 
@@ -1495,7 +1677,21 @@ class PlaybackController extends Notifier<PlaybackState> {
       }
       return;
     }
-    if (_local.hasNext) await _orHeldBack(_engine.next);
+    final local = _local;
+    if (!ref.read(onlineProvider)) {
+      // On to the next track this device has.
+      final to = _onDeviceFrom(
+        local.queue,
+        local.index + 1,
+        wrap: local.repeat == Repeat.all,
+      );
+      if (to != null && to != local.index) await _steer(to);
+      return;
+    }
+    if (local.hasNext) {
+      _steered = true;
+      await _orHeldBack(_engine.next);
+    }
   }
 
   Future<void> previous({bool here = false}) async {
@@ -1511,9 +1707,30 @@ class PlaybackController extends Notifier<PlaybackState> {
       _guess(index: restarts ? null : state.index - 1, position: Duration.zero);
       return;
     }
-    if (_position > restartThreshold || !_local.hasPrevious) {
+    final local = _local;
+    if (!ref.read(onlineProvider)) {
+      // Back to the track before that this device has, or to the start of
+      // this one, if it has this one.
+      final current = local.current;
+      final restarts =
+          current != null &&
+          _heldAt == null &&
+          _onDevice(current) &&
+          _position > restartThreshold;
+      final to = restarts
+          ? null
+          : _onDeviceBefore(local.queue, local.index - 1);
+      if (to != null) {
+        await _steer(to);
+      } else if (current != null && _heldAt == null && _onDevice(current)) {
+        await seek(Duration.zero, here: here);
+      }
+      return;
+    }
+    if (_position > restartThreshold || !local.hasPrevious) {
       await seek(Duration.zero, here: here);
     } else {
+      _steered = true;
       await _orHeldBack(_engine.previous);
     }
   }
@@ -1528,6 +1745,12 @@ class PlaybackController extends Notifier<PlaybackState> {
       _guess(index: index, position: Duration.zero, playing: true);
       return;
     }
+    if (!ref.read(onlineProvider)) {
+      final to = _onDeviceBefore(_local.queue, index);
+      if (to != null) await _steer(to);
+      return;
+    }
+    _steered = true;
     await _orHeldBack(_engine.previous);
   }
 
@@ -1536,9 +1759,229 @@ class PlaybackController extends Notifier<PlaybackState> {
       _guess(position: position);
       return;
     }
+    _reachedEnd = false;
+    if (_heldAt != null) {
+      // Where it goes on from once the server is back.
+      _heldAt = position;
+      _position = position;
+      ref.invalidate(playbackPositionProvider);
+      return;
+    }
     await _engine.seek(position);
     _position = position;
     _publish(positionJumped: true);
+  }
+
+  // --- Without the server -----------------------------------------------------
+  //
+  // The queue keeps what needs the server while it cannot be reached: it is
+  // passed over, for what this device has, and plays again once the server
+  // is back. When nothing after it is on this device, playback waits where
+  // it stopped, and goes on from there by itself once the server is back.
+
+  /// Where in the track at the queue's [PlaybackState.index] playback
+  /// stopped to wait for the server, while it waits. The engine may be
+  /// anywhere meanwhile, and what it says is not listened to.
+  Duration? _heldAt;
+
+  /// Whether what waits plays once the server is back, rather than waits
+  /// there paused, as when paused meanwhile, or put back paused.
+  bool _playOnReturn = false;
+
+  /// The place in the queue of a track the engine could not open from the
+  /// server, while it is asked why.
+  int? _troubled;
+
+  /// The track from the server that ended well short of its end just now,
+  /// as when the server went part way through, and where.
+  ({int index, Duration at})? _cut;
+
+  /// How far short of its end a track from the server ends for it to be
+  /// taken as cut off.
+  static const _cutShortBy = Duration(seconds: 5);
+
+  /// Whether the engine was just told to go to another track, which is no
+  /// track ending: see [_cut].
+  bool _steered = false;
+
+  /// Whether the server could not be reached at some point while the track
+  /// playing played.
+  bool _lostTouch = false;
+
+  /// Whether the last track in the queue was heard to its end, or nearly.
+  bool _reachedEnd = false;
+
+  /// How near its end a track is heard to have reached it.
+  static const _endsWithin = Duration(seconds: 2);
+
+  /// Forgets where playback waits, and what led there.
+  void _stopWaiting() {
+    _heldAt = null;
+    _playOnReturn = false;
+    _troubled = null;
+    _cut = null;
+    if (_local.waiting) _local = _local.copyWith(waiting: false);
+  }
+
+  /// Has the engine play the track at [index].
+  Future<void> _steer(int index) async {
+    _stopWaiting();
+    _steered = true;
+    await _orHeldBack(() => _engine.jump(index));
+  }
+
+  /// The place in [queue] of the first track at or after [from] that this
+  /// device has, going round to the start if [wrap]; `null` if none.
+  int? _onDeviceFrom(List<QueueItem> queue, int from, {bool wrap = false}) {
+    for (var step = 0; step < queue.length; step++) {
+      final at = from + step;
+      if (at >= queue.length && !wrap) return null;
+      final index = at % queue.length;
+      if (_onDevice(queue[index])) return index;
+    }
+    return null;
+  }
+
+  /// The place in [queue] of the last track at or before [from] that this
+  /// device has; `null` if none.
+  int? _onDeviceBefore(List<QueueItem> queue, int from) {
+    for (var index = from; index >= 0; index--) {
+      if (_onDevice(queue[index])) return index;
+    }
+    return null;
+  }
+
+  /// Goes on without the server from where playback stopped needing it:
+  /// the track at [index], [at] that far into it, or where the track before
+  /// it was cut off, if that was just now.
+  ///
+  /// That track plays on from there if it is on this device after all, as
+  /// one kept while it streamed, and otherwise the next track that is plays,
+  /// if [play]. With none, playback waits where it stopped. Should the
+  /// server be back already, it plays on from there.
+  Future<void> _carryOn({
+    required int index,
+    required Duration at,
+    bool play = true,
+  }) async {
+    final queue = _local.queue;
+    if (index < 0 || index >= queue.length) return;
+    var stop = (index: index, at: at);
+    if (_cut case final cut?
+        when cut.index == index - 1 && at == Duration.zero) {
+      stop = cut;
+    }
+    _troubled = null;
+    _cut = null;
+    if (ref.read(onlineProvider) || _onDevice(queue[stop.index])) {
+      await _reopen(stop.index, stop.at, play: play);
+      return;
+    }
+    final next = play
+        ? _onDeviceFrom(
+            queue,
+            stop.index + 1,
+            wrap: _local.repeat == Repeat.all,
+          )
+        : null;
+    if (next != null && next != stop.index) {
+      _local = _local.copyWith(clearError: true);
+      await _steer(next);
+      return;
+    }
+    final local = _local;
+    _heldAt = stop.at;
+    _playOnReturn = play;
+    _position = stop.at;
+    _local = local.copyWith(
+      index: stop.index,
+      duration: stop.index == local.index ? null : Duration.zero,
+      waiting: true,
+      clearError: true,
+    );
+    await _engine.pause();
+  }
+
+  /// Plays the queue again from the track at [index], [at] that far into
+  /// it, or waits there unless [play]: where the engine is is not known.
+  Future<void> _reopen(int index, Duration at, {required bool play}) async {
+    final queue = _local.queue;
+    if (index < 0 || index >= queue.length) return;
+    _stopWaiting();
+    _position = at;
+    _local = _local.copyWith(
+      index: index,
+      duration: index == _local.index ? null : Duration.zero,
+      clearError: true,
+    );
+    await _level();
+    await _orHeldBack(
+      () => _engine.open(
+        [for (final item in queue) _give(item)],
+        startAt: index,
+        headers: ref.read(serverApiProvider).authHeaders,
+        stored: _storedOf(queue),
+        at: at,
+        play: play,
+      ),
+    );
+    final repeat = _local.repeat;
+    if (repeat != Repeat.off) await _engine.setRepeat(repeat);
+  }
+
+  /// The server cannot be reached now. A track that failed for want of it
+  /// is passed over for what this device has; one still playing plays out
+  /// what the engine has of it first.
+  void _serverGone() {
+    _lostTouch = true;
+    final local = _local;
+    final current = local.current;
+    if (current == null || _heldAt != null || _onDevice(current)) return;
+    if (_troubled == local.index ||
+        (local.error != null && _errorIndex == local.index)) {
+      unawaited(_carryOn(index: local.index, at: _position));
+    }
+  }
+
+  /// The server is back: what waited for it goes on, and so does what could
+  /// not be asked of it, such as a station's next songs.
+  Future<void> _serverBack() async {
+    final held = _heldAt;
+    if (held != null) await _reopen(_local.index, held, play: _playOnReturn);
+    if (!ref.mounted) return;
+    _keepGoing();
+  }
+
+  /// Tells the [SongCache] what [local] plays now and next.
+  void _keepAhead(PlaybackState local) {
+    final current = local.current;
+    ref
+        .read(songCacheProvider.notifier)
+        .follow(
+          playing: current == null || current.isUpcoming ? null : current.track,
+          next: [
+            for (final item in local.upNext.take(SongCache.ahead))
+              if (!item.isUpcoming) item.track,
+          ],
+        );
+  }
+
+  /// Has the engine play songs kept on this device since they were queued
+  /// from there instead: those after the track playing, which carries on
+  /// as it is.
+  Future<void> _useWhatIsKept() async {
+    final local = _local;
+    final headers = ref.read(serverApiProvider).authHeaders;
+    for (var index = local.index + 1; index < local.queue.length; index++) {
+      final item = local.queue[index];
+      final kept = ref.read(audioOnDeviceProvider).locationOf(item.track.id);
+      if (kept == null || _given[item] == kept) continue;
+      // The queue may have changed meanwhile.
+      if (!identical(_local.queue, local.queue)) return;
+      _given[item] = kept;
+      await _engine.insert(index, kept, headers: headers);
+      await _engine.remove(index + 1);
+    }
   }
 
   // --- Another device ---------------------------------------------------------
@@ -1630,7 +2073,14 @@ class PlaybackController extends Notifier<PlaybackState> {
   }) async {
     final wanted = snapshot.current;
     if (wanted == null) return false;
-    if (!_canPlay()(wanted)) {
+    final plays = play ?? snapshot.playing;
+    if (!ref.read(onlineProvider)) {
+      // All of it goes back as it was, to play once the server is: there
+      // need only be something to play now, if it is to play now.
+      if (plays && _onDeviceFrom(snapshot.queue, snapshot.index) == null) {
+        return false;
+      }
+    } else if (!_canPlay()(wanted)) {
       // It may stream, which an app just opened may not know of yet.
       await _learnWhetherTheServerStreams();
       if (!ref.mounted || !_canPlay()(wanted)) return false;
@@ -1642,7 +2092,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       startAt: snapshot.index,
       radio: snapshot.radio,
       at: snapshot.position,
-      play: play ?? snapshot.playing,
+      play: plays,
       here: true,
       startedBy: startedBy,
     );
@@ -1807,12 +2257,25 @@ class PlaybackController extends Notifier<PlaybackState> {
     _listened = Duration.zero;
     _startedAt = ref.read(clockProvider)();
     _counted = false;
+    _reachedEnd = false;
+    _lostTouch = false;
   }
 
   /// Notes a new position. Time that passed while playing counts as heard;
   /// a jump, from seeking, does not.
   void _heard(Duration position) {
+    // Waiting for the server, it is where it stopped, whatever the engine
+    // has.
+    if (_heldAt != null) return;
     final local = _local;
+    final length = local.duration > Duration.zero
+        ? local.duration
+        : local.current?.track.duration;
+    if (local.index == local.queue.length - 1 &&
+        length != null &&
+        length - position <= _endsWithin) {
+      _reachedEnd = true;
+    }
     // A failure is over once another track plays.
     if (local.error != null &&
         local.index != _errorIndex &&
@@ -1838,6 +2301,8 @@ class PlaybackController extends Notifier<PlaybackState> {
         ? _local.duration
         : current.track.duration;
     if (length == null || length - position > _nearTheEnd) return;
+    // Nothing can be asked for without the server: it is once it is back.
+    if (!ref.read(onlineProvider)) return;
     _keptGoingFor = current;
     _keepGoing();
   }
@@ -1871,10 +2336,12 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
   }
 
-  /// The rendition that plays for [track]: the one saved on this device if
-  /// there is one, and otherwise the best the server has.
+  /// The rendition that plays for [track]: the one saved or kept on this
+  /// device if there is one, and otherwise the best the server has.
   Rendition? _renditionOf(Track track) {
-    final saved = ref.read(downloadsProvider).renditionFor(track.id);
+    final saved =
+        ref.read(downloadsProvider).renditionFor(track.id) ??
+        ref.read(songCacheProvider).renditionOf(track.id);
     return track.renditions.where((r) => r.id == saved).firstOrNull ??
         track.renditions.firstOrNull;
   }

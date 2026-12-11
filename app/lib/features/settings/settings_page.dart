@@ -13,6 +13,7 @@ import 'package:modulo/offline/download_limit.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/offline/offline_owner.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/loudness.dart';
@@ -91,6 +92,7 @@ class SettingsPage extends ConsumerWidget {
                           children: [
                             const _DownloadsTile(),
                             const _DownloadLimitTile(),
+                            const _KeptSongsTile(),
                             const _FavoritesTile(),
                             if (ref.watch(wifiOnlyAvailableProvider))
                               const _WiFiOnlyTile(),
@@ -268,6 +270,49 @@ class _DownloadLimitTile extends ConsumerWidget {
               for (final choice in [null, ...DownloadLimit.choices])
                 ChoiceChip(
                   label: Text(choice == null ? 'Off' : '$choice GB'),
+                  selected: limit == choice,
+                  onSelected: (_) => setting.set(choice),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// How much room the songs kept to play next, and played lately, may take
+/// up here, if any: see [SongCache].
+class _KeptSongsTile extends ConsumerWidget {
+  const _KeptSongsTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final limit = ref.watch(songCacheLimitProvider);
+    final setting = ref.read(songCacheLimitProvider.notifier);
+    final size = ref.watch(songCacheProvider.select((cache) => cache.size));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.queue_music),
+          title: const Text('Keep upcoming songs'),
+          subtitle: Text(
+            limit == 0
+                ? 'Off: only downloads play without signal.'
+                : 'The next few songs and recent ones, to play without '
+                      'signal.${size == 0 ? '' : ' ${formatBytes(size)} now.'}',
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(56, 0, Space.lg, Space.md),
+          child: Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              for (final choice in SongCacheLimit.choices)
+                ChoiceChip(
+                  label: Text(choice == 0 ? 'Off' : '$choice GB'),
                   selected: limit == choice,
                   onSelected: (_) => setting.set(choice),
                 ),

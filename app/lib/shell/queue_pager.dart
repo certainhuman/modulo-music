@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/theme/tokens.dart';
 
@@ -127,6 +129,28 @@ class _QueuePagerState extends ConsumerState<QueuePager> {
     final page = _pages.page?.round();
     final playback = ref.read(playbackProvider);
     if (page == null || page == playback.index) return;
+    // Without the server, a song that needs it is passed over for the next
+    // this device has, the way the swipe went. With none that way, nothing
+    // plays, and the pages go back to the one playing.
+    if (playback.remote == null && !ref.read(onlineProvider)) {
+      final audio = ref.read(audioOnDeviceProvider);
+      final queue = playback.queue;
+      final index = playback.index;
+      bool has(int at) => at != index && audio.has(queue[at].track.id);
+      final goes = switch (page - index) {
+        1 => [
+          for (var at = page; at < queue.length; at++) at,
+          if (playback.repeat == Repeat.all)
+            for (var at = 0; at < index; at++) at,
+        ].any(has),
+        -1 => [for (var at = page; at >= 0; at--) at].any(has),
+        _ => has(page),
+      };
+      if (!goes) {
+        _follow(index);
+        return;
+      }
+    }
     final controller = ref.read(playbackProvider.notifier);
     if (page == playback.index + 1) {
       controller.next();

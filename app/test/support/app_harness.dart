@@ -10,6 +10,7 @@ import 'package:modulo/core/core_info.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/network_changes.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -47,6 +48,9 @@ class TestApp {
 
   /// What the app has saved for use without the server.
   final offline = MemoryOfflineStore();
+
+  /// What says the device's network changed.
+  final network = FakeNetwork();
   late final SharedPreferences preferences;
 }
 
@@ -132,6 +136,7 @@ Future<TestApp> pumpApp(
         tokenStoreProvider.overrideWithValue(app.tokens),
         offlineStoreProvider.overrideWithValue(app.offline),
         deviceNameProvider.overrideWithValue(deviceName),
+        networkChangesProvider.overrideWithValue(app.network.changes),
         // Most tests are about the library, so they start there; the app
         // itself starts at Home.
         startingDestinationProvider.overrideWithValue(start),

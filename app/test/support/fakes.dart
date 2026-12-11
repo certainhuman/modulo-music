@@ -4085,3 +4085,31 @@ Uint8List levelsBytes({
   }
   return bytes;
 }
+
+/// Stands in for what tells the app that the device's network changed:
+/// [change] says it did. Listened to only while the app is offline.
+class FakeNetwork {
+  final _changes = StreamController<void>.broadcast();
+
+  /// How many are listening now.
+  int listeners = 0;
+
+  /// Says that the device's network changed.
+  void change() => _changes.add(null);
+
+  Stream<void> changes() {
+    late final StreamController<void> one;
+    StreamSubscription<void>? relay;
+    one = StreamController<void>(
+      onListen: () {
+        listeners++;
+        relay = _changes.stream.listen(one.add);
+      },
+      onCancel: () {
+        listeners--;
+        return relay?.cancel();
+      },
+    );
+    return one.stream;
+  }
+}

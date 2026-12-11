@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -45,13 +46,30 @@ final needsSetupProvider = FutureProvider<bool>(
   (ref) => ref.watch(anonymousApiProvider).needsSetup(),
 );
 
+/// Whether the last sign-in ended because the server stopped accepting it,
+/// rather than by signing out, so that the sign-in page can say so. Until
+/// someone signs in again.
+class SessionEnded extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set({required bool ended}) {
+    if (state != ended) state = ended;
+  }
+}
+
+final sessionEndedProvider = NotifierProvider<SessionEnded, bool>(
+  SessionEnded.new,
+);
+
 /// The current sign-in: `null` when signed out.
 ///
-/// At start-up it restores the saved sign-in for the current server and
-/// checks that the server still accepts it. If the server cannot be reached,
-/// the saved sign-in is taken on trust, so the app opens offline. It is in
-/// error only when that is not possible because this device has never
-/// completed a sign-in to remember.
+/// At start-up it restores the saved sign-in for the current server at
+/// once, as whoever was signed in, and asks the server behind it whether it
+/// still accepts it. If the server cannot be reached, the app carries on
+/// offline; if it no longer accepts it, the app is signed out. Only a
+/// device that has never completed a sign-in to remember waits for the
+/// server, and is in error when it cannot be reached.
 ///
 /// The music downloaded to the device outlasts a sign-out, for the same
 /// account to find again: see [OfflineOwner]. So do plays and favorite
@@ -69,6 +87,7 @@ typedef _Tools = ({
   SharedPreferences preferences,
   OfflineStore offline,
   Online online,
+  SessionEnded ended,
   http.Client client,
   String deviceName,
   bool cookie,
@@ -90,6 +109,15 @@ class SessionController extends AsyncNotifier<Session?> {
       return null;
     }
 
+    // Who it was is remembered: the app opens as them straight away, and
+    // the server is asked behind it whether it still accepts them.
+    if (_rememberedUser(tools) case final user?) {
+      await _claimSaved(tools, user);
+      final session = Session(user: user, token: token);
+      unawaited(_confirm(tools, session));
+      return session;
+    }
+
     try {
       final user = await _api(tools, token).me();
       await _claimSaved(tools, user);
@@ -100,15 +128,55 @@ class SessionController extends AsyncNotifier<Session?> {
       // The server has forgotten this sign-in, so the token is useless.
       // The account's downloads wait for it, as after signing out.
       await _leave(tools);
+      tools.ended.set(ended: true);
       return null;
-    } on ServerUnreachableException {
-      final user = _rememberedUser(tools);
-      if (user == null) rethrow;
-      await _claimSaved(tools, user);
-      tools.online.set(online: false);
-      return Session(user: user, token: token);
     }
   }
+
+  /// Asks the server whether it still accepts [session], restored from
+  /// what was remembered: if not, it ends, and the sign-in page says so.
+  /// Who it is may have changed meanwhile, as an administrator can make an
+  /// account one, or no longer one. Without the server it stays as it is,
+  /// and the app is offline.
+  Future<void> _confirm(_Tools tools, Session session) async {
+    User? user;
+    ServerException? failure;
+    try {
+      user = await _api(tools, session.token).me();
+    } on ServerException catch (error) {
+      failure = error;
+    }
+    // Asked as the restored sign-in was being put in place: it is by now,
+    // unless something else has happened since.
+    if (!ref.mounted) return;
+    try {
+      await future;
+    } on Object {
+      return;
+    }
+    if (failure is SignedOutException) {
+      if (_stillIs(session)) await expire();
+      return;
+    }
+    if (failure is ServerUnreachableException) {
+      await tools.online.unreachable(failure);
+      return;
+    }
+    if (user == null) return;
+    tools.online.set(online: true);
+    if (!_stillIs(session)) return;
+    await _claimSaved(tools, user);
+    await _rememberUser(tools, user);
+    if (!_stillIs(session)) return;
+    if (session.user.isAdmin != user.isAdmin ||
+        session.user.username != user.username) {
+      state = AsyncData(Session(user: user, token: session.token));
+    }
+  }
+
+  /// Whether [session] is still the one the app is signed in with.
+  bool _stillIs(Session session) =>
+      ref.mounted && state.value?.identity == session.identity;
 
   _Tools _tools() => (
     server: ref.read(serverUrlProvider),
@@ -116,6 +184,7 @@ class SessionController extends AsyncNotifier<Session?> {
     preferences: ref.read(sharedPreferencesProvider),
     offline: ref.read(offlineStoreProvider),
     online: ref.read(onlineProvider.notifier),
+    ended: ref.read(sessionEndedProvider.notifier),
     client: ref.read(httpClientProvider),
     deviceName: ref.read(deviceNameProvider),
     cookie: ref.read(cookieSessionProvider),
@@ -183,6 +252,7 @@ class SessionController extends AsyncNotifier<Session?> {
     await _rememberUser(tools, signedIn.user);
     if (!ref.mounted) return;
     tools.online.set(online: true);
+    tools.ended.set(ended: false);
     state = AsyncData(Session(user: signedIn.user, token: signedIn.token));
   }
 
@@ -233,6 +303,7 @@ class SessionController extends AsyncNotifier<Session?> {
   /// next time the app opened.
   Future<void> signOut({bool removeDownloads = false}) async {
     final tools = _tools();
+    tools.ended.set(ended: false);
     final session = state.value;
     if (tools.cookie && session != null) {
       try {
@@ -262,6 +333,8 @@ class SessionController extends AsyncNotifier<Session?> {
   /// in again, as after changing their password elsewhere.
   Future<void> expire() async {
     final tools = _tools();
+    // Not for a request that outlasted signing out, refused for that.
+    if (state.value != null) tools.ended.set(ended: true);
     await _leave(tools);
     // The app may have been closed, or the server changed, in the meantime.
     if (ref.mounted) state = const AsyncData(null);

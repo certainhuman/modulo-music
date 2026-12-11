@@ -18,7 +18,7 @@ import 'package:modulo/widgets/collection_page.dart';
 /// The collections the signed-in person may see: their own by name, then
 /// those shared with them.
 final collectionsProvider = FutureProvider<List<Collection>>(
-  (ref) => ref.watch(libraryRepositoryProvider).collections(),
+  (ref) => ref.watch(libraryRepositoryProvider).collections(shownBy: ref),
 );
 
 /// One collection with what is in it.
@@ -26,7 +26,9 @@ final collectionProvider = FutureProvider.family<CollectionDetail, String>((
   ref,
   id,
 ) async {
-  final collection = await ref.watch(libraryRepositoryProvider).collection(id);
+  final collection = await ref
+      .watch(libraryRepositoryProvider)
+      .collection(id, shownBy: ref);
   // A kept collection's download follows it as it now stands.
   unawaited(ref.read(downloadsProvider.notifier).followCollection(collection));
   return collection;

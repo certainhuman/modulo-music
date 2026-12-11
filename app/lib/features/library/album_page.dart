@@ -151,6 +151,11 @@ class _Header extends ConsumerWidget {
           );
     final streaming = ref.watch(canStreamProvider);
     final online = ref.watch(onlineProvider);
+    final removing = ref.watch(
+      downloadsProvider.select(
+        (downloads) => downloads.removing.contains(Downloads.albumKey(albumId)),
+      ),
+    );
     return CollectionHeader(
       // There from the start, for the cover that opened the page to
       // land on.
@@ -192,21 +197,45 @@ class _Header extends ConsumerWidget {
             onShuffle: () =>
                 playAlbum(context, ref, detail.album, shuffle: true),
             save: _Saved(album: detail.album),
-            download: DownloadButton(
-              status: download,
-              noun: 'album',
-              onDownload: online
-                  ? () => downloadAlbum(actingOf(context), detail)
-                  : null,
-              onRemove: () =>
-                  ref.read(downloadsProvider.notifier).removeAlbum(albumId),
-            ),
+            // Removed offline, it can be undone for a moment, here.
+            download: removing
+                ? _UndoRemoval(albumId: albumId)
+                : DownloadButton(
+                    status: download,
+                    noun: 'album',
+                    onDownload: online
+                        ? () => downloadAlbum(actingOf(context), detail)
+                        : null,
+                    onRemove: () => ref
+                        .read(downloadsProvider.notifier)
+                        .removeUndoably(Downloads.albumKey(albumId)),
+                  ),
             menu: _AlbumMenu(album: detail),
             status: _FetchStatus(album: detail),
           ),
       ],
     );
   }
+}
+
+/// In place of the download button, for a moment after the download was
+/// removed offline: takes the removal back. Until then the audio stays.
+class _UndoRemoval extends ConsumerWidget {
+  const _UndoRemoval({required this.albumId});
+
+  final String albumId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Tooltip(
+    message: 'Keep the download',
+    child: TextButton.icon(
+      icon: const Icon(Icons.undo),
+      label: const Text('Undo'),
+      onPressed: () => ref
+          .read(downloadsProvider.notifier)
+          .undoRemoval(Downloads.albumKey(albumId)),
+    ),
+  );
 }
 
 /// Whether the album is in the signed-in person's library, which changing

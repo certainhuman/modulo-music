@@ -74,8 +74,8 @@ final serverApiProvider = Provider<ServerApi>(
     onSignedOut: () {
       if (ref.mounted) ref.read(sessionProvider.notifier).expire();
     },
-    onUnreachable: () {
-      if (ref.mounted) ref.read(onlineProvider.notifier).set(online: false);
+    onUnreachable: (error) {
+      if (ref.mounted) ref.read(onlineProvider.notifier).unreachable(error);
     },
   ),
 );

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -79,13 +80,70 @@ class DownloadCanceled implements Exception {
   const DownloadCanceled();
 }
 
+/// What a download the server answered with HTTP [status] instead of the
+/// audio throws. Something other than the server answering for it, such as
+/// a proxy's page with the server behind it down (see [isStandIn]), means
+/// the server could not be reached: the download waits for it. Otherwise it
+/// is the server's refusal, in its words where [body] has them.
+///
+/// Without [body], as a transport that is not given it has it, the
+/// statuses proxies answer with for a server they cannot reach (502, 503,
+/// 504, and Cloudflare's 520 to 530) are taken to mean that.
+ServerException downloadRefusal(
+  int status, {
+  String? contentType,
+  List<int>? body,
+}) {
+  final standIn = body == null
+      ? status == 502 ||
+            status == 503 ||
+            status == 504 ||
+            (status >= 520 && status <= 530)
+      : isStandIn(status, contentType, body);
+  if (standIn) {
+    return ServerUnreachableException(
+      status >= 500
+          ? 'The server, or a proxy in front of it, failed without saying '
+                'why (HTTP $status).'
+          : 'Something other than the server answered (HTTP $status).',
+      status: status,
+    );
+  }
+  String? code;
+  String? message;
+  if (body != null) {
+    try {
+      final error = (jsonDecode(utf8.decode(body)) as Json)['error'];
+      if (error is Json) {
+        code = error['code'] as String?;
+        message = error['message'] as String?;
+      }
+    } on FormatException {
+      // Not in the server's words.
+    } on TypeError {
+      // JSON, but not shaped like the server's errors.
+    }
+  }
+  return ServerException(
+    switch (message) {
+      final message? when message.isNotEmpty =>
+        '${message[0].toUpperCase()}${message.substring(1)}'
+            '${message.endsWith('.') ? '' : '.'}',
+      _ => 'The server answered with HTTP $status.',
+    },
+    code: code,
+    status: status,
+  );
+}
+
 /// How audio gets from the server into the [OfflineStore].
 abstract interface class DownloadTransport {
   /// Fetches [job] into the store, continuing whatever part of it arrived
   /// before, and returns where it can be played from.
   ///
-  /// Throws [ServerUnreachableException] when the server cannot be reached
-  /// or the connection drops, keeping what arrived; [RenditionGoneException]
+  /// Throws [ServerUnreachableException] when the server cannot be reached,
+  /// something else answers for it (see [downloadRefusal]) or the
+  /// connection drops, keeping what arrived; [RenditionGoneException]
   /// when the rendition is gone; [DownloadCanceled] once [isCanceled]
   /// says so; and [ServerException] for anything else the server refuses.
   Future<Uri> fetch(
@@ -160,9 +218,21 @@ class HttpTransport implements DownloadTransport {
     } on TimeoutException {
       throw const ServerUnreachableException(
         'The server did not answer in time.',
+        timedOut: true,
       );
     } on http.ClientException {
       throw const ServerUnreachableException('Could not reach the server.');
+    }
+
+    // A network's sign-in page, say, in place of the audio.
+    if (response.statusCode < 300 &&
+        (response.headers['content-type']?.startsWith('text/html') ?? false)) {
+      unawaited(response.stream.listen(null).cancel());
+      throw downloadRefusal(
+        response.statusCode,
+        contentType: response.headers['content-type'],
+        body: const [],
+      );
     }
 
     final bool append;
@@ -190,9 +260,10 @@ class HttpTransport implements DownloadTransport {
         await response.stream.drain<void>();
         throw const RenditionGoneException();
       default:
-        await response.stream.drain<void>();
-        throw ServerException(
-          'The server answered with HTTP ${response.statusCode}.',
+        throw downloadRefusal(
+          response.statusCode,
+          contentType: response.headers['content-type'],
+          body: await _body(response),
         );
     }
 
@@ -235,6 +306,23 @@ class HttpTransport implements DownloadTransport {
       job.renditionId,
       extension: job.extension,
     );
+  }
+
+  /// The most of a refusal's words read: the server's are short, and a
+  /// proxy's page need not be read to the end.
+  static const _bodyLimit = 64 * 1024;
+
+  static Future<List<int>> _body(http.StreamedResponse response) async {
+    final body = <int>[];
+    try {
+      await for (final chunk in response.stream) {
+        body.addAll(chunk);
+        if (body.length >= _bodyLimit) break;
+      }
+    } on http.ClientException {
+      // Cut off: what arrived says enough, or nothing.
+    }
+    return body;
   }
 
   @override

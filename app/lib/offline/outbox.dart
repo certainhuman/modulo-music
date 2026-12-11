@@ -328,8 +328,10 @@ class Outbox extends AsyncNotifier<List<Pending>> {
       await request();
       _failedInARow = 0;
       return _Delivery.taken;
-    } on ServerUnreachableException {
-      // Sent when the app finds the server again.
+    } on ServerUnreachableException catch (error) {
+      // Sent when the app finds the server again. A server that was only
+      // slow may still be there, and the app online: then in a while.
+      if (error.timedOut) _retryLater();
       return _Delivery.later;
     } on SignedOutException {
       return _Delivery.later;

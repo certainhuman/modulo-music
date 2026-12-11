@@ -116,16 +116,25 @@ void main() {
       expect(online(), isFalse);
     });
 
-    test('goes back online as soon as the server answers again', () async {
+    test('offline, answers from what is saved without asking', () async {
       await library().albums();
       server.unreachable = true;
       await library().albums();
       expect(online(), isFalse);
 
+      // Finding the server again is the connection monitor's to do: until
+      // then nothing waits on it.
       server.unreachable = false;
-      await library().albums();
+      final asked = server.requests.length;
+      final albums = await library().albums();
 
-      expect(online(), isTrue);
+      expect(albums.map((album) => album.title), ['Fixtures', 'OK Computer']);
+      expect(server.requests, hasLength(asked));
+      expect(online(), isFalse);
+
+      container.read(onlineProvider.notifier).set(online: true);
+      await library().albums();
+      expect(server.requests, hasLength(asked + 1));
     });
 
     test('does not paper over failures other than being unreachable', () async {

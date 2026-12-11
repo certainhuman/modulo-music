@@ -26,7 +26,7 @@ import 'package:modulo/features/artist/artist_actions.dart';
 /// What the server suggests to the signed-in person. From the server when
 /// it can be reached, and otherwise as it last said.
 final recommendationsProvider = FutureProvider<List<RecommendationSection>>(
-  (ref) => ref.watch(libraryRepositoryProvider).recommendations(),
+  (ref) => ref.watch(libraryRepositoryProvider).recommendations(shownBy: ref),
 );
 
 /// Albums added to the library most lately.

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -163,11 +164,13 @@ class DownloadsState {
     this.progress,
     this.waiting = const [],
     this.failed = const {},
+    this.failedForNow = const {},
     this.paused = false,
     this.waitingForWiFi = false,
     this.covers = const {},
     this.size,
     this.full = false,
+    this.removing = const {},
   });
 
   /// Where the audio of each saved track can be played from.
@@ -209,6 +212,12 @@ class DownloadsState {
   /// Tracks that could not be downloaded, and why.
   final Map<String, String> failed;
 
+  /// What to download again, by track, for those of [failed] that failed
+  /// for a reason that passes, such as the server being busy or failing:
+  /// they are tried again by themselves. A track that is no longer in
+  /// [failed] is not.
+  final Map<String, DownloadJob> failedForNow;
+
   /// Whether downloading has stopped until the server is back.
   final bool paused;
 
@@ -229,6 +238,10 @@ class DownloadsState {
   /// Whether the downloads take up as much as [downloadLimitProvider]
   /// allows, or more: those waiting then wait for room.
   final bool full;
+
+  /// Removals made offline that can still be undone, as
+  /// [Downloads.removeUndoably] names them.
+  final Set<String> removing;
 
   bool isSaved(String trackId) => saved.containsKey(trackId);
 
@@ -313,11 +326,13 @@ class DownloadsState {
     Map<String, DateTime>? leaving,
     List<DownloadJob>? waiting,
     Map<String, String>? failed,
+    Map<String, DownloadJob>? failedForNow,
     bool? paused,
     bool? waitingForWiFi,
     Map<String, String>? covers,
     int? size,
     bool? full,
+    Set<String>? removing,
   }) => DownloadsState(
     saved: saved ?? this.saved,
     renditions: renditions ?? this.renditions,
@@ -330,11 +345,13 @@ class DownloadsState {
     progress: progress,
     waiting: waiting ?? this.waiting,
     failed: failed ?? this.failed,
+    failedForNow: failedForNow ?? this.failedForNow,
     paused: paused ?? this.paused,
     waitingForWiFi: waitingForWiFi ?? this.waitingForWiFi,
     covers: covers ?? this.covers,
     size: size ?? this.size,
     full: full ?? this.full,
+    removing: removing ?? this.removing,
   );
 
   DownloadsState withActive(DownloadJob? active, [double? progress]) =>
@@ -350,11 +367,13 @@ class DownloadsState {
         progress: progress,
         waiting: waiting,
         failed: failed,
+        failedForNow: failedForNow,
         paused: paused,
         waitingForWiFi: waitingForWiFi,
         covers: covers,
         size: size,
         full: full,
+        removing: removing,
       );
 }
 
@@ -469,6 +488,36 @@ class Downloads extends Notifier<DownloadsState> {
   final _fetching = <String>{};
   Timer? _fetchTimer;
 
+  /// Goes off when what failed for now, or waits after the server was
+  /// slow, is to be tried again: see [_tryAgainLater].
+  Timer? _retryTimer;
+
+  /// How many times in a row that has been put off, which puts it off for
+  /// longer each time.
+  int _retries = 0;
+
+  /// The waits before trying again, the last repeated for as long as it
+  /// takes. Coming back online tries again at once.
+  static const retryWaits = [
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+    Duration(minutes: 30),
+    Duration(hours: 1),
+  ];
+
+  /// Removals waiting to be undone, as [removeUndoably] names them.
+  final _removals = <String, Timer>{};
+
+  /// How long a removal made offline can be undone before the audio goes.
+  static const undoFor = Duration(seconds: 8);
+
+  /// What [removeUndoably] calls an album's download.
+  static String albumKey(String albumId) => 'album:$albumId';
+
+  /// What [removeUndoably] calls all the downloads.
+  static const everything = 'all';
+
   DateTime _now() => ref.read(clockProvider)();
 
   @override
@@ -494,6 +543,15 @@ class Downloads extends Notifier<DownloadsState> {
       _leavingTimer?.cancel();
       _fetchTimer?.cancel();
       _fetchTimer = null;
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _retries = 0;
+      // Not removed after all: the app is closing, or someone else is
+      // signing in, which deals with what is saved in its own way.
+      for (final removal in _removals.values) {
+        removal.cancel();
+      }
+      _removals.clear();
     });
     // Whoever is signed in, if anyone: it is the device's setting, and a
     // transport may hold downloads the app left it.
@@ -508,9 +566,13 @@ class Downloads extends Notifier<DownloadsState> {
       return const DownloadsState();
     }
     ref.listen(onlineProvider, (_, online) {
-      if (online && state.paused) {
-        state = state.copyWith(paused: false);
-        unawaited(_work());
+      if (online) {
+        _retries = 0;
+        _tryAgain();
+      } else if (!state.paused &&
+          (state.active != null || state.waiting.isNotEmpty)) {
+        // What is under way finds out for itself; what waits says so now.
+        state = state.copyWith(paused: true);
       }
     });
     final wifi = ref.listen(waitingForWiFiProvider, (_, waiting) {
@@ -601,6 +663,11 @@ class Downloads extends Notifier<DownloadsState> {
           for (final MapEntry(:key, :value) in failed.entries)
             key: value as String,
       },
+      failedForNow: {
+        if (document?['failed_for_now'] case final Json failed)
+          for (final MapEntry(:key, :value) in failed.entries)
+            key: DownloadJob.fromJson(value as Json),
+      },
       covers: {
         if (document?['covers'] case final Json covers)
           for (final MapEntry(:key, :value) in covers.entries)
@@ -611,7 +678,71 @@ class Downloads extends Notifier<DownloadsState> {
     _watchLeaving();
     _watchPlaylists(era);
     _watchCollections(era);
+    // What failed for now last time is tried again as the app opens.
+    await _queueFailedForNow();
+    if (!_current(era)) return;
     unawaited(_work());
+    _keepSongs();
+  }
+
+  /// Keeps the copy of the library's songs up to date while anything is
+  /// downloaded, for listing what is without the server.
+  void _keepSongs() {
+    if (!ref.mounted || state.kept.isEmpty) return;
+    unawaited(ref.read(libraryRepositoryProvider).keepSongs());
+  }
+
+  /// Queues again each track of [DownloadsState.failedForNow] that is still
+  /// kept and failed, and lets go of the rest.
+  Future<void> _queueFailedForNow() async {
+    if (!ref.mounted || state.failedForNow.isEmpty) return;
+    final kept = state.kept;
+    final again = [
+      for (final MapEntry(key: trackId, value: job)
+          in state.failedForNow.entries)
+        if (state.failed.containsKey(trackId) &&
+            kept.contains(trackId) &&
+            !state.isQueued(trackId))
+          job,
+    ];
+    final ids = {for (final job in again) job.trackId};
+    state = state.copyWith(
+      failed: {
+        for (final MapEntry(:key, :value) in state.failed.entries)
+          if (!ids.contains(key)) key: value,
+      },
+      failedForNow: const {},
+      waiting: [...state.waiting, ...again],
+    );
+    await _save();
+  }
+
+  /// Has what waits for the server go on: the queue, if it was paused, and
+  /// whatever failed for now, queued again.
+  void _tryAgain() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (state.paused) state = state.copyWith(paused: false);
+    unawaited(
+      _queueFailedForNow().then((_) {
+        if (ref.mounted) unawaited(_work());
+      }),
+    );
+    _keepSongs();
+  }
+
+  /// Tries again after a while: the first of [retryWaits] that has not
+  /// been waited yet. Already set to, it stays as it was.
+  void _tryAgainLater() {
+    if (_retryTimer?.isActive ?? false) return;
+    final era = _era;
+    final wait = retryWaits[min(_retries, retryWaits.length - 1)];
+    _retries++;
+    _retryTimer = Timer(wait, () {
+      _retryTimer = null;
+      // Offline, coming back tries again.
+      if (_current(era) && ref.read(onlineProvider)) _tryAgain();
+    });
   }
 
   /// Once a playlist is kept, follows the list of playlists: as it changes,
@@ -674,6 +805,10 @@ class Downloads extends Notifier<DownloadsState> {
       for (final job in state.waiting) job.toJson(),
     ],
     'failed': state.failed,
+    'failed_for_now': {
+      for (final MapEntry(:key, :value) in state.failedForNow.entries)
+        if (state.failed.containsKey(key)) key: value.toJson(),
+    },
     'covers': state.covers,
   });
 
@@ -711,6 +846,7 @@ class Downloads extends Notifier<DownloadsState> {
     await _save();
     unawaited(_work());
     unawaited(_keepLevels(jobs));
+    _keepSongs();
   }
 
   /// Keeps a playlist on this device: every track of it that the server
@@ -1174,6 +1310,39 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
+  /// Removes what [key] names: an album's download ([albumKey]), or all of
+  /// them ([everything]).
+  ///
+  /// While the server can be reached that happens at once, as whatever is
+  /// removed can be downloaded again. Offline it cannot be until the server
+  /// is back, so the removal waits [undoFor] first, for [undoRemoval] to
+  /// take it back, and says so in [DownloadsState.removing]: nothing leaves
+  /// the device before then.
+  Future<void> removeUndoably(String key) async {
+    if (ref.read(onlineProvider)) return _removeNow(key);
+    if (_removals.containsKey(key)) return;
+    final era = _era;
+    _removals[key] = Timer(undoFor, () {
+      _removals.remove(key);
+      if (!_current(era)) return;
+      state = state.copyWith(removing: {...state.removing}..remove(key));
+      unawaited(_removeNow(key));
+    });
+    state = state.copyWith(removing: {...state.removing, key});
+  }
+
+  /// Takes back a removal [removeUndoably] is holding.
+  void undoRemoval(String key) {
+    _removals.remove(key)?.cancel();
+    if (!state.removing.contains(key)) return;
+    state = state.copyWith(removing: {...state.removing}..remove(key));
+  }
+
+  Future<void> _removeNow(String key) => switch (key.split(':')) {
+    ['album', final albumId] => removeAlbum(albumId),
+    _ => removeAll(),
+  };
+
   /// Removes all saved audio. Downloading favorites is turned off too, or
   /// they would come straight back.
   Future<void> removeAll() async {
@@ -1355,6 +1524,10 @@ class Downloads extends Notifier<DownloadsState> {
   /// queue is empty, the server cannot be reached, downloads are to wait
   /// for Wi-Fi, or they take up as much as the limit allows. What they take
   /// up is measured before each.
+  ///
+  /// A track the server refuses is noted as failed. If the refusal is one
+  /// that passes, such as the server being busy, it is tried again by
+  /// itself, after a while or as soon as the server is back.
   Future<void> _work() async {
     if (_working) return;
     _working = true;
@@ -1365,6 +1538,11 @@ class Downloads extends Notifier<DownloadsState> {
           !state.paused &&
           !_heldForWiFi &&
           state.waiting.isNotEmpty) {
+        // Known to be offline: nothing to try until the server is back.
+        if (!ref.read(onlineProvider)) {
+          state = state.copyWith(paused: true);
+          break;
+        }
         final job = state.waiting.first;
         state = state
             .copyWith(waiting: state.waiting.sublist(1))
@@ -1376,8 +1554,9 @@ class Downloads extends Notifier<DownloadsState> {
 
         Uri? location;
         String? problem;
+        var forNow = false;
         DownloadJob? retry;
-        var serverGone = false;
+        ServerUnreachableException? gone;
         try {
           location = await _transport.fetch(
             job,
@@ -1389,12 +1568,18 @@ class Downloads extends Notifier<DownloadsState> {
         } on DownloadCanceled {
           // Removed while it was downloading: neither saved nor failed.
         } on RenditionGoneException {
-          (retry, problem) = await _bestNow(job);
-        } on ServerUnreachableException {
-          serverGone = true;
+          try {
+            (retry, problem, forNow) = await _bestNow(job);
+          } on ServerUnreachableException catch (error) {
+            gone = error;
+          }
+        } on ServerUnreachableException catch (error) {
+          gone = error;
         } on ServerException catch (error) {
           problem = error.message;
+          forNow = _passes(error);
         }
+        final serverGone = gone != null;
         if (era != _era) return;
         if (_canceled.contains(job.trackId)) {
           // Whatever arrived for it is not wanted either.
@@ -1423,14 +1608,23 @@ class Downloads extends Notifier<DownloadsState> {
                 if (location != null) job.trackId: job.renditionId,
               },
               failed: {...state.failed, job.trackId: ?problem},
+              failedForNow: {
+                for (final MapEntry(:key, :value) in state.failedForNow.entries)
+                  if (key != job.trackId) key: value,
+                if (problem != null && forNow) job.trackId: job,
+              },
               waiting: [if (serverGone) job, ?retry, ...state.waiting],
               paused: serverGone,
             )
             .withActive(null);
+        if (location != null) _retries = 0;
         await _save();
-        if (serverGone && era == _era) {
-          // Picked up again once the server is back.
-          ref.read(onlineProvider.notifier).set(online: false);
+        if (problem != null && forNow) _tryAgainLater();
+        if (gone != null && era == _era) {
+          // Picked up again once the server is back. If it only took too
+          // long, and is there after all, in a while.
+          await ref.read(onlineProvider.notifier).unreachable(gone);
+          if (_current(era) && ref.read(onlineProvider)) _tryAgainLater();
         }
       }
     } finally {
@@ -1438,25 +1632,37 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
+  /// Whether the server's refusal [error] may well pass: it failed or was
+  /// busy, or something stood between, rather than refusing the track.
+  static bool _passes(ServerException error) =>
+      error.status == null || error.temporary;
+
   /// What to download for a track whose rendition went: its best now, or
-  /// why there is nothing.
-  Future<(DownloadJob?, String?)> _bestNow(DownloadJob gone) async {
+  /// why there is nothing, and whether that may pass. Throws
+  /// [ServerUnreachableException] if the server cannot be asked.
+  Future<(DownloadJob?, String?, bool)> _bestNow(DownloadJob gone) async {
     const noAudio = 'The server no longer has audio for this track.';
     try {
       final track = await ref.read(serverApiProvider).track(gone.trackId);
       return switch (DownloadJob.best(track)) {
         // Said to be there, but not served: nothing to gain by asking again.
-        final job? when job.renditionId == gone.renditionId => (null, noAudio),
-        final job? => (job, null),
-        null => (null, noAudio),
+        final job? when job.renditionId == gone.renditionId => (
+          null,
+          noAudio,
+          false,
+        ),
+        final job? => (job, null, false),
+        null => (null, noAudio, false),
       };
+    } on ServerUnreachableException {
+      rethrow;
     } on ServerException catch (error) {
       log(
         'Could not look up a track whose audio went',
         name: 'modulo.downloads',
         error: error,
       );
-      return (null, error.message);
+      return (null, error.message, _passes(error));
     }
   }
 }

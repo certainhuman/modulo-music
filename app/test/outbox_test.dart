@@ -111,8 +111,13 @@ void main() {
     var asked = 0;
     final container = await outboxSendingTo((request) async {
       asked++;
+      // The server's own failure: a proxy's page in its place would mean
+      // the server cannot be reached, and waits for the app to find it.
       return failing
-          ? http.Response('<html>Bad gateway</html>', 502)
+          ? http.Response(
+              '{"error": {"code": "internal", "message": "broken"}}',
+              500,
+            )
           : taken(request);
     }, online: true);
     await container.read(outboxProvider.future);

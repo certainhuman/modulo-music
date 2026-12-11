@@ -44,8 +44,53 @@ class SignedOutException extends ServerException {
 /// The server could not be reached at all, as opposed to answering with an
 /// error. This is what being offline looks like, and the one failure the
 /// app can work around with what it has saved.
+///
+/// Something other than the server answering for it counts too: a proxy's
+/// page in place of the server's, such as Cloudflare's when the server
+/// behind it is down, or a network's sign-in page.
 class ServerUnreachableException extends ServerException {
-  const ServerUnreachableException(super.message);
+  const ServerUnreachableException(
+    super.message, {
+    super.status,
+    this.timedOut = false,
+  });
+
+  /// Whether the server only took too long, which a server that is up
+  /// does now and then, rather than plainly not being there.
+  final bool timedOut;
+}
+
+/// Whether an answer with [status], [contentType] and [body] is something
+/// other than the Modulo server speaking: a failure without the server's
+/// own words (502, 503, 504 and Cloudflare's 520 to 530 among them), or a
+/// web page, which the server never sends where the app asks it something.
+/// The server's own errors, a 500 among them, carry a code and a message.
+bool isStandIn(int status, String? contentType, List<int> body) {
+  if (_isPage(contentType, body)) return true;
+  if (status < 500) return false;
+  try {
+    final error = (jsonDecode(utf8.decode(body)) as Json)['error'];
+    return !(error is Json && error['code'] is String);
+  } on FormatException {
+    return true;
+  } on TypeError {
+    // JSON, but not shaped like the server's errors.
+    return true;
+  }
+}
+
+/// Whether [body] is a web page, as its type says or, without one, as it
+/// starts.
+bool _isPage(String? contentType, List<int> body) {
+  if (contentType != null) return contentType.startsWith('text/html');
+  for (final byte in body.take(64)) {
+    // Space, tab, carriage return, line feed.
+    if (byte == 0x20 || byte == 0x09 || byte == 0x0d || byte == 0x0a) {
+      continue;
+    }
+    return byte == 0x3c; // "<"
+  }
+  return false;
 }
 
 /// The server is still working out how loud a track's audio is from moment
@@ -78,8 +123,42 @@ class ServerApi {
   /// Called when the server rejects [_token].
   final void Function()? _onSignedOut;
 
-  /// Called when the server cannot be reached.
-  final void Function()? _onUnreachable;
+  /// Called when the server cannot be reached, with what is thrown.
+  final void Function(ServerUnreachableException error)? _onUnreachable;
+
+  /// Tells [_onUnreachable] of [error], and returns it to be thrown.
+  ServerUnreachableException _unreachable(ServerUnreachableException error) {
+    _onUnreachable?.call(error);
+    return error;
+  }
+
+  ServerUnreachableException _tooSlow() => _unreachable(
+    ServerUnreachableException(
+      'The server at $baseUrl did not answer in time.',
+      timedOut: true,
+    ),
+  );
+
+  ServerUnreachableException _notThere() => _unreachable(
+    ServerUnreachableException('Could not reach the server at $baseUrl.'),
+  );
+
+  /// What a stand-in's answer with [status] (see [isStandIn]) is taken
+  /// for.
+  ServerUnreachableException _standIn(int status) => _unreachable(
+    status >= 500
+        ? ServerUnreachableException(
+            // Cloudflare, say, which puts its own page in place of a 502 or
+            // 504, or says the server could not be reached.
+            'The server, or a proxy in front of it, failed without saying '
+            'why (HTTP $status).',
+            status: status,
+          )
+        : ServerUnreachableException(
+            '$baseUrl answered, but not like a Modulo server (HTTP $status).',
+            status: status,
+          ),
+  );
 
   static const _timeout = Duration(seconds: 10);
 
@@ -133,8 +212,10 @@ class ServerApi {
     if (_token case final token?) 'Authorization': 'Bearer $token',
   };
 
-  Future<ServerHealth> health() async =>
-      ServerHealth.fromJson(await _get(['health']));
+  /// How the server is. Given [timeout] when it is asked only to learn
+  /// whether it is there.
+  Future<ServerHealth> health({Duration timeout = _timeout}) async =>
+      ServerHealth.fromJson(await _get(['health'], timeout: timeout));
 
   // --- Signing in ----------------------------------------------------------
 
@@ -558,12 +639,24 @@ class ServerApi {
           .get(url, headers: authHeaders)
           .timeout(_pictureTimeout);
     } on TimeoutException {
-      throw const ServerUnreachableException('The picture took too long.');
-    } on http.ClientException {
-      _onUnreachable?.call();
-      throw ServerUnreachableException(
-        'Could not reach the server at $baseUrl.',
+      throw _unreachable(
+        const ServerUnreachableException(
+          'The picture took too long.',
+          timedOut: true,
+        ),
       );
+    } on http.ClientException {
+      throw _notThere();
+    }
+    // A picture is never a web page, and the server says why it has none
+    // in JSON.
+    if (response.statusCode != 404 &&
+        isStandIn(
+          response.statusCode,
+          response.headers['content-type'],
+          response.bodyBytes,
+        )) {
+      throw _standIn(response.statusCode);
     }
     return switch (response.statusCode) {
       200 => (
@@ -640,15 +733,16 @@ class ServerApi {
           )
           .timeout(_timeout);
     } on TimeoutException {
-      _onUnreachable?.call();
-      throw ServerUnreachableException(
-        'The server at $baseUrl did not answer in time.',
-      );
+      throw _tooSlow();
     } on http.ClientException {
-      _onUnreachable?.call();
-      throw ServerUnreachableException(
-        'Could not reach the server at $baseUrl.',
-      );
+      throw _notThere();
+    }
+    if (isStandIn(
+      response.statusCode,
+      response.headers['content-type'],
+      response.bodyBytes,
+    )) {
+      throw _standIn(response.statusCode);
     }
     if (response.statusCode == 200) return response.bodyBytes;
 
@@ -870,7 +964,8 @@ class ServerApi {
   }
 
   /// Why the server would not send the audio at [url], as it says, or
-  /// `null` if it sends it now or cannot be asked.
+  /// `null` if it sends it now or cannot be asked. That it cannot be asked
+  /// is reported as any request's failure to reach it is.
   Future<String?> whyNotSent(Uri url) async {
     final http.Response response;
     try {
@@ -878,11 +973,21 @@ class ServerApi {
           .get(url, headers: {...authHeaders, 'Range': 'bytes=0-0'})
           .timeout(_timeout);
     } on TimeoutException {
+      _tooSlow();
       return null;
     } on http.ClientException {
+      _notThere();
       return null;
     }
     if (response.statusCode < 400) return null;
+    if (isStandIn(
+      response.statusCode,
+      response.headers['content-type'],
+      response.bodyBytes,
+    )) {
+      _standIn(response.statusCode);
+      return null;
+    }
     try {
       final error =
           (jsonDecode(utf8.decode(response.bodyBytes)) as Json)['error'];
@@ -1344,32 +1449,28 @@ class ServerApi {
           .then(http.Response.fromStream)
           .timeout(timeout);
     } on TimeoutException {
-      _onUnreachable?.call();
-      throw ServerUnreachableException(
-        'The server at $baseUrl did not answer in time.',
-      );
+      throw _tooSlow();
     } on http.ClientException {
-      _onUnreachable?.call();
-      throw ServerUnreachableException(
-        'Could not reach the server at $baseUrl.',
-      );
+      throw _notThere();
     }
     if (response.statusCode == 204) return const {};
 
+    // Whatever answered in place of the server, the server was not reached.
+    if (isStandIn(
+      response.statusCode,
+      response.headers['content-type'],
+      response.bodyBytes,
+    )) {
+      throw _standIn(response.statusCode);
+    }
     final Object? decoded;
     try {
       decoded = jsonDecode(utf8.decode(response.bodyBytes));
     } on FormatException {
-      // A server error without the server's words is a proxy's page in
-      // front of it: Cloudflare's, say, which puts its own in place of a
-      // 502 or 504, or says the server could not be reached.
-      if (response.statusCode >= 500) {
-        throw ServerException(
-          'The server, or a proxy in front of it, failed without saying why '
-          '(HTTP ${response.statusCode}).',
-          status: response.statusCode,
-        );
-      }
+      // Not JSON where the request was taken: whatever answered is not the
+      // server. A refusal in plain words can be the server's own, from
+      // before its handlers have a say, so it is only shown.
+      if (response.statusCode < 400) throw _standIn(response.statusCode);
       throw ServerException(
         '$baseUrl answered, but not like a Modulo server '
         '(HTTP ${response.statusCode}).',

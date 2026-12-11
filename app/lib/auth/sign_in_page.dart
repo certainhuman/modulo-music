@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/address_safety.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/offline/connection.dart' show ConnectionMonitor;
 import 'package:modulo/offline/offline_owner.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -298,11 +302,52 @@ class _Problem extends StatelessWidget {
 }
 
 /// Asks the server whether it has been set up, and shows the matching form.
-class _Account extends ConsumerWidget {
+///
+/// While the server cannot be reached, the sign-in form stays, saying so,
+/// and the server is asked again by itself, as the app does when offline:
+/// after 2 seconds, then 5, 10, 30, and every 60 seconds.
+class _Account extends ConsumerStatefulWidget {
   const _Account();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Account> createState() => _AccountState();
+}
+
+class _AccountState extends ConsumerState<_Account> {
+  Timer? _again;
+  int _tries = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(needsSetupProvider, (_, next) {
+      if (next.isLoading) return;
+      if (next.error is ServerUnreachableException) {
+        _askAgainLater();
+      } else {
+        _again?.cancel();
+        _tries = 0;
+      }
+    }, fireImmediately: true);
+  }
+
+  void _askAgainLater() {
+    _again?.cancel();
+    const waits = ConnectionMonitor.waits;
+    _again = Timer(waits[min(_tries, waits.length - 1)], () {
+      _tries++;
+      if (mounted) ref.invalidate(needsSetupProvider);
+    });
+  }
+
+  @override
+  void dispose() {
+    _again?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return ref
         .watch(needsSetupProvider)
         .when(
@@ -310,16 +355,58 @@ class _Account extends ConsumerWidget {
             padding: EdgeInsets.all(Space.xl),
             child: Center(child: ConnectingMark(label: 'Connecting…')),
           ),
-          error: (error, _) => _Problem(
-            message: '$error',
-            onRetry: () => ref.invalidate(needsSetupProvider),
-          ),
+          error: (error, _) => error is ServerUnreachableException
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _Note(icon: Icons.cloud_off, message: error.message),
+                    const SizedBox(height: Space.lg),
+                    const _CredentialsForm(
+                      key: ValueKey(false),
+                      firstAccount: false,
+                    ),
+                  ],
+                )
+              : _Problem(
+                  message: '$error',
+                  onRetry: () => ref.invalidate(needsSetupProvider),
+                ),
           // Keyed so that switching between the two starts with empty fields.
           data: (needsSetup) => _CredentialsForm(
             key: ValueKey(needsSetup),
             firstAccount: needsSetup,
           ),
         );
+  }
+}
+
+/// A line above the form, saying what stands in the way of signing in, or
+/// what happened to the last sign-in.
+class _Note extends StatelessWidget {
+  const _Note({required this.icon, required this.message});
+
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 20, color: colors.textSecondary),
+        const SizedBox(width: Space.sm),
+        Expanded(
+          child: Text(
+            message,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.textSecondary,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -393,6 +480,15 @@ class _CredentialsFormState extends ConsumerState<_CredentialsForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // A sign-in the server stopped accepting, found on starting up or
+          // in use, as when the password was changed on another device.
+          if (!widget.firstAccount && ref.watch(sessionEndedProvider)) ...[
+            const _Note(
+              icon: Icons.logout,
+              message: 'You have been signed out. Sign in again to continue.',
+            ),
+            const SizedBox(height: Space.lg),
+          ],
           if (widget.firstAccount) ...[
             Text('Create the first account', style: theme.textTheme.titleLarge),
             const SizedBox(height: 4),

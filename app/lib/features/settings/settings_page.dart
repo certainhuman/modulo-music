@@ -170,14 +170,15 @@ class _AccountTile extends ConsumerWidget {
 }
 
 /// How much audio is downloaded to this device and how much room it takes
-/// up, how much more is on the way or waits, for Wi-Fi or for room, and how
-/// long it stays, with a way to free the space.
+/// up, how much more is on the way or waits, for Wi-Fi, for room or for the
+/// server, and how long it stays, with a way to free the space. Freed
+/// offline, it can be undone for a moment, by the same button.
 class _DownloadsTile extends ConsumerWidget {
   const _DownloadsTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (count, coming, wifi, size, full) = ref.watch(
+    final (count, coming, wifi, size, full, removing) = ref.watch(
       downloadsProvider.select(
         (downloads) => (
           downloads.saved.length,
@@ -185,9 +186,11 @@ class _DownloadsTile extends ConsumerWidget {
           downloads.waitingForWiFi,
           downloads.size,
           downloads.full,
+          downloads.removing.contains(Downloads.everything),
         ),
       ),
     );
+    final offline = !ref.watch(onlineProvider);
     final limit = ref.watch(downloadLimitProvider);
     final taken = switch (size) {
       null => '',
@@ -203,6 +206,8 @@ class _DownloadsTile extends ConsumerWidget {
         ? 'waiting for space'
         : wifi
         ? 'waiting for Wi-Fi'
+        : offline
+        ? 'paused while offline'
         : 'on the way';
     final more = switch (coming) {
       0 => '',
@@ -220,8 +225,17 @@ class _DownloadsTile extends ConsumerWidget {
       ),
       trailing: count == 0
           ? null
+          : removing
+          ? TextButton(
+              onPressed: () => ref
+                  .read(downloadsProvider.notifier)
+                  .undoRemoval(Downloads.everything),
+              child: const Text('Undo'),
+            )
           : TextButton(
-              onPressed: () => ref.read(downloadsProvider.notifier).removeAll(),
+              onPressed: () => ref
+                  .read(downloadsProvider.notifier)
+                  .removeUndoably(Downloads.everything),
               child: const Text('Remove all'),
             ),
     );

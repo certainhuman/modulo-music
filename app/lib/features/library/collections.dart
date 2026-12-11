@@ -21,7 +21,9 @@ class Favorites extends AsyncNotifier<List<ListedTrack>> {
 
   @override
   Future<List<ListedTrack>> build() async {
-    final listed = await ref.watch(libraryRepositoryProvider).favorites();
+    final listed = await ref
+        .watch(libraryRepositoryProvider)
+        .favorites(shownBy: ref);
     // Read, not watched: the outbox changes with every play, and that is no
     // reason to ask the server for the favorites again.
     await ref.read(outboxProvider.future);
@@ -101,14 +103,16 @@ final favoriteIdsProvider = Provider<Set<String>>(
 );
 
 final playlistsProvider = FutureProvider<List<Playlist>>(
-  (ref) => ref.watch(libraryRepositoryProvider).playlists(),
+  (ref) => ref.watch(libraryRepositoryProvider).playlists(shownBy: ref),
 );
 
 final playlistProvider = FutureProvider.family<PlaylistDetail, String>((
   ref,
   id,
 ) async {
-  final playlist = await ref.watch(libraryRepositoryProvider).playlist(id);
+  final playlist = await ref
+      .watch(libraryRepositoryProvider)
+      .playlist(id, shownBy: ref);
   // A kept playlist's download follows it as it now stands.
   unawaited(ref.read(downloadsProvider.notifier).followPlaylist(playlist));
   return playlist;

@@ -180,14 +180,20 @@ class BackgroundTransport implements DownloadTransport {
     }
   }
 
+  /// What a download the system gave up on throws. A proxy's answer for a
+  /// server it cannot reach means the server cannot be reached, as a lost
+  /// connection does: the download waits for it, and is handed to the
+  /// system again once it is back (see [fetch] and [prepare]). Anything
+  /// else that is not the server refusing the track is tried again later
+  /// by the app.
   static ServerException _failure(
     TaskException? exception,
   ) => switch (exception) {
     TaskConnectionException() => const ServerUnreachableException(
       'The connection was lost during the download.',
     ),
-    TaskHttpException(:final httpResponseCode) => ServerException(
-      'The server answered with HTTP $httpResponseCode.',
+    TaskHttpException(:final httpResponseCode) => downloadRefusal(
+      httpResponseCode,
     ),
     _ => ServerException(
       'The download failed: ${exception?.description ?? 'no reason given'}.',

@@ -185,23 +185,28 @@ void main() {
       expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
     });
 
-    testWidgets('an unreachable server is explained and can be retried', (
-      tester,
-    ) async {
-      final server = FakeServer()..unreachable = true;
+    testWidgets('an unreachable server is explained, and asked again by '
+        'itself', (tester) async {
+      final server = FakeServer.fresh()..unreachable = true;
       await pumpApp(tester, desktop, server: server, token: null);
 
-      expect(
-        find.text('Could not reach the server at http://127.0.0.1:4650.'),
-        findsOneWidget,
-      );
-      expect(find.widgetWithText(FilledButton, 'Sign in'), findsNothing);
+      const unreachable =
+          'Could not reach the server at http://127.0.0.1:4650.';
+      expect(find.text(unreachable), findsOneWidget);
+      // The form stays, to fill in meanwhile.
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
 
+      // Asked again after 2 seconds, then 5.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text(unreachable), findsOneWidget);
       server.unreachable = false;
-      await tester.tap(find.text('Try again'));
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
 
-      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+      expect(find.text(unreachable), findsNothing);
+      // A server with no accounts yet, as it now says.
+      expect(find.text('Create the first account'), findsOneWidget);
     });
   });
 

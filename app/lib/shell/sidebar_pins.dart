@@ -51,7 +51,9 @@ class SidebarPins extends AsyncNotifier<List<Pin>> {
   @override
   Future<List<Pin>> build() async {
     try {
-      final document = await ref.watch(libraryRepositoryProvider).pins();
+      final document = await ref
+          .watch(libraryRepositoryProvider)
+          .pins(shownBy: ref);
       return [
         for (final item in document['items'] as List<dynamic>)
           ?Pin.fromJson(item as Json),

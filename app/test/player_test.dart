@@ -312,7 +312,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Empty. Add songs'), findsOneWidget);
+      // Nothing is queued after it, and autoplay is on: Autoplay says so,
+      // where what was queued ends, and nothing calls it empty.
+      expect(find.byType(AutoplayToggle), findsOneWidget);
+      expect(find.textContaining('Empty. Add songs'), findsNothing);
     });
   });
 }

@@ -897,16 +897,29 @@ class PlaybackController extends Notifier<PlaybackState> {
     await _engine.remove(index);
   }
 
-  /// Takes everything after what is playing out of the queue.
-  Future<void> clearUpNext({bool here = false}) async {
+  /// What Clear in Up next does: everything after what is playing goes, and
+  /// so does what would fill it again, a station and autoplay alike. Autoplay
+  /// stays off until it is turned on again.
+  Future<void> clear({bool here = false}) async {
+    await ref.read(autoplayProvider.notifier).set(false);
+    if (!ref.mounted) return;
+    await clearUpNext(here: here, autoplayToo: true);
+  }
+
+  /// Takes everything after what is playing out of the queue, and stops a
+  /// station that would fill it again. With [autoplayToo], the device that
+  /// plays turns autoplay off as well.
+  Future<void> clearUpNext({
+    bool here = false,
+    bool autoplayToo = false,
+  }) async {
     if (!here &&
-        _queueAskedElsewhere(
-          'clear_up_next',
-          const {},
-          () => _guess(queue: state.queue.take(state.index + 1).toList()),
-        )) {
+        _queueAskedElsewhere('clear_up_next', {
+          if (autoplayToo) 'autoplay': false,
+        }, () => _guess(queue: state.queue.take(state.index + 1).toList()))) {
       return;
     }
+    if (_local.radio != null) _local = _local.copyWith(clearRadio: true);
     final local = _local;
     final last = local.queue.length - 1;
     if (last <= local.index) return;
@@ -1348,10 +1361,35 @@ class PlaybackController extends Notifier<PlaybackState> {
     }
   }
 
-  /// Stops adding songs from the station. What it queued stays.
-  void stopRadio({bool here = false}) {
-    if (!here && _toRemote('stop_radio')) return;
-    if (_local.radio != null) _local = _local.copyWith(clearRadio: true);
+  /// Stops adding songs from the station. What it queued stays, unless
+  /// [dropSongs]: then the songs it added that have not played go too.
+  Future<void> stopRadio({bool here = false, bool dropSongs = false}) async {
+    if (!here && _toRemote('stop_radio', {if (dropSongs) 'drop': true})) {
+      return;
+    }
+    if (_local.radio == null) return;
+    _local = _local.copyWith(clearRadio: true);
+    if (!dropSongs) return;
+    // From the end, so that each place is still where it was.
+    for (var at = _local.queue.length - 1; at > _local.index; at--) {
+      final item = _local.queue[at];
+      if (!item.fromRadio) continue;
+      _local = _local.copyWith(queue: [..._local.queue]..removeAt(at));
+      _unshuffled?.removeWhere((other) => identical(other, item));
+      await _engine.remove(at);
+    }
+  }
+
+  /// Turns autoplay on or off, as the setting does. Off, the songs it
+  /// added go with it; on, with nothing up next, they follow at once.
+  Future<void> setAutoplay(bool on) async {
+    await ref.read(autoplayProvider.notifier).set(on);
+    if (!ref.mounted) return;
+    if (!on) {
+      if (state.radio?.autoplay ?? false) await stopRadio(dropSongs: true);
+      return;
+    }
+    if (state.remote == null) _keepGoing();
   }
 
   /// Makes sure music goes on: a station playing is asked for more as the

@@ -1187,6 +1187,11 @@ class _SideColumn extends ConsumerWidget {
     final next = side == StageSide.queue
         ? ref.watch(playbackProvider.select((state) => state.upNext))
         : const <QueueItem>[];
+    // A station fills what is next as it goes: how much there is says
+    // little while one plays.
+    final endless =
+        side == StageSide.queue &&
+        ref.watch(playbackProvider.select((state) => state.radio)) != null;
     final title = switch (side) {
       StageSide.queue => 'Up next',
       StageSide.devices => 'Devices',
@@ -1199,7 +1204,7 @@ class _SideColumn extends ConsumerWidget {
           (sum, item) => sum + (item.track.duration ?? Duration.zero),
         )
         .inMinutes;
-    final note = next.isEmpty
+    final note = next.isEmpty || endless
         ? null
         : [
             next.length == 1 ? '1 song' : '${next.length} songs',
@@ -1242,10 +1247,18 @@ class _SideColumn extends ConsumerWidget {
                   ),
                   if (note != null) ...[
                     SizedBox(width: Space.sm * large),
-                    // On the heading's line, a little under its middle.
-                    Padding(
-                      padding: EdgeInsets.only(top: 4 * large),
-                      child: Text(note, style: quiet, maxLines: 1),
+                    // On the heading's line, a little under its middle; the
+                    // first thing to give way where there is little room.
+                    Flexible(
+                      child: Padding(
+                        padding: EdgeInsets.only(top: 4 * large),
+                        child: Text(
+                          note,
+                          style: quiet,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
                   ],
                 ],
@@ -1253,7 +1266,7 @@ class _SideColumn extends ConsumerWidget {
             ),
             if (next.isNotEmpty)
               TextButton(
-                onPressed: ref.read(playbackProvider.notifier).clearUpNext,
+                onPressed: ref.read(playbackProvider.notifier).clear,
                 style: TextButton.styleFrom(
                   minimumSize: const Size(0, 32),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,

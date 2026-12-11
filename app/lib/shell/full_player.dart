@@ -2268,37 +2268,131 @@ class _Likeness extends ConsumerWidget {
   }
 }
 
-/// Says that a radio station keeps the queue going, with a way to stop it.
-class _StationLine extends StatelessWidget {
-  const _StationLine({required this.station, required this.onStop});
-
-  final RadioStation station;
-  final VoidCallback onStop;
+/// Autoplay, in Up next's heading: lit while songs like what played are to
+/// follow what is queued, dim while they are not, and pressed to turn it the
+/// other way. While a station started by hand plays, it is that station,
+/// pressed to stop it.
+class AutoplayToggle extends ConsumerWidget {
+  const AutoplayToggle({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+    final accent = accentOf(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final controller = ref.read(playbackProvider.notifier);
+    final station = ref.watch(playbackProvider.select((state) => state.radio));
+    final autoplay = ref.watch(autoplayProvider);
+    final radio = station != null && !station.autoplay;
+    final on = radio || autoplay;
+    final label = radio ? 'Radio' : 'Autoplay';
+    final tip = radio
+        ? 'Radio based on ${station.title}. Stop it'
+        : autoplay
+        ? 'Autoplay is on: songs like what you played follow. Turn it off'
+        : 'Autoplay is off. Turn it on';
+    final ink = on ? accent : colors.textSecondary;
+    final chip = AnimatedContainer(
+      duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
+      height: scaler.scale(24),
+      padding: EdgeInsets.symmetric(horizontal: scaler.scale(9)),
+      decoration: BoxDecoration(
+        color: on ? accent.withValues(alpha: 0.14) : Colors.transparent,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: on ? Colors.transparent : colors.selected,
+          width: 1.5,
+        ),
+      ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.radio, size: 20, color: colors.accent),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              station.autoplay
-                  ? 'Autoplay · ${stationName(station)}'
-                  : 'Radio · based on ${station.title}',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colors.textSecondary,
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+          Icon(Icons.radio, size: scaler.scale(13), color: ink),
+          SizedBox(width: scaler.scale(5)),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: ink,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          TextButton(onPressed: onStop, child: const Text('Stop')),
         ],
+      ),
+    );
+    return Tooltip(
+      message: tip,
+      excludeFromSemantics: true,
+      child: Semantics(
+        container: true,
+        button: true,
+        toggled: radio ? null : autoplay,
+        label: radio ? 'Radio based on ${station.title}' : 'Autoplay',
+        hint: radio ? 'stop it' : null,
+        excludeSemantics: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => radio
+                ? controller.stopRadio(dropSongs: true)
+                : controller.setAutoplay(!autoplay),
+            // Taller to touch than it looks.
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: scaler.scale(6)),
+              child: chip,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Where what was queued by hand ends in Up next: Autoplay, to turn on or
+/// off, then a rule; a station started by hand says what it is based on.
+/// Before the first song a station added, or after the last where none
+/// has yet.
+class _AutoplayLine extends ConsumerWidget {
+  const _AutoplayLine({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final station = ref.watch(playbackProvider.select((state) => state.radio));
+    final text = station != null && !station.autoplay
+        ? 'based on ${station.title}'
+        : null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+      // Its words whole where they fit, and the rule on to the end.
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            const AutoplayToggle(),
+            if (text != null) ...[
+              SizedBox(width: scaler.scale(8)),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth * 0.5),
+                child: ExcludeSemantics(
+                  child: Text(
+                    text,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.textMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+            SizedBox(width: scaler.scale(10)),
+            Expanded(child: Container(height: 1, color: colors.selected)),
+          ],
+        ),
       ),
     );
   }
@@ -2357,6 +2451,14 @@ class _QueueViewState extends ConsumerState<QueueView> {
     final current = playback.current;
     final upNext = playback.upNext;
     final start = playback.index + 1;
+    // The first of what is next that a station added, while it plays: the
+    // line with Autoplay goes over it, or after the last where there is none.
+    final fromStation = playback.radio == null
+        ? -1
+        : upNext.indexWhere((item) => item.fromRadio);
+    // Said by that line, where anything follows: not again where nothing
+    // is next.
+    final follows = playback.radio != null || ref.watch(autoplayProvider);
     // Going to another page from a song's menu puts the player away, where
     // the queue is in it rather than in a panel beside the page.
     final leaving = ModalRoute.of(context) is FullPlayerRoute
@@ -2377,12 +2479,13 @@ class _QueueViewState extends ConsumerState<QueueView> {
       padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
       child: Row(
         children: [
-          Expanded(
+          Flexible(
             child: Semantics(
               header: true,
               child: Text(text, style: theme.textTheme.titleMedium),
             ),
           ),
+          const Spacer(),
           ?action,
         ],
       ),
@@ -2421,15 +2524,13 @@ class _QueueViewState extends ConsumerState<QueueView> {
                     ),
                     child: heading,
                   ),
-              if (playback.radio case final station?)
-                _StationLine(station: station, onStop: controller.stopRadio),
               if (!bare)
                 heading(
                   'Up next',
                   action: upNext.isEmpty
                       ? null
                       : OutlinedButton(
-                          onPressed: controller.clearUpNext,
+                          onPressed: controller.clear,
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(0, 32),
                             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -2437,7 +2538,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
                           child: const Text('Clear'),
                         ),
                 ),
-              if (upNext.isEmpty)
+              if (upNext.isEmpty && !follows)
                 // Out of the way of a played song carried here, which
                 // goes where it was.
                 ValueListenableBuilder<DeckCarry?>(
@@ -2445,10 +2546,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                     child: Text(
-                      playback.radio != null
-                          ? 'More radio songs are coming.'
-                          : 'Empty. Add songs with Play next, Add to queue '
-                                'or Start radio.',
+                      'Empty. Add songs with Play next, Add to queue '
+                      'or Start radio.',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -2476,15 +2575,42 @@ class _QueueViewState extends ConsumerState<QueueView> {
             ],
           ),
           // Where one carried out of the deck goes, past the last.
-          footer: UpNextEnd(pull: _pull),
-          itemCount: upNext.length,
+          footer: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (current != null && fromStation < 0) const _AutoplayLine(),
+              // The empty line, with Autoplay off, is under it.
+              if (upNext.isEmpty && !follows && current != null)
+                const SizedBox(height: Space.sm),
+              UpNextEnd(pull: _pull),
+            ],
+          ),
+          // The line where what a station added begins is a place in the
+          // list of its own, which songs are dragged past.
+          itemCount: upNext.length + (fromStation < 0 ? 0 : 1),
           // `to` is the place among the rows once the dragged one is lifted
           // out, which is how the controller counts it too.
-          onReorderItem: (from, to) =>
-              controller.moveInQueue(start + from, start + to),
-          itemBuilder: (context, index) {
+          onReorderItem: (from, to) {
+            if (fromStation < 0) {
+              controller.moveInQueue(start + from, start + to);
+              return;
+            }
+            // Where the line is once the dragged one is lifted out.
+            final line = from < fromStation ? fromStation - 1 : fromStation;
+            controller.moveInQueue(
+              start + (from > fromStation ? from - 1 : from),
+              start + (to > line ? to - 1 : to),
+            );
+          },
+          itemBuilder: (context, at) {
+            if (at == fromStation) {
+              return const _AutoplayLine(key: ValueKey(_AutoplayLine));
+            }
+            // The song this place is, past the line where there is one.
+            final index = fromStation >= 0 && at > fromStation ? at - 1 : at;
             final item = upNext[index];
-            return Dismissible(
+            final row = Dismissible(
               key: ObjectKey(item),
               direction: DismissDirection.endToStart,
               background: ColoredBox(
@@ -2523,11 +2649,12 @@ class _QueueViewState extends ConsumerState<QueueView> {
                       onPressed: () =>
                           controller.removeFromQueue(start + index),
                     ),
-                    DragHandle(index: index),
+                    DragHandle(index: at),
                   ],
                 ),
               ),
             );
+            return row;
           },
         ),
         // A played song carried out of the deck, as the row it is to be.

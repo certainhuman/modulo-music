@@ -228,29 +228,31 @@ class DeckPull {
 
   /// The row of what is next that something centered at [y] is over, as
   /// the rows are with none of them parted: carried there, it goes in
-  /// before that row. Over none, before the first or after the last; and
-  /// `null` with no rows at all.
+  /// before that row. Over none, before the nearest row under it, as over
+  /// the line between what was queued and what a station added, or after
+  /// the last; and `null` with no rows at all.
   int? _placeAt(double y) {
-    int? first;
+    // The nearest row under [y], and the last row.
+    int? under;
+    double? underTop;
     int? last;
-    double? top;
     double? bottom;
     for (final slot in _slots) {
       final rect = slot._rect;
       if (rect == null) continue;
       final index = slot.widget.index;
       if (y >= rect.top && y < rect.bottom) return index;
-      if (top == null || rect.top < top) {
-        top = rect.top;
-        first = index;
+      if (rect.top > y && (underTop == null || rect.top < underTop)) {
+        underTop = rect.top;
+        under = index;
       }
       if (bottom == null || rect.bottom > bottom) {
         bottom = rect.bottom;
         last = index;
       }
     }
-    if (top == null) return null;
-    return y < top ? first : last! + 1;
+    if (last == null) return null;
+    return under ?? last + 1;
   }
 
   /// The middle of where a row of [height] put in at [to] comes to rest:

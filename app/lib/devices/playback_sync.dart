@@ -1224,10 +1224,19 @@ class PlaybackSync {
         await controller.removeFromQueue(at, here: true);
       case 'clear_up_next':
         whoControls();
-        await controller.clearUpNext(here: true);
+        // Cleared by whoever controls this device, autoplay is turned off
+        // here, as it is there; not by someone listening to its party.
+        if (command['autoplay'] == false && !fromParty) {
+          await controller.clear(here: true);
+        } else {
+          await controller.clearUpNext(here: true);
+        }
       case 'stop_radio':
         whoControls();
-        controller.stopRadio(here: true);
+        await controller.stopRadio(
+          here: true,
+          dropSongs: command['drop'] == true,
+        );
     }
     return null;
   }

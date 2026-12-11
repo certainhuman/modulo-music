@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/server/server_api.dart';
 
 /// What can be played now, and so what every screen grays out while the
@@ -11,22 +12,28 @@ import 'package:modulo/server/server_api.dart';
 /// With the server, everything it has can be played, and nothing is grayed
 /// out here (a screen still says what the server itself has no audio for).
 /// Without it, only what is on this device can: a track whose audio is
-/// saved here, and an album or playlist with at least one such track.
+/// saved here, downloaded or kept to play next (see [SongCache]), and an
+/// album or playlist with at least one such track.
 @immutable
 class PlayableNow {
   const PlayableNow._({
     required this.server,
     required this._audio,
+    this._kept = const {},
     this._saved = const _SavedTracks(),
   });
 
   /// Whether the server can be reached.
   final bool server;
   final SavedAudio _audio;
+
+  /// The songs kept to play next, and those played lately, by track.
+  final Map<String, CachedSong> _kept;
   final _SavedTracks _saved;
 
   /// Whether [trackId]'s audio is on this device, server or not.
-  bool onDevice(String trackId) => _audio.isSaved(trackId);
+  bool onDevice(String trackId) =>
+      _audio.isSaved(trackId) || _kept.containsKey(trackId);
 
   /// Whether any of the album's tracks is on this device, server or not.
   bool albumOnDevice(String albumId) =>
@@ -101,6 +108,7 @@ final playableNowProvider = Provider<PlayableNow>((ref) {
   return PlayableNow._(
     server: server,
     audio: audio,
+    kept: ref.watch(songCacheProvider.select((cache) => cache.songs)),
     saved: server
         ? const _SavedTracks()
         : ref.watch(_savedTracksProvider).value ?? const _SavedTracks(),

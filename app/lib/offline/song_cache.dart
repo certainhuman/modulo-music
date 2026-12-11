@@ -500,6 +500,10 @@ class SongCache extends Notifier<CachedSongs> {
       await ref.read(levelsLibraryProvider).keepCached(trackId, rendition);
     }
     if (!ref.mounted) return;
+    // And the list of the library's songs, which screens tell by which
+    // albums have something on the device: kept already where anything is
+    // downloaded, and here where nothing is.
+    unawaited(ref.read(libraryRepositoryProvider).keepSongs());
     try {
       await ref.read(libraryRepositoryProvider).lyrics(trackId);
     } on ServerException catch (error) {

@@ -19,7 +19,11 @@ import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
-import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/availability.dart';
+import 'package:modulo/widgets/not_saved.dart';
+import 'package:modulo/features/library/refusals_note.dart';
+import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/offline/playable_now.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
@@ -83,7 +87,8 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     final detail = answer.value;
     final entries = _dragged ?? detail?.entries;
     // The covers of its first four albums, as Modulo shows a playlist: as
-    // its tracks stand, dragged or not, and as it is listed until they come.
+    // its tracks stand, dragged or not, and as it is listed until they come,
+    // or where it was never saved.
     final listed = entries == null
         ? ref
               .watch(playlistsProvider)
@@ -91,6 +96,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
               ?.where((playlist) => playlist.id == _id)
               .firstOrNull
         : null;
+    final playable = ref.watch(playableNowProvider);
     final art = entries != null
         ? MosaicArt.first(entries.map((entry) => entry.listed.art))
         : listed?.art ?? const MosaicArt([]);
@@ -110,20 +116,40 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
 
     return CollectionPage(
       art: art,
-      title: detail?.playlist.name,
+      title: detail?.playlist.name ?? listed?.name,
       slivers: [
         SliverToBoxAdapter(
           child: _Header(
             detail: detail,
+            listed: listed,
             playlistId: _id,
             art: art,
             items: items,
           ),
         ),
+        SliverToBoxAdapter(
+          child: RefusalsNote(
+            which: (edit) => switch (edit) {
+              PlaylistAdd(:final playlistId) ||
+              PlaylistRemoval(:final playlistId) => playlistId == _id,
+              _ => false,
+            },
+          ),
+        ),
+        // Why some are grayed out, said once.
+        if (!playable.server &&
+            (entries ?? const <PlaylistEntry>[]).any(
+              (entry) => !playable.onDevice(entry.listed.track.id),
+            ))
+          SliverToBoxAdapter(
+            child: OfflineNote(
+              notHereWords(downloads: ref.watch(downloadsAvailableProvider)),
+            ),
+          ),
         switch (entries) {
           null when answer.hasError => filling(
-            ErrorState(
-              message: '${answer.error}',
+            LoadFailure(
+              error: answer.error,
               onRetry: () => ref.invalidate(playlistProvider(_id)),
             ),
           ),
@@ -157,11 +183,15 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                 itemBuilder: (context, index) {
                   final entry = entries[index];
                   final canEdit = detail?.playlist.canEdit ?? false;
+                  // Added where the server could not be told, until it is.
+                  final pending = isPendingEntry(entry.entryId);
                   return ListedTrackTile(
                     key: ValueKey(entry.entryId),
                     listed: entry.listed,
                     onPlay: () => playFrom(index),
+                    pending: pending,
                     more: [
+                      // Without the server, sent once it is back.
                       if (canEdit)
                         TrackAction(
                           'Remove from this playlist',
@@ -169,14 +199,21 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                             context,
                             () => ref
                                 .read(playlistEditorProvider)
-                                .remove(_id, entry.entryId),
+                                .remove(
+                                  _id,
+                                  entry.entryId,
+                                  title: entry.listed.track.title,
+                                ),
                           ),
                           icon: Icons.remove_circle_outline,
+                          offline: true,
                         ),
                     ],
                     // Reordering is a change on the server, and not for those
                     // it is shared with to listen to.
-                    handle: online && canEdit ? DragHandle(index: index) : null,
+                    handle: online && canEdit && !pending
+                        ? DragHandle(index: index)
+                        : null,
                   );
                 },
               ),
@@ -192,6 +229,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
 class _Header extends ConsumerWidget {
   const _Header({
     required this.detail,
+    required this.listed,
     required this.playlistId,
     required this.art,
     required this.items,
@@ -199,6 +237,9 @@ class _Header extends ConsumerWidget {
 
   /// `null` while the playlist is loading or failed to load.
   final PlaylistDetail? detail;
+
+  /// The playlist as the list of them has it, where [detail] is not there.
+  final Playlist? listed;
   final String playlistId;
   final CollectionArt art;
 
@@ -209,7 +250,7 @@ class _Header extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detail = this.detail;
-    final playlist = detail?.playlist;
+    final playlist = detail?.playlist ?? listed;
     final items = this.items;
     final online = ref.watch(onlineProvider);
     final player = ref.read(playbackProvider.notifier);

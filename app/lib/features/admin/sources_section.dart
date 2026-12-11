@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/admin/admin_providers.dart';
+import 'package:modulo/features/admin/admin_widgets.dart';
 import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -58,6 +59,8 @@ class SourcesSection extends ConsumerWidget {
               ),
             ),
           ),
+          AsyncError(error: ServerUnreachableException()) =>
+            const NeedsServerTile(),
           AsyncError(:final error) => ListTile(
             leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
             title: Text('$error'),

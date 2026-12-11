@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/shades.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -22,6 +23,11 @@ List<Widget> cardContent<T extends Object>(
 }) {
   final found = value.value;
   if (found != null) return data(found);
+  // Without the server there is nothing to say but that: the banner says
+  // it, and offers to try again.
+  if (value.error is ServerUnreachableException) {
+    return [const NeedsServerTile()];
+  }
   if (value.hasError) {
     return [
       ListTile(
@@ -39,6 +45,19 @@ List<Widget> cardContent<T extends Object>(
     ];
   }
   return [SkeletonRows(count: rows, trailing: false)];
+}
+
+/// What a card has in it while the server cannot be reached and nothing
+/// of it was found out before: only that. The banner says why, and offers
+/// to try again.
+class NeedsServerTile extends StatelessWidget {
+  const NeedsServerTile({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: Icon(Icons.cloud_off, color: ModuloColors.of(context).textMuted),
+    title: const Text('Shows here once your server is back.'),
+  );
 }
 
 /// A headline number and what it counts.

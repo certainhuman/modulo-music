@@ -7,7 +7,9 @@ import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/search/album_cover.dart';
 import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/playable_now.dart';
 import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
@@ -17,7 +19,8 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
-import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/availability.dart';
+import 'package:modulo/widgets/not_saved.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/skeleton.dart';
 import 'package:modulo/playback/radio.dart';
@@ -261,8 +264,8 @@ class ArtistScreen extends ConsumerWidget {
         slivers: [
           SliverFillRemaining(
             hasScrollBody: false,
-            child: ErrorState(
-              message: '$error',
+            child: LoadFailure(
+              error: error,
               onRetry: () => ref.invalidate(artistPageProvider(musicbrainzId)),
             ),
           ),
@@ -433,6 +436,15 @@ class _DiscographyState extends ConsumerState<_Discography> {
       slivers: [
         if (popular.isNotEmpty) ...[
           const _SectionTitle('Popular here'),
+          // Why some are grayed out, said once.
+          if (ref.watch(playableNowProvider) case final playable
+              when !playable.server &&
+                  popular.any((listed) => !playable.onDevice(listed.track.id)))
+            SliverToBoxAdapter(
+              child: OfflineNote(
+                notHereWords(downloads: ref.watch(downloadsAvailableProvider)),
+              ),
+            ),
           SliverList.builder(
             itemCount: popular.length,
             itemBuilder: (context, index) => ListedTrackTile(
@@ -543,8 +555,8 @@ class _FromLibrary extends ConsumerWidget {
         AsyncError(:final error) => [
           SliverFillRemaining(
             hasScrollBody: false,
-            child: ErrorState(
-              message: '$error',
+            child: LoadFailure(
+              error: error,
               onRetry: () => ref.invalidate(albumsProvider),
             ),
           ),
@@ -755,13 +767,19 @@ class _AlbumTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Without the server, what is not on this device is grayed out.
+    final here = ref.watch(playableNowProvider).album(album.id);
     return CoverTile(
       art: ArtSource.album(album.id),
       title: album.title,
       detail: [?album.year, ?album.kind].join(' · '),
+      dimmed: !here,
+      badge: here
+          ? null
+          : notHereBadge(downloads: ref.watch(downloadsAvailableProvider)),
       menu: (context) => albumMenu(context, ref, album),
       menuTooltip: 'Album options',
-      onPlay: () => playAlbum(context, ref, album),
+      onPlay: here ? () => playAlbum(context, ref, album) : null,
       onTap: () => openPlace(
         ref,
         AlbumPlace(catalogId: album.id, musicbrainzId: album.musicbrainzId),

@@ -13,6 +13,7 @@ import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/playable_now.dart';
 import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/server/collection_models.dart';
@@ -27,7 +28,8 @@ import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
-import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/availability.dart';
+import 'package:modulo/widgets/not_saved.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
 /// Whether collections show what is in them as covers, or as rows: as the
@@ -176,8 +178,8 @@ class _CollectionViewState extends ConsumerState<CollectionView> {
           ),
         switch (items) {
           null when answer.hasError => filling(
-            ErrorState(
-              message: '${answer.error}',
+            LoadFailure(
+              error: answer.error,
               onRetry: () => ref.invalidate(collectionProvider(_id)),
             ),
           ),
@@ -518,6 +520,14 @@ Widget itemArt(CollectionItem item, double size) => switch (item) {
   _ => SizedBox.square(dimension: size),
 };
 
+/// Whether an item can be played now: without the server, whether any of
+/// it is on this device.
+bool itemHere(PlayableNow playable, CollectionItem item) => switch (item) {
+  CollectionItem(:final album?) => playable.album(album.id),
+  CollectionItem(:final playlist?) => playable.playlist(playlist.id),
+  _ => playable.server,
+};
+
 /// The page an item opens.
 Place itemPlace(CollectionItem item) => switch (item) {
   CollectionItem(:final album?) => AlbumPlace(catalogId: album.id),
@@ -543,6 +553,9 @@ class _ItemRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    // Without the server, what is not on this device is grayed out.
+    final here = itemHere(ref.watch(playableNowProvider), item);
     List<MenuEntry> entries(BuildContext context) => itemMenu(
       context,
       ref,
@@ -575,17 +588,28 @@ class _ItemRow extends ConsumerWidget {
                       item.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: here ? null : colors.textMuted,
+                      ),
                     ),
                     Text(
                       itemDetail(item),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: here ? null : colors.textMuted,
+                      ),
                     ),
                   ],
                 ),
               ),
+              if (!here)
+                AvailabilityMark(
+                  Availability.notDownloaded,
+                  explanation: notHereWords(
+                    downloads: ref.watch(downloadsAvailableProvider),
+                  ),
+                ),
               MoreButton(
                 compact: true,
                 tooltip: 'More',
@@ -616,12 +640,28 @@ class _ItemCover extends ConsumerWidget {
   final bool canEdit;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => switch (item) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Without the server, what is not on this device is grayed out.
+    final here = itemHere(ref.watch(playableNowProvider), item);
+    final badge = here
+        ? null
+        : notHereBadge(downloads: ref.watch(downloadsAvailableProvider));
+    return _tile(context, ref, here: here, badge: badge);
+  }
+
+  Widget _tile(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool here,
+    required CoverBadge? badge,
+  }) => switch (item) {
     CollectionItem(:final album?) => CoverTile(
       art: ArtSource.album(album.id),
       title: album.title,
       detail: album.artist,
       titleLines: 1,
+      dimmed: !here,
+      badge: badge,
       menu: (context) => itemMenu(
         context,
         ref,
@@ -630,7 +670,7 @@ class _ItemCover extends ConsumerWidget {
         canEdit: canEdit,
       ),
       menuTooltip: 'Album options',
-      onPlay: () => playAlbum(context, ref, album),
+      onPlay: here ? () => playAlbum(context, ref, album) : null,
       onTap: () => openPlace(ref, itemPlace(item)),
     ),
     CollectionItem(:final playlist?) => CoverTile(
@@ -640,6 +680,8 @@ class _ItemCover extends ConsumerWidget {
       title: playlist.name,
       detail: playlist.isOwner ? 'Playlist' : 'From ${playlist.owner}',
       titleLines: 1,
+      dimmed: !here,
+      badge: badge,
       menu: (context) => itemMenu(
         context,
         ref,
@@ -648,12 +690,14 @@ class _ItemCover extends ConsumerWidget {
         canEdit: canEdit,
       ),
       menuTooltip: 'Playlist options',
-      onPlay: () => playPlaylist(
-        context,
-        ref,
-        PlaylistPlace(playlist.id),
-        name: playlist.name,
-      ),
+      onPlay: here
+          ? () => playPlaylist(
+              context,
+              ref,
+              PlaylistPlace(playlist.id),
+              name: playlist.name,
+            )
+          : null,
       onTap: () => openPlace(ref, itemPlace(item)),
     ),
     _ => const SizedBox.shrink(),

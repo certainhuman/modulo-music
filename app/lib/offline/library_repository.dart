@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
@@ -335,6 +336,47 @@ class LibraryRepository {
     return document == null ? null : AlbumDetail.fromJson(document);
   }
 
+  /// The saved copy of all the songs, without asking the server: none
+  /// where it was never saved.
+  Future<List<SavedSong>> savedSongs() async {
+    final document = await _store.readDocument(_songs);
+    return document == null ? const [] : ServerApi.parseSongs(document);
+  }
+
+  /// The saved copy of a playlist, without asking the server.
+  Future<PlaylistDetail?> savedPlaylist(String id) async {
+    final document = await _store.readDocument(_playlist(id));
+    return document == null ? null : PlaylistDetail.fromJson(document);
+  }
+
+  /// An album of the library whose own page was never saved, as the saved
+  /// list of albums and of all the songs have it: its title, credits and
+  /// cover, and its songs in their order, numbered from one, as that list
+  /// knows no discs. Its songs are none where that list was never saved.
+  /// `null` for an album the saved list of albums does not have.
+  Future<AlbumDetail?> albumFromSaved(String id) async {
+    final albums = await _store.readDocument(_albums);
+    final album = albums == null
+        ? null
+        : ServerApi.parseAlbums(albums)
+              .where((album) => album.id == id)
+              .firstOrNull;
+    if (album == null) return null;
+    final songs = await _store.readDocument(_songs);
+    final tracks = [
+      for (final song
+          in songs == null ? const <SavedSong>[] : ServerApi.parseSongs(songs))
+        if (song.listed.album?.id == id) song.listed.track,
+    ];
+    return AlbumDetail(
+      album: album,
+      tracks: [
+        for (final (index, track) in tracks.indexed)
+          AlbumTrack(disc: 1, position: index + 1, track: track),
+      ],
+    );
+  }
+
   /// The document called [name]: as [_shown] gives it, fetched with
   /// [fetch], and saved, and then [then] done with it, as it comes.
   Future<Json> _document(
@@ -465,10 +507,49 @@ final canStreamProvider = Provider<bool>(
       (ref.watch(capabilitiesProvider).value?.streaming ?? false),
 );
 
-/// The signed-in person's albums.
-final albumsProvider = FutureProvider<List<Album>>(
-  (ref) => ref.watch(libraryRepositoryProvider).albums(shownBy: ref),
-);
+/// The signed-in person's albums, with the changes to the library still
+/// waiting to be sent counted as made: see [LibraryChange].
+final albumsProvider = FutureProvider<List<Album>>((ref) async {
+  // Built again as those change, which also asks the server again once
+  // one is sent.
+  ref.watch(
+    outboxProvider.select(
+      (waiting) => editsKey(waiting.value, (edit) => edit is LibraryChange),
+    ),
+  );
+  final albums = await ref
+      .watch(libraryRepositoryProvider)
+      .albums(shownBy: ref);
+  return withLibraryChanges(albums, ref.read(outboxProvider).value);
+});
+
+/// [albums], with [waiting]'s changes to the library made: an album added
+/// is first, as added then, and one taken out is not there.
+List<Album> withLibraryChanges(List<Album> albums, List<Pending>? waiting) {
+  final changes = {
+    for (final pending in waiting ?? const <Pending>[])
+      if (pending is LibraryChange) pending.albumId: pending,
+  };
+  if (changes.isEmpty) return albums;
+  return [
+    for (final change in changes.values.toList().reversed)
+      if (change.inLibrary &&
+          !albums.any((album) => album.id == change.albumId))
+        Album(
+          id: change.album.id,
+          title: change.album.title,
+          artists: change.album.artists,
+          kind: change.album.kind,
+          firstReleaseDate: change.album.firstReleaseDate,
+          musicbrainzId: change.album.musicbrainzId,
+          addedAt: change.at,
+          trackCount: change.album.trackCount,
+          tracksWithAudio: change.album.tracksWithAudio,
+        ),
+    for (final album in albums)
+      if (changes[album.id]?.inLibrary ?? true) album,
+  ];
+}
 
 /// The songs on the signed-in person's albums, all of them, as kept for
 /// listing them without the server. With it, they are looked through a
@@ -687,13 +768,22 @@ final libraryAlbumIdsProvider = Provider<Set<String>>(
   },
 );
 
+/// An album's page: from the server, or as it was saved, or, for an album
+/// of the library whose page never was, as the saved lists of the albums
+/// and songs have it (see [LibraryRepository.albumFromSaved]).
 final albumProvider = FutureProvider.family<AlbumDetail, String>((
   ref,
   id,
 ) async {
-  final album = await ref
-      .watch(libraryRepositoryProvider)
-      .album(id, shownBy: ref);
+  final repository = ref.watch(libraryRepositoryProvider);
+  final AlbumDetail album;
+  try {
+    album = await repository.album(id, shownBy: ref);
+  } on ServerUnreachableException {
+    final built = await repository.albumFromSaved(id);
+    if (built == null) rethrow;
+    return built;
+  }
   // If the server has better audio now than what is saved, fetch it.
   unawaited(ref.read(downloadsProvider.notifier).checkForNewer(album));
   return album;

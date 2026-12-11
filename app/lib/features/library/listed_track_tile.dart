@@ -10,8 +10,8 @@ import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/offline/connection.dart';
-import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/playable_now.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -48,11 +48,15 @@ extension ListedTrackAlbum on ListedTrack {
 
 /// Something else that can be done with a track, offered in its menu.
 class TrackAction {
-  const TrackAction(this.label, this.run, {this.icon});
+  const TrackAction(this.label, this.run, {this.icon, this.offline = false});
 
   final String label;
   final VoidCallback run;
   final IconData? icon;
+
+  /// Whether it can be done without the server, to be sent once it is
+  /// back.
+  final bool offline;
 }
 
 /// The menu at the end of a track's row: going to its album and artists,
@@ -69,7 +73,8 @@ class TrackMenu extends ConsumerStatefulWidget {
 
   final ListedTrack track;
 
-  /// Changes kept on the server, so offered only while it can be reached.
+  /// Changes kept on the server, so offered only while it can be reached,
+  /// unless they can wait to be sent.
   final List<TrackAction> more;
 
   /// Whether it is shown on its album's page, so going there is no use.
@@ -174,7 +179,7 @@ class TrackMenu extends ConsumerStatefulWidget {
           action.label,
           action.run,
           icon: action.icon,
-          enabled: online,
+          enabled: online || action.offline,
         ),
     ];
   }
@@ -282,9 +287,14 @@ class ListedTrackTile extends ConsumerWidget {
     this.more = const [],
     this.handle,
     this.theirs,
+    this.pending = false,
   });
 
   final ListedTrack listed;
+
+  /// Whether it was added where the server could not be told, and waits to
+  /// be sent: marked so in place of where its audio is.
+  final bool pending;
 
   /// Plays the list this row is in, from this row.
   final VoidCallback onPlay;
@@ -309,7 +319,7 @@ class ListedTrackTile extends ConsumerWidget {
       ),
     );
     final saved = ref.watch(
-      downloadsProvider.select((downloads) => downloads.isSaved(track.id)),
+      playableNowProvider.select((playable) => playable.onDevice(track.id)),
     );
     final online = ref.watch(onlineProvider);
     final streaming = ref.watch(canStreamProvider);
@@ -374,8 +384,10 @@ class ListedTrackTile extends ConsumerWidget {
       },
       status: status,
       availability: availability,
-      mark: upgradeMark,
-      progress: upgradeMark == null ? null : rowUpgradeProgress(mine!.status),
+      mark: pending ? const PendingMark() : upgradeMark,
+      progress: upgradeMark == null || pending
+          ? null
+          : rowUpgradeProgress(mine!.status),
       duration: duration == null ? null : formatDuration(duration),
       favorite: FavoriteButton(track: listed),
       menu: TrackMenu(track: listed, more: more),

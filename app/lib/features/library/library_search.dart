@@ -16,6 +16,7 @@ import 'package:modulo/features/search/search.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/playable_now.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
@@ -192,10 +193,10 @@ class _LibrarySearchState extends ConsumerState<LibrarySearch> {
     // Without the server, only what is downloaded can be played.
     final savedOnly = !online && ref.watch(downloadsAvailableProvider);
     final downloads = savedOnly ? ref.watch(downloadsProvider) : null;
-    final saved = downloads?.savedAudio;
+    final saved = savedOnly ? ref.watch(playableNowProvider) : null;
     final albums = [
       for (final album in ref.watch(albumsProvider).value ?? const <Album>[])
-        if (saved == null || saved.hasAnyOf(album.id)) album,
+        if (saved == null || saved.albumOnDevice(album.id)) album,
     ];
     final withSaved = saved == null
         ? null
@@ -367,7 +368,7 @@ class _LibrarySearchState extends ConsumerState<LibrarySearch> {
   /// library kept on the device.
   Iterable<ListedTrack> _songsFound({
     required bool savedOnly,
-    required SavedAudio? saved,
+    required PlayableNow? saved,
   }) {
     final capabilities = ref.watch(capabilitiesProvider);
     if (!savedOnly && ref.watch(onlineProvider)) {
@@ -395,7 +396,7 @@ class _LibrarySearchState extends ConsumerState<LibrarySearch> {
     }
     return [
       for (final song in ref.watch(songsProvider).value ?? const <SavedSong>[])
-        if ((saved == null || saved.isSaved(song.listed.track.id)) &&
+        if ((saved == null || saved.onDevice(song.listed.track.id)) &&
             _matches([
               song.listed.track.title,
               song.listed.track.artist,

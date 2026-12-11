@@ -16,6 +16,8 @@ import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/playable_now.dart';
+import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
@@ -658,11 +660,13 @@ class _Loaded<T> extends ConsumerWidget {
   }
 }
 
-class _NothingSaved extends StatelessWidget {
+class _NothingSaved extends ConsumerWidget {
   const _NothingSaved();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // A web browser keeps no downloads.
+    if (!ref.watch(downloadsAvailableProvider)) return const _NotSavedHere();
     return const EmptyState(
       icon: Icons.cloud_off,
       title: 'No downloads',
@@ -1037,6 +1041,7 @@ Widget _collectionCover(
   required CollectionArt art,
   required Place place,
   required MenuEntries menu,
+  bool here = true,
 }) => CoverTile(
   key: ValueKey(place),
   art: null,
@@ -1045,9 +1050,14 @@ Widget _collectionCover(
   title: title,
   detail: detail,
   titleLines: 1,
+  // Without the server, what is not on this device is grayed out.
+  dimmed: !here,
+  badge: here
+      ? null
+      : notHereBadge(downloads: ref.watch(downloadsAvailableProvider)),
   menu: menu,
   menuTooltip: 'Playlist options',
-  onPlay: () => playPlaylist(context, ref, place, name: title),
+  onPlay: here ? () => playPlaylist(context, ref, place, name: title) : null,
   onTap: () => openPlace(ref, place),
 );
 
@@ -1060,6 +1070,10 @@ Widget _favoritesCover(BuildContext context, WidgetRef ref, int? count) =>
       art: const FavoritesArt(),
       place: const FavoritesPlace(),
       menu: (context) => favoritesMenu(context, ref),
+      here: ref.watch(playableNowProvider).anyOf([
+        for (final listed in ref.watch(favoritesProvider).value ?? const [])
+          listed.track.id,
+      ]),
     );
 
 Widget _playlistCover(BuildContext context, WidgetRef ref, Playlist playlist) =>
@@ -1073,6 +1087,7 @@ Widget _playlistCover(BuildContext context, WidgetRef ref, Playlist playlist) =>
       art: playlist.art,
       place: PlaylistPlace(playlist.id),
       menu: (context) => playlistMenu(context, ref, playlist),
+      here: ref.watch(playableNowProvider).playlist(playlist.id),
     );
 
 /// Asks for a name and makes a playlist of it.
@@ -1274,6 +1289,9 @@ class _PlaylistRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final colors = ModuloColors.of(context);
+    // Without the server, what is not on this device is grayed out.
+    final here = ref.watch(playableNowProvider).playlist(playlist.id);
     List<MenuEntry> menu(BuildContext context) =>
         playlistMenu(context, ref, playlist);
     final detail = [
@@ -1295,12 +1313,20 @@ class _PlaylistRow extends ConsumerWidget {
           playlist.name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
+          style: here ? null : TextStyle(color: colors.textMuted),
         ),
-        subtitle: Text(detail),
-        // On a phone the row opens the same menu when held.
-        trailing: isPhone(context)
-            ? null
-            : MoreButton(tooltip: 'Playlist options', entries: menu),
+        subtitle: Text(
+          detail,
+          style: here ? null : TextStyle(color: colors.textMuted),
+        ),
+        trailing: _rowEnd(
+          ref,
+          here: here,
+          // On a phone the row opens the same menu when held.
+          menu: isPhone(context)
+              ? null
+              : MoreButton(tooltip: 'Playlist options', entries: menu),
+        ),
         onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
         onLongPress: () =>
             showMenuAt(context, centerOf(context), menu, subject: subject),
@@ -1309,17 +1335,44 @@ class _PlaylistRow extends ConsumerWidget {
   }
 }
 
-class _NoPlaylists extends StatelessWidget {
+class _NoPlaylists extends ConsumerWidget {
   const _NoPlaylists();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // A web browser keeps no downloads.
+    if (!ref.watch(downloadsAvailableProvider)) return const _NotSavedHere();
     return const EmptyState(
       icon: Icons.cloud_off,
       title: 'No downloaded playlists',
       message: 'Playlists you open online show up here.',
     );
   }
+}
+
+/// The end of a row of the library: the mark of why it is grayed out,
+/// where it is, then its [menu].
+Widget? _rowEnd(WidgetRef ref, {required bool here, required Widget? menu}) {
+  if (here) return menu;
+  final mark = AvailabilityMark(
+    Availability.notDownloaded,
+    explanation: notHereWords(downloads: ref.watch(downloadsAvailableProvider)),
+  );
+  if (menu == null) return mark;
+  return Row(mainAxisSize: MainAxisSize.min, children: [mark, menu]);
+}
+
+/// Where a list of the library has nothing saved, in a web browser, which
+/// keeps no downloads.
+class _NotSavedHere extends StatelessWidget {
+  const _NotSavedHere();
+
+  @override
+  Widget build(BuildContext context) => const EmptyState(
+    icon: Icons.cloud_off,
+    title: 'Not saved for offline',
+    message: 'It shows here once your server is back.',
+  );
 }
 
 // --- Albums -----------------------------------------------------------------
@@ -1340,9 +1393,14 @@ List<Album> _albumsShown(WidgetRef ref, List<Album> albums) {
   final options = ref.watch(libraryOptionsProvider);
   final savedOnly = ref.watch(_savedOnlyProvider);
   final saved = ref.watch(_savedAudio);
+  // Without the server, what can be played without it.
+  final playable = ref.watch(playableNowProvider);
+  bool onDevice(Album album) => playable.server
+      ? saved.hasAnyOf(album.id)
+      : playable.albumOnDevice(album.id);
   final shown = [
     for (final album in albums)
-      if ((!savedOnly || saved.hasAnyOf(album.id)) &&
+      if ((!savedOnly || onDevice(album)) &&
           options.matches([album.title, album.artist]))
         album,
   ];
@@ -1384,16 +1442,25 @@ Widget _albumCover(
   art: ArtSource.album(album.id),
   title: album.title,
   detail: album.artist,
-  badge: albumBadge(
-    downloaded: saved.hasAllOf(album.id),
-    partlyDownloaded: saved.asksFor(album.id),
-    tracks: album.trackCount,
-    tracksWithAudio: album.tracksWithAudio,
-  ),
+  // Without the server, what is not on this device is grayed out; one
+  // added where the server could not be told is marked until it is.
+  dimmed: !ref.watch(playableNowProvider).album(album.id),
+  badge: !ref.watch(playableNowProvider).album(album.id)
+      ? notHereBadge(downloads: ref.watch(downloadsAvailableProvider))
+      : ref.watch(libraryChangeWaitsProvider(album.id))
+      ? pendingBadge
+      : albumBadge(
+          downloaded: saved.hasAllOf(album.id),
+          partlyDownloaded: saved.asksFor(album.id),
+          tracks: album.trackCount,
+          tracksWithAudio: album.tracksWithAudio,
+        ),
   titleLines: 1,
   menuTooltip: 'Album options',
   menu: (context) => albumMenu(context, ref, album),
-  onPlay: () => playAlbum(context, ref, album),
+  onPlay: ref.watch(playableNowProvider).album(album.id)
+      ? () => playAlbum(context, ref, album)
+      : null,
   onTap: () => _openAlbum(ref, album),
 );
 
@@ -1488,6 +1555,13 @@ class _AlbumRow extends ConsumerWidget {
     MenuEntries menu,
     MenuSubject subject,
   ) {
+    // Without the server, what is not on this device is grayed out; one
+    // added where the server could not be told is marked until it is.
+    final here = ref.watch(playableNowProvider).album(album.id);
+    final waits = ref.watch(libraryChangeWaitsProvider(album.id));
+    final muted = here
+        ? null
+        : TextStyle(color: ModuloColors.of(context).textMuted);
     return ListTile(
       leading: ArtTakeoff(
         size: 48,
@@ -1498,36 +1572,52 @@ class _AlbumRow extends ConsumerWidget {
           standIn: standIn,
         ),
       ),
-      title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(
+        album.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: muted,
+      ),
       subtitle: Text(
         [album.artist, ?album.year].join(' · '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
+        style: muted,
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ?switch (albumBadge(
-            downloaded: saved.hasAllOf(album.id),
-            partlyDownloaded: saved.asksFor(album.id),
-            tracks: album.trackCount,
-            tracksWithAudio: album.tracksWithAudio,
-          )) {
-            final badge? => Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Tooltip(
-                message: badge.label,
-                child: Icon(
-                  badge.icon,
-                  size: 20,
-                  color: badge.muted
-                      ? theme.colorScheme.onSurfaceVariant
-                      : ModuloColors.of(context).accent,
+          if (!here)
+            AvailabilityMark(
+              Availability.notDownloaded,
+              explanation: notHereWords(
+                downloads: ref.watch(downloadsAvailableProvider),
+              ),
+            )
+          else if (waits)
+            const PendingMark()
+          else
+            ?switch (albumBadge(
+              downloaded: saved.hasAllOf(album.id),
+              partlyDownloaded: saved.asksFor(album.id),
+              tracks: album.trackCount,
+              tracksWithAudio: album.tracksWithAudio,
+            )) {
+              final badge? => Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Tooltip(
+                  message: badge.label,
+                  child: Icon(
+                    badge.icon,
+                    size: 20,
+                    color: badge.muted
+                        ? theme.colorScheme.onSurfaceVariant
+                        : ModuloColors.of(context).accent,
+                  ),
                 ),
               ),
-            ),
-            null => null,
-          },
+              null => null,
+            },
           // On a phone the row opens the same menu when held.
           if (!isPhone(context))
             MoreButton(tooltip: 'Album options', entries: menu),
@@ -1566,9 +1656,12 @@ List<LibraryArtist> _artistsShown(WidgetRef ref, List<LibraryArtist> artists) {
   final Set<String>? saved;
   if (savedOnly) {
     final downloads = ref.watch(_savedAudio);
+    final playable = ref.watch(playableNowProvider);
     saved = {
       for (final album in ref.watch(albumsProvider).value ?? const <Album>[])
-        if (downloads.hasAnyOf(album.id))
+        if (playable.server
+            ? downloads.hasAnyOf(album.id)
+            : playable.albumOnDevice(album.id))
           for (final credit in album.artists) ?credit.artistId,
     };
   } else {
@@ -1851,10 +1944,10 @@ class _NoSongs extends ConsumerWidget {
 List<ListedTrack> _songsShown(WidgetRef ref, List<SavedSong> songs) {
   final options = ref.watch(libraryOptionsProvider);
   final savedOnly = ref.watch(_savedOnlyProvider);
-  final saved = savedOnly ? ref.watch(_savedAudio) : null;
+  final playable = savedOnly ? ref.watch(playableNowProvider) : null;
   final shown = [
     for (final song in songs)
-      if ((saved == null || saved.isSaved(song.listed.track.id)) &&
+      if ((playable == null || playable.onDevice(song.listed.track.id)) &&
           options.matches([
             song.listed.track.title,
             song.listed.track.artist,

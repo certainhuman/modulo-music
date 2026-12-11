@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -62,10 +63,13 @@ class LyricsView extends ConsumerWidget {
                   message: '$error',
                   onRetry: () => ref.invalidate(lyricsProvider(trackId)),
                 )
-              : const EmptyState(
+              : EmptyState(
                   icon: Icons.cloud_off,
                   title: 'Lyrics need the server',
-                  message: 'Downloaded albums keep their lyrics.',
+                  // A web browser keeps no downloads.
+                  message: ref.watch(downloadsAvailableProvider)
+                      ? 'Downloaded albums keep their lyrics.'
+                      : 'They show once your server is back.',
                 ),
           data: (lyrics) => switch (lyrics) {
             null => const EmptyState(

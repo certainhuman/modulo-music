@@ -77,6 +77,13 @@ enum Availability {
   final String explanation;
 }
 
+/// Why what cannot be played without the server is grayed out, where it
+/// is: not downloaded, or, where nothing can be, as in a web browser, only
+/// that it needs the server.
+String notHereWords({required bool downloads}) => downloads
+    ? Availability.notDownloaded.explanation
+    : 'Plays when your server is back';
+
 /// The mark for where a track's or album's audio is. Only "downloaded" is
 /// in color: the one state that holds without the server.
 class AvailabilityMark extends StatelessWidget {
@@ -85,6 +92,7 @@ class AvailabilityMark extends StatelessWidget {
     super.key,
     this.detail,
     this.size = 18,
+    this.explanation,
   });
 
   final Availability availability;
@@ -93,13 +101,16 @@ class AvailabilityMark extends StatelessWidget {
   final String? detail;
   final double size;
 
+  /// What it means, in place of what [availability] says.
+  final String? explanation;
+
   @override
   Widget build(BuildContext context) {
     final colors = ModuloColors.of(context);
+    final explanation = this.explanation ?? availability.explanation;
     final message = switch (detail) {
-      final detail? when detail.isNotEmpty =>
-        '${availability.explanation} · $detail',
-      _ => availability.explanation,
+      final detail? when detail.isNotEmpty => '$explanation · $detail',
+      _ => explanation,
     };
     // The tooltip is what a screen reader says of it, too.
     return Tooltip(
@@ -112,6 +123,74 @@ class AvailabilityMark extends StatelessWidget {
           Availability.notDownloaded || Availability.none => colors.textMuted,
           _ => colors.textSecondary,
         },
+      ),
+    );
+  }
+}
+
+/// The mark on the cover of what cannot be played until the server is
+/// back, grayed out: the mark its tracks have, saying why as they do.
+CoverBadge notHereBadge({required bool downloads}) => (
+  icon: Availability.notDownloaded.icon,
+  label: notHereWords(downloads: downloads),
+  muted: true,
+);
+
+/// The mark on what was changed where the server could not be told, until
+/// it has been: an album added to the library, a track to a playlist.
+class PendingMark extends StatelessWidget {
+  const PendingMark({super.key, this.size = 18});
+
+  final double size;
+
+  static const icon = Icons.cloud_upload_outlined;
+  static const words = 'Sent when your server is back';
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: words,
+    child: Icon(icon, size: size, color: ModuloColors.of(context).textMuted),
+  );
+}
+
+/// What a cover is marked with while what it is of waits to be sent, as
+/// [PendingMark] marks a row.
+const pendingBadge = (
+  icon: PendingMark.icon,
+  label: PendingMark.words,
+  muted: true,
+);
+
+/// A line saying, once, why the rows below it that are grayed out are:
+/// [words], beside the mark they have.
+class OfflineNote extends StatelessWidget {
+  const OfflineNote(this.words, {super.key});
+
+  final String words;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ModuloColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Row(
+        children: [
+          Icon(
+            Availability.notDownloaded.icon,
+            size: 16,
+            color: colors.textMuted,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              words,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.textSecondary,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -8,6 +8,8 @@ import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/offline/playable_now.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -243,6 +245,16 @@ class _CollectionShelf extends ConsumerWidget {
     final answer = ref.watch(collectionProvider(collection.id));
     final items = answer.value?.items;
     final place = CollectionPlace(collection.id);
+    // Without the server, what is not on this device is grayed out, and
+    // one whose contents were never saved says so.
+    final playable = ref.watch(playableNowProvider);
+    final notHere = notHereBadge(
+      downloads: ref.watch(downloadsAvailableProvider),
+    );
+    final notSaved =
+        items == null &&
+        answer.hasError &&
+        (!playable.server || answer.error is ServerUnreachableException);
     return Shelf(
       title: collection.name,
       tileWidth: tileWidth,
@@ -260,6 +272,17 @@ class _CollectionShelf extends ConsumerWidget {
         final items => items.length,
       },
       tile: (index) => switch (items) {
+        // Nothing of it saved: nothing to open, nor to wait for.
+        null when notSaved => CoverTile(
+          art: null,
+          picture: (size, standIn) =>
+              CollectionArtView(art: collection.art, size: size),
+          title: 'Not saved for offline',
+          titleLines: 1,
+          dimmed: true,
+          badge: notHere,
+          onTap: null,
+        ),
         // A cover-shaped gap while it loads, or the way in while empty.
         null => SkeletonFill(child: SizedBox.square(dimension: tileWidth)),
         [] => CoverTile(
@@ -279,6 +302,8 @@ class _CollectionShelf extends ConsumerWidget {
             child: itemArt(items[index], size),
           ),
           title: items[index].title,
+          dimmed: !itemHere(playable, items[index]),
+          badge: itemHere(playable, items[index]) ? null : notHere,
           detail: switch (items[index]) {
             CollectionItem(:final album?) => album.artist,
             CollectionItem(:final playlist?) =>

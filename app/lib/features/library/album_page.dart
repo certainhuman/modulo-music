@@ -15,6 +15,9 @@ import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/offline/playable_now.dart';
+import 'package:modulo/features/library/refusals_note.dart';
 import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/played_from.dart';
@@ -22,7 +25,7 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/collection_page.dart';
-import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/not_saved.dart';
 import 'package:modulo/widgets/format.dart';
 import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -61,6 +64,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
   Widget build(BuildContext context) {
     final albumId = widget.albumId;
     final album = ref.watch(albumProvider(albumId));
+    final playable = ref.watch(playableNowProvider);
     // Each time an upgrade of one of its tracks ends, that track may have
     // better audio: look again. Upgrades are the server's doing, so there
     // is nothing to follow offline.
@@ -89,14 +93,38 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
           error: (error, _) => [
             SliverFillRemaining(
               hasScrollBody: false,
-              child: ErrorState(
-                message: '$error',
+              child: LoadFailure(
+                error: error,
                 onRetry: () => ref.invalidate(albumProvider(albumId)),
               ),
             ),
           ],
           data: (album) => [
-            const SliverToBoxAdapter(child: TrackListHeader()),
+            // Built from the saved list of the library's albums, which was
+            // saved without that of their songs.
+            if (album.tracks.isEmpty && !playable.server)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: NotSavedState(),
+              ),
+            SliverToBoxAdapter(
+              child: RefusalsNote(
+                which: (edit) =>
+                    edit is LibraryChange && edit.albumId == albumId,
+              ),
+            ),
+            // Why some are grayed out, said once.
+            if (!playable.server &&
+                album.tracks.any((entry) => !playable.onDevice(entry.track.id)))
+              SliverToBoxAdapter(
+                child: OfflineNote(
+                  notHereWords(
+                    downloads: ref.watch(downloadsAvailableProvider),
+                  ),
+                ),
+              ),
+            if (album.tracks.isNotEmpty)
+              const SliverToBoxAdapter(child: TrackListHeader()),
             SliverList.list(
               children: rowsByDisc(
                 album.tracks,
@@ -266,15 +294,21 @@ class _SavedState extends ConsumerState<_Saved> {
     // Only where it is known whether it is there.
     if (!ref.watch(albumsProvider).hasValue) return const SizedBox.shrink();
     final inLibrary = ref.watch(inLibraryProvider).contains(widget.album.id);
-    return SaveButton(
+    // Without the server, the change is sent once it is back, and marked
+    // until then.
+    final waits = ref.watch(libraryChangeWaitsProvider(widget.album.id));
+    final button = SaveButton(
       saved: inLibrary,
       busy: _busy,
       tooltip: inLibrary ? 'Remove from your library' : 'Add to your library',
-      onPressed: !ref.watch(onlineProvider)
-          ? null
-          : inLibrary
+      onPressed: inLibrary
           ? () => removeFromLibrary(context, ref, widget.album)
           : _add,
+    );
+    if (!waits) return button;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [button, const PendingMark()],
     );
   }
 }
@@ -340,11 +374,11 @@ class _AlbumMenu extends ConsumerWidget {
         refreshMenuItem(context, ref, album.album),
         if (ref.read(inLibraryProvider).contains(album.album.id)) ...[
           const MenuDivider(),
+          // Without the server, sent once it is back.
           MenuAction(
             'Remove from library',
             () => removeFromLibrary(context, ref, album.album),
             icon: Icons.remove_circle_outline,
-            enabled: online,
           ),
         ],
       ],
@@ -396,7 +430,7 @@ class _TrackTile extends ConsumerWidget {
       ),
     );
     final saved = ref.watch(
-      downloadsProvider.select((downloads) => downloads.isSaved(track.id)),
+      playableNowProvider.select((playable) => playable.onDevice(track.id)),
     );
     final online = ref.watch(onlineProvider);
     // Whether the server is fetching audio for this track, or tried to.

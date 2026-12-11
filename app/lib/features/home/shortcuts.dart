@@ -6,6 +6,7 @@ import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_flight.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/play_button.dart';
 import 'package:modulo/widgets/settling_width.dart';
@@ -17,6 +18,7 @@ class Shortcut {
     required this.art,
     required this.place,
     this.play,
+    this.notHere,
   });
 
   final String title;
@@ -25,6 +27,10 @@ class Shortcut {
 
   /// Plays it without opening it, where that can be done from here.
   final VoidCallback? play;
+
+  /// Why it is grayed out, where it cannot be played until the server is
+  /// back; `null` where it can be.
+  final String? notHere;
 }
 
 /// The places most likely wanted next, two to four across as the width
@@ -118,7 +124,8 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final shortcut = widget.shortcut;
-    final play = shortcut.play;
+    final notHere = shortcut.notHere;
+    final play = notHere == null ? shortcut.play : null;
     final narrow = _ShortcutTile.narrowIn(context);
     final height = _ShortcutTile.heightIn(context);
     return MouseRegion(
@@ -156,14 +163,24 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
                     shortcut.title,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
+                      color: notHere == null ? null : colors.textMuted,
                     ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                // Grayed out, the mark its tracks have, saying why.
+                if (notHere != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                    child: AvailabilityMark(
+                      Availability.notDownloaded,
+                      explanation: notHere,
+                    ),
+                  )
                 // On a phone, with no pointer to bring it up and little
                 // room, a shortcut opens; the page has the play button.
-                if (play != null && !narrow)
+                else if (play != null && !narrow)
                   AnimatedOpacity(
                     opacity: _hovered ? 1 : 0,
                     duration: Motion.reduced(context)

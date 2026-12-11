@@ -1,7 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/features/artist/artist_screen.dart';
+import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/playback/playback_controller.dart' show clockProvider;
+import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 
 /// Changes to the library made on this device lately, by catalog album ID:
@@ -23,15 +28,45 @@ final libraryChangesProvider =
     NotifierProvider<LibraryChanges, Map<String, bool>>(LibraryChanges.new);
 
 /// The catalog IDs of the albums in the signed-in person's library, with
-/// changes made here counted at once.
+/// changes made here counted at once: those sent, and then those waiting
+/// to be.
 final inLibraryProvider = Provider<Set<String>>((ref) {
   final ids = {...ref.watch(libraryAlbumIdsProvider)};
   for (final MapEntry(key: id, value: inLibrary)
       in ref.watch(libraryChangesProvider).entries) {
     inLibrary ? ids.add(id) : ids.remove(id);
   }
+  for (final MapEntry(key: id, value: inLibrary)
+      in ref.watch(_waitingLibraryChangesProvider).entries) {
+    inLibrary ? ids.add(id) : ids.remove(id);
+  }
   return ids;
 });
+
+/// The changes to the library waiting to be sent, by album: whether each
+/// is to be in it.
+final _waitingLibraryChangesProvider = Provider<Map<String, bool>>((ref) {
+  ref.watch(
+    outboxProvider.select(
+      (waiting) => editsKey(waiting.value, (edit) => edit is LibraryChange),
+    ),
+  );
+  return waitingLibraryChanges(ref.read(outboxProvider).value);
+});
+
+/// The changes to the library in [waiting], by album: whether each is to
+/// be in it.
+Map<String, bool> waitingLibraryChanges(List<Pending>? waiting) => {
+  for (final pending in waiting ?? const <Pending>[])
+    if (pending is LibraryChange) pending.albumId: pending.inLibrary,
+};
+
+/// Whether the album [albumId] was put into the library or taken out of it
+/// where the server could not be told, which waits to be sent.
+final libraryChangeWaitsProvider = Provider.family<bool, String>(
+  (ref, albumId) =>
+      ref.watch(_waitingLibraryChangesProvider).containsKey(albumId),
+);
 
 /// Adds albums to the library and takes them out, and follows artists.
 /// Each throws a `ServerException` if the server refuses or cannot be
@@ -59,6 +94,51 @@ class LibraryEditor {
     _ref.read(libraryChangesProvider.notifier).mark(albumId, inLibrary: true);
     _refresh();
   }
+
+  /// Puts [album] into the library. Without the server, it is kept to be
+  /// sent when the server can be reached, and counts as in it meanwhile.
+  /// Returns whether the server has it.
+  Future<bool> saveAlbum(Album album) async {
+    if (_ref.read(onlineProvider)) {
+      try {
+        await save(album.id);
+        await _ref.read(outboxProvider.notifier).forgetLibraryChange(album.id);
+        return true;
+      } on ServerUnreachableException {
+        // Kept to be sent, as offline. Saving it twice is as once.
+      }
+    }
+    await _wait(album, inLibrary: true);
+    return false;
+  }
+
+  /// Takes [album] out of the library, and its download off this device.
+  /// Without the server, it is kept to be sent when the server can be
+  /// reached, and counts as out meanwhile; its download stays until then.
+  /// Returns whether a download was taken off.
+  Future<bool> removeAlbum(Album album) async {
+    if (_ref.read(onlineProvider)) {
+      try {
+        final downloaded = await remove(album.id);
+        await _ref.read(outboxProvider.notifier).forgetLibraryChange(album.id);
+        return downloaded;
+      } on ServerUnreachableException {
+        // Kept to be sent, as offline.
+      }
+    }
+    await _wait(album, inLibrary: false);
+    return false;
+  }
+
+  Future<void> _wait(Album album, {required bool inLibrary}) => _ref
+      .read(outboxProvider.notifier)
+      .add(
+        LibraryChange(
+          album: album,
+          inLibrary: inLibrary,
+          at: _ref.read(clockProvider)(),
+        ),
+      );
 
   /// Takes an album out of the library, and its download off this device.
   /// Returns whether there was a download to take off.

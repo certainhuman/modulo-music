@@ -299,13 +299,13 @@ void main() {
       await tester.pump(OfflineBanner.stillOfflineFor);
     });
 
-    testWidgets('in a web browser, says only that it is offline', (
+    testWidgets('in a web browser, says music needs the server', (
       tester,
     ) async {
       final server = FakeServer()..unreachable = true;
       await pumpApp(tester, desktop, server: server, browser: true);
 
-      expect(find.text('Offline.'), findsOneWidget);
+      expect(find.text('Offline. Music needs the server.'), findsOneWidget);
       expect(find.textContaining('Showing your downloads'), findsNothing);
     });
   });

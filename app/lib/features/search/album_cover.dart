@@ -6,7 +6,10 @@ import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/search/album_preview_page.dart';
 import 'package:modulo/features/search/search_page.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/playable_now.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
@@ -167,6 +170,12 @@ class AlbumCover extends ConsumerWidget {
         ? this.catalogId
         : catalogIdOf(ref, musicbrainzId, this.catalogId);
     final canStream = ref.watch(canStreamProvider);
+    // Without the server, only what is on this device can be played: the
+    // rest is grayed out, and one not in the catalog has nothing to show.
+    final playable = ref.watch(playableNowProvider);
+    final here = catalogId == null
+        ? playable.server
+        : playable.album(catalogId);
     return CoverTile(
       art: switch ((musicbrainzId, catalogId)) {
         (final id?, _) => ArtSource.releaseGroup(id),
@@ -176,11 +185,15 @@ class AlbumCover extends ConsumerWidget {
       title: title,
       titleLines: titleLines,
       detail: detail,
-      badge:
-          catalogId != null && ref.watch(inLibraryProvider).contains(catalogId)
+      dimmed: !here,
+      badge: !here
+          ? notHereBadge(downloads: ref.watch(downloadsAvailableProvider))
+          : catalogId != null &&
+                ref.watch(inLibraryProvider).contains(catalogId)
           ? inLibraryBadge
           : null,
       onPlay: switch ((catalogId, musicbrainzId)) {
+        _ when !here => null,
         (final id?, _) => () => playCatalogAlbum(
           actingOf(context),
           id,
@@ -203,8 +216,8 @@ class AlbumCover extends ConsumerWidget {
               musicbrainzId: musicbrainzId,
             ),
       menuTooltip: 'Album options',
-      onTap: catalogId == null && musicbrainzId == null
-          ? () {}
+      onTap: catalogId == null && (musicbrainzId == null || !here)
+          ? null
           : () => openPlace(
               ref,
               AlbumPlace(catalogId: catalogId, musicbrainzId: musicbrainzId),

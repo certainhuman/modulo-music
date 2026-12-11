@@ -112,7 +112,8 @@ typedef Adding = ({String what, FutureOr<List<String>> Function() trackIds});
 
 /// "Add to playlist", as a menu entry: on a desktop, a chooser beside the
 /// menu, to find a playlist in or name a new one; on a phone, a sheet.
-/// Needs the server.
+/// Without the server, what is added is sent once it is back, and a new
+/// playlist cannot be made.
 MenuChooser addToPlaylistEntry(
   BuildContext context,
   WidgetRef ref,
@@ -122,7 +123,6 @@ MenuChooser addToPlaylistEntry(
   return MenuChooser(
     'Add to playlist',
     icon: Icons.playlist_add,
-    enabled: ref.read(onlineProvider),
     run: () => showAddToPlaylist(context, adding),
     chooser: (chooserContext, close) => PlaylistChooser(
       onChosen: (choice) {
@@ -179,8 +179,13 @@ Future<void> _add(
         if (name == null) return;
         playlist = await editor.create(name);
     }
-    await editor.addAll(playlist.id, await adding.trackIds());
-    say('Added "${adding.what}" to "${playlist.name}".');
+    final sent = await editor.addAll(playlist.id, await adding.trackIds());
+    say(
+      sent
+          ? 'Added "${adding.what}" to "${playlist.name}".'
+          : 'Added "${adding.what}" to "${playlist.name}". Sent when your '
+                'server is back.',
+    );
   } on ServerException catch (error) {
     say(error.message);
   }
@@ -210,14 +215,13 @@ class _AddToPlaylistButtonState extends ConsumerState<AddToPlaylistButton> {
 
   @override
   Widget build(BuildContext context) {
-    final online = ref.watch(onlineProvider);
     Widget button(VoidCallback onPressed, {bool open = false}) => IconButton(
       tooltip: 'Add to playlist',
       iconSize: widget.iconSize,
       color: widget.color,
       isSelected: open,
       icon: const Icon(Icons.playlist_add),
-      onPressed: online ? onPressed : null,
+      onPressed: onPressed,
     );
     if (isPhone(context)) {
       return button(() => showAddToPlaylist(context, widget.adding));
@@ -309,6 +313,8 @@ class _PlaylistChooserState extends ConsumerState<PlaylistChooser> {
     final typed = _text.text.trim();
     if (typed.isEmpty) return;
     final found = _found(_mine(ref.read(playlistsProvider).value), typed);
+    // Without the server, only one there is.
+    if (!ref.read(onlineProvider) && (_naming || found.isEmpty)) return;
     widget.onChosen(
       _naming || found.isEmpty ? _New(typed) : _Existing(found.first),
     );
@@ -329,6 +335,8 @@ class _PlaylistChooserState extends ConsumerState<PlaylistChooser> {
     final colors = ModuloColors.of(context);
     final typed = _text.text.trim();
     final playlists = ref.watch(playlistsProvider);
+    // Making a playlist is the server's doing.
+    final online = ref.watch(onlineProvider);
     final mine = _mine(playlists.value);
     final found = _found(mine, typed);
     final taken = mine.any(
@@ -424,11 +432,15 @@ class _PlaylistChooserState extends ConsumerState<PlaylistChooser> {
           DesktopMenuItem(
             leadingIcon: const Icon(Icons.add),
             closeOnActivate: false,
-            onPressed: _naming && typed.isEmpty
+            onPressed: !online || (_naming && typed.isEmpty)
                 ? null
                 : () => _newPlaylist(typed),
             child: Text(
-              typed.isEmpty || taken ? 'New playlist' : 'New playlist "$typed"',
+              !online
+                  ? _newNeedsServer
+                  : typed.isEmpty || taken
+                  ? 'New playlist'
+                  : 'New playlist "$typed"',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -444,7 +456,7 @@ class _PlaylistChooserState extends ConsumerState<PlaylistChooser> {
               Padding(
                 padding: const EdgeInsets.all(Space.md),
                 child: Text(
-                  '${playlists.error}',
+                  _failure(playlists.error),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.error,
                   ),
@@ -479,6 +491,8 @@ class _PlaylistPicker extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final playlists = ref.watch(playlistsProvider);
+    // Making a playlist is the server's doing.
+    final online = ref.watch(onlineProvider);
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -508,7 +522,8 @@ class _PlaylistPicker extends ConsumerWidget {
                       child: const Icon(Icons.add),
                     ),
                   ),
-                  title: const Text('New playlist'),
+                  title: Text(online ? 'New playlist' : _newNeedsServer),
+                  enabled: online,
                   onTap: () => Navigator.of(context).pop(const _New()),
                 ),
                 ...switch (playlists) {
@@ -531,7 +546,7 @@ class _PlaylistPicker extends ConsumerWidget {
                   AsyncValue(hasError: true, :final error) => [
                     ListTile(
                       title: Text(
-                        '$error',
+                        _failure(error),
                         style: TextStyle(color: theme.colorScheme.error),
                       ),
                     ),
@@ -546,6 +561,16 @@ class _PlaylistPicker extends ConsumerWidget {
     );
   }
 }
+
+/// What "New playlist" says without the server.
+const _newNeedsServer = 'New playlist needs the server';
+
+/// Why the playlists to choose from are not there.
+String _failure(Object? error) => switch (error) {
+  ServerUnreachableException() => 'Your playlists are not saved for offline.',
+  ServerException(:final message) => message,
+  _ => '$error',
+};
 
 /// "No tracks", "1 track", "12 tracks".
 String trackCount(int count) => switch (count) {

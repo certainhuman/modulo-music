@@ -9,13 +9,16 @@ import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/home/shortcuts.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/playable_now.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/empty_state.dart';
-import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/widgets/availability.dart';
+import 'package:modulo/widgets/not_saved.dart';
 import 'package:modulo/widgets/pull_to_refresh.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/shell/page_title.dart';
@@ -49,6 +52,11 @@ class HomePage extends ConsumerWidget {
       );
     final sections = recommendations.value ?? const <RecommendationSection>[];
     final shortcuts = _shortcuts(context, ref, sections, added);
+    // Without the server, what is not on this device is grayed out.
+    final playable = ref.watch(playableNowProvider);
+    final notHere = notHereBadge(
+      downloads: ref.watch(downloadsAvailableProvider),
+    );
     final rows = <Widget>[
       if (shortcuts.isNotEmpty) ShortcutGrid(shortcuts: shortcuts),
       // What is new first: it changes most.
@@ -60,14 +68,17 @@ class HomePage extends ConsumerWidget {
           count: added.take(_recentlyAdded).length,
           tile: (index) {
             final album = added[index];
+            final here = playable.album(album.id);
             return CoverTile(
               art: ArtSource.album(album.id),
               title: album.title,
               detail: album.artist,
               titleLines: 1,
+              dimmed: !here,
+              badge: here ? null : notHere,
               menu: (context) => albumMenu(context, ref, album),
               menuTooltip: 'Album options',
-              onPlay: () => playAlbum(context, ref, album),
+              onPlay: here ? () => playAlbum(context, ref, album) : null,
               onTap: () => openPlace(
                 ref,
                 AlbumPlace(
@@ -105,8 +116,8 @@ class HomePage extends ConsumerWidget {
         return ref.refresh(recommendationsProvider.future);
       },
       child: switch (recommendations) {
-        AsyncError(:final error) when rows.isEmpty => ErrorState(
-          message: '$error',
+        AsyncError(:final error) when rows.isEmpty => LoadFailure(
+          error: error,
           onRetry: () => ref.invalidate(recommendationsProvider),
         ),
         AsyncLoading() when rows.isEmpty => const SkeletonFill(
@@ -152,6 +163,10 @@ List<Shortcut> _shortcuts(
 ) {
   final favorites = ref.watch(favoritesProvider).value ?? const [];
   final playlists = ref.watch(playlistsProvider).value ?? const [];
+  final playable = ref.watch(playableNowProvider);
+  final notHere = notHereWords(
+    downloads: ref.watch(downloadsAvailableProvider),
+  );
   final shortcuts = <Shortcut>[];
   // The same album, whether or not its MusicBrainz ID came with it.
   Object sameness(Place place) =>
@@ -168,6 +183,7 @@ List<Shortcut> _shortcuts(
     art: CoverArt(ArtSource.album(id)),
     place: AlbumPlace(catalogId: id, musicbrainzId: musicbrainzId),
     play: () => playCatalogAlbum(actingOf(context), id, title: title),
+    notHere: playable.album(id) ? null : notHere,
   );
 
   if (favorites.isNotEmpty) {
@@ -179,6 +195,10 @@ List<Shortcut> _shortcuts(
         play: () => ref.read(playbackProvider.notifier).playList([
           for (final listed in favorites) QueueItem.listed(listed),
         ], startAt: 0),
+        notHere:
+            playable.anyOf([for (final listed in favorites) listed.track.id])
+            ? null
+            : notHere,
       ),
     );
   }
@@ -201,6 +221,7 @@ List<Shortcut> _shortcuts(
           PlaylistPlace(playlist.id),
           name: playlist.name,
         ),
+        notHere: playable.playlist(playlist.id) ? null : notHere,
       ),
     );
   }

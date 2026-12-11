@@ -203,6 +203,7 @@ class CoverTile extends StatefulWidget {
     this.menuTooltip = 'More',
     this.onPlay,
     this.picture,
+    this.dimmed = false,
   });
 
   final ArtSource? art;
@@ -212,7 +213,13 @@ class CoverTile extends StatefulWidget {
   final Widget Function(double size, double? standIn)? picture;
   final String title;
   final String detail;
-  final VoidCallback onTap;
+
+  /// Opens what it is of; `null` where there is nothing to open.
+  final VoidCallback? onTap;
+
+  /// Grayed out, as a track's row is while it cannot be played: what it is
+  /// of cannot be until the server is back. Its [badge] says why.
+  final bool dimmed;
 
   /// Marked in the cover's corner.
   final CoverBadge? badge;
@@ -294,9 +301,12 @@ class _CoverTileState extends State<CoverTile> {
           ),
           child: InkWell(
             // Its picture goes with the tap, into the page it opens.
-            onTap: () {
-              ArtTakeoff.from(context);
-              widget.onTap();
+            onTap: switch (widget.onTap) {
+              final onTap? => () {
+                ArtTakeoff.from(context);
+                onTap();
+              },
+              null => null,
             },
             onLongPress: menu == null
                 ? null
@@ -402,6 +412,7 @@ class _CoverTileState extends State<CoverTile> {
                               widget.title,
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w600,
+                                color: widget.dimmed ? colors.textMuted : null,
                               ),
                               maxLines: widget.titleLines,
                               overflow: TextOverflow.ellipsis,
@@ -412,7 +423,11 @@ class _CoverTileState extends State<CoverTile> {
                             if (widget.detail.isNotEmpty)
                               Text(
                                 widget.detail,
-                                style: theme.textTheme.bodySmall,
+                                style: widget.dimmed
+                                    ? theme.textTheme.bodySmall?.copyWith(
+                                        color: colors.textMuted,
+                                      )
+                                    : theme.textTheme.bodySmall,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),

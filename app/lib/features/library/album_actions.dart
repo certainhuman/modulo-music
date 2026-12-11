@@ -94,11 +94,11 @@ List<MenuEntry> albumMenu(BuildContext context, WidgetRef ref, Album album) {
       ),
     const MenuDivider(),
     refreshMenuItem(context, ref, album),
+    // Without the server, sent once it is back.
     MenuAction(
       'Remove from library',
       () => removeFromLibrary(context, ref, album),
       icon: Icons.remove_circle_outline,
-      enabled: online,
     ),
   ];
 }
@@ -233,12 +233,14 @@ Future<void> _download(BuildContext context, WidgetRef ref, Album album) async {
 /// Puts the album in the library if it is not there yet, and says why not
 /// if the server refuses. What is downloaded, or kept or bettered on the
 /// server, is in the library, so the server keeps it too (see
-/// docs/persistence.md). Returns whether it is there.
+/// docs/persistence.md). Without the server, it is put there once the
+/// server is back, and counts as there meanwhile. Returns whether it is
+/// there.
 Future<bool> keepInLibrary(Acting acting, Album album) async {
   final container = acting.container;
   if (container.read(inLibraryProvider).contains(album.id)) return true;
   try {
-    await container.read(libraryEditorProvider).save(album.id);
+    await container.read(libraryEditorProvider).saveAlbum(album);
     return true;
   } on ServerException catch (error) {
     sayRefusal(acting.messenger, error);
@@ -291,7 +293,7 @@ Future<void> removeFromLibrary(
   final editor = ref.read(libraryEditorProvider);
   final bool hadDownload;
   try {
-    hadDownload = await editor.remove(album.id);
+    hadDownload = await editor.removeAlbum(album);
   } on ServerException catch (error) {
     acting.messenger.showSnackBar(
       SnackBar(
@@ -306,7 +308,7 @@ Future<void> removeFromLibrary(
     hadDownload
         ? 'Removed "${album.title}" from your library and this device.'
         : 'Removed "${album.title}" from your library.',
-    undo: () => editor.save(album.id),
+    undo: () => editor.saveAlbum(album),
   );
 }
 

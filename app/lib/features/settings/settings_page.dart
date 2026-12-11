@@ -503,6 +503,24 @@ class _ServerTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final address = ref.watch(serverUrlProvider).toString();
+    // What the server said when last asked may be out of date once the app
+    // has lost it, or found it again.
+    ref.listen(onlineProvider, (was, online) {
+      if (was != online) ref.invalidate(serverHealthProvider);
+    });
+    if (!ref.watch(onlineProvider)) {
+      return ListTile(
+        leading: Icon(Icons.cloud_off, color: theme.colorScheme.error),
+        title: Text(address),
+        subtitle: const Text("Not connected. It can't be reached just now."),
+        trailing: IconButton(
+          tooltip: 'Check again',
+          icon: const Icon(Icons.refresh),
+          onPressed: () =>
+              ref.read(connectionMonitorProvider).checkNow(manual: true),
+        ),
+      );
+    }
     final retry = IconButton(
       tooltip: 'Check again',
       icon: const Icon(Icons.refresh),

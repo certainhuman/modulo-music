@@ -13,7 +13,9 @@ import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/empty_state.dart';
-import 'package:modulo/widgets/error_state.dart';
+import 'package:modulo/offline/playable_now.dart';
+import 'package:modulo/widgets/availability.dart';
+import 'package:modulo/widgets/not_saved.dart';
 import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/skeleton.dart';
 
@@ -25,6 +27,7 @@ class FavoritesPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final online = ref.watch(onlineProvider);
+    final playable = ref.watch(playableNowProvider);
     final favorites = ref.watch(favoritesProvider);
     final tracks = favorites.value;
     final player = ref.read(playbackProvider.notifier);
@@ -91,16 +94,24 @@ class FavoritesPage extends ConsumerWidget {
             ],
           ),
         ),
+        // Why some are grayed out, said once.
+        if (!playable.server &&
+            (tracks ?? const []).any(
+              (listed) => !playable.onDevice(listed.track.id),
+            ))
+          SliverToBoxAdapter(
+            child: OfflineNote(
+              notHereWords(downloads: ref.watch(downloadsAvailableProvider)),
+            ),
+          ),
         switch (tracks) {
-          // Offline with no saved copy is not a fault to report: the banner
-          // above already says why there is nothing.
+          // Offline with no saved copy, which favorites there are is not
+          // known here.
           null when favorites.hasError => filling(
-            online
-                ? ErrorState(
-                    message: '${favorites.error}',
-                    onRetry: () => ref.invalidate(favoritesProvider),
-                  )
-                : const _NoFavorites(),
+            LoadFailure(
+              error: favorites.error,
+              onRetry: () => ref.invalidate(favoritesProvider),
+            ),
           ),
           null => const SliverToBoxAdapter(child: SkeletonRows()),
           [] => filling(const _NoFavorites()),

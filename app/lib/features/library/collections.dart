@@ -6,6 +6,7 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -102,21 +103,115 @@ final favoriteIdsProvider = Provider<Set<String>>(
   },
 );
 
-final playlistsProvider = FutureProvider<List<Playlist>>(
-  (ref) => ref.watch(libraryRepositoryProvider).playlists(shownBy: ref),
-);
+/// The signed-in person's playlists, and those shared with them, counting
+/// the tracks added and removed that wait to be sent.
+final playlistsProvider = FutureProvider<List<Playlist>>((ref) async {
+  ref.watch(
+    outboxProvider.select(
+      (waiting) => editsKey(
+        waiting.value,
+        (edit) => edit is PlaylistAdd || edit is PlaylistRemoval,
+      ),
+    ),
+  );
+  final playlists = await ref
+      .watch(libraryRepositoryProvider)
+      .playlists(shownBy: ref);
+  final waiting = ref.read(outboxProvider).value;
+  return [
+    for (final playlist in playlists)
+      _withCount(
+        playlist,
+        playlist.trackCount + _countChange(playlist.id, waiting),
+      ),
+  ];
+});
 
+/// One playlist, with the tracks added to it and removed from it that wait
+/// to be sent shown as made: see [PlaylistAdd] and [PlaylistRemoval].
 final playlistProvider = FutureProvider.family<PlaylistDetail, String>((
   ref,
   id,
 ) async {
+  // Built again as those change, which also asks the server again once
+  // one is sent.
+  ref.watch(
+    outboxProvider.select(
+      (waiting) => editsKey(waiting.value, (edit) => _isFor(edit, id)),
+    ),
+  );
   final playlist = await ref
       .watch(libraryRepositoryProvider)
       .playlist(id, shownBy: ref);
-  // A kept playlist's download follows it as it now stands.
+  // A kept playlist's download follows it as the server has it.
   unawaited(ref.read(downloadsProvider.notifier).followPlaylist(playlist));
-  return playlist;
+  return withPlaylistEdits(playlist, ref.read(outboxProvider).value);
 });
+
+bool _isFor(Edit edit, String playlistId) => switch (edit) {
+  PlaylistAdd(playlistId: final id) ||
+  PlaylistRemoval(playlistId: final id) => id == playlistId,
+  _ => false,
+};
+
+/// How many tracks [waiting] adds to the playlist, less those it removes.
+int _countChange(String playlistId, List<Pending>? waiting) {
+  var change = 0;
+  for (final pending in waiting ?? const <Pending>[]) {
+    if (pending is PlaylistAdd && pending.playlistId == playlistId) change++;
+    if (pending is PlaylistRemoval && pending.playlistId == playlistId) {
+      change--;
+    }
+  }
+  return change;
+}
+
+Playlist _withCount(Playlist playlist, int count) => Playlist(
+  id: playlist.id,
+  name: playlist.name,
+  trackCount: count < 0 ? 0 : count,
+  owner: playlist.owner,
+  isOwner: playlist.isOwner,
+  canEdit: playlist.canEdit,
+  covers: playlist.covers,
+  throughCollection: playlist.throughCollection,
+);
+
+/// [playlist] with what [waiting] adds to it at its end, as places that
+/// [isPendingEntry], and without the places it removes.
+PlaylistDetail withPlaylistEdits(
+  PlaylistDetail playlist,
+  List<Pending>? waiting,
+) {
+  final id = playlist.playlist.id;
+  final edits = [
+    for (final pending in waiting ?? const <Pending>[])
+      if (pending is Edit && _isFor(pending, id)) pending,
+  ];
+  if (edits.isEmpty) return playlist;
+  final removed = {
+    for (final edit in edits)
+      if (edit is PlaylistRemoval) edit.entryId,
+  };
+  final entries = [
+    for (final entry in playlist.entries)
+      if (!removed.contains(entry.entryId)) entry,
+    for (final edit in edits)
+      if (edit case PlaylistAdd(:final listed?))
+        PlaylistEntry(entryId: edit.entryId, listed: listed),
+  ];
+  return PlaylistDetail(
+    playlist: _withCount(
+      playlist.playlist,
+      playlist.playlist.trackCount + _countChange(id, waiting),
+    ),
+    entries: entries,
+  );
+}
+
+/// Whether a playlist's place is a track added to it that waits to be
+/// sent.
+bool isPendingEntry(String entryId) => entryId.startsWith(Outbox.pendingEntry);
 
 /// Changes the signed-in person's playlists on the server, and has whatever
 /// shows them look again. Each method throws a `ServerException` if the
@@ -163,20 +258,103 @@ class PlaylistEditor {
     _changed(id);
   }
 
-  /// Puts tracks at the end of a playlist, in their order.
-  Future<void> addAll(String id, List<String> trackIds) async {
-    try {
-      for (final trackId in trackIds) {
-        await _api.addToPlaylist(id, trackId);
+  /// Puts tracks at the end of a playlist, in their order. Returns whether
+  /// they all reached the server: those that could not are kept to be sent
+  /// when it can be reached, shown as added meanwhile.
+  Future<bool> addAll(String id, List<String> trackIds) async {
+    if (trackIds.isEmpty) return true;
+    var sent = 0;
+    List<String> Function()? placesBefore;
+    if (_ref.read(onlineProvider)) {
+      // The playlist before any of them is sent: as last seen, or else as
+      // the server has it now.
+      var before = await _savedPlaylist(id);
+      try {
+        before ??= PlaylistDetail.fromJson(await _api.playlistDocument(id));
+        for (final trackId in trackIds) {
+          placesBefore = () => _places(before, trackId);
+          await _api.addToPlaylist(id, trackId);
+          sent++;
+        }
+        return true;
+      } on ServerUnreachableException {
+        // The one being sent may have got there, its answer lost: it is
+        // looked for in the playlist before it is sent again.
+      } finally {
+        if (sent > 0) _changed(id);
       }
-    } finally {
-      _changed(id);
     }
+    final rest = trackIds.sublist(sent);
+    final outbox = _ref.read(outboxProvider.notifier);
+    final name = await _nameOf(id);
+    final listed = await knownTracks(_ref, rest);
+    final tried = placesBefore?.call();
+    await outbox.addAll([
+      for (final (index, trackId) in rest.indexed)
+        PlaylistAdd(
+          id: outbox.newId(),
+          playlistId: id,
+          playlistName: name,
+          trackId: trackId,
+          listed: listed[trackId],
+          before: index == 0 ? tried : null,
+        ),
+    ]);
+    return false;
   }
 
-  Future<void> remove(String id, String entryId) async {
-    await _api.removeFromPlaylist(id, entryId);
-    _changed(id);
+  Future<PlaylistDetail?> _savedPlaylist(String id) =>
+      _ref.read(libraryRepositoryProvider).savedPlaylist(id);
+
+  /// The places in [playlist] that hold [trackId].
+  static List<String> _places(PlaylistDetail? playlist, String trackId) => [
+    for (final entry in playlist?.entries ?? const <PlaylistEntry>[])
+      if (entry.listed.track.id == trackId) entry.entryId,
+  ];
+
+  Future<String> _nameOf(String id) async {
+    final playlists = _ref.read(playlistsProvider).value;
+    return playlists
+            ?.where((playlist) => playlist.id == id)
+            .firstOrNull
+            ?.name ??
+        (await _savedPlaylist(id))?.playlist.name ??
+        'the playlist';
+  }
+
+  /// Takes one place out of a playlist: [title] is its track's, for saying
+  /// so if the server refuses. Without the server it is kept to be sent,
+  /// and shown as gone meanwhile. A track added that has not been sent yet
+  /// is simply not sent.
+  Future<void> remove(String id, String entryId, {String title = ''}) async {
+    if (isPendingEntry(entryId)) {
+      if (!await _ref.read(outboxProvider.notifier).takeBack(entryId)) {
+        throw const ServerException(
+          'It may have reached the server already. Remove it once the '
+          'server is back.',
+        );
+      }
+      return;
+    }
+    if (_ref.read(onlineProvider)) {
+      try {
+        await _api.removeFromPlaylist(id, entryId);
+        _changed(id);
+        return;
+      } on ServerUnreachableException {
+        // Kept to be sent, as offline.
+      }
+    }
+    await _ref
+        .read(outboxProvider.notifier)
+        .add(
+          PlaylistRemoval(
+            playlistId: id,
+            playlistName: await _nameOf(id),
+            entryId: entryId,
+            title: title,
+          ),
+        );
   }
 
   /// Shares the playlist with someone, or stops sharing it.
@@ -218,3 +396,49 @@ class PlaylistEditor {
 }
 
 final playlistEditorProvider = Provider<PlaylistEditor>(PlaylistEditor.new);
+
+/// The tracks [ids] are, by ID, as far as the device knows them without
+/// the server: from the queue, the favorites, the library's songs, the
+/// playlists and the albums' pages, as saved. For showing tracks added to a playlist before the
+/// server has them.
+Future<Map<String, ListedTrack>> knownTracks(Ref ref, List<String> ids) async {
+  final wanted = ids.toSet();
+  final found = <String, ListedTrack>{};
+  bool look(Iterable<ListedTrack> tracks) {
+    for (final listed in tracks) {
+      final id = listed.track.id;
+      if (wanted.contains(id)) found.putIfAbsent(id, () => listed);
+    }
+    return found.length == wanted.length;
+  }
+
+  if (look([
+    for (final item in ref.read(playbackProvider).queue) item.listed,
+  ])) {
+    return found;
+  }
+  if (look(ref.read(favoritesProvider).value ?? const [])) return found;
+  final repository = ref.read(libraryRepositoryProvider);
+  if (look([for (final song in await repository.savedSongs()) song.listed])) {
+    return found;
+  }
+  for (final playlist in ref.read(playlistsProvider).value ?? const []) {
+    final saved = await repository.savedPlaylist(playlist.id);
+    if (look([for (final entry in saved?.entries ?? const []) entry.listed])) {
+      return found;
+    }
+  }
+  // The albums' own pages, where they were opened.
+  for (final album in ref.read(albumsProvider).value ?? const <Album>[]) {
+    final saved = await repository.savedAlbum(album.id);
+    if (saved == null) continue;
+    final on = AlbumRef(id: album.id, title: album.title);
+    if (look([
+      for (final entry in saved.tracks)
+        ListedTrack(track: entry.track, album: on),
+    ])) {
+      return found;
+    }
+  }
+  return found;
+}

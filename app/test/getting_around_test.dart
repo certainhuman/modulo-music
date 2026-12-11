@@ -423,9 +423,8 @@ void main() {
       expect(app.server.artistPages, [radioheadMusicbrainzId]);
     });
 
-    testWidgets('offline, still goes places, though nothing else', (
-      tester,
-    ) async {
+    testWidgets('offline, still goes places, and adds to playlists to send '
+        'later, though nothing else', (tester) async {
       await pumpApp(tester, desktop);
       await tester.tap(find.text('OK Computer'));
       await tester.pumpAndSettle();
@@ -440,7 +439,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(menuEntryEnabled(tester, 'Add to playlist'), isFalse);
+      expect(menuEntryEnabled(tester, 'Add to playlist'), isTrue);
+      expect(menuEntryEnabled(tester, 'Find better audio'), isFalse);
       await tester.tap(find.text('Go to artist'));
       await tester.pumpAndSettle();
       expect(find.text('In your library'), findsOneWidget);

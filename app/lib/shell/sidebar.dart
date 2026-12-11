@@ -13,7 +13,12 @@ import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/offline/playable_now.dart';
+import 'package:modulo/features/library/refusals_note.dart';
+import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/played_from.dart';
 import 'package:modulo/server/server_api.dart';
@@ -125,9 +130,18 @@ class _Item {
     required this.art,
     required this.place,
     this.menu,
+    this.notHere,
+    this.opens = true,
   });
 
   final Pin pin;
+
+  /// Why it is grayed out, where it cannot be played until the server is
+  /// back; `null` where it can be.
+  final String? notHere;
+
+  /// Whether it opens: not where nothing of it is saved to show.
+  final bool opens;
 
   /// What a right click or the menu key on its row offers.
   final MenuEntries? menu;
@@ -136,6 +150,17 @@ class _Item {
   final String detail;
   final CollectionArt art;
   final Place place;
+
+  _Item grayed(String notHere, {bool opens = true}) => _Item(
+    pin: pin,
+    title: title,
+    detail: detail,
+    art: art,
+    place: place,
+    menu: opens ? menu : null,
+    notHere: notHere,
+    opens: opens,
+  );
 }
 
 /// The desktop's left side: where to go, and what of the library the
@@ -195,13 +220,23 @@ class _SidebarState extends ConsumerState<Sidebar> {
 
   /// What is pinned, in its order, as far as the library has loaded. What
   /// a pin is of that is not there, as an album taken out of the library,
-  /// is left out.
+  /// is left out. Without the server, what is not on this device is grayed
+  /// out, and a pin whose list was never saved shows as it was last shown,
+  /// grayed out, and does not open.
   List<_Item> _items() {
     final favorites = ref.watch(favoritesProvider).value;
-    final playlists = ref.watch(playlistsProvider).value ?? const [];
-    final collections = ref.watch(collectionsProvider).value ?? const [];
-    final albums = ref.watch(albumsProvider).value ?? const [];
-    final artists = ref.watch(libraryArtistsProvider).value ?? const [];
+    final playlistsAnswer = ref.watch(playlistsProvider);
+    final collectionsAnswer = ref.watch(collectionsProvider);
+    final albumsAnswer = ref.watch(albumsProvider);
+    final artistsAnswer = ref.watch(libraryArtistsProvider);
+    final playlists = playlistsAnswer.value ?? const [];
+    final collections = collectionsAnswer.value ?? const [];
+    final albums = albumsAnswer.value ?? const [];
+    final artists = artistsAnswer.value ?? const [];
+    final playable = ref.watch(playableNowProvider);
+    final notHere = notHereWords(
+      downloads: ref.watch(downloadsAvailableProvider),
+    );
     final items = <_Item>[
       _Item(
         pin: const Pin.favorites(),
@@ -277,7 +312,61 @@ class _SidebarState extends ConsumerState<Sidebar> {
     final byPin = {for (final item in items) item.pin: item};
     final pins =
         ref.watch(sidebarPinsProvider).value ?? const [Pin.favorites()];
-    return [for (final pin in pins) ?byPin[pin]];
+    final shown = [for (final pin in pins) ?byPin[pin]];
+    // What each was called, kept for when its list is not.
+    final labels = ref.watch(pinLabelsProvider);
+    if (labels.hasValue) {
+      final now = {
+        for (final item in shown)
+          item.pin: (title: item.title, detail: item.detail),
+      };
+      Future.microtask(() {
+        if (mounted) {
+          ref.read(pinLabelsProvider.notifier).keep(now, pinned: pins);
+        }
+      });
+    }
+    // Whether the list a pin is of was had: if not, it cannot be told
+    // whether the pin is of something still there.
+    bool listed(PinKind kind) => switch (kind) {
+      PinKind.favorites => true,
+      PinKind.album => albumsAnswer.hasValue,
+      PinKind.playlist => playlistsAnswer.hasValue,
+      PinKind.artist => artistsAnswer.hasValue,
+      PinKind.collection => collectionsAnswer.hasValue,
+    };
+    bool here(_Item item) => switch (item.pin) {
+      Pin(kind: PinKind.album, :final id?) => playable.album(id),
+      Pin(kind: PinKind.playlist, :final id?) => playable.playlist(id),
+      // None at all is nothing to gray out; none known, as not saved, is.
+      Pin(kind: PinKind.favorites) =>
+        playable.server ||
+            (favorites != null &&
+                (favorites.isEmpty ||
+                    playable.anyOf([
+                      for (final listed in favorites) listed.track.id,
+                    ]))),
+      _ => true,
+    };
+    return [
+      for (final pin in pins)
+        if (byPin[pin] case final item?)
+          here(item) ? item : item.grayed(notHere)
+        else if (!playable.server && !listed(pin.kind))
+          if (ref.read(pinLabelsProvider.notifier).of(pin) case final label?)
+            _Item(
+              pin: pin,
+              title: label.title,
+              detail: label.detail,
+              art: switch (pin) {
+                Pin(kind: PinKind.album, :final id?) => CoverArt(
+                  ArtSource.album(id),
+                ),
+                _ => const MosaicArt([]),
+              },
+              place: const FavoritesPlace(),
+            ).grayed(notHere, opens: false),
+    ];
   }
 
   @override
@@ -854,6 +943,10 @@ class _Library extends ConsumerWidget {
               ),
             ),
           ),
+          // A change to the pins made without the server, until it is
+          // sent.
+          if (ref.watch(pinsWaitProvider))
+            fold.unfoldedOnly(const PendingMark()),
           // Playlists and music from links are kept on the server.
           fold.unfoldedOnly(
             MoreButton(
@@ -895,6 +988,7 @@ class _Library extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         heading,
+        fold.unfoldedOnly(RefusalsNote(which: (edit) => edit is PinsChange)),
         const SizedBox(height: Space.sm),
         // Under the library's icon, as wide as the folded column.
         if (onCollapse case final unfold?)
@@ -1047,13 +1141,15 @@ class _LibraryRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
+    final notHere = item.notHere;
+    final muted = notHere == null ? null : colors.textMuted;
     return _FoldedTooltip(
       fold: fold,
-      message: item.title,
+      message: notHere == null ? item.title : '${item.title}. $notHere',
       child: ContextMenuArea(
         entries: item.menu,
         child: InkWell(
-          onTap: () => openInLibrary(ref, item.place),
+          onTap: item.opens ? () => openInLibrary(ref, item.place) : null,
           borderRadius: BorderRadius.circular(Radii.cover),
           child: Padding(
             padding: EdgeInsets.fromLTRB(
@@ -1080,20 +1176,30 @@ class _LibraryRow extends ConsumerWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.titleSmall?.copyWith(
-                              color: playing != null ? colors.accent : null,
+                              color: playing != null ? colors.accent : muted,
                             ),
                           ),
                           Text(
                             item.detail,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: muted,
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ),
                 ),
+                // Grayed out, the mark its tracks have, saying why.
+                if (notHere != null)
+                  fold.unfoldedOnly(
+                    AvailabilityMark(
+                      Availability.notDownloaded,
+                      explanation: notHere,
+                    ),
+                  ),
               ],
             ),
           ),

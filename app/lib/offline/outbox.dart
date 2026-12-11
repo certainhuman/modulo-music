@@ -4,8 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/collections.dart';
+import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/server/models.dart';
@@ -31,8 +33,49 @@ sealed class Pending {
       ),
       listened: Duration(milliseconds: json['listened_ms'] as int),
     ),
+    'library' => LibraryChange(
+      album: albumFromJson(json['album'] as Json),
+      inLibrary: json['in_library'] as bool,
+      at: DateTime.fromMillisecondsSinceEpoch(json['at'] as int, isUtc: true),
+    ),
+    'playlist_add' => PlaylistAdd(
+      id: json['id'] as String,
+      playlistId: json['playlist_id'] as String,
+      playlistName: json['playlist_name'] as String,
+      trackId: json['track_id'] as String,
+      listed: switch (json['track']) {
+        final Json track => ListedTrack.fromJson(track),
+        _ => null,
+      },
+      before: (json['before'] as List<dynamic>?)?.cast<String>(),
+    ),
+    'playlist_removal' => PlaylistRemoval(
+      playlistId: json['playlist_id'] as String,
+      playlistName: json['playlist_name'] as String,
+      entryId: json['entry_id'] as String,
+      title: json['title'] as String,
+    ),
+    'pins' => PinsChange([
+      for (final item in json['items'] as List<dynamic>) item as Json,
+    ]),
     _ => null,
   };
+
+  /// The album as it is kept here: as the server lists one.
+  static Json albumToJson(Album album) => {
+    'id': album.id,
+    'title': album.title,
+    'kind': ?album.kind,
+    'first_release_date': ?album.firstReleaseDate,
+    'artists': [for (final credit in album.artists) credit.toJson()],
+    'musicbrainz_id': ?album.musicbrainzId,
+    if (album.addedAt case final added?)
+      'added_at': added.millisecondsSinceEpoch ~/ 1000,
+    'track_count': ?album.trackCount,
+    'tracks_with_audio': ?album.tracksWithAudio,
+  };
+
+  static Album albumFromJson(Json json) => Album.fromJson(json);
 }
 
 /// A track made a favorite, or no longer one.
@@ -79,6 +122,189 @@ final class PlayReport extends Pending {
   Json toJson() => {'kind': 'play', ...toServer()};
 }
 
+/// A change to the library, a playlist or the pins, made where the server
+/// could not be told: shown as made at once, and sent when it can be. One
+/// the server then refuses is undone, and said so where it shows.
+sealed class Edit extends Pending {
+  const Edit();
+
+  /// What it does, for saying it could not be done: "add "Airbag" to
+  /// "Mix"".
+  String get action;
+}
+
+/// An album put into the library, or taken out of it. Doing either twice
+/// is the same as once, so it is safe to send again.
+final class LibraryChange extends Edit {
+  const LibraryChange({
+    required this.album,
+    required this.inLibrary,
+    required this.at,
+  });
+
+  /// The album, so it can be listed in the library before the server has
+  /// heard of it.
+  final Album album;
+  final bool inLibrary;
+
+  /// When it was made: when the album counts as added.
+  final DateTime at;
+
+  String get albumId => album.id;
+
+  @override
+  String get action => inLibrary
+      ? 'add "${album.title}" to your library'
+      : 'remove "${album.title}" from your library';
+
+  @override
+  Json toJson() => {
+    'kind': 'library',
+    'album': Pending.albumToJson(album),
+    'in_library': inLibrary,
+    'at': at.millisecondsSinceEpoch,
+  };
+}
+
+/// A track put at the end of a playlist.
+///
+/// The server adds a track again each time it is asked to, so one sent
+/// whose answer was lost is not simply sent again: [before] says which of
+/// the playlist's places held the track when it was first sent, and if the
+/// playlist has one more since, it got there.
+final class PlaylistAdd extends Edit {
+  const PlaylistAdd({
+    required this.id,
+    required this.playlistId,
+    required this.playlistName,
+    required this.trackId,
+    this.listed,
+    this.before,
+  });
+
+  /// Tells it apart from another adding the same track.
+  final String id;
+  final String playlistId;
+  final String playlistName;
+  final String trackId;
+
+  /// The track, as the playlist shows it, where it was known.
+  final ListedTrack? listed;
+
+  /// The places in the playlist that held the track just before it was
+  /// first sent; `null` until it has been.
+  final List<String>? before;
+
+  /// The entry it is shown as until the server has it.
+  String get entryId => '${Outbox.pendingEntry}$id';
+
+  PlaylistAdd sentFrom(List<String> before) => PlaylistAdd(
+    id: id,
+    playlistId: playlistId,
+    playlistName: playlistName,
+    trackId: trackId,
+    listed: listed,
+    before: before,
+  );
+
+  @override
+  String get action =>
+      'add "${listed?.track.title ?? 'a song'}" to "$playlistName"';
+
+  @override
+  Json toJson() => {
+    'kind': 'playlist_add',
+    'id': id,
+    'playlist_id': playlistId,
+    'playlist_name': playlistName,
+    'track_id': trackId,
+    'track': ?listed?.toJson(),
+    'before': ?before,
+  };
+}
+
+/// One place in a playlist taken out. A place is never used again, so
+/// sending it twice can do no harm: the second time it is not there.
+final class PlaylistRemoval extends Edit {
+  const PlaylistRemoval({
+    required this.playlistId,
+    required this.playlistName,
+    required this.entryId,
+    required this.title,
+  });
+
+  final String playlistId;
+  final String playlistName;
+  final String entryId;
+
+  /// The track's title, for what is said if it cannot be done.
+  final String title;
+
+  @override
+  String get action => 'remove "$title" from "$playlistName"';
+
+  @override
+  Json toJson() => {
+    'kind': 'playlist_removal',
+    'playlist_id': playlistId,
+    'playlist_name': playlistName,
+    'entry_id': entryId,
+    'title': title,
+  };
+}
+
+/// What is pinned to the sidebar, all of it, in order. The server takes
+/// the whole list in place of what it had, so the last one wins.
+final class PinsChange extends Edit {
+  const PinsChange(this.items);
+
+  final List<Json> items;
+
+  @override
+  String get action => 'change your pins';
+
+  @override
+  Json toJson() => {'kind': 'pins', 'items': items};
+}
+
+/// An edit the server refused, and why, until it is dismissed.
+class Refusal {
+  const Refusal(this.edit, this.reason);
+
+  final Edit edit;
+  final String reason;
+
+  /// "Couldn't add "Airbag" to "Mix". It isn't there any more."
+  String get words {
+    final why = reason.trim();
+    if (why.isEmpty) return "Couldn't ${edit.action}.";
+    final sentence = why[0].toUpperCase() + why.substring(1);
+    return "Couldn't ${edit.action}. "
+        '$sentence${sentence.endsWith('.') ? '' : '.'}';
+  }
+}
+
+/// The edits the server refused lately, for the screens they were made on
+/// to say so. Kept until dismissed, or until someone else signs in.
+class Refusals extends Notifier<List<Refusal>> {
+  @override
+  List<Refusal> build() {
+    ref.watch(serverApiProvider);
+    return const [];
+  }
+
+  void add(Refusal refusal) => state = [...state, refusal];
+
+  void dismiss(Refusal refusal) => state = [
+    for (final other in state)
+      if (!identical(other, refusal)) other,
+  ];
+}
+
+final refusalsProvider = NotifierProvider<Refusals, List<Refusal>>(
+  Refusals.new,
+);
+
 /// What the server has not been told yet, oldest first.
 ///
 /// Changes go here when they cannot reach the server, and plays always do,
@@ -98,6 +324,10 @@ class Outbox extends AsyncNotifier<List<Pending>> {
 
   /// How long signing out waits for a last try at sending what waits.
   static const lastSend = Duration(seconds: 3);
+
+  /// How the place a track added to a playlist is shown at begins, until
+  /// the server has it.
+  static const pendingEntry = 'pending:';
 
   /// Does [removal], which removes what is saved in [store], keeping what
   /// waits to be sent, as when signing out.
@@ -137,6 +367,9 @@ class Outbox extends AsyncNotifier<List<Pending>> {
 
   Timer? _retry;
   int _failedInARow = 0;
+
+  /// Tells apart what is added within the same moment.
+  int _made = 0;
 
   @override
   Future<List<Pending>> build() async {
@@ -187,24 +420,81 @@ class Outbox extends AsyncNotifier<List<Pending>> {
       if (pending is FavoriteChange) pending.trackId: pending,
   };
 
+  /// A new ID for something added to a playlist.
+  String newId() =>
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_made++}';
+
   /// Keeps [pending] until the server has it, and sends it now if the
   /// server can be reached.
   ///
   /// A favorite change replaces any change to the same track still
-  /// waiting: only the last one matters.
-  Future<void> add(Pending pending) async {
+  /// waiting, a change to the library any to the same album, and pins any
+  /// pins: only the last one matters.
+  Future<void> add(Pending pending) => addAll([pending]);
+
+  /// Keeps each of [added], in order, as [add] does.
+  Future<void> addAll(List<Pending> added) async {
+    if (added.isEmpty) return;
     await _change(
       (now) => [
         for (final other in now)
-          if (!(pending is FavoriteChange &&
-              other is FavoriteChange &&
-              other.trackId == pending.trackId))
-            other,
-        pending,
+          if (!added.any((pending) => _replaces(pending, other))) other,
+        ...added,
       ],
     );
     if (ref.mounted && ref.read(onlineProvider)) unawaited(send());
   }
+
+  static bool _replaces(Pending pending, Pending other) =>
+      switch ((pending, other)) {
+        (FavoriteChange(trackId: final a), FavoriteChange(trackId: final b)) =>
+          a == b,
+        (LibraryChange(albumId: final a), LibraryChange(albumId: final b)) =>
+          a == b,
+        (PinsChange(), PinsChange()) => true,
+        _ => false,
+      };
+
+  /// Takes back a track added to a playlist that has not been sent yet, as
+  /// when it is removed again. Returns whether it could be: one that may
+  /// have reached the server already cannot.
+  Future<bool> takeBack(String entryId) async {
+    var taken = false;
+    await _change((now) {
+      final add = now.whereType<PlaylistAdd>().where(
+        (add) => add.entryId == entryId && add.before == null,
+      );
+      if (add.isEmpty) return null;
+      taken = true;
+      return [
+        for (final other in now)
+          if (!identical(other, add.first)) other,
+      ];
+    });
+    return taken;
+  }
+
+  /// Drops any change to [albumId]'s place in the library that is
+  /// waiting, because a newer one reached the server directly.
+  Future<void> forgetLibraryChange(String albumId) => _change((now) {
+    if (!now.any((p) => p is LibraryChange && p.albumId == albumId)) {
+      return null;
+    }
+    return [
+      for (final other in now)
+        if (!(other is LibraryChange && other.albumId == albumId)) other,
+    ];
+  });
+
+  /// Drops any change to the pins that is waiting, because a newer one
+  /// reached the server directly.
+  Future<void> forgetPins() => _change((now) {
+    if (!now.any((p) => p is PinsChange)) return null;
+    return [
+      for (final other in now)
+        if (other is! PinsChange) other,
+    ];
+  });
 
   /// Drops any change to [trackId]'s favorite that is waiting, because a
   /// newer one reached the server directly.
@@ -221,7 +511,8 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   /// Sends everything waiting, and whatever is added meanwhile. Stops at
   /// the first sign that the server cannot be reached or has failed,
   /// keeping the rest. Something the server refuses for good, such as a
-  /// favorite of a track it no longer has, is dropped.
+  /// favorite of a track it no longer has, is dropped; an edit it refuses
+  /// is said so in [refusalsProvider].
   ///
   /// Called while sending, it has the send under way go on to what was
   /// added, and completes with it.
@@ -275,35 +566,76 @@ class Outbox extends AsyncNotifier<List<Pending>> {
     final waiting = state.value ?? const <Pending>[];
     final done = <Pending>{};
     var favorites = false;
+    final playlists = _Playlists(api);
     try {
-      for (final change in waiting.whereType<FavoriteChange>()) {
-        final delivery = await _deliver(
-          () => change.favorite
-              ? api.addFavorite(change.trackId)
-              : api.removeFavorite(change.trackId),
-          refused: 'Dropped a favorite change the server refused',
-        );
+      for (final change in waiting) {
+        final _Delivery delivery;
+        switch (change) {
+          case PlayReport():
+            continue;
+          case FavoriteChange():
+            delivery = await _deliver(
+              () => change.favorite
+                  ? api.addFavorite(change.trackId)
+                  : api.removeFavorite(change.trackId),
+              refused: 'Dropped a favorite change the server refused',
+            );
+            favorites |= delivery == _Delivery.taken;
+          case LibraryChange():
+            delivery = await _deliverEdit(
+              change,
+              () => change.inLibrary
+                  ? api.saveAlbum(change.albumId)
+                  : api.removeAlbum(change.albumId),
+              // Not in the library already is as good as taken out.
+              done: (error) => !change.inLibrary && error.status == 404,
+            );
+            if (delivery == _Delivery.taken) {
+              // As if made with the server: it counts until the library is
+              // next fetched, and agrees with it after.
+              if (ref.mounted) {
+                ref
+                  ..read(libraryChangesProvider.notifier)
+                      .mark(change.albumId, inLibrary: change.inLibrary)
+                  ..invalidate(songsProvider)
+                  ..invalidate(songPagesProvider)
+                  ..invalidate(libraryArtistsProvider);
+              }
+              if (!change.inLibrary) await _dropDownload(change.albumId);
+            }
+          case PlaylistAdd():
+            delivery = await _addToPlaylist(change, playlists, done);
+          case PlaylistRemoval():
+            delivery = await _deliverEdit(
+              change,
+              () => api.removeFromPlaylist(change.playlistId, change.entryId),
+              // Gone already, perhaps by this very request, its answer
+              // lost.
+              done: (error) => error.status == 404 && error.code == 'not_found',
+            );
+          case PinsChange():
+            delivery = await _deliverEdit(
+              change,
+              () => api.setPins(change.items),
+            );
+            if (delivery == _Delivery.taken) {
+              await ref.read(offlineStoreProvider).writeDocument(
+                LibraryRepository.pinsDocument,
+                {'items': change.items},
+              );
+            }
+        }
         if (delivery == _Delivery.later) {
           return (sentAll: false, favorites: favorites);
         }
-        favorites |= delivery == _Delivery.taken;
         done.add(change);
       }
       final plays = waiting.whereType<PlayReport>().toList();
       for (var start = 0; start < plays.length; start += _playsPerRequest) {
         final batch = plays.skip(start).take(_playsPerRequest).toList();
-        final delivery = await _deliver(
-          () => api.recordPlays([for (final play in batch) play.toServer()]),
-          refused: 'Dropped plays the server refused',
-        );
-        if (delivery == _Delivery.later) {
+        if (!await _sendPlays(api, batch, done)) {
           return (sentAll: false, favorites: favorites);
         }
-        // Songs ordered by plays may be in another order now.
-        if (delivery == _Delivery.taken) {
-          ref.read(playsHeardProvider.notifier).more();
-        }
-        done.addAll(batch);
       }
       return (sentAll: true, favorites: favorites);
     } finally {
@@ -319,19 +651,134 @@ class Outbox extends AsyncNotifier<List<Pending>> {
     }
   }
 
+  /// Sends [batch] of plays, adding them to [done] as the server deals
+  /// with them. The server takes a batch whole or not at all, so one it
+  /// refuses is sent again in halves, down to the plays it refuses itself:
+  /// only those are dropped. Returns `false` to stop for now.
+  Future<bool> _sendPlays(
+    ServerApi api,
+    List<PlayReport> batch,
+    Set<Pending> done,
+  ) async {
+    final delivery = await _deliver(
+      () => api.recordPlays([for (final play in batch) play.toServer()]),
+      refused: batch.length == 1
+          ? 'Dropped a play the server refused'
+          : 'The server refused plays; sending them in halves',
+    );
+    switch (delivery) {
+      case _Delivery.later:
+        return false;
+      case _Delivery.taken:
+        // Songs ordered by plays may be in another order now.
+        if (ref.mounted) ref.read(playsHeardProvider.notifier).more();
+        done.addAll(batch);
+        return true;
+      case _Delivery.refused when batch.length == 1:
+        done.add(batch.single);
+        return true;
+      case _Delivery.refused:
+        final half = batch.length ~/ 2;
+        return await _sendPlays(api, batch.sublist(0, half), done) &&
+            await _sendPlays(api, batch.sublist(half), done);
+    }
+  }
+
+  /// Sends [add], unless an earlier try got it there. Before it is first
+  /// sent, the playlist is asked for which places hold the track, and that
+  /// is kept with it: if that try's answer is lost, the next looks at the
+  /// playlist again rather than adding the track twice.
+  Future<_Delivery> _addToPlaylist(
+    PlaylistAdd add,
+    _Playlists playlists,
+    Set<Pending> done,
+  ) async {
+    var sending = add;
+    ServerException? failure;
+    try {
+      final now = await playlists.places(add.playlistId, add.trackId);
+      final before = add.before;
+      if (before != null && now.any((entry) => !before.contains(entry))) {
+        // The last try got there.
+        _failedInARow = 0;
+        playlists.added(add.playlistId, add.trackId);
+        return _Delivery.taken;
+      }
+      if (before == null) {
+        sending = add.sentFrom(now);
+        await _change(
+          (waiting) => [
+            for (final other in waiting)
+              if (identical(other, add)) sending else other,
+          ],
+        );
+      }
+    } on ServerException catch (error) {
+      failure = error;
+    }
+    final failed = failure;
+    final delivery = failed != null
+        ? await _deliverEdit(add, () => throw failed)
+        : await _deliverEdit(
+            sending,
+            () => ref
+                .read(serverApiProvider)
+                .addToPlaylist(add.playlistId, add.trackId),
+          );
+    if (delivery == _Delivery.taken) {
+      playlists.added(add.playlistId, add.trackId);
+    }
+    // What is done is known by what is waiting now.
+    if (!identical(sending, add) && delivery != _Delivery.later) {
+      done.add(sending);
+    }
+    return delivery;
+  }
+
+  /// Delivers [edit], as [_deliver] does; one the server refuses is said
+  /// so. A failure that [done] says means it is done already counts as
+  /// taken.
+  Future<_Delivery> _deliverEdit(
+    Edit edit,
+    Future<void> Function() request, {
+    bool Function(ServerException error)? done,
+  }) => _deliver(
+    request,
+    refused: 'Dropped an edit the server refused',
+    done: done,
+    onRefused: (error) {
+      if (ref.mounted) {
+        ref.read(refusalsProvider.notifier).add(Refusal(edit, error.message));
+      }
+    },
+  );
+
+  /// Takes the album's download off this device, once the server has it
+  /// out of the library: it was kept until then.
+  Future<void> _dropDownload(String albumId) async {
+    if (!ref.mounted) return;
+    if (ref.read(downloadsProvider).album(albumId).isWanted) {
+      await ref.read(downloadsProvider.notifier).removeAlbum(albumId);
+    }
+  }
+
   /// Makes one request of the server, and says what became of it.
   Future<_Delivery> _deliver(
     Future<void> Function() request, {
     required String refused,
+    bool Function(ServerException error)? done,
+    void Function(ServerException error)? onRefused,
   }) async {
     try {
       await request();
       _failedInARow = 0;
       return _Delivery.taken;
-    } on ServerUnreachableException catch (error) {
-      // Sent when the app finds the server again. A server that was only
-      // slow may still be there, and the app online: then in a while.
-      if (error.timedOut) _retryLater();
+    } on ServerUnreachableException {
+      // Sent when the app finds the server again. And in a while if the
+      // app is online by then: a server that was only slow may still be
+      // there, and an answer lost on its way back may have been the only
+      // one, while others got through.
+      _retryLater();
       return _Delivery.later;
     } on SignedOutException {
       return _Delivery.later;
@@ -341,7 +788,12 @@ class Outbox extends AsyncNotifier<List<Pending>> {
         _retryLater();
         return _Delivery.later;
       }
+      if (done?.call(error) ?? false) {
+        _failedInARow = 0;
+        return _Delivery.taken;
+      }
       _log(refused, error);
+      onRefused?.call(error);
       return _Delivery.refused;
     }
   }
@@ -351,7 +803,8 @@ class Outbox extends AsyncNotifier<List<Pending>> {
     _failedInARow++;
     _retry?.cancel();
     _retry = Timer(wait, () {
-      if (ref.mounted) unawaited(send());
+      // Offline, coming back sends it.
+      if (ref.mounted && ref.read(onlineProvider)) unawaited(send());
     });
   }
 
@@ -386,6 +839,38 @@ class Outbox extends AsyncNotifier<List<Pending>> {
       log(message, name: 'modulo.outbox', error: error);
 }
 
+/// The playlists asked for while sending, so that each is asked for once
+/// in a send for the tracks it is added, unless a track is added to it
+/// twice.
+class _Playlists {
+  _Playlists(this._api);
+
+  final ServerApi _api;
+  final _known = <String, PlaylistDetail>{};
+
+  /// The tracks added to each playlist since it was asked for.
+  final _addedSince = <String, Set<String>>{};
+
+  /// The places in [playlistId] that hold [trackId] now.
+  Future<List<String>> places(String playlistId, String trackId) async {
+    var playlist = _known[playlistId];
+    if (playlist == null ||
+        (_addedSince[playlistId]?.contains(trackId) ?? false)) {
+      playlist = _known[playlistId] = PlaylistDetail.fromJson(
+        await _api.playlistDocument(playlistId),
+      );
+      _addedSince.remove(playlistId);
+    }
+    return [
+      for (final entry in playlist.entries)
+        if (entry.listed.track.id == trackId) entry.entryId,
+    ];
+  }
+
+  void added(String playlistId, String trackId) =>
+      _addedSince.putIfAbsent(playlistId, () => {}).add(trackId);
+}
+
 /// An account on a server, by the server's address and the account's ID.
 typedef _Account = ({String server, String user});
 
@@ -402,3 +887,41 @@ enum _Delivery {
 }
 
 final outboxProvider = AsyncNotifierProvider<Outbox, List<Pending>>(Outbox.new);
+
+/// How many of each kind of thing wait to be sent: what the offline banner
+/// counts.
+final waitingCountsProvider = Provider<WaitingCounts>((ref) {
+  final waiting = ref.watch(outboxProvider).value ?? const <Pending>[];
+  var plays = 0;
+  var favorites = 0;
+  var edits = 0;
+  for (final pending in waiting) {
+    switch (pending) {
+      case PlayReport():
+        plays++;
+      case FavoriteChange():
+        favorites++;
+      case Edit():
+        edits++;
+    }
+  }
+  return (plays: plays, favorites: favorites, edits: edits);
+});
+
+typedef WaitingCounts = ({int plays, int favorites, int edits});
+
+/// A key that changes whenever the edits [which] lets through do, and not
+/// otherwise: for watching some of what waits without being built again
+/// for every play.
+String editsKey(List<Pending>? waiting, bool Function(Edit edit) which) => [
+  for (final pending in waiting ?? const <Pending>[])
+    if (pending is Edit && which(pending)) _keyOf(pending),
+].join('|');
+
+String _keyOf(Edit edit) => switch (edit) {
+  LibraryChange(:final albumId, :final inLibrary) => 'l:$albumId:$inLibrary',
+  PlaylistAdd(:final id) => 'a:$id',
+  PlaylistRemoval(:final entryId) => 'r:$entryId',
+  PinsChange(:final items) =>
+    'p:${[for (final item in items) '${item['kind']}/${item['id']}'].join(',')}',
+};

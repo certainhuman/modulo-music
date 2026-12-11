@@ -229,8 +229,8 @@ void main() {
     expect(find.byType(SnackBar), findsOneWidget);
   });
 
-  testWidgets('without the server the pins last seen are listed, and none '
-      'can be changed', (tester) async {
+  testWidgets('without the server the pins last seen are listed, and can '
+      'be changed, to be sent once it is back', (tester) async {
     FakeServer online() =>
         FakeServer()
           ..pinsOf('admin').add({'kind': 'album', 'id': okComputerAlbumId});
@@ -256,7 +256,7 @@ void main() {
     expect(_sidebar(tester), ['Favorite songs', 'OK Computer']);
     final mouse = await _Mouse.plugIn(tester);
     await mouse.rightClick(_inSidebar('OK Computer'));
-    expect(menuEntryEnabled(tester, 'Unpin from sidebar'), isFalse);
+    expect(menuEntryEnabled(tester, 'Unpin from sidebar'), isTrue);
   });
 
   testWidgets("a phone, which has no sidebar, offers no pins in its menus", (

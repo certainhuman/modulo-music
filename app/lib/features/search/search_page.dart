@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/favorite_button.dart';
@@ -164,7 +165,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             child: EmptyState(
               icon: Icons.cloud_off,
               title: 'Search needs the server',
-              message: 'Your downloads are in the library.',
+              // A web browser keeps no downloads.
+              message: ref.watch(downloadsAvailableProvider)
+                  ? 'Your downloads are in the library.'
+                  : 'What was saved is in your library.',
               actionLabel: 'Open your library',
               onAction: () => goToLibrary(ref),
             ),

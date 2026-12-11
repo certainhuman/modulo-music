@@ -225,6 +225,28 @@ async fn a_song_played_keeps_its_whole_album() {
 }
 
 #[tokio::test]
+async fn a_song_only_skipped_goes_and_its_skips_with_it() {
+    let s = setup().await;
+    let (album, songs) = s.album("Skipped Past", 2, s.long_ago()).await;
+    sqlx::query(
+        "INSERT INTO skip (id, account_id, track_id, started_at, listened_ms)
+         VALUES (?, ?, ?, 1000, 4000)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(s.admin().await)
+    .bind(songs[0])
+    .execute(s.db())
+    .await
+    .unwrap();
+
+    s.run().await;
+
+    assert!(!s.exists("album", album).await);
+    assert!(!s.exists("track", songs[0]).await);
+    assert_eq!(s.count("SELECT COUNT(*) FROM skip").await, 0);
+}
+
+#[tokio::test]
 async fn songs_favorited_or_in_a_playlist_keep_their_albums() {
     let s = setup().await;
     let (with_favorite, songs) = s.album("Favorite", 2, s.long_ago()).await;

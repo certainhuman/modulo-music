@@ -2,18 +2,18 @@
 
 use axum::extract::{Query, State};
 use axum::{Extension, Json};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::Items;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
-use crate::plays::{self, Play, PlayError, RecentPlay};
+use crate::plays::{self, Play, PlayError, RecentPlay, Recorded, Skip};
 
 impl From<PlayError> for ApiError {
     fn from(error: PlayError) -> Self {
         match error {
-            PlayError::TooMany | PlayError::Impossible => Self::BadRequest(error.to_string()),
+            PlayError::TooMany => Self::BadRequest(error.to_string()),
             PlayError::Database(error) => error.into(),
         }
     }
@@ -21,25 +21,30 @@ impl From<PlayError> for ApiError {
 
 #[derive(Debug, Deserialize)]
 pub struct Plays {
+    #[serde(default)]
     plays: Vec<Play>,
+    /// Songs left before they counted as played.
+    #[serde(default)]
+    skips: Vec<Skip>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct Recorded {
-    /// Plays newly recorded: not counting ones already known, or of tracks
-    /// that are gone.
-    recorded: u32,
-}
-
-/// Records plays, possibly made a while ago while the app was offline.
-/// Sending the same play again changes nothing.
+/// Records plays and skips, possibly made a while ago while the app was
+/// offline. A play sent again is counted once, and adds what it says that
+/// the first did not: how much more was heard, and how it ended.
 pub async fn record(
     State(state): State<AppState>,
     Extension(session): Extension<CurrentSession>,
     Json(request): Json<Plays>,
 ) -> Result<Json<Recorded>, ApiError> {
-    let recorded = plays::record(&state.db, session.user.id, &request.plays).await?;
-    Ok(Json(Recorded { recorded }))
+    let recorded = plays::record_from(
+        &state.db,
+        session.user.id,
+        Some(session.id),
+        &request.plays,
+        &request.skips,
+    )
+    .await?;
+    Ok(Json(recorded))
 }
 
 #[derive(Debug, Deserialize)]

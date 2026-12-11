@@ -100,6 +100,14 @@ account.
   streamed or favorited (see below). They go when the account is
   deleted. A playlist's name is unique within its
   account, whatever its case.
+- **What is kept of what you play.** For each song you play: which, when,
+  for how long, and whether it ran to its end, was skipped or was stopped;
+  how far your clock was from UTC, so the hour is yours; what you played
+  it from (an album, a playlist, radio and so on) and as part of which
+  album; whether it played in a listen party; and the name and kind of
+  the device that played it. A song left before it counts as played is
+  kept as a skip, with when, for how long and from what. All of it is
+  yours alone, as your plays are, and goes with the account.
 - **What administrators see of people:** each account's name, role, when it
   was made, how many devices are signed in to it and when one was last
   heard from. **They also see which songs failed to fetch or upgrade, by
@@ -308,7 +316,7 @@ under `/api/v1`:
 | `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting, failed to get or stopped getting better audio, each with its `state`, `error`, `stage` and `finished_at`; ask for every track of it. |
 | `GET /upgrades` | The upgrades the one asking asked for that wait or are under way, and those that ended in the last week: the latest for each track, newest first, at most 100. Each item is the track as favorites list it, with `upgrade`: its `state`, `error`, `stage`, `tried`, `replaced`, `requested_at`, `finished_at` and `can_stop`, as above. Also `available`, as in `GET /capabilities`. |
 | `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 503 `stream_failed` if that fails. `?max_kbps=<n>` sends a rendition well over `n` kbps converted to Opus in WebM (`audio/webm`), at 192 kbps, or 96 where `n` is under 192, saying so in `X-Modulo-Kbps`; see Lower bitrates. The listen streams below take it too. |
-| `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages", "top_songs"}`, the last two for `GET /me/songs/page` and its `order=plays`. |
+| `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages", "top_songs", "play_details"}`, `song_pages` and `top_songs` for `GET /me/songs/page` and its `order=plays`, `play_details` for what `POST /plays` keeps beyond a play's time and length, and its `skips`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
 | `POST /listen/link` | The catalog track for a song of a page at a link (a YouTube Music album, a playlist), added as a song on its own, with its album's cover, if the catalog has none from where it streams; none of the page's other songs. Body: `{"page", "source"}`, as `POST /links/preview` gives them. 400 for a song not on the page. |
@@ -331,7 +339,7 @@ from the music folder has no `musicbrainz_id`.
 | `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`); `levels` counts the same for their levels. |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
 | `GET /recommendations` | What the app's Home shows, in `sections`, each with a `kind` (`jump_back_in`, `new_releases`, `your_artists`, `others_playing`, `similar_artists`, `artists_to_try`), a `title`, `albums`, and for `artists_to_try`, `artists` (`{"musicbrainz_id", "name", "catalog_id"}`). An album has a `catalog_id` if the catalog has it, a `musicbrainz_id` to add it by, and for a new release the day it came out (`released`). Sections with nothing in them are left out. |
-| `POST /plays` | Record plays. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}]}`, with `played_at` in Unix milliseconds, at most 500 at a time. Plays of tracks that are gone are left out, and sending the same play twice records it once. Answers `{"recorded"}`. |
+| `POST /plays` | Record plays, and songs left before they counted as played. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}], "skips": [{"track_id", "started_at", "listened_ms"}]}`, with the times in Unix milliseconds, at most 500 of each at a time; either list may be left out. A play may also say its `utc_offset_min` (the device's offset from UTC then, in minutes, east positive), how it `ended` (`finished`, `skipped` or `stopped`), its `source` (`album`, `playlist`, `collection`, `favorites`, `artist`, `link` or `radio`) and `source_id` (which playlist, artist or link), the `album_id` it was played as part of, and its `party` (`host` or `member`, in a listen party); a skip, its `utc_offset_min`, `source` and `source_id`. Each new play is also marked with the name and kind of the device that sent it. A play sent again, with the same `track_id` and `played_at`, is recorded once, and adds what it says that the first did not: a longer `listened_ms`, how it `ended`, and anything else not said before. So an app reports a play when it counts and again when the song is over. Left out, without refusing the rest: plays and skips of tracks that are gone, and ones dated more than a day ahead or lasting less than nothing. What the server does not know, such as another way to end, is dropped from the play. Answers `{"recorded", "updated", "skips"}`: plays newly recorded, plays already recorded that it said more of, and skips newly recorded. |
 | `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
 | `GET /favorites` | Your favorite tracks, newest first, each with the album it is from. |
 | `PUT /favorites/{track_id}`, `DELETE /favorites/{track_id}` | Make a track a favorite, or no longer one. Doing either twice changes nothing more. |
@@ -2170,8 +2178,19 @@ library instead.
   elsewhere, the app signs out.
 - A track counts as played once half of it, or four minutes, has been
   heard, not counting what was skipped by seeking; tracks under 30 seconds
-  never count. Plays are sent to the server for recommendations, and wait
-  on the device while it is out of reach.
+  never count. A play is dated from when the song is first heard, not
+  from when it was queued, and a song on repeat counts each time it comes
+  round. Plays are sent to the server for recommendations, and wait on
+  the device while it is out of reach.
+- The server hears of a play when it counts, and again when the song ends
+  or is left, or playing pauses after ten more seconds of it: with how
+  much was heard in all, and whether it ran to its end, was left for
+  another song, or stopped. A song left after two seconds or more, before
+  it counted, is sent as a skip. If the app is closed while a song plays,
+  the server keeps what it was last told. A server too old to keep these
+  is told of each play once, as before.
+- One play the server refuses no longer costs the others sent with it:
+  the app sends them again one by one.
 - Plays and favorite changes still waiting belong to the account that made
   them. Signing out gives them a last try of up to three seconds; whatever
   is left stays on the device and is sent when the same account signs in

@@ -188,10 +188,23 @@ class ServerApi {
 
   Future<void> signOut() => _post(['api', 'v1', 'auth', 'sign-out'], null);
 
-  /// Tells the server about plays, possibly made a while ago. Sending the
-  /// same play again changes nothing.
-  Future<void> recordPlays(List<Json> plays) =>
-      _post(['api', 'v1', 'plays'], {'plays': plays});
+  /// Tells the server about plays, and songs left before they counted as
+  /// one ([skips]), possibly made a while ago. A play sent again is the
+  /// same play: the server keeps the most it was told of it.
+  ///
+  /// Says whether the server keeps more of a play than that it happened.
+  /// One that does not takes the plays, once each, and ignores the rest.
+  Future<bool> recordPlays(
+    List<Json> plays, {
+    List<Json> skips = const [],
+  }) async {
+    final answer = await _post(
+      ['api', 'v1', 'plays'],
+      {'plays': plays, if (skips.isNotEmpty) 'skips': skips},
+    );
+    // Only a server that keeps skips says how many it took.
+    return answer.containsKey('skips');
+  }
 
   /// Changes the signed-in account's password. The server signs it out on
   /// every other device.

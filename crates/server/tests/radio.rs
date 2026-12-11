@@ -409,6 +409,7 @@ async fn songs_queued_or_played_already_are_left_out() {
             track_id: setup.song_2,
             played_at: now_ms() - 60_000,
             listened_ms: 120_000,
+            ..Default::default()
         }],
     )
     .await

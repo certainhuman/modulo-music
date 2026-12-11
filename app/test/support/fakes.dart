@@ -825,6 +825,9 @@ class FakeServer {
   /// Plays reported, as sent.
   final plays = <Map<String, dynamic>>[];
 
+  /// Songs left early reported, as sent.
+  final skips = <Map<String, dynamic>>[];
+
   /// When set, sign-ins and password changes are refused as too many
   /// attempts, to be tried again after this many seconds.
   int? tooManyAttempts;
@@ -1014,6 +1017,10 @@ class FakeServer {
 
   /// Whether those pages can be ordered by plays, most first.
   bool topSongsAvailable = true;
+
+  /// Whether the server keeps more of a play than that it happened, and
+  /// says so in its answer. Older ones keep the play alone.
+  bool playDetailsAvailable = true;
 
   /// The recordings asked for to listen to, in order.
   final listens = <String>[];
@@ -2658,7 +2665,14 @@ class FakeServer {
         final sent = (body['plays'] as List<dynamic>)
             .cast<Map<String, dynamic>>();
         plays.addAll(sent);
-        return _json({'recorded': sent.length});
+        skips.addAll(
+          (body['skips'] as List<dynamic>? ?? const [])
+              .cast<Map<String, dynamic>>(),
+        );
+        return _json({
+          'recorded': sent.length,
+          if (playDetailsAvailable) ...{'updated': 0, 'skips': 0},
+        });
       case ('POST', ['api', 'v1', 'auth', 'password']):
         final replacement = body['new_password'] as String;
         if (replacement.length < 8) {

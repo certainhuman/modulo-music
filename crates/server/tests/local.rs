@@ -561,6 +561,9 @@ async fn retagging_a_file_as_a_musicbrainz_recording_brings_along_what_people_ke
     assert_eq!(album["tracks"].as_array().unwrap().len(), 13);
     let demo_id = album["tracks"][12]["id"].as_str().unwrap().to_owned();
     h.keep(&demo_id).await;
+    let skip = json!({ "track_id": demo_id, "started_at": 2_000, "listened_ms": 5_000 });
+    let (status, body) = post(&h.app, "/api/v1/plays", json!({ "skips": [skip] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     h.folder.write_song(
         "demo.wav",
@@ -579,6 +582,13 @@ async fn retagging_a_file_as_a_musicbrainz_recording_brings_along_what_people_ke
     assert_eq!(codecs(&album["tracks"][1]), ["wav"]);
     assert_eq!(h.kept(paranoid_android).await, (1, 1, 1));
     assert_eq!(h.kept(&demo_id).await, (0, 0, 0));
+    // A skip of it is of the other now, too.
+    let skipped: Vec<String> =
+        sqlx::query_scalar("SELECT lower(hex(track_id)) FROM skip")
+            .fetch_all(&h.state.db)
+            .await
+            .unwrap();
+    assert_eq!(skipped, [paranoid_android.replace('-', "")]);
 }
 
 #[tokio::test]

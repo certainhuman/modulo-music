@@ -16,7 +16,8 @@ Four rules follow from that:
   album or a page reads it; playing it brings in each song as it starts;
   adding or saving it brings it in whole.
 - **A play keeps the song's catalog entry, not its audio.** History stays
-  whole; the audio of a song nobody saved may go.
+  whole; the audio of a song nobody saved may go. A skip, a song left
+  before it counted as played, keeps nothing: it goes with the song.
 - **An album is kept or removed whole.** A song is never taken out of an
   album that stays, as if the album were shorter than it is. (An album
   from the music folder is the folder's files: a file deleted there takes
@@ -31,6 +32,7 @@ Four rules follow from that:
 | What | Kind | How long |
 |---|---|---|
 | Accounts, settings, library, follows, favorites, playlists, collections, shares, plays | Kept | Until removed |
+| Skips: songs left before they counted as played | Kept | Until the account is removed, or the song leaves the catalog |
 | Audio of anything in a library, favorites, a playlist or a collection; the music folder's files | Kept | Until removed there |
 | Share links, and what each shares: its song, or its album whole, and their audio | Kept | Until the link ends, is taken back, or its owner's account is disabled or deleted. Ended links are removed at the next hourly cleanup, and what only they held goes with them |
 | A shared song's video for Discord (`share-video/`) | Cached | While its link lasts; removed at the next cleanup after |

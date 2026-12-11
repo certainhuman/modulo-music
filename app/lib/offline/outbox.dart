@@ -30,6 +30,20 @@ sealed class Pending {
         isUtc: true,
       ),
       listened: Duration(milliseconds: json['listened_ms'] as int),
+      heard: Heard.fromJson(json),
+      ended: json['ended'] as String?,
+      albumId: json['album_id'] as String?,
+      party: json['party'] as String?,
+      again: json['again'] as bool? ?? false,
+    ),
+    'skip' => SkipReport(
+      trackId: json['track_id'] as String,
+      startedAt: DateTime.fromMillisecondsSinceEpoch(
+        json['started_at'] as int,
+        isUtc: true,
+      ),
+      listened: Duration(milliseconds: json['listened_ms'] as int),
+      heard: Heard.fromJson(json),
     ),
     _ => null,
   };
@@ -54,29 +68,138 @@ final class FavoriteChange extends Pending {
   };
 }
 
+/// Where and from what a song was heard: said of a play and of a song left
+/// early alike.
+final class Heard {
+  const Heard({this.utcOffset, this.source, this.sourceId});
+
+  factory Heard.fromJson(Json json) => Heard(
+    utcOffset: switch (json['utc_offset_min']) {
+      final int minutes => Duration(minutes: minutes),
+      _ => null,
+    },
+    source: json['source'] as String?,
+    sourceId: json['source_id'] as String?,
+  );
+
+  /// How far the device's clock was from UTC then, so the server can tell
+  /// the hour and the day it was for the listener.
+  final Duration? utcOffset;
+
+  /// The kind of list it was played from (`album`, `playlist`, `radio`…):
+  /// `null` for a song put in the queue by itself.
+  final String? source;
+
+  /// Which list of that kind, where there are several.
+  final String? sourceId;
+
+  Json toJson() => {
+    'utc_offset_min': ?utcOffset?.inMinutes,
+    'source': ?source,
+    'source_id': ?sourceId,
+  };
+}
+
 /// A track that was listened to.
+///
+/// A play is told once it counts, and told again, as the same play, when
+/// more of it has been heard or it is over: the server keeps the most it
+/// was told.
 final class PlayReport extends Pending {
   const PlayReport({
     required this.trackId,
     required this.playedAt,
     required this.listened,
+    this.heard = const Heard(),
+    this.ended,
+    this.albumId,
+    this.party,
+    this.again = false,
   });
+
+  /// How a play ended: the song ran to its end, another song was chosen
+  /// before it had, or playing stopped with nothing after it.
+  static const finished = 'finished';
+  static const skipped = 'skipped';
+  static const stopped = 'stopped';
 
   final String trackId;
 
-  /// When listening began.
+  /// When listening began. With the track, what tells one play from
+  /// another.
   final DateTime playedAt;
   final Duration listened;
+  final Heard heard;
+
+  /// One of [finished], [skipped] and [stopped]: `null` while it plays on.
+  final String? ended;
+
+  /// The album it was played as a song of.
+  final String? albumId;
+
+  /// `host` or `member` when it was heard in a listen party.
+  final String? party;
+
+  /// Whether the server has been told of this play before: this says more
+  /// of it. A server that keeps no more than the play is not told again.
+  final bool again;
+
+  /// Whether [other] tells of the same play.
+  bool isSamePlayAs(Pending other) =>
+      other is PlayReport &&
+      other.trackId == trackId &&
+      other.playedAt.isAtSameMomentAs(playedAt);
+
+  /// This, as the first the server hears of the play.
+  PlayReport asFirst() => PlayReport(
+    trackId: trackId,
+    playedAt: playedAt,
+    listened: listened,
+    heard: heard,
+    ended: ended,
+    albumId: albumId,
+    party: party,
+  );
 
   /// As the server takes it.
   Json toServer() => {
     'track_id': trackId,
     'played_at': playedAt.millisecondsSinceEpoch,
     'listened_ms': listened.inMilliseconds,
+    ...heard.toJson(),
+    'ended': ?ended,
+    'album_id': ?albumId,
+    'party': ?party,
   };
 
   @override
-  Json toJson() => {'kind': 'play', ...toServer()};
+  Json toJson() => {'kind': 'play', ...toServer(), if (again) 'again': true};
+}
+
+/// A track left before enough of it was heard to count as a play.
+final class SkipReport extends Pending {
+  const SkipReport({
+    required this.trackId,
+    required this.startedAt,
+    required this.listened,
+    this.heard = const Heard(),
+  });
+
+  final String trackId;
+  final DateTime startedAt;
+  final Duration listened;
+  final Heard heard;
+
+  /// As the server takes it.
+  Json toServer() => {
+    'track_id': trackId,
+    'started_at': startedAt.millisecondsSinceEpoch,
+    'listened_ms': listened.inMilliseconds,
+    ...heard.toJson(),
+  };
+
+  @override
+  Json toJson() => {'kind': 'skip', ...toServer()};
 }
 
 /// What the server has not been told yet, oldest first.
@@ -113,8 +236,12 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   /// The account what waits is for: `null` while signed out.
   _Account? _account;
 
-  /// Plays the server takes in one request.
+  /// Plays, and songs left early, the server takes in one request.
   static const _playsPerRequest = 500;
+
+  /// Whether the server keeps more of a play than that it happened, as it
+  /// said when it last took some: `null` until it has.
+  bool? _keepsDetails;
 
   /// How long after the server failed what is waiting is sent again: the
   /// first wait, then the next if it fails again, the last repeating.
@@ -151,6 +278,7 @@ class Outbox extends AsyncNotifier<List<Pending>> {
     final account = _account = user == null
         ? null
         : (server: server, user: user);
+    _keepsDetails = null;
     if (account == null) return const [];
     final store = ref.watch(offlineStoreProvider);
     final saved = await store.readDocument(document);
@@ -191,18 +319,26 @@ class Outbox extends AsyncNotifier<List<Pending>> {
   /// server can be reached.
   ///
   /// A favorite change replaces any change to the same track still
-  /// waiting: only the last one matters.
+  /// waiting: only the last one matters. So does more told of a play that
+  /// is still waiting itself.
   Future<void> add(Pending pending) async {
-    await _change(
-      (now) => [
+    await _change((now) {
+      var added = pending;
+      if (added is PlayReport) {
+        final earlier = now.where(added.isSamePlayAs).cast<PlayReport>();
+        // Standing in for the first the server would have heard of it.
+        if (earlier.any((play) => !play.again)) added = added.asFirst();
+      }
+      return [
         for (final other in now)
           if (!(pending is FavoriteChange &&
-              other is FavoriteChange &&
-              other.trackId == pending.trackId))
+                  other is FavoriteChange &&
+                  other.trackId == pending.trackId) &&
+              !(pending is PlayReport && pending.isSamePlayAs(other)))
             other,
-        pending,
-      ],
-    );
+        added,
+      ];
+    });
     if (ref.mounted && ref.read(onlineProvider)) unawaited(send());
   }
 
@@ -289,18 +425,47 @@ class Outbox extends AsyncNotifier<List<Pending>> {
         favorites |= delivery == _Delivery.taken;
         done.add(change);
       }
-      final plays = waiting.whereType<PlayReport>().toList();
-      for (var start = 0; start < plays.length; start += _playsPerRequest) {
-        final batch = plays.skip(start).take(_playsPerRequest).toList();
-        final delivery = await _deliver(
-          () => api.recordPlays([for (final play in batch) play.toServer()]),
-          refused: 'Dropped plays the server refused',
+      final heard = <Pending>[];
+      for (final pending in waiting) {
+        if (pending is! PlayReport && pending is! SkipReport) continue;
+        final more = pending is SkipReport || (pending as PlayReport).again;
+        // A server that keeps only the play itself is not told the rest.
+        // Until it has answered once, it is: it ignores what it does not
+        // keep.
+        if (more && _keepsDetails == false) {
+          done.add(pending);
+        } else {
+          heard.add(pending);
+        }
+      }
+      for (var start = 0; start < heard.length; start += _playsPerRequest) {
+        final batch = heard.skip(start).take(_playsPerRequest).toList();
+        var delivery = await _deliver(
+          () => _tell(api, batch),
+          refused: 'The server refused what was heard',
         );
+        if (delivery == _Delivery.refused && batch.length > 1) {
+          // One it will not take must not cost the rest: each on its own.
+          for (final one in batch) {
+            delivery = await _deliver(
+              () => _tell(api, [one]),
+              refused: 'Dropped a play the server refused',
+            );
+            if (delivery == _Delivery.later) {
+              return (sentAll: false, favorites: favorites);
+            }
+            if (delivery == _Delivery.taken && one is PlayReport) {
+              ref.read(playsHeardProvider.notifier).more();
+            }
+            done.add(one);
+          }
+          continue;
+        }
         if (delivery == _Delivery.later) {
           return (sentAll: false, favorites: favorites);
         }
         // Songs ordered by plays may be in another order now.
-        if (delivery == _Delivery.taken) {
+        if (delivery == _Delivery.taken && batch.any((p) => p is PlayReport)) {
           ref.read(playsHeardProvider.notifier).more();
         }
         done.addAll(batch);
@@ -317,6 +482,20 @@ class Outbox extends AsyncNotifier<List<Pending>> {
         );
       }
     }
+  }
+
+  /// Tells the server what was heard: plays, and songs left early.
+  Future<void> _tell(ServerApi api, List<Pending> heard) async {
+    _keepsDetails = await api.recordPlays(
+      [
+        for (final pending in heard)
+          if (pending is PlayReport) pending.toServer(),
+      ],
+      skips: [
+        for (final pending in heard)
+          if (pending is SkipReport) pending.toServer(),
+      ],
+    );
   }
 
   /// Makes one request of the server, and says what became of it.

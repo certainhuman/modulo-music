@@ -293,4 +293,136 @@ void main() {
     never.complete(http.Response('', 500));
     await tester.pump();
   });
+
+  test('songs left early go to the server with the plays', () async {
+    final sent = <String>[];
+    final container = await outboxSendingTo((request) async {
+      sent.add(request.body);
+      return taken(request);
+    }, online: false);
+    await container.read(outboxProvider.future);
+    final outbox = container.read(outboxProvider.notifier);
+
+    await outbox.add(play(1));
+    await outbox.add(
+      SkipReport(
+        trackId: 'track-2',
+        startedAt: DateTime.utc(2026, 1, 1, 0, 2),
+        listened: const Duration(seconds: 12),
+        heard: const Heard(
+          utcOffset: Duration(hours: 10),
+          source: 'playlist',
+          sourceId: 'p1',
+        ),
+      ),
+    );
+    container.read(onlineProvider.notifier).set(online: true);
+    await outbox.send();
+
+    expect(sent.single, contains('"plays":[{"track_id":"track-1"'));
+    expect(
+      sent.single,
+      contains(
+        '"skips":[{"track_id":"track-2","started_at":1767225720000,'
+        '"listened_ms":12000,"utc_offset_min":600,"source":"playlist",'
+        '"source_id":"p1"}]',
+      ),
+    );
+    expect(await container.read(outboxProvider.future), isEmpty);
+  });
+
+  test('what waits keeps all that was heard of it', () {
+    final report = PlayReport(
+      trackId: 'track-1',
+      playedAt: DateTime.utc(2026, 1, 1),
+      listened: const Duration(seconds: 200),
+      heard: const Heard(
+        utcOffset: Duration(hours: -5),
+        source: 'artist',
+        sourceId: 'a1',
+      ),
+      ended: PlayReport.finished,
+      albumId: 'album-1',
+      party: 'host',
+      again: true,
+    );
+
+    final back = Pending.fromJson(report.toJson());
+
+    expect(back, isA<PlayReport>());
+    expect(back!.toJson(), report.toJson());
+    expect((back as PlayReport).toServer(), {
+      'track_id': 'track-1',
+      'played_at': 1767225600000,
+      'listened_ms': 200000,
+      'utc_offset_min': -300,
+      'source': 'artist',
+      'source_id': 'a1',
+      'ended': 'finished',
+      'album_id': 'album-1',
+      'party': 'host',
+    });
+  });
+
+  test('one play the server refuses does not cost the others', () async {
+    final sent = <String>[];
+    final container = await outboxSendingTo((request) async {
+      sent.add(request.body);
+      return request.body.contains('track-2')
+          ? http.Response(
+              '{"error":{"code":"bad_request","message":"impossible"}}',
+              400,
+            )
+          : taken(request);
+    }, online: false);
+    await container.read(outboxProvider.future);
+    final outbox = container.read(outboxProvider.notifier);
+
+    await outbox.add(play(1));
+    await outbox.add(play(2));
+    await outbox.add(play(3));
+    container.read(onlineProvider.notifier).set(online: true);
+    await outbox.send();
+
+    // All three together, refused; then each alone.
+    expect(sent, hasLength(4));
+    expect(sent[1], allOf(contains('track-1'), isNot(contains('track-2'))));
+    expect(sent[3], allOf(contains('track-3'), isNot(contains('track-2'))));
+    expect(await container.read(outboxProvider.future), isEmpty);
+  });
+
+  test('more told of a play still waiting takes its place', () async {
+    final sent = <String>[];
+    final container = await outboxSendingTo((request) async {
+      sent.add(request.body);
+      // A server that keeps only the play itself.
+      return taken(request);
+    }, online: false);
+    await container.read(outboxProvider.future);
+    final outbox = container.read(outboxProvider.notifier);
+
+    await outbox.add(play(1));
+    await outbox.add(
+      PlayReport(
+        trackId: 'track-1',
+        playedAt: DateTime.utc(2026, 1, 1, 0, 1),
+        listened: const Duration(seconds: 200),
+        ended: PlayReport.finished,
+        again: true,
+      ),
+    );
+
+    final waiting = await container.read(outboxProvider.future);
+    expect(waiting, hasLength(1));
+    // It stands for the first telling too, so any server takes it.
+    expect((waiting.single as PlayReport).again, isFalse);
+
+    container.read(onlineProvider.notifier).set(online: true);
+    await outbox.send();
+    expect(
+      sent.single,
+      '{"plays":[{"track_id":"track-1","played_at":1767225660000,'
+      '"listened_ms":200000,"ended":"finished"}]}',
+    );
+  });
 }

@@ -799,8 +799,9 @@ async fn a_day_or_a_week_is_told_by_its_albums() {
     }
 }
 
-/// A year with something for every part of its summary, listened to ten
-/// hours east of UTC: Airbag from the year before, Karma Police most of
+/// The year 2025, 1 December 2024 to 30 November 2025, with something for
+/// every part of its summary, listened to ten hours east of UTC: Airbag
+/// from the year before and again in its December, Karma Police most of
 /// all, the album through on its biggest day, and Low found in September
 /// on another service.
 async fn fill_2025(s: &Setup) {
@@ -815,9 +816,16 @@ async fn fill_2025(s: &Setup) {
     };
     let from_playlist = json!({ "source": "playlist", "source_id": "p" });
     let mut plays = vec![
+        // The last evening of the year before.
         here(
             0,
-            utc(2024, 12, 30, 20, 0) - 600 * MINUTE,
+            utc(2024, 11, 30, 20, 0) - 600 * MINUTE,
+            from_playlist.clone(),
+        ),
+        // December is the year's first month.
+        here(
+            0,
+            utc(2024, 12, 20, 8, 0) - 600 * MINUTE,
             from_playlist.clone(),
         ),
         here(0, local(1, 10, 8, 0), from_playlist.clone()),
@@ -897,24 +905,28 @@ async fn a_year_is_looked_back_at_in_every_part() {
     assert_eq!(
         year["total"],
         json!({
-            "listened_ms": 21 * 100_000 + 3 * 150_000,
+            "listened_ms": 22 * 100_000 + 3 * 150_000,
             "estimated": false,
-            "plays": 24,
+            "plays": 25,
             "songs": 13,
             "artists": 2,
-            "days": 10,
+            "days": 11,
             "days_in_year": 365,
         })
     );
 
-    // A digit a day: the fullest day 4, and a day of one song 1.
+    // A digit a day from 1 December: the fullest day 4, and a day of one
+    // song 1.
     let calendar = year["calendar"].as_str().unwrap();
     assert_eq!(calendar.len(), 365);
-    assert_eq!(calendar.chars().filter(|level| *level != '0').count(), 10);
-    let july_17 = (day(2025, 7, 17) - day(2025, 1, 1)) as usize;
+    assert_eq!(calendar.chars().filter(|level| *level != '0').count(), 11);
+    let july_17 = (day(2025, 7, 17) - day(2024, 12, 1)) as usize;
     assert_eq!(&calendar[july_17..=july_17], "4");
-    assert_eq!(&calendar[9..10], "1");
-    assert_eq!(&calendar[..9], "000000000");
+    // 20 December is the twentieth day, 10 January the forty-first.
+    assert_eq!(&calendar[..19], "0".repeat(19));
+    assert_eq!(&calendar[19..20], "1");
+    assert_eq!(&calendar[20..40], "0".repeat(20));
+    assert_eq!(&calendar[40..41], "1");
 
     assert_eq!(
         year["streak"],
@@ -926,7 +938,9 @@ async fn a_year_is_looked_back_at_in_every_part() {
     assert_eq!(top["song"]["plays"], 7);
     assert_eq!(top["song"]["track"]["id"], s.tracks[5]);
     assert_eq!(top["first_played"], local(3, 3, 18, 30));
-    assert_eq!(top["months"], json!([0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0]));
+    // December first: March is the fourth, July the eighth. The month it
+    // was played most is still the calendar's number.
+    assert_eq!(top["months"], json!([0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0]));
     assert_eq!(top["peak_month"], 3);
 
     let songs: Vec<(&str, i64)> = year["songs"]
@@ -944,7 +958,7 @@ async fn a_year_is_looked_back_at_in_every_part() {
         songs,
         [
             ("Karma Police", 7),
-            ("Airbag", 4),
+            ("Airbag", 5),
             ("Lullaby", 3),
             (s.titles[11].as_str(), 1),
             (s.titles[10].as_str(), 1),
@@ -954,34 +968,40 @@ async fn a_year_is_looked_back_at_in_every_part() {
         year["artists"],
         json!([
             {
-                "plays": 21,
+                "plays": 22,
                 "name": "Radiohead",
                 "artist_id": radiohead(&s.state).await,
                 "musicbrainz_id": RADIOHEAD,
-                "listened_ms": 2_100_000,
+                "listened_ms": 2_200_000,
             },
             with(low(3), json!({ "listened_ms": 450_000 })),
         ])
     );
-    assert_eq!(year["albums"], json!([ok_computer(&s, 21), hope]));
+    assert_eq!(year["albums"], json!([ok_computer(&s, 22), hope]));
     assert_eq!(year["top_album_through"], 1);
 
+    // The December before, then January to November.
     let months = year["months"].as_array().unwrap();
     assert_eq!(months.len(), 12);
     assert_eq!(
         months[0],
+        json!({ "listened_ms": 100_000, "album": ok_computer(&s, 1) })
+    );
+    assert_eq!(
+        months[1],
         json!({ "listened_ms": 300_000, "album": ok_computer(&s, 3) })
     );
-    assert_eq!(months[1], json!({ "listened_ms": 0, "album": null }));
+    assert_eq!(months[2], json!({ "listened_ms": 0, "album": null }));
     assert_eq!(
-        months[6],
+        months[7],
         json!({ "listened_ms": 1_400_000, "album": ok_computer(&s, 14) })
     );
-    assert_eq!(months[8], json!({ "listened_ms": 450_000, "album": hope }));
+    assert_eq!(months[9], json!({ "listened_ms": 450_000, "album": hope }));
+    assert_eq!(months[11], json!({ "listened_ms": 0, "album": null }));
 
     // By the listener's clock: eight in the morning, not ten at night.
     let mut clock = [0; 24];
-    clock[8] = 3;
+    clock[8] = 4;
     clock[9] = 12;
     clock[10] = 3;
     clock[18] = 4;
@@ -991,7 +1011,7 @@ async fn a_year_is_looked_back_at_in_every_part() {
     assert_eq!(
         year["weekdays"],
         json!([
-            200_000, 100_000, 100_000, 1_500_000, 400_000, 150_000, 100_000
+            200_000, 100_000, 100_000, 1_500_000, 500_000, 150_000, 100_000
         ])
     );
 
@@ -1011,7 +1031,8 @@ async fn a_year_is_looked_back_at_in_every_part() {
         })
     );
 
-    // Airbag was played the year before; everything else is new.
+    // Airbag was played the year before, on the eve of its 1 December;
+    // everything else is new.
     assert_eq!(
         year["new"],
         json!({
@@ -1020,7 +1041,7 @@ async fn a_year_is_looked_back_at_in_every_part() {
             "stuck": {
                 "artist": low(3),
                 "first_played": local(9, 5, 10, 0),
-                "months": [0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0],
+                "months": [0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0],
             },
             "also": [],
         })
@@ -1029,8 +1050,8 @@ async fn a_year_is_looked_back_at_in_every_part() {
         year["how"],
         json!({
             "sources": [
-                { "source": "album", "share": 57 },
-                { "source": "playlist", "share": 43 },
+                { "source": "album", "share": 55 },
+                { "source": "playlist", "share": 45 },
             ],
             "platforms": [
                 { "platform": "computer", "share": 88 },
@@ -1070,7 +1091,7 @@ async fn a_years_playlist_is_made_once_and_its_summary_marked_seen() {
     let id = playlist["id"].as_str().unwrap();
 
     // The catalog's songs of the year, in the order they came into it:
-    // Airbag in January, Karma Police in March, the rest in July.
+    // Airbag in December, Karma Police in March, the rest in July.
     let (_, detail) = get(&s.app, &format!("/api/v1/playlists/{id}")).await;
     let titles: Vec<&str> = detail["tracks"]
         .as_array()
@@ -1164,8 +1185,9 @@ async fn a_thin_year_tells_only_what_it_can() {
     assert_eq!(year["top_song"]["song"], weightless);
     assert_eq!(year["top_song"]["peak_month"], 5);
     assert_eq!(year["albums"], json!([]));
+    // May is the year's sixth month.
     assert_eq!(
-        year["months"][4],
+        year["months"][5],
         json!({ "listened_ms": 2 * a_day, "album": null })
     );
     assert_eq!(
@@ -1203,7 +1225,10 @@ async fn a_year_that_is_not_over_is_not_looked_back_at() {
             .collect(),
     )
     .await;
-    let this_year: i64 = date(today())[..4].parse().unwrap();
+    // The year that is running: from December on, the next one.
+    let now = date(today());
+    let this_year =
+        now[..4].parse::<i64>().unwrap() + i64::from(now[5..7].parse::<i64>().unwrap() == 12);
 
     let (status, years) = get(&s.app, "/api/v1/me/years").await;
     assert_eq!(status, StatusCode::OK);
@@ -1226,6 +1251,172 @@ async fn a_year_that_is_not_over_is_not_looked_back_at() {
     }
     let (_, all) = get(&s.app, "/api/v1/playlists").await;
     assert_eq!(all["items"], json!([]));
+}
+
+#[tokio::test]
+async fn a_year_runs_from_december_to_november() {
+    let s = setup().await;
+    let noon = |year, month, of_month| utc(year, month, of_month, 12, 0);
+    let on = |track: usize, noon: i64, plays: i64| -> Vec<Value> {
+        (0..plays)
+            .map(|nth| play(&s.tracks[track], noon + nth * 4 * MINUTE))
+            .collect()
+    };
+    let mut plays = Vec::new();
+    // The day before the year 2024 begins, and the day after it ends.
+    plays.extend(on(2, noon(2023, 11, 30), 1));
+    plays.extend(on(3, noon(2024, 12, 1), 1));
+    // Its first day and its last, with a 29 February between them.
+    plays.extend(on(0, noon(2023, 12, 1), 12));
+    plays.extend(on(1, noon(2024, 11, 30), 8));
+    record(&s.app, plays).await;
+
+    // A play in December is of the next year and not its own: 2023 and
+    // 2025 have one play each.
+    let (_, years) = get(&s.app, "/api/v1/me/years").await;
+    assert_eq!(years, json!({ "items": [{ "year": 2024, "seen": false }] }));
+    for thin in [2023, 2025] {
+        let (status, _) = get(&s.app, &format!("/api/v1/me/years/{thin}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    let (status, year) = get(&s.app, "/api/v1/me/years/2024").await;
+    assert_eq!(status, StatusCode::OK, "{year}");
+    assert_eq!(year["total"]["plays"], 20);
+    assert_eq!(year["total"]["days"], 2);
+    // The year holds 29 February 2024.
+    assert_eq!(year["total"]["days_in_year"], 366);
+
+    // The calendar's first digit is 1 December's, its last 30 November's.
+    let calendar = year["calendar"].as_str().unwrap();
+    assert_eq!(calendar.len(), 366);
+    assert_eq!(&calendar[..1], "4");
+    assert_eq!(&calendar[1..365], "0".repeat(364));
+    assert_eq!(&calendar[365..], "3");
+    assert_eq!(
+        year["biggest_day"]["day"],
+        json!("2023-12-01"),
+        "{}",
+        year["biggest_day"]
+    );
+
+    // Twelve months, the December before first and November last.
+    let heard: Vec<i64> = year["months"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|month| month["listened_ms"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        heard,
+        [1_200_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 800_000]
+    );
+    let top = &year["top_song"];
+    assert_eq!(top["song"]["title"], s.titles[0]);
+    assert_eq!(top["months"], json!([12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    // December by the calendar's number, though the year's first.
+    assert_eq!(top["peak_month"], 12);
+
+    // What is new is new since the year's 1 December: both its songs,
+    // and not their artist, played the day before.
+    assert_eq!(year["new"]["songs"], 2);
+    assert_eq!(year["new"]["artists"], 0);
+    assert_eq!(year["new"]["stuck"], Value::Null);
+
+    // The year after holds no 29 February.
+    record(&s.app, on(3, noon(2025, 3, 1), 19)).await;
+    let (_, next) = get(&s.app, "/api/v1/me/years/2025").await;
+    assert_eq!(next["total"]["plays"], 20);
+    assert_eq!(next["total"]["days_in_year"], 365);
+    assert_eq!(next["calendar"].as_str().unwrap().len(), 365);
+    // Its December play is its first day's.
+    assert_ne!(&next["calendar"].as_str().unwrap()[..1], "0");
+    assert_eq!(next["top_song"]["months"][0], 1);
+    assert_eq!(next["top_song"]["months"][3], 19);
+    assert_eq!(next["top_song"]["peak_month"], 3);
+}
+
+#[tokio::test]
+async fn the_years_edge_is_where_the_listeners_own_day_turns() {
+    let s = setup().await;
+    // Twenty plays from a time on, a minute apart.
+    let twenty = |track: usize, from: i64, more: Value| -> Vec<Value> {
+        (0..20)
+            .map(|nth| with(play(&s.tracks[track], from + nth * MINUTE), more.clone()))
+            .collect()
+    };
+    let years = async |uri: &str| {
+        let (status, years) = get(&s.app, uri).await;
+        assert_eq!(status, StatusCode::OK, "{years}");
+        years["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|year| year["year"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let status = async |uri: &str| get(&s.app, uri).await.0;
+
+    // Half past eleven at night on 30 November by UTC, in 2024 and in
+    // 2022, by plays that do not say what their clock was: the asker's
+    // clock says.
+    record(&s.app, twenty(0, utc(2024, 11, 30, 23, 30), json!({}))).await;
+    record(&s.app, twenty(1, utc(2022, 11, 30, 23, 30), json!({}))).await;
+
+    // By UTC it is still November: the last day of each year.
+    assert_eq!(years("/api/v1/me/years").await, [2024, 2022]);
+    let (_, year) = get(&s.app, "/api/v1/me/years/2024").await;
+    assert_eq!(year["total"]["plays"], 20, "{year}");
+    assert_eq!(&year["calendar"].as_str().unwrap()[365..], "4");
+    assert_eq!(year["months"][11]["listened_ms"], 2_000_000);
+    assert_eq!(year["top_song"]["peak_month"], 11);
+    assert_eq!(
+        status("/api/v1/me/years/2025").await,
+        StatusCode::NOT_FOUND
+    );
+
+    // An hour east it is half past midnight on 1 December: the first day
+    // of the next.
+    assert_eq!(
+        years("/api/v1/me/years?utc_offset_min=60").await,
+        [2025, 2023]
+    );
+    assert_eq!(
+        status("/api/v1/me/years/2022?utc_offset_min=60").await,
+        StatusCode::NOT_FOUND
+    );
+    let (_, year) = get(&s.app, "/api/v1/me/years/2023?utc_offset_min=60").await;
+    assert_eq!(year["total"]["plays"], 20, "{year}");
+    assert_eq!(&year["calendar"].as_str().unwrap()[..1], "4");
+    assert_eq!(year["months"][0]["listened_ms"], 2_000_000);
+    assert_eq!(year["top_song"]["peak_month"], 12);
+    assert_eq!(year["biggest_day"]["day"], "2022-12-01");
+
+    // A play that says what its clock was is of its own day, whoever
+    // asks: half past midnight on 1 December 2020 by UTC was 30 November
+    // an hour west, the last day of 2020.
+    record(
+        &s.app,
+        twenty(
+            2,
+            utc(2020, 12, 1, 0, 30),
+            json!({ "utc_offset_min": -60 }),
+        ),
+    )
+    .await;
+    assert_eq!(years("/api/v1/me/years").await, [2024, 2022, 2020]);
+    assert_eq!(
+        years("/api/v1/me/years?utc_offset_min=600").await,
+        [2025, 2023, 2020]
+    );
+    assert_eq!(
+        status("/api/v1/me/years/2021?utc_offset_min=600").await,
+        StatusCode::NOT_FOUND
+    );
+    let (_, year) = get(&s.app, "/api/v1/me/years/2020?utc_offset_min=600").await;
+    assert_eq!(year["total"]["plays"], 20, "{year}");
+    assert_eq!(year["biggest_day"]["day"], "2020-11-30");
+    assert_eq!(year["months"][11]["listened_ms"], 2_000_000);
 }
 
 #[tokio::test]

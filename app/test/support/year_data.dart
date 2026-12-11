@@ -54,11 +54,16 @@ Map<String, dynamic> _dummy(int plays) => {
 Map<String, dynamic> _discovery(int plays) =>
     heardAlbum(plays, 'Discovery', 'Daft Punk');
 
-/// A digit for each day of [year]: music on all but 47 of them, every day
-/// from 3 May to 5 July, and most of all on 17 July.
+/// The first day of [year], which runs from 1 December to 30 November,
+/// and the day after its last.
+DateTime _start(int year) => DateTime.utc(year - 1, 12);
+DateTime _end(int year) => DateTime.utc(year, 12);
+
+/// A digit for each day of [year], from its 1 December: music on all but
+/// 47 of them, every day from 3 May to 5 July, and most of all on 17 July.
 String _calendar(int year) {
-  final first = DateTime.utc(year);
-  final days = DateTime.utc(year + 1).difference(first).inDays;
+  final first = _start(year);
+  final days = _end(year).difference(first).inDays;
   final runFrom = DateTime.utc(year, 5, 3).difference(first).inDays;
   final runTo = DateTime.utc(year, 7, 5).difference(first).inDays;
   final biggest = DateTime.utc(year, 7, 17).difference(first).inDays;
@@ -81,7 +86,8 @@ String _calendar(int year) {
 /// Gives [server] a year to look back at, with the figures the mockups of
 /// the story show: 612 hours over 318 days, "Weird Fishes / Arpeggi" 147
 /// times, Radiohead first of five artists, and every card's worth of the
-/// rest. Its albums are those of [addHeardAlbums], which it adds if they
+/// rest. It runs from 1 December of the year before to 30 November, and
+/// its months are sent in that order, December first. Its albums are those of [addHeardAlbums], which it adds if they
 /// are not there, one known by its release group alone, and one by name.
 void giveYear(FakeServer server, {int year = 2027, bool seen = false}) {
   if (!server.madeUpAlbums.containsKey(inRainbowsAlbumId)) {
@@ -97,8 +103,10 @@ void giveYear(FakeServer server, {int year = 2027, bool seen = false}) {
     heardSong(server, 98, trackId: '$souvlakiAlbumId-song-1'),
   ];
   final slowdive = _artist(318, 'Slowdive', artistId: 'heard-slowdive');
-  const monthHours = [38, 44, 52, 47, 41, 58, 63, 49, 55, 61, 48, 56];
+  // December, then January to November.
+  const monthHours = [56, 38, 44, 52, 47, 41, 58, 63, 49, 55, 61, 48];
   final monthAlbums = [
+    _souvlaki(81),
     _inRainbows(96),
     _untrue(88),
     _boards(104),
@@ -110,7 +118,6 @@ void giveYear(FakeServer server, {int year = 2027, bool seen = false}) {
     _inRainbows(84),
     _untrue(90),
     _boards(77),
-    _souvlaki(81),
   ];
   server.years[year] = {
     'year': year,
@@ -121,16 +128,21 @@ void giveYear(FakeServer server, {int year = 2027, bool seen = false}) {
       'songs': 2140,
       'artists': 412,
       'days': 318,
-      'days_in_year': DateTime.utc(year + 1)
-          .difference(DateTime.utc(year))
-          .inDays,
+      'days_in_year': _end(year).difference(_start(year)).inDays,
     },
     'calendar': _calendar(year),
     'streak': {'days': 64, 'from': '$year-05-03', 'to': '$year-07-05'},
     'top_song': {
       'song': top.first,
-      'first_played': at(1, 9, 20, 14),
-      'months': [6, 9, 12, 10, 8, 11, 14, 12, 31, 15, 10, 9],
+      // In the year's first month, the December before its January.
+      'first_played': DateTime.utc(
+        year - 1,
+        12,
+        9,
+        20,
+        14,
+      ).millisecondsSinceEpoch,
+      'months': [9, 6, 9, 12, 10, 8, 11, 14, 12, 31, 15, 10],
       'peak_month': 9,
     },
     'songs': top,
@@ -199,7 +211,7 @@ void giveYear(FakeServer server, {int year = 2027, bool seen = false}) {
       'songs': 640,
       'stuck': {
         'artist': slowdive,
-        'first_played': at(8, 2, 18, 30),
+        'first_played': at(7, 2, 18, 30),
         'months': [0, 0, 0, 0, 0, 0, 0, 92, 78, 61, 48, 39],
       },
       'also': [
@@ -236,7 +248,9 @@ void giveYear(FakeServer server, {int year = 2027, bool seen = false}) {
 /// service that keeps little: how long, as a guess, and whom. No song, no
 /// album, no day, nothing new and nothing of how. Three cards.
 void giveThinYear(FakeServer server, {int year = 2026, bool seen = false}) {
-  final days = DateTime.utc(year + 1).difference(DateTime.utc(year)).inDays;
+  final days = _end(year).difference(_start(year)).inDays;
+  // Three weeks of its last month, November.
+  final from = DateTime.utc(year, 11, 3).difference(_start(year)).inDays;
   server.years[year] = {
     'year': year,
     'total': {
@@ -249,7 +263,8 @@ void giveThinYear(FakeServer server, {int year = 2026, bool seen = false}) {
       'days_in_year': days,
     },
     'calendar': [
-      for (var day = 0; day < days; day++) day >= 300 && day < 321 ? 2 : 0,
+      for (var day = 0; day < days; day++)
+        day >= from && day < from + 21 ? 2 : 0,
     ].join(),
     'streak': null,
     'top_song': null,
@@ -262,7 +277,7 @@ void giveThinYear(FakeServer server, {int year = 2026, bool seen = false}) {
     'top_album_through': null,
     'months': [
       for (var month = 0; month < 12; month++)
-        {'listened_ms': month == 10 ? 40 * _hour : 0, 'album': null},
+        {'listened_ms': month == 11 ? 40 * _hour : 0, 'album': null},
     ],
     'clock': List.filled(24, 0),
     'weekdays': List.filled(7, 0),

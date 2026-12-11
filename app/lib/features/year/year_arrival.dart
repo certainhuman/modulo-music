@@ -97,7 +97,8 @@ class YearMark extends ConsumerWidget {
 
 /// Home's row for the year just over, until it has been opened: its name
 /// over a fan of its covers. Pressed anywhere, it opens the look back.
-/// [today] is the first day of the new year, when it says so.
+/// [today] is the day it is ready, the year's 1 December, when it says
+/// so.
 class YearReady extends ConsumerStatefulWidget {
   const YearReady({super.key, required this.year, required this.today});
 

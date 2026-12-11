@@ -1,5 +1,7 @@
 -- A person's look back at one of their years (see src/listening/year.rs),
--- and what they have done with it.
+-- and what they have done with it. A year runs from 1 December to 30
+-- November by the listener's own days and goes by the number of its
+-- January: 2027 is 1 December 2026 to 30 November 2027.
 --
 -- The summary itself is worked out afresh each time it is asked for until
 -- the year has been over a fortnight, so plays made offline at its end

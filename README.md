@@ -366,8 +366,8 @@ from the music folder has no `musicbrainz_id`.
 | `GET /catalog/artists/{id}/heard` | The same three for the songs that credit the artist, and `top`: your five most played of them, most played first, each as favorites list a track, with its `plays`. `top` is empty until you have played five different songs of theirs. |
 | `GET /me/listening?window=&utc_offset_min=` | What you listened to in the last four weeks (`window=4w`, the default) or the last six months (`6m`); 400 for any other. `utc_offset_min` is how far your clock is from UTC now, in minutes, east positive, 0 unless said: it says which day today is, and which day a play that carries no offset of its own was made on. Answers `{"window", "from", "to", "listened_ms", "estimated", "songs", "artists", "bars", "songs_top", "artists_top", "albums_top"}`. `from` and `to` are the first and last of your days it covers, as `YYYY-MM-DD`, `to` being today; `listened_ms` is everything heard, and `estimated` whether some of it is a guess; `songs` and `artists` are how many different ones you played. `bars` has 28, one a day, for `4w`, and 26, one a week, the last ending today, for `6m`: each `{"from", "days", "listened_ms", "plays", "album"}`, with the album most played in it, or null. The three `_top` lists have up to ten each, most played first: a song as `{"plays", "title", "artist", "track", "recording"}` (`track` as favorites list one where the catalog has the song, else null; `recording` its MusicBrainz ID where that is known), an artist as `{"plays", "name", "artist_id", "musicbrainz_id"}`, an album as `{"plays", "title", "artist", "album_id", "release_group"}`. An ID is null where the catalog or MusicBrainz has none; an album with neither of its two has no cover. |
 | `GET /me/listening/days/{day}?days=&utc_offset_min=` | What one of your days held (`days=1`, the default), or the week from it (`days=7`): `{"from", "days", "listened_ms", "estimated", "plays", "albums"}`, with up to six albums, most played first. 400 for a `day` that is not a date written `YYYY-MM-DD`, and for any other `days`. |
-| `GET /me/years?utc_offset_min=` | The years you can look back at, newest first: `{"items": [{"year", "seen"}]}`. Each is a calendar year that is over by your clock and has at least 20 plays; `seen` says whether you have opened it. |
-| `GET /me/years/{year}?utc_offset_min=` | A look back at one of them (see Listening statistics). 404 while the year is not over, or has fewer than 20 plays. Answers `{"year", "total", "calendar", "streak", "top_song", "songs", "artists", "albums", "top_album_through", "months", "clock", "weekdays", "biggest_day", "new", "how", "playlist"}`, with songs, artists and albums as `GET /me/listening` gives them. `total` is `{"listened_ms", "estimated", "plays", "songs", "artists", "days", "days_in_year"}`, `days` being the days with music. `calendar` is a digit for each day of the year: 0 for a day with nothing, 1 to 4 by how much was heard, the fullest day 4. `streak` is the longest run of days with music, `{"days", "from", "to"}`, if it is three or more. `top_song` is `{"song", "first_played", "months", "peak_month"}`: the song most played, when you first played it, its plays in each month, and the month with the most, January being 1. `songs`, `artists` (each also with its `listened_ms`) and `albums` have up to five each. `top_album_through` is how many times the most played album was played from its first track to its last. `months` has twelve `{"listened_ms", "album"}`; `clock`, the plays begun in each of the 24 hours of your day; `weekdays`, the time listened on each, Monday first. `biggest_day` is `{"day", "listened_ms", "plays", "first", "last", "blocks", "albums"}`: `first` and `last` are `{"title", "at"}`, `blocks` the stretches of listening as `{"from_min", "to_min", "album"}` in minutes of that day, past 1440 where one ran on after midnight, and `albums` up to three. `new` is `{"artists", "songs", "stuck", "also"}`: how many artists and songs you first played that year, the new artist you played most as `{"artist", "first_played", "months"}`, and up to four more. `how` is `{"sources", "platforms", "party_ms"}`: what the plays were played from, `[{"source", "share"}]`, and on, `[{"platform", "share"}]` with `phone`, `computer`, `tablet`, `web` or `other`, each share in hundredths of the plays that say, summing to 100, largest first; and the time heard in listen parties. `playlist` is `{"songs", "duration_ms", "playlist_id"}`: what the year's playlist holds, and the one made of it while that exists. Null where the plays cannot tell: `streak`, `top_song`, `top_album_through`, `biggest_day`, `new` (nothing was played before the year), `how` (no play of the year says) and `new`'s `stuck`. |
+| `GET /me/years?utc_offset_min=` | The years you can look back at, newest first: `{"items": [{"year", "seen"}]}`. A year runs from 1 December to 30 November by your own days, 2027 from 1 December 2026, and a play in December belongs to the next year. Each listed is over by your clock, which it is from its 1 December, and has at least 20 plays; `seen` says whether you have opened it. |
+| `GET /me/years/{year}?utc_offset_min=` | A look back at one of them (see Listening statistics). 404 until the year is over, on its 1 December by your clock, or where it has fewer than 20 plays. Answers `{"year", "total", "calendar", "streak", "top_song", "songs", "artists", "albums", "top_album_through", "months", "clock", "weekdays", "biggest_day", "new", "how", "playlist"}`, with songs, artists and albums as `GET /me/listening` gives them. `total` is `{"listened_ms", "estimated", "plays", "songs", "artists", "days", "days_in_year"}`, `days` being the days with music and `days_in_year` 365, or 366 for a year with a 29 February in it. `calendar` is a digit for each day of the year, from its 1 December: 0 for a day with nothing, 1 to 4 by how much was heard, the fullest day 4. `streak` is the longest run of days with music, `{"days", "from", "to"}`, if it is three or more. `top_song` is `{"song", "first_played", "months", "peak_month"}`: the song most played, when you first played it, its plays in each of the year's twelve months, and the month with the most by the calendar's number, January being 1 and December 12. Every twelve months here begin with the December before, then January to November. `songs`, `artists` (each also with its `listened_ms`) and `albums` have up to five each. `top_album_through` is how many times the most played album was played from its first track to its last. `months` has those twelve as `{"listened_ms", "album"}`; `clock`, the plays begun in each of the 24 hours of your day; `weekdays`, the time listened on each, Monday first. `biggest_day` is `{"day", "listened_ms", "plays", "first", "last", "blocks", "albums"}`: `first` and `last` are `{"title", "at"}`, `blocks` the stretches of listening as `{"from_min", "to_min", "album"}` in minutes of that day, past 1440 where one ran on after midnight, and `albums` up to three. `new` is `{"artists", "songs", "stuck", "also"}`: how many artists and songs you first played that year, having played neither before its 1 December, the new artist you played most as `{"artist", "first_played", "months"}`, and up to four more. `how` is `{"sources", "platforms", "party_ms"}`: what the plays were played from, `[{"source", "share"}]`, and on, `[{"platform", "share"}]` with `phone`, `computer`, `tablet`, `web` or `other`, each share in hundredths of the plays that say, summing to 100, largest first; and the time heard in listen parties. `playlist` is `{"songs", "duration_ms", "playlist_id"}`: what the year's playlist holds, and the one made of it while that exists. Null where the plays cannot tell: `streak`, `top_song`, `top_album_through`, `biggest_day`, `new` (nothing was played before the year), `how` (no play of the year says) and `new`'s `stuck`. |
 | `PUT /me/years/{year}/seen` | Say you have opened it: 204. 404 for a year that is not over. |
 | `POST /me/years/{year}/playlist` | Make the year's playlist, "Your 2027", or "Your 2027 (2)" where you have one of that name: up to 50 of the songs you played most that year that the catalog has, in the order you first played each in it. Answers `{"playlist"}`, as `GET /playlists` lists one. Asked again, it answers the one already made, while you still have it. 404 as the year's summary is. |
 | `POST /me/imports` | Begin bringing in an export of another service's (see Bringing in from another service). Body: `{"service"}`, one of `spotify`, `apple_music` and `youtube_music`; 400 for any other. Answers `{"id"}`. What follows is sent to it in pieces, each body under 2 MB. |
@@ -922,9 +922,9 @@ or the last six months held (`GET /me/listening`), and, once a year is
 over, a look back at it (`/me/years`). All of it is worked out from that
 person's own plays, for them alone.
 
-- **Day to day, only stretches ending today are counted.** A calendar
-  year is counted up nowhere but in its summary, so nothing seen through
-  the year tells what the look back at it will say.
+- **Day to day, only stretches ending today are counted.** A year is
+  counted up nowhere but in its summary, so nothing seen through the year
+  tells what the look back at it will say.
 - **Plays brought in from another service count with plays here** (see
   Bringing in from another service). A play here is one the app recorded
   with `POST /plays`, which it does once half the song or four minutes of
@@ -958,27 +958,34 @@ person's own plays, for them alone.
 - **A song counts toward the first artist it credits** in the lists of the
   Listening page and the year. `GET /catalog/artists/{id}/heard` counts
   every song that credits the artist anywhere.
-- **A year can be looked back at** once it is over by the listener's clock
-  and has at least 20 plays. Its summary tells the time listened and on
-  how many days, with every day of the year by how much was heard; the
-  longest run of days; the song played most, month by month; the top
-  songs, artists and albums, and how often the top album was played right
-  through; each month's time and album; the hours of the day and days of
-  the week; the biggest day, stretch by stretch; what was new that year,
-  and the new artist that stuck; and what the music was played from and
-  on. A part the plays cannot tell is left out: what was new needs
-  something played before the year, and how it was played needs plays
-  that say.
+- **A year runs from 1 December to 30 November**, by the listener's own
+  days: 2027 is 1 December 2026 to 30 November 2027, and a play in December
+  belongs to the next year. A year is over, and its look back ready, on its
+  1 December. So the look back arrives in December and nothing is left out
+  of it: a calendar year looked back at in December would be told without
+  its last month. Its months are told in its own order, the December before
+  first, and it has 365 days, or 366 with a 29 February in it.
+- **A year can be looked back at** once it is over by the listener's clock,
+  from its 1 December, and has at least 20 plays. Its summary tells the
+  time listened and on how many days, with every day of the year by how
+  much was heard; the longest run of days; the song played most, month by
+  month; the top songs, artists and albums, and how often the top album was
+  played right through; each month's time and album; the hours of the day
+  and days of the week; the biggest day, stretch by stretch; what was new
+  that year, and the new artist that stuck; and what the music was played
+  from and on. A part the plays cannot tell is left out: what was new needs
+  something played before the year's 1 December, and how it was played
+  needs plays that say.
 - **A year's summary is kept as made.** Until the year has been over 14
-  days it is worked out afresh each time, so plays made offline at the
-  year's end and sent late still land in it. From then it is kept: a play
-  sent later, or a song renamed or gone from the catalog, does not change
-  what the year was. The songs in it are still given as the catalog has
-  them now, so they can be played. It is made again only when what was
-  brought in from another service for that year changes: an import with
-  plays in the year arrives or is removed, or more of its songs are
-  found. Having opened it, and the playlist made of it, stay through
-  that.
+  days, through 14 December, it is worked out afresh each time, so plays
+  made offline at the year's end and sent late still land in it. From 15
+  December it is kept: a play sent later, or a song renamed or gone from
+  the catalog, does not change what the year was. The songs in it are still
+  given as the catalog has them now, so they can be played. It is made
+  again only when what was brought in from another service for that year
+  changes: an import with plays in the year arrives or is removed, or more
+  of its songs are found. Having opened it, and the playlist made of it,
+  stay through that.
 - **The year's playlist** is made when asked for and once: up to 50 of the
   year's most played songs that the catalog has, in the order each was
   first played in the year. It is a playlist of the person's like any
@@ -2263,33 +2270,38 @@ With a server that does not count plays this way, none of it shows.
 
 Where the server looks back at years (see Listening statistics), a year
 that is over can be looked back at as a story: cards over the whole window,
-one at a time.
+one at a time. A year runs from 1 December to 30 November and its story is
+ready on its 1 December, so "Your 2027" arrives on 1 December 2027 and
+tells everything from December 2026 to November 2027: nothing is left out
+of it, and it comes in December.
 
 On Home, the year just over has one wide row at the top until you open it:
 "Your 2027", "A look back at your year", a fan of its covers and an arrow,
-with "Ready today" over it on 1 January. Once opened, it is the first of
-Home's shortcuts for the rest of January, and then it leaves Home. The
-Listening page has every year under **Years**, after Recently played: a
-tile for each, the year over four of its covers, with "612 hours · 50
-songs" under its name. A year brought in from another service is there as
+with "Ready today" over it on 1 December. Once opened, it is the first of
+Home's shortcuts for the rest of that December, and from January it has left
+Home. The Listening page has every year under **Years**, after Recently
+played: a tile for each, the year over four of its covers, with "612 hours ·
+50 songs" under its name. A year brought in from another service is there as
 soon as its plays are; only the year just over is ever on Home.
 
 The story opens as the full player does, and closes by the same arrow, by
 Esc, or by going back. What is playing plays on. It has up to twelve cards,
-each over a color of its own, with a tick for each along the top: the year;
-how long you listened, with every day of the year lit where there was
-music, the longest run of days in white and the fullest day ringed; the
-song you played most, with when you first heard it and its plays month by
-month; your top five songs; your top artist and the next four; your top
-album, with how often you played it start to finish, and the next four; the
-album of each month; the hours of the day round a ring, and the days of the
-week; the day you listened most, from its first song to its last; what was
-new to you, with the new artist you played most; what you played from, and
-on what; and the year's playlist. A card the server could not fill is left
-out, as most are for a year brought in from a service that says little, and
-the ticks count those that are left. Time that is partly a guess says
-"about". An album or an artist the catalog has not got has a plain tile
-with its name where its picture would be.
+each over a color of its own, with a tick for each along the top: the year,
+with the months it runs over ("December 2026 to November 2027, everything
+you played."); how long you listened, with every day of the year lit where
+there was music, the longest run of days in white and the fullest day
+ringed; the song you played most, with when you first heard it and its plays
+month by month; your top five songs; your top artist and the next four; your
+top album, with how often you played it start to finish, and the next four;
+the album of each month; the hours of the day round a ring, and the days of
+the week; the day you listened most, from its first song to its last; what
+was new to you, with the new artist you played most; what you played from,
+and on what; and the year's playlist. A card the server could not fill is
+left out, as most are for a year brought in from a service that says little,
+and the ticks count those that are left. Months are in the year's own order
+wherever they are shown, December first. Time that is partly a guess says
+"about". An album or an artist the catalog has not got has a plain tile with
+its name where its picture would be.
 
 On a phone, tap the right two thirds of the screen for the next card and
 the left third for the one before, and hold a finger down to stop it. In a

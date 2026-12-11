@@ -254,9 +254,9 @@ class YearFact extends StatelessWidget {
   );
 }
 
-/// Every day of the year, a row to a month, lit where there was music:
-/// brighter the more of it, white along the longest run, and ringed on the
-/// day most was listened.
+/// Every day of the year, a row to a month from the December it begins
+/// in, lit where there was music: brighter the more of it, white along the
+/// longest run, and ringed on the day most was listened.
 class YearCalendar extends StatelessWidget {
   const YearCalendar({
     super.key,
@@ -300,12 +300,14 @@ class _CalendarPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final first = DateTime.utc(year.year);
+    final first = yearStart(year.year);
     final streak = year.streak;
     final biggest = year.biggestDay?.day;
     final paint = Paint();
-    for (var month = 1; month <= 12; month++) {
-      final top = (month - 1) * (cell + rowGap);
+    // A row to a month, in the year's order: December first.
+    for (final (place, start) in yearMonthStarts(year.year).indexed) {
+      final month = start.month;
+      final top = place * (cell + rowGap);
       final letter = TextPainter(
         text: TextSpan(
           text: monthName(month)[0],
@@ -319,9 +321,9 @@ class _CalendarPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
       letter.paint(canvas, Offset(0, top + (cell - letter.height) / 2));
-      final days = DateTime.utc(year.year, month + 1, 0).day;
+      final days = DateTime.utc(start.year, month + 1, 0).day;
       for (var day = 1; day <= days; day++) {
-        final date = DateTime.utc(year.year, month, day);
+        final date = DateTime.utc(start.year, month, day);
         final index = date.difference(first).inDays;
         final level = index < year.calendar.length
             ? (int.tryParse(year.calendar[index]) ?? 0).clamp(0, 4)

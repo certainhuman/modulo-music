@@ -7,7 +7,7 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 
 /// What the Listening page looks back over: always a stretch ending today,
-/// never a calendar year, which is the year's summary's to tell.
+/// never a year, which is the year's summary's to tell.
 enum ListeningWindow {
   fourWeeks('4w', '4 weeks'),
   sixMonths('6m', '6 months');

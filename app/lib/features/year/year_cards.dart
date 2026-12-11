@@ -267,7 +267,11 @@ class YearCardView extends StatelessWidget {
         ),
       ),
     );
-    const words = 'A look back at everything you played.';
+    // The months it runs over, then what of them: a line each.
+    final stretch = '${yearStretch(year.year)},';
+    const rest = 'everything you played.';
+    final words = '$stretch\n$rest';
+    final said = '$stretch $rest';
     final start = YearPill(
       label: 'Start',
       trailing: Icons.arrow_forward,
@@ -282,7 +286,11 @@ class YearCardView extends StatelessWidget {
                   const SizedBox(height: 14),
                   name,
                   const SizedBox(height: 22),
-                  Text(words, style: YearType.body(22, 30)),
+                  Text(
+                    words,
+                    semanticsLabel: said,
+                    style: YearType.body(22, 30),
+                  ),
                   const SizedBox(height: 34),
                   SizedBox(width: 200, child: start),
                 ]),
@@ -295,7 +303,7 @@ class YearCardView extends StatelessWidget {
             _gap10,
             name,
             const SizedBox(height: 14),
-            Text(words, style: YearType.body()),
+            Text(words, semanticsLabel: said, style: YearType.body()),
             const SizedBox(height: 28),
             start,
             const SizedBox(height: 14),
@@ -433,15 +441,18 @@ class YearCardView extends StatelessWidget {
 
   // ---- 3 · the song played most ------------------------------------------
 
-  static const _monthLetters = [
-    'J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D', //
+  /// The year's months by their first letters, December first.
+  static final _monthLetters = [
+    for (var place = 0; place < 12; place++) monthName(monthAt(place))[0],
   ];
 
   Widget _topSong() {
     final top = year.topSong!;
     final song = top.song;
     final peak = top.peakMonth.clamp(1, 12);
-    final most = top.months.length >= peak ? top.months[peak - 1] : 0;
+    // Where the month comes in the year, which begins in December.
+    final peakAt = placeOfMonth(peak);
+    final most = top.months.length == 12 ? top.months[peakAt] : 0;
     final facts = [
       YearFact(playsWords(song.plays), 'in the year'),
       if (top.firstPlayed case final first?)
@@ -452,7 +463,7 @@ class YearCardView extends StatelessWidget {
         ? YearBars(
             values: top.months,
             height: wide ? 84 : 56,
-            peak: most > 0 ? peak - 1 : null,
+            peak: most > 0 ? peakAt : null,
             labels: _monthLetters,
             says: 'Its plays in each month',
           )
@@ -872,10 +883,13 @@ class YearCardView extends StatelessWidget {
       final month = months[index];
       final lit = any && index == fullest;
       final ink = lit ? Palette.accent : Colors.white;
-      final name = wide ? monthName(index + 1) : monthShort(index + 1);
+      // The months come in the year's order, December first.
+      final name = wide
+          ? monthName(monthAt(index))
+          : monthShort(monthAt(index));
       return Semantics(
         label: [
-          monthName(index + 1),
+          monthName(monthAt(index)),
           if (month.album case final album?) '${album.title}, ${album.artist}',
           hoursWords(month.listened),
         ].join(', '),
@@ -955,7 +969,7 @@ class YearCardView extends StatelessWidget {
     );
     final footer = any
         ? Text(
-            '${monthName(fullest + 1)} was the fullest: '
+            '${monthName(monthAt(fullest))} was the fullest: '
             '${hoursWords(months[fullest].listened, estimated: year.total.estimated)}.',
             style: YearType.small(),
           )
@@ -1253,9 +1267,10 @@ class YearCardView extends StatelessWidget {
             one.artist.name == artist.name ||
             (artist.artistId != null && one.artist.artistId == artist.artistId),
       );
-      // From the month they were first heard, where that is in the year.
-      final from = first != null && first.year == year.year
-          ? first.month - 1
+      // From the month they were first heard, where that is in the year:
+      // its months begin with December.
+      final from = first != null && yearOfDay(first) == year.year
+          ? placeOfMonth(first.month)
           : 0;
       final months = stuck.months.length == 12
           ? stuck.months.sublist(from)
@@ -1332,8 +1347,8 @@ class YearCardView extends StatelessWidget {
               height: wide ? 70 : 40,
               figures: true,
               labels: [
-                for (var month = from; month < 12; month++)
-                  monthShort(month + 1),
+                for (var place = from; place < 12; place++)
+                  monthShort(monthAt(place)),
               ],
               says: 'Their plays in each month since',
               gap: 8,

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/features/year/year_words.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -49,29 +50,32 @@ enum YearArrival {
   /// Not opened yet: a row at the top.
   row,
 
-  /// Opened, and it is still January: first among the shortcuts.
+  /// Opened, and it is still the December it arrived in: first among the
+  /// shortcuts.
   shortcut,
 }
 
+/// The year that is just over on [day]. A year runs from 1 December to 30
+/// November and is over on its 1 December: through December it is that
+/// calendar year, and from January to November the one before.
+int yearJustOver(DateTime day) => yearOfDay(day) - 1;
+
 /// The year just over, where Home has something of it to show: `null` when
-/// the server has no such year, and from February once it has been opened.
+/// the server has no such year, and from January once it has been opened.
 final yearOnHomeProvider = Provider<({int year, YearArrival as, bool today})?>((
   ref,
 ) {
   final years = ref.watch(yearsProvider).value;
   if (years == null) return null;
   final now = ref.watch(clockProvider)();
-  final over = now.year - 1;
+  final over = yearJustOver(now);
   final one = years.where((one) => one.year == over).firstOrNull;
   if (one == null) return null;
+  final december = now.month == DateTime.december;
   if (!one.seen) {
-    return (
-      year: over,
-      as: YearArrival.row,
-      today: now.month == DateTime.january && now.day == 1,
-    );
+    return (year: over, as: YearArrival.row, today: december && now.day == 1);
   }
-  if (now.month != DateTime.january) return null;
+  if (!december) return null;
   return (year: over, as: YearArrival.shortcut, today: false);
 });
 

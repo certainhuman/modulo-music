@@ -1,13 +1,19 @@
-//! A look back at one calendar year of a person's listening: the only
-//! place a calendar year is counted up.
+//! A look back at one year of a person's listening: the only place a year
+//! is counted up.
 //!
-//! A year can be looked back at once it is over for the listener and has
-//! enough plays in it. Its summary is worked out afresh each time asked
-//! for until the year has been over a fortnight, so plays made offline at
-//! its end still land; from then it is kept as made (`year_summary`), and
-//! made again only when what the account has brought in from elsewhere
-//! that touches the year has changed since: an import with plays in it
-//! arrives or is removed, or has more of its songs found.
+//! A year runs from 1 December to 30 November, by the listener's own
+//! days: year 2027 is 1 December 2026 up to, not including, 1 December
+//! 2027, and a play in December belongs to the next year. So no month is
+//! left out, and the look back arrives in December, not after it.
+//!
+//! A year can be looked back at once it is over for the listener, from its
+//! 1 December, and has enough plays in it. Its summary is worked out
+//! afresh each time asked for until the year has been over a fortnight, so
+//! plays made offline at its end still land; from then, 15 December, it is
+//! kept as made (`year_summary`), and made again only when what the
+//! account has brought in from elsewhere that touches the year has changed
+//! since: an import with plays in it arrives or is removed, or has more of
+//! its songs found.
 
 use std::collections::{HashMap, HashSet};
 
@@ -50,18 +56,48 @@ pub struct YearOf {
     pub seen: bool,
 }
 
-/// The year it is for the listener, by a clock `offset_min` from UTC.
+/// The first day of a year: the 1 December before its January.
+fn first_day_of(year: i64) -> i64 {
+    days_from_civil(year - 1, 12, 1)
+}
+
+/// The day after a year's last: its own 1 December.
+fn day_after(year: i64) -> i64 {
+    days_from_civil(year, 12, 1)
+}
+
+/// The year a day belongs to: December's days to the year after.
+fn year_of(day: i64) -> i64 {
+    let (year, month, _) = civil_from_days(day);
+    year + i64::from(month == 12)
+}
+
+/// The year that is running for the listener, by a clock `offset_min` from
+/// UTC.
 fn this_year(offset_min: i64) -> i64 {
-    civil_from_days(today(offset_min)).0
+    year_of(today(offset_min))
 }
 
-/// Whether a year is one that is over for the listener, and not one from
-/// before there were plays to keep.
+/// Whether a year is over on a day of the listener's, from its 1 December
+/// on, and is not one from before there were plays to keep.
+fn is_over_on(year: i64, today: i64) -> bool {
+    (1970..year_of(today)).contains(&year)
+}
+
+/// Whether a year is one that is over for the listener.
 fn is_over(year: i64, offset_min: i64) -> bool {
-    (1970..this_year(offset_min)).contains(&year)
+    is_over_on(year, today(offset_min))
 }
 
-/// How many counted plays the account has in each of its years.
+/// Whether a year's summary is kept as made on a day of the listener's:
+/// once the year has been over long enough, from 15 December.
+fn is_settled_on(year: i64, today: i64) -> bool {
+    today >= day_after(year) + SETTLES_AFTER_DAYS
+}
+
+/// How many counted plays the account has in each of its years. A play's
+/// year is the calendar's year 31 days after its day: December has 31
+/// days, so its days, and no others, are in the next by then.
 async fn plays_by_year(
     db: &SqlitePool,
     account: Uuid,
@@ -69,12 +105,14 @@ async fn plays_by_year(
 ) -> sqlx::Result<HashMap<i64, i64>> {
     let rows: Vec<(i64, i64)> = sqlx::query_as(concat!(
         "SELECT year, SUM(plays) FROM (
-             SELECT CAST(strftime('%Y', (played_at + COALESCE(utc_offset_min, ?2) * 60000) / 1000,
+             SELECT CAST(strftime('%Y', (played_at + COALESCE(utc_offset_min, ?2) * 60000) / 1000
+                                        + 31 * 86400,
                                   'unixepoch') AS INTEGER) AS year,
                     COUNT(*) AS plays
              FROM play WHERE account_id = ?1 GROUP BY year
              UNION ALL
-             SELECT CAST(strftime('%Y', (p.played_at + COALESCE(p.utc_offset_min, ?2) * 60000) / 1000,
+             SELECT CAST(strftime('%Y', (p.played_at + COALESCE(p.utc_offset_min, ?2) * 60000) / 1000
+                                        + 31 * 86400,
                                   'unixepoch') AS INTEGER) AS year,
                     COUNT(*)
              FROM imported_play p
@@ -115,7 +153,7 @@ pub async fn years(db: &SqlitePool, account: Uuid, offset_min: i64) -> sqlx::Res
             seen: seen.contains(&year),
         })
         .collect();
-    years.sort_by(|a, b| b.year.cmp(&a.year));
+    years.sort_by_key(|one| std::cmp::Reverse(one.year));
     Ok(years)
 }
 
@@ -167,9 +205,10 @@ struct TopSong {
     song: Heard,
     /// When it was first played, in this year or before it.
     first_played: i64,
-    /// Its plays in each month of the year.
+    /// Its plays in each month of the year, December first.
     months: Vec<i64>,
-    /// The month it was played most, January 1.
+    /// The month it was played most, as the calendar numbers it: January
+    /// 1, December 12.
     peak_month: usize,
 }
 
@@ -216,6 +255,7 @@ struct BiggestDay {
 struct Stuck {
     artist: HeardArtist,
     first_played: i64,
+    /// Their plays in each month of the year, December first.
     months: Vec<i64>,
 }
 
@@ -265,6 +305,7 @@ struct Summary {
     artists: Vec<ArtistOfYear>,
     albums: Vec<HeardAlbum>,
     top_album_through: Option<i64>,
+    /// The year's twelve months in its own order, December first.
     months: Vec<Month>,
     clock: Vec<i64>,
     weekdays: Vec<i64>,
@@ -274,9 +315,16 @@ struct Summary {
     playlist: PlaylistOf,
 }
 
-/// The month a listen was in for the listener, January 0.
+/// Where in its year the month a listen was in for the listener comes:
+/// December 0, January 1, on to November 11.
 fn month_of(listen: &Listen) -> usize {
-    (civil_from_days(listen.day()).1 - 1) as usize
+    (civil_from_days(listen.day()).1 % 12) as usize
+}
+
+/// The calendar's number, 1 to 12, of the month that comes at a place in
+/// the year.
+fn calendar_month(place: usize) -> usize {
+    if place == 0 { 12 } else { place }
 }
 
 /// Works a year's summary out from everything the account has listened to,
@@ -287,8 +335,8 @@ async fn make(
     year: i64,
     offset_min: i64,
 ) -> sqlx::Result<Option<(Summary, Vec<Uuid>)>> {
-    let first_day = days_from_civil(year, 1, 1);
-    let after = days_from_civil(year + 1, 1, 1);
+    let first_day = first_day_of(year);
+    let after = day_after(year);
     // Everything up to the year's end: what came before says what was new.
     let reading = read(
         db,
@@ -368,7 +416,9 @@ async fn make(
                 .iter()
                 .find(|listen| listen.counts && listen.song == *song)
                 .map_or(0, |listen| listen.at),
-            peak_month: months.iter().position(|plays| *plays == most).unwrap_or(0) + 1,
+            peak_month: calendar_month(
+                months.iter().position(|plays| *plays == most).unwrap_or(0),
+            ),
             months,
         }
     });
@@ -748,8 +798,8 @@ async fn imports_mark(db: &SqlitePool, account: Uuid, year: i64) -> sqlx::Result
          WHERE p.account_id = ? AND p.played_at >= ? AND p.played_at < ?",
     )
     .bind(account)
-    .bind(days_from_civil(year, 1, 1) * DAY_MS - WIDEST_OFFSET_MS)
-    .bind(days_from_civil(year + 1, 1, 1) * DAY_MS + WIDEST_OFFSET_MS)
+    .bind(first_day_of(year) * DAY_MS - WIDEST_OFFSET_MS)
+    .bind(day_after(year) * DAY_MS + WIDEST_OFFSET_MS)
     .fetch_one(db)
     .await?;
     Ok(format!("{plays}/{when}/{found}/{tracks}"))
@@ -780,7 +830,7 @@ async fn current(
     .await?;
     let (playlist, kept_summary, kept_tracks, kept_mark) = kept.unwrap_or_default();
     let mark = imports_mark(db, account, year).await?;
-    let keep = today(offset_min) >= days_from_civil(year + 1, 1, 1) + SETTLES_AFTER_DAYS;
+    let keep = is_settled_on(year, today(offset_min));
 
     let as_kept = match (keep, kept_summary, kept_tracks) {
         (true, Some(summary), Some(tracks)) if kept_mark.as_deref() == Some(mark.as_str()) => {
@@ -991,6 +1041,61 @@ mod tests {
                 ("link".to_owned(), 11)
             ]
         );
+    }
+
+    #[test]
+    fn a_year_runs_from_december_to_november() {
+        assert_eq!(date(first_day_of(2027)), "2026-12-01");
+        assert_eq!(date(day_after(2027) - 1), "2027-11-30");
+        assert_eq!(year_of(days_from_civil(2026, 11, 30)), 2026);
+        assert_eq!(year_of(days_from_civil(2026, 12, 1)), 2027);
+        assert_eq!(year_of(days_from_civil(2026, 12, 31)), 2027);
+        assert_eq!(year_of(days_from_civil(2027, 1, 1)), 2027);
+        assert_eq!(year_of(days_from_civil(2027, 11, 30)), 2027);
+        assert_eq!(year_of(days_from_civil(2027, 12, 1)), 2028);
+        // The 29 February is the year's whose January it follows.
+        assert_eq!(day_after(2027) - first_day_of(2027), 365);
+        assert_eq!(day_after(2028) - first_day_of(2028), 366);
+        assert_eq!(day_after(2029) - first_day_of(2029), 365);
+        assert_eq!(
+            (0..12).map(calendar_month).collect::<Vec<_>>(),
+            [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        );
+    }
+
+    #[test]
+    fn a_year_is_over_on_its_first_of_december_by_the_listeners_clock() {
+        // The listener's day half an hour either side of a midnight by
+        // UTC, by a clock so many minutes from it.
+        let day_at =
+            |now_ms: i64, offset_min: i64| (now_ms + offset_min * MINUTE_MS).div_euclid(DAY_MS);
+        let before = days_from_civil(2027, 12, 1) * DAY_MS - 30 * MINUTE_MS;
+        let after = before + HOUR_MS;
+
+        assert!(!is_over_on(2027, days_from_civil(2027, 11, 30)));
+        assert!(is_over_on(2027, days_from_civil(2027, 12, 1)));
+        assert!(is_over_on(2027, days_from_civil(2028, 6, 1)));
+        // The year before is over all the while, the one after not yet.
+        assert!(is_over_on(2026, days_from_civil(2027, 11, 30)));
+        assert!(!is_over_on(2028, days_from_civil(2027, 12, 31)));
+
+        // 23:30 on 30 November by UTC is already 1 December an hour east.
+        assert!(!is_over_on(2027, day_at(before, 0)));
+        assert!(is_over_on(2027, day_at(before, 60)));
+        // And 00:30 on 1 December is still November an hour west.
+        assert!(is_over_on(2027, day_at(after, 0)));
+        assert!(!is_over_on(2027, day_at(after, -60)));
+
+        // Nothing from before there were plays to keep.
+        assert!(!is_over_on(1969, days_from_civil(2027, 12, 1)));
+    }
+
+    #[test]
+    fn a_years_summary_is_kept_from_the_fifteenth_of_december() {
+        assert!(!is_settled_on(2027, days_from_civil(2027, 12, 1)));
+        assert!(!is_settled_on(2027, days_from_civil(2027, 12, 14)));
+        assert!(is_settled_on(2027, days_from_civil(2027, 12, 15)));
+        assert!(is_settled_on(2027, days_from_civil(2029, 1, 1)));
     }
 
     #[test]

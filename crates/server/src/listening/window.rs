@@ -1,6 +1,6 @@
 //! What the last four weeks, or the last six months, held: the Listening
-//! page. Only ever a stretch ending today, never a calendar year, which is
-//! the year summary's alone (see [`super::year`]).
+//! page. Only ever a stretch ending today, never a year, which is the year
+//! summary's alone (see [`super::year`]).
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;

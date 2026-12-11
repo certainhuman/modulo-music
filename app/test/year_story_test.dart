@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/home/shortcuts.dart';
 import 'package:modulo/features/listening/listening_page.dart';
 import 'package:modulo/features/year/year_arrival.dart';
+import 'package:modulo/features/year/year_pieces.dart';
 import 'package:modulo/features/year/year_story.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/widgets/collection_page.dart';
@@ -13,10 +14,12 @@ import 'support/app_harness.dart';
 import 'support/fakes.dart';
 import 'support/year_data.dart';
 
-/// The morning of the first day after the made-up year, by a clock that is
-/// on UTC, so that times of day read the same wherever the tests run.
-final _newYearsDay = DateTime.utc(2028, 1, 1, 9);
-final _midJanuary = DateTime.utc(2028, 1, 10, 19);
+/// The morning of the first day after the made-up year, which runs from 1
+/// December 2026 to 30 November 2027: the day it is ready. By a clock that
+/// is on UTC, so that times of day read the same wherever the tests run.
+final _readyDay = DateTime.utc(2027, 12, 1, 9);
+final _midDecember = DateTime.utc(2027, 12, 10, 19);
+final _newYearsDay = DateTime.utc(2028, 1, 1, 0, 30);
 final _february = DateTime.utc(2028, 2, 1, 8);
 
 /// A server with the made-up year to look back at.
@@ -37,7 +40,7 @@ Future<TestApp> _home(
   size,
   server: server,
   start: Destination.home,
-  now: now ?? _newYearsDay,
+  now: now ?? _readyDay,
   motion: motion,
 );
 
@@ -107,7 +110,8 @@ const _cards = [
   [
     'YOUR YEAR IN MUSIC',
     '2027',
-    'A look back at everything you played.',
+    // The months it runs over, on a line of their own.
+    'December 2026 to November 2027,\neverything you played.',
     'Start',
   ],
   [
@@ -128,7 +132,8 @@ const _cards = [
     'Radiohead',
     '147 plays',
     'in the year',
-    '9 January',
+    // In the year's first month, and so said without a year.
+    '9 December',
     'first heard',
     'September',
     'most: 31 plays',
@@ -209,7 +214,7 @@ const _cards = [
     'songs',
     'THE ONE THAT STUCK',
     'Slowdive',
-    'First heard 2 August',
+    'First heard 2 July',
     'ALSO NEW',
     'Talk Talk',
     'Joni Mitchell',
@@ -246,9 +251,8 @@ void _expectCard(int card) {
 
 void main() {
   group('on Home', () {
-    testWidgets('the year just over is a row at the top until it is opened', (
-      tester,
-    ) async {
+    testWidgets('on its 1 December the year just over is a row at the top, '
+        'ready today, until it is opened', (tester) async {
       final server = _withYear();
       await _home(tester, server);
 
@@ -282,35 +286,56 @@ void main() {
       ]);
     });
 
-    testWidgets('it says it is ready only on the first day of the year', (
-      tester,
-    ) async {
-      await _home(tester, _withYear(), now: DateTime.utc(2028, 1, 2, 9));
+    testWidgets('it says it is ready only on that day', (tester) async {
+      await _home(tester, _withYear(), now: DateTime.utc(2027, 12, 2, 9));
 
       expect(find.byType(YearReady), findsOneWidget);
       expect(find.text('READY TODAY'), findsNothing);
       expect(find.text('Your 2027'), findsOneWidget);
     });
 
-    testWidgets('not opened, it is still there after January', (tester) async {
-      await _home(tester, _withYear(), now: _february, size: phone);
+    testWidgets('the day before, on 30 November, it is not yet the year just '
+        'over', (tester) async {
+      final server = _withYear();
+      await _home(tester, server, now: DateTime.utc(2027, 11, 30, 23, 30));
 
-      expect(find.byType(YearReady), findsOneWidget);
-      expect(find.text('READY TODAY'), findsNothing);
+      expect(find.byType(YearReady), findsNothing);
+      expect(find.text('Your 2027'), findsNothing);
+      expect(find.byType(YearMark), findsNothing);
+      // Nothing of it is asked for: the year just over is still 2026.
+      expect(_asked(server), ['GET /api/v1/me/years?utc_offset_min=0']);
     });
 
-    for (final (name, size) in [
-      ('a wide window', desktop),
-      ('a phone', phone),
+    for (final (time, now) in [
+      ('in January', _newYearsDay),
+      ('in February', _february),
+      ('the next November', DateTime.utc(2028, 11, 30, 20)),
     ]) {
-      testWidgets('once opened it is the first shortcut, through January, '
+      testWidgets('not opened, it is still there $time', (tester) async {
+        await _home(tester, _withYear(), now: now, size: phone);
+
+        expect(find.byType(YearReady), findsOneWidget);
+        expect(find.text('Your 2027'), findsOneWidget);
+        expect(find.text('READY TODAY'), findsNothing);
+      });
+    }
+
+    testWidgets('a year later it has given way to the next', (tester) async {
+      await _home(tester, _withYear(), now: DateTime.utc(2028, 12, 1, 9));
+
+      // The year just over is 2028 now, and the server has none.
+      expect(find.byType(YearReady), findsNothing);
+      expect(find.text('Your 2027'), findsNothing);
+    });
+
+    for (final (name, size, now) in [
+      ('a wide window', desktop, _midDecember),
+      ('a phone', phone, _midDecember),
+      ('a phone on its last night', phone, DateTime.utc(2027, 12, 31, 23, 30)),
+    ]) {
+      testWidgets('once opened it is the first shortcut, through December, '
           'in $name', (tester) async {
-        await _home(
-          tester,
-          _withYear(seen: true),
-          now: _midJanuary,
-          size: size,
-        );
+        await _home(tester, _withYear(seen: true), now: now, size: size);
 
         expect(find.byType(YearReady), findsNothing);
         final grid = find.byType(ShortcutGrid);
@@ -331,13 +356,29 @@ void main() {
       });
     }
 
-    testWidgets('opened, it is gone from Home from February', (tester) async {
-      await _home(tester, _withYear(seen: true), now: _february);
+    for (final (time, now) in [
+      ('January', _newYearsDay),
+      ('February', _february),
+    ]) {
+      testWidgets('opened, it is gone from Home from $time, and kept under '
+          'Years', (tester) async {
+        await _home(tester, _withYear(seen: true), now: now);
 
-      expect(find.byType(YearReady), findsNothing);
-      expect(find.text('Your 2027'), findsNothing);
-      expect(find.byType(YearMark), findsNothing);
-    });
+        // Neither the row nor the shortcut.
+        expect(find.byType(YearReady), findsNothing);
+        expect(find.text('Your 2027'), findsNothing);
+        expect(find.byType(YearMark), findsNothing);
+
+        await _openListening(tester);
+        expect(
+          find.descendant(
+            of: find.byType(ListeningPage),
+            matching: find.text('Your 2027'),
+          ),
+          findsOneWidget,
+        );
+      });
+    }
 
     testWidgets('only the year just over ever shows there', (tester) async {
       // A year brought in from elsewhere, long over.
@@ -387,7 +428,12 @@ void main() {
     });
 
     testWidgets('the shortcut opens the story', (tester) async {
-      await _home(tester, _withYear(seen: true), now: _midJanuary, size: phone);
+      await _home(
+        tester,
+        _withYear(seen: true),
+        now: _midDecember,
+        size: phone,
+      );
       await tester.tap(
         find.descendant(
           of: find.byType(ShortcutGrid),
@@ -525,6 +571,86 @@ void main() {
       }
       _expectCard(11);
     });
+
+    for (final (name, size) in [
+      ('a phone', phone),
+      ('a wide window', desktop),
+    ]) {
+      testWidgets('months are in the year\'s order, December first, in '
+          '$name', (tester) async {
+        await _home(tester, _withYear(), size: size);
+        await _openFromRow(tester);
+        // What is written, in the order it is laid out.
+        List<String?> written(Finder within) => [
+          for (final text in tester.widgetList<Text>(
+            find.descendant(of: within, matching: find.byType(Text)),
+          ))
+            text.data,
+        ];
+
+        // The song played most: a bar a month, under its first letter.
+        await _goOn(tester, 2);
+        expect(_told('YOUR MOST PLAYED SONG'), findsOneWidget);
+        final bars = _inStory(find.byType(YearBars));
+        expect(written(bars), 'DJFMAMJJASON'.split(''));
+        // September's is the tenth, and the one lit.
+        final lit = [
+          for (final bar in tester.widgetList<Container>(
+            find.descendant(of: bars, matching: find.byType(Container)),
+          ))
+            (bar.decoration! as BoxDecoration).color == Colors.white,
+        ];
+        expect(lit, hasLength(12));
+        expect(lit.indexOf(true), 9);
+        expect(lit.lastIndexOf(true), 9);
+
+        // The album of each month: December's first, November's last.
+        await _goOn(tester, 4);
+        expect(_told('MONTH BY MONTH'), findsOneWidget);
+        const short = [
+          'Dec', 'Jan', 'Feb', 'Mar', 'Apr', 'May', //
+          'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov',
+        ];
+        const long = [
+          'December', 'January', 'February', 'March', 'April', 'May', //
+          'June', 'July', 'August', 'September', 'October', 'November',
+        ];
+        final names = size == phone ? short : long;
+        expect(
+          written(find.byType(YearStory)).where(names.contains).toList(),
+          names,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.label ==
+                    'December, Souvlaki, Slowdive, 56 hours',
+          ),
+          findsOneWidget,
+        );
+        final december = tester.getTopLeft(_told(names.first));
+        final january = tester.getTopLeft(_told(names[1]));
+        final november = tester.getTopLeft(_told(names.last));
+        expect(january.dy, december.dy);
+        expect(january.dx, greaterThan(december.dx));
+        expect(november.dy, greaterThan(december.dy));
+        expect(november.dx, greaterThan(december.dx));
+        expect(_told('July was the fullest: 63 hours.'), findsOneWidget);
+
+        // The new artist: from the month they were first heard to the
+        // year's last, which is November.
+        await _goOn(tester, 3);
+        expect(_told('THE ONE THAT STUCK'), findsOneWidget);
+        expect(written(_inStory(find.byType(YearBars))).where(short.contains), [
+          'Jul',
+          'Aug',
+          'Sep',
+          'Oct',
+          'Nov',
+        ]);
+      });
+    }
 
     for (final size in const [
       Size(320, 568),
@@ -767,7 +893,7 @@ void main() {
         tester,
         desktop,
         server: server,
-        now: _newYearsDay,
+        now: _readyDay,
       );
       await tester.tap(find.text('OK Computer'));
       await tester.pumpAndSettle();
@@ -924,7 +1050,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       final server = _withYear(seen: true);
       giveThinYear(server);
-      await _home(tester, server, size: phone, now: _midJanuary);
+      await _home(tester, server, size: phone, now: _midDecember);
       await tester.tap(
         find.descendant(
           of: find.byType(ShortcutGrid),

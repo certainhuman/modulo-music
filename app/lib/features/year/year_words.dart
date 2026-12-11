@@ -17,6 +17,32 @@ String monthName(int month) => yearMonths[(month - 1) % 12];
 /// Its first three letters: "Sep".
 String monthShort(int month) => monthName(month).substring(0, 3);
 
+/// The month, January 1, at a place in a year's twelve. A year runs from
+/// 1 December to 30 November, so its months begin with the December
+/// before: place 0 is December, 1 January, 11 November.
+int monthAt(int place) => place % 12 == 0 ? 12 : place % 12;
+
+/// Where in a year's twelve a month, January 1, comes: December 0.
+int placeOfMonth(int month) => month % 12;
+
+/// The year a day is of: a December day, the next.
+int yearOfDay(DateTime day) =>
+    day.month == DateTime.december ? day.year + 1 : day.year;
+
+/// The first day of [year], its 1 December, as a day by UTC.
+DateTime yearStart(int year) => DateTime.utc(year - 1, 12);
+
+/// The first day of each of the twelve months of [year], in its order:
+/// the December before, then January to November.
+List<DateTime> yearMonthStarts(int year) => [
+  for (var place = 0; place < 12; place++)
+    DateTime.utc(place == 0 ? year - 1 : year, monthAt(place)),
+];
+
+/// The months a year runs over, as its first card says them: "December
+/// 2026 to November 2027".
+String yearStretch(int year) => 'December ${year - 1} to November $year';
+
 /// A stretch of listening in whole hours, or under an hour in minutes, as
 /// a figure and what it counts: ("612", "hours").
 (String, String) listenedFigure(Duration listened) {
@@ -87,9 +113,10 @@ String? daysOfMusic(Duration listened) {
 /// A day as it is said: "9 January".
 String dateWords(DateTime day) => '${day.day} ${monthName(day.month)}';
 
-/// The same, with its year where that is not [year]: "9 January 2025".
+/// The same, with the calendar's year where the day is not in [year],
+/// which runs from the December before: "30 November 2025".
 String dateWordsIn(DateTime day, int year) =>
-    day.year == year ? dateWords(day) : '${dateWords(day)} ${day.year}';
+    yearOfDay(day) == year ? dateWords(day) : '${dateWords(day)} ${day.year}';
 
 /// A run of days: "3 May to 5 July".
 String datesWords(DateTime from, DateTime to) =>

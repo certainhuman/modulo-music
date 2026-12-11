@@ -47,8 +47,8 @@ enum _Top {
 /// played most in it, one of them opened to what it held; the songs,
 /// artists and albums played most; and what played last.
 ///
-/// Never the calendar year, nor everything ever: those are the year's
-/// summary's to tell.
+/// Never the year, nor everything ever: those are the year's summary's to
+/// tell.
 class ListeningPage extends ConsumerStatefulWidget {
   const ListeningPage({super.key});
 

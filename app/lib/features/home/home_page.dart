@@ -53,7 +53,7 @@ class HomePage extends ConsumerWidget {
     final sections = recommendations.value ?? const <RecommendationSection>[];
     final shortcuts = _shortcuts(context, ref, sections, added);
     // The year just over, where the server looks back at years: a row
-    // until it has been opened, then, through January, a shortcut.
+    // until it has been opened, then, through its December, a shortcut.
     final year = ref.watch(yearOnHomeProvider);
     final rows = <Widget>[
       if (year case (:final year, as: YearArrival.row, :final today))
@@ -152,7 +152,7 @@ class HomePage extends ConsumerWidget {
 }
 
 /// The places at the top of Home, up to eight: the year just over, while
-/// it is January and it has been opened; favorite songs, the albums played
+/// it is the December it arrived in and it has been opened; favorite songs, the albums played
 /// lately, playlists, then the albums added lately; each once.
 List<Shortcut> _shortcuts(
   BuildContext context,
@@ -189,7 +189,7 @@ List<Shortcut> _shortcuts(
       Shortcut(
         title: yearName(year),
         art: const MosaicArt([]),
-        // Where it is kept, once January is over.
+        // Where it is kept, once December is over.
         place: const ListeningPlace(),
         picture: (size) => YearMark(year: year, size: size, radius: 0),
         open: (context) => showYearStory(context, year),

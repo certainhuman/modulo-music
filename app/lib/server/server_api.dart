@@ -103,6 +103,10 @@ class ServerApi {
   /// longer.
   static const _linkTimeout = Duration(seconds: 100);
 
+  /// How long the server is given to take a piece of an import: a thousand
+  /// rows written at once, on a server that may be busy with the rest.
+  static const _importTimeout = Duration(seconds: 60);
+
   /// To say what YouTube Music has of an artist's, the server may search it
   /// a few times, read the artist's page there, and ask MusicBrainz.
   static const _youtubeMusicTimeout = Duration(seconds: 60);
@@ -205,6 +209,76 @@ class ServerApi {
     // Only a server that keeps skips says how many it took.
     return answer.containsKey('skips');
   }
+
+  // --- Bringing in another service's export --------------------------------
+
+  /// Begins an import of [service]'s export (`spotify`, `apple_music` or
+  /// `youtube_music`), and answers its ID.
+  Future<String> startImport(String service) async {
+    final answer = await _post(
+      ['api', 'v1', 'me', 'imports'],
+      {'service': service},
+    );
+    return answer['id'] as String;
+  }
+
+  /// Sends some of an import's listens, at most 1,000 at a time. Answers
+  /// how many were new: one sent twice is kept once.
+  Future<int> sendImportPlays(String id, List<Json> plays) async {
+    final answer = await _post(
+      ['api', 'v1', 'me', 'imports', id, 'plays'],
+      {'plays': plays},
+      timeout: _importTimeout,
+    );
+    return (answer['taken'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Sends pieces of an import's lists: each names its list by `key` and
+  /// says where in it the piece begins. A piece sent twice changes nothing.
+  Future<int> sendImportLists(String id, List<Json> pieces) async {
+    final answer = await _post(
+      ['api', 'v1', 'me', 'imports', id, 'lists'],
+      {'lists': pieces},
+      timeout: _importTimeout,
+    );
+    return (answer['taken'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Says everything of an import has been sent. The server finds its
+  /// songs in the background from then on.
+  Future<void> finishImport(String id) =>
+      _post(['api', 'v1', 'me', 'imports', id, 'finish'], null);
+
+  /// What the signed-in person has brought in, newest first.
+  Future<List<Import>> imports() async {
+    final answer = await _get(['api', 'v1', 'me', 'imports']);
+    return [
+      for (final item in answer['items'] as List<dynamic>? ?? const [])
+        Import.fromJson(item as Json),
+    ];
+  }
+
+  /// What the server could not find of an import: of one of its lists, or
+  /// of all the songs it names.
+  Future<List<MissingImport>> missingOfImport(
+    String id, {
+    String? list,
+    int limit = 200,
+  }) async {
+    final answer = await _get(
+      ['api', 'v1', 'me', 'imports', id, 'missing'],
+      query: {'list': ?list, 'limit': '$limit'},
+    );
+    return [
+      for (final item in answer['items'] as List<dynamic>? ?? const [])
+        MissingImport.fromJson(item as Json),
+    ];
+  }
+
+  /// Removes an import and the listens it brought. The playlists,
+  /// favorites, albums and follows it made stay: they are the person's own.
+  Future<void> removeImport(String id) =>
+      _send('DELETE', ['api', 'v1', 'me', 'imports', id]);
 
   /// Changes the signed-in account's password. The server signs it out on
   /// every other device.

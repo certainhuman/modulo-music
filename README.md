@@ -108,6 +108,17 @@ account.
   the device that played it. A song left before it counts as played is
   kept as a skip, with when, for how long and from what. All of it is
   yours alone, as your plays are, and goes with the account.
+- **What is kept of what you bring in.** From another service's export
+  (see Bringing in from another service) the app sends the server only
+  the plays and the lists in it: for a play, the song's title, artist
+  and album as the export names them, the service's own ID for the song,
+  when it was played, for how long, how it ended, the offset from UTC
+  and the kind of device, as far as the export says; for a list, its
+  name and the songs, albums or artists in it. The file itself never
+  reaches the server, and nothing else in it does: not the addresses it
+  was listened from, not the account's name there. Imported plays are
+  yours alone, as plays here are, shown to no administrator, and go with
+  the import when you remove it, or with the account.
 - **What administrators see of people:** each account's name, role, when it
   was made, how many devices are signed in to it and when one was last
   heard from. **They also see which songs failed to fetch or upgrade, by
@@ -316,7 +327,7 @@ under `/api/v1`:
 | `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting, failed to get or stopped getting better audio, each with its `state`, `error`, `stage` and `finished_at`; ask for every track of it. |
 | `GET /upgrades` | The upgrades the one asking asked for that wait or are under way, and those that ended in the last week: the latest for each track, newest first, at most 100. Each item is the track as favorites list it, with `upgrade`: its `state`, `error`, `stage`, `tried`, `replaced`, `requested_at`, `finished_at` and `can_stop`, as above. Also `available`, as in `GET /capabilities`. |
 | `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 503 `stream_failed` if that fails. `?max_kbps=<n>` sends a rendition well over `n` kbps converted to Opus in WebM (`audio/webm`), at 192 kbps, or 96 where `n` is under 192, saying so in `X-Modulo-Kbps`; see Lower bitrates. The listen streams below take it too. |
-| `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages", "top_songs", "play_details"}`, `song_pages` and `top_songs` for `GET /me/songs/page` and its `order=plays`, `play_details` for what `POST /plays` keeps beyond a play's time and length, and its `skips`. |
+| `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages", "top_songs", "play_details", "imports"}`, `song_pages` and `top_songs` for `GET /me/songs/page` and its `order=plays`, `play_details` for what `POST /plays` keeps beyond a play's time and length, and its `skips`, `imports` for `/me/imports`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
 | `POST /listen/link` | The catalog track for a song of a page at a link (a YouTube Music album, a playlist), added as a song on its own, with its album's cover, if the catalog has none from where it streams; none of the page's other songs. Body: `{"page", "source"}`, as `POST /links/preview` gives them. 400 for a song not on the page. |
@@ -341,6 +352,13 @@ from the music folder has no `musicbrainz_id`.
 | `GET /recommendations` | What the app's Home shows, in `sections`, each with a `kind` (`jump_back_in`, `new_releases`, `your_artists`, `others_playing`, `similar_artists`, `artists_to_try`), a `title`, `albums`, and for `artists_to_try`, `artists` (`{"musicbrainz_id", "name", "catalog_id"}`). An album has a `catalog_id` if the catalog has it, a `musicbrainz_id` to add it by, and for a new release the day it came out (`released`). Sections with nothing in them are left out. |
 | `POST /plays` | Record plays, and songs left before they counted as played. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}], "skips": [{"track_id", "started_at", "listened_ms"}]}`, with the times in Unix milliseconds, at most 500 of each at a time; either list may be left out. A play may also say its `utc_offset_min` (the device's offset from UTC then, in minutes, east positive), how it `ended` (`finished`, `skipped` or `stopped`), its `source` (`album`, `playlist`, `collection`, `favorites`, `artist`, `link` or `radio`) and `source_id` (which playlist, artist or link), the `album_id` it was played as part of, and its `party` (`host` or `member`, in a listen party); a skip, its `utc_offset_min`, `source` and `source_id`. Each new play is also marked with the name and kind of the device that sent it. A play sent again, with the same `track_id` and `played_at`, is recorded once, and adds what it says that the first did not: a longer `listened_ms`, how it `ended`, and anything else not said before. So an app reports a play when it counts and again when the song is over. Left out, without refusing the rest: plays and skips of tracks that are gone, and ones dated more than a day ahead or lasting less than nothing. What the server does not know, such as another way to end, is dropped from the play. Answers `{"recorded", "updated", "skips"}`: plays newly recorded, plays already recorded that it said more of, and skips newly recorded. |
 | `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
+| `POST /me/imports` | Begin bringing in an export of another service's (see Bringing in from another service). Body: `{"service"}`, one of `spotify`, `apple_music` and `youtube_music`; 400 for any other. Answers `{"id"}`. What follows is sent to it in pieces, each body under 2 MB. |
+| `POST /me/imports/{id}/plays` | Plays made there. Body: `{"plays": [...]}`, at most 1,000 at a time, each `{"at", "listened_ms", "ended", "utc_offset_min", "platform", "title", "artist", "album", "ext_id", "duration_ms"}`: `at` is when it began, in Unix milliseconds; `ext_id` the service's own ID for the song, a Spotify URI or a YouTube video's ID; `duration_ms` the song's own length; `ended` is `finished`, `skipped` or `stopped`; each of them `null` where the export does not say. Answers `{"taken"}`, the plays newly kept: a play sent twice (the same song at the same `at`) is kept once, across imports of the same service too, and one that names no song is left out. 409 `import_finished` once `finish` was sent. |
+| `POST /me/imports/{id}/lists` | Pieces of the lists in it. Body: `{"lists": [{"key", "kind", "name", "from", "items"}]}`, at most 2,000 items a request over all its pieces. `kind` is `playlist`, `liked`, `albums` or `artists` (400 for any other); `key` names the list within its import, and a later piece with the same key goes on with it from the place `from`; `name` is a playlist's. Each item is `{"title", "artist", "album", "ext_id", "duration_ms", "added_at"}`: a song, or an album by its `title` and `artist`, or an artist by `artist` alone; `added_at` when it was added there, in Unix milliseconds. A song of YouTube Music's may have its `ext_id` alone. Answers `{"taken"}`, the items newly kept: a piece sent twice changes nothing. 409 `import_finished` as above. |
+| `POST /me/imports/{id}/finish` | Say it is all here: 204. Its lists are made once their songs are found. Doing it twice changes nothing. |
+| `GET /me/imports` | Your imports, newest first, each `{"id", "service", "created_at", "state", "plays", "first_play", "last_play", "songs", "lists"}`. `state` is `receiving` until `finish`, `matching` while songs are looked for or lists are still to be made, then `done`. `songs` is `{"found", "waiting", "missing"}`, counting the distinct songs its plays and lists name. Each of `lists` is `{"id", "kind", "name", "items", "found", "waiting", "missing", "playlist_id", "made"}`: for a list of songs, `found` are those the catalog now has; `playlist_id` is the playlist it made, while that exists; `made` says whether what it makes has been made. There is nothing pushed: ask again to see it go on. |
+| `GET /me/imports/{id}/missing` | What was not found, as `{"items": [{"title", "artist", "album"}]}`: of one list with `?list=<its id>`, in its order, or of all the songs the import names. Takes `limit` (default 200, at most 1,000). A song known only by its ID has that as its `title`. |
+| `DELETE /me/imports/{id}` | Remove an import: its plays and its record of its lists. 204. What it made, playlists, favorites, library albums and follows, stays. |
 | `GET /favorites` | Your favorite tracks, newest first, each with the album it is from. |
 | `PUT /favorites/{track_id}`, `DELETE /favorites/{track_id}` | Make a track a favorite, or no longer one. Doing either twice changes nothing more. |
 | `GET /playlists`, `POST /playlists` | Your playlists by name, then those shared with you; make one. Body: `{"name"}`. Each says its `owner`, whether it `is_owner` and whether you `can_edit` it, and has the `covers` it is pictured by: those of its first four albums, each once, in playing order, as `{"album"}` (a catalog album's ID) or, for a song on no album of the catalog, `{"release_group"}` (MusicBrainz's). Every answer that gives a playlist gives its covers. |
@@ -798,6 +816,69 @@ read nowhere:
 A link works at the public address or at any address of this server's. One
 that has ended says so; one that works on no server here and is not at
 this server's address is taken for another server's, and said to be.
+
+### Bringing in from another service
+
+What a person played and kept on Spotify, Apple Music or YouTube Music can
+be brought in from the export that service gives them (`/me/imports`
+above). The app reads the export on the device and sends the server only
+its plays and its lists, in pieces. The file itself never reaches the
+server.
+
+- **Plays there are kept apart from plays here**, each on the song as the
+  export names it, never among the plays `POST /plays` records. Nothing
+  that goes by plays reads them: not what is popular here, not
+  recommendations, not radio, not which audio is kept, not what holds a
+  song in the catalog. A play of a song nobody can find is kept all the
+  same, so the hours and days of an import are whole. The same play
+  brought in twice is kept once.
+- **The songs named are found in the background**, one at a time, and what
+  was left undone when the server stopped is gone on with when it starts.
+  MusicBrainz is asked at half the pace it may be, so that searches stay
+  quick: from musicbrainz.org, a song every two seconds, which for ten
+  thousand songs is about five and a half hours. For each song the catalog
+  comes first (a YouTube video it already has as that very video, then a
+  song of that title by that artist), then MusicBrainz, asked for the
+  title and the artist each in its own field.
+- **A song is taken for the one named only when it surely is.** Its title
+  is the same once notes of its pressing ("Remastered 2011", "Explicit")
+  are left out; it is credited to the artist named; it is the same take, a
+  live version never the studio one; and it is as long, where both
+  lengths are known. Nothing is guessed: a song that fails any of these
+  is left unfound.
+- **A song only plays name** is given its MusicBrainz recording and no
+  more. The catalog gains nothing by it; it is the catalog's song whenever
+  the catalog has that recording.
+- **A song a list names** is to go on a playlist or among the favorites,
+  where a wrong song is heard, so more must agree: where the export names
+  its album, the recording must be on a release of that name, or be as
+  long as the export says the song is. One found is brought into the
+  catalog as a song on its own. One MusicBrainz lacks is looked for on
+  YouTube Music, where the server asks it directly (see Asking YouTube
+  Music directly), and taken only with the same title by the same artist.
+- **YouTube Music's own lists need no finding**: each song there is a
+  video, and is brought in as that video, as a song from a link is. One
+  the export gives only the ID of takes its names from elsewhere in the
+  export, or failing that from its page, which needs yt-dlp.
+- **A list is made once the import is all here and every song of it is
+  settled**, whole and in order, never half-made. A playlist gets each
+  song found, added when the export says it was, and is named "Name (2)"
+  where the name is taken. Liked songs become favorites, each from when
+  it was liked. Saved albums go into the library as they are found.
+  Artists are followed only where a song or an album found for the same
+  import credits an artist of that name: a name alone is many artists'.
+  What was not found is left out, and `GET /me/imports/{id}/missing`
+  lists it.
+- **A favorite made this way has no audio fetched for it**, as hearting a
+  song does: thousands at once would hold up everything else asked for.
+  It gets its copy when it is first played.
+- **Bringing the same export in again makes nothing twice.** Its plays
+  are kept once; a playlist an earlier import of the same service made
+  from a list of that name gets only the songs it lacks, at its end.
+- **Removing an import** removes its plays and its record. What it made
+  is the person's own, and stays.
+- An import the app began and never finished sending is taken as it is
+  after a day.
 
 ### Refreshing an album
 
@@ -1939,6 +2020,29 @@ A link to YouTube, YouTube Music, Bandcamp or SoundCloud typed or pasted
 into Search is read rather than searched for, and what the page has is
 shown, its cover, name, artist and songs, with "Add to your library". The
 library's "+" has "Add from a link" too.
+
+What you had on Spotify, Apple Music or YouTube Music comes in from the
+export that service gives you (see Bringing in from another service), on
+the page "Bring in from elsewhere": under the library's "+" on a desktop
+with the sidebar unfolded, and in the account menu on a phone, where the
+server can do it. "How to get one" says, for each service, what to ask it
+for and where; the address is copied when pressed, since the app opens
+nothing outside itself.
+
+- "Choose an export" takes the zip the service sent, or files from it.
+  The app reads them on the device and says whose export it is and what is
+  in it: playlists, liked songs, albums, artists and plays, each with how
+  many and a tick. Only what is ticked is sent, in pieces; the file itself
+  never leaves the device. Sending that stops part way goes on from there
+  with "Try again".
+- Everything brought in is listed under "Brought in", newest first. While
+  the server finds its songs, each list says how far along it is; the page
+  asks again every five seconds. Once done, an import is one line: when,
+  what it brought, and how much was not found. It opens to its lists, each
+  with how many were found; a list with some not found opens to them by
+  name, each with "Find", which searches for it.
+- "Remove" takes away an import's plays and its record. The playlists,
+  favorites, albums and follows it made stay.
 
 Before a song tapped in Search, or on an album looked at, starts, the
 server makes sure it can be played (`GET /listen/{recording}/ready`). A

@@ -1468,6 +1468,7 @@ class Capabilities {
     this.upgrades = false,
     this.songPages = false,
     this.topSongs = false,
+    this.imports = false,
   });
 
   factory Capabilities.fromJson(Json json) => Capabilities(
@@ -1475,6 +1476,7 @@ class Capabilities {
     upgrades: json['upgrades'] as bool? ?? false,
     songPages: json['song_pages'] as bool? ?? false,
     topSongs: json['top_songs'] as bool? ?? false,
+    imports: json['imports'] as bool? ?? false,
   );
 
   /// Whether tracks without audio play by streaming them from a source.
@@ -1490,6 +1492,158 @@ class Capabilities {
   /// Whether those pages can be ordered by how often the signed-in person
   /// played each song, most first.
   final bool topSongs;
+
+  /// Whether another service's export can be brought in: its listening
+  /// history, playlists, liked songs, albums and artists.
+  final bool imports;
+}
+
+/// An export of another service that was brought in, as the server has it.
+class Import {
+  const Import({
+    required this.id,
+    required this.service,
+    required this.state,
+    required this.createdAt,
+    this.plays = 0,
+    this.firstPlay,
+    this.lastPlay,
+    this.songs = const ImportCounts(),
+    this.lists = const [],
+  });
+
+  factory Import.fromJson(Json json) => Import(
+    id: json['id'] as String,
+    service: json['service'] as String,
+    state: json['state'] as String,
+    createdAt: DateTime.fromMillisecondsSinceEpoch(
+      (json['created_at'] as num?)?.toInt() ?? 0,
+      isUtc: true,
+    ),
+    plays: (json['plays'] as num?)?.toInt() ?? 0,
+    firstPlay: _moment(json['first_play']),
+    lastPlay: _moment(json['last_play']),
+    songs: switch (json['songs']) {
+      final Json songs => ImportCounts.fromJson(songs),
+      _ => const ImportCounts(),
+    },
+    lists: [
+      for (final list in json['lists'] as List<dynamic>? ?? const [])
+        ImportedListStatus.fromJson(list as Json),
+    ],
+  );
+
+  static DateTime? _moment(Object? milliseconds) => switch (milliseconds) {
+    final num at => DateTime.fromMillisecondsSinceEpoch(
+      at.toInt(),
+      isUtc: true,
+    ),
+    _ => null,
+  };
+
+  /// While the app is still sending it.
+  static const receiving = 'receiving';
+
+  /// While the server is finding its songs.
+  static const matching = 'matching';
+  static const done = 'done';
+
+  final String id;
+
+  /// `spotify`, `apple_music` or `youtube_music`.
+  final String service;
+
+  /// One of [receiving], [matching] and [done].
+  final String state;
+  final DateTime createdAt;
+
+  /// How many listens it holds, and when the first and the last began.
+  final int plays;
+  final DateTime? firstPlay;
+  final DateTime? lastPlay;
+
+  /// The distinct songs its plays and lists name.
+  final ImportCounts songs;
+  final List<ImportedListStatus> lists;
+
+  /// Whether the server still has work to do on it.
+  bool get busy => state != done;
+}
+
+/// How many of the things an import names were found, are yet to be looked
+/// for, and were not found.
+class ImportCounts {
+  const ImportCounts({this.found = 0, this.waiting = 0, this.missing = 0});
+
+  factory ImportCounts.fromJson(Json json) => ImportCounts(
+    found: (json['found'] as num?)?.toInt() ?? 0,
+    waiting: (json['waiting'] as num?)?.toInt() ?? 0,
+    missing: (json['missing'] as num?)?.toInt() ?? 0,
+  );
+
+  final int found;
+  final int waiting;
+  final int missing;
+
+  int get all => found + waiting + missing;
+}
+
+/// A list of an import: a playlist, the liked songs, the albums or the
+/// artists, and how far the server has got with it.
+class ImportedListStatus {
+  const ImportedListStatus({
+    required this.id,
+    required this.kind,
+    this.name,
+    this.items = 0,
+    this.counts = const ImportCounts(),
+    this.playlistId,
+    this.made = false,
+  });
+
+  factory ImportedListStatus.fromJson(Json json) => ImportedListStatus(
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    name: json['name'] as String?,
+    items: (json['items'] as num?)?.toInt() ?? 0,
+    counts: ImportCounts.fromJson(json),
+    playlistId: json['playlist_id'] as String?,
+    made: json['made'] as bool? ?? false,
+  );
+
+  final String id;
+
+  /// `playlist`, `liked`, `albums` or `artists`.
+  final String kind;
+
+  /// A playlist's name.
+  final String? name;
+
+  /// How many things the export had in it.
+  final int items;
+  final ImportCounts counts;
+
+  /// The playlist it became, once made and while it exists.
+  final String? playlistId;
+
+  /// Whether what it makes has been made: the playlist, the favorites, the
+  /// library's albums or the follows.
+  final bool made;
+}
+
+/// Something an import names that the server could not find.
+class MissingImport {
+  const MissingImport({this.title, this.artist, this.album});
+
+  factory MissingImport.fromJson(Json json) => MissingImport(
+    title: json['title'] as String?,
+    artist: json['artist'] as String?,
+    album: json['album'] as String?,
+  );
+
+  final String? title;
+  final String? artist;
+  final String? album;
 }
 
 /// A song to play after another, which may not be in the catalog yet.

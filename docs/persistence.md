@@ -18,6 +18,11 @@ Four rules follow from that:
 - **A play keeps the song's catalog entry, not its audio.** History stays
   whole; the audio of a song nobody saved may go. A skip, a song left
   before it counted as played, keeps nothing: it goes with the song.
+- **A play brought in from elsewhere keeps nothing.** It is kept apart,
+  on the song as its export names it; a song found for one comes into the
+  catalog only when a playlist or a favorite of the same import needs it,
+  and is held meanwhile, until that list is made, as a song a job waits
+  on is.
 - **An album is kept or removed whole.** A song is never taken out of an
   album that stays, as if the album were shorter than it is. (An album
   from the music folder is the folder's files: a file deleted there takes
@@ -33,6 +38,8 @@ Four rules follow from that:
 |---|---|---|
 | Accounts, settings, library, follows, favorites, playlists, collections, shares, plays | Kept | Until removed |
 | Skips: songs left before they counted as played | Kept | Until the account is removed, or the song leaves the catalog |
+| Plays brought in from another service's export, and the songs they name | Kept | Until their import or the account is removed. They are kept by name, not on a catalog song, so they hold nothing in the catalog and outlast any song there |
+| What an import makes: playlists, favorites, library albums, follows | Kept | As anything saved is: they are the person's own, and stay when the import is removed |
 | Audio of anything in a library, favorites, a playlist or a collection; the music folder's files | Kept | Until removed there |
 | Share links, and what each shares: its song, or its album whole, and their audio | Kept | Until the link ends, is taken back, or its owner's account is disabled or deleted. Ended links are removed at the next hourly cleanup, and what only they held goes with them |
 | A shared song's video for Discord (`share-video/`) | Cached | While its link lasts; removed at the next cleanup after |

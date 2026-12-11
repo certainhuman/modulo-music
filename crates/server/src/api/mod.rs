@@ -10,6 +10,7 @@ mod devices;
 mod error;
 mod fetch;
 mod groups;
+mod imports;
 mod library;
 mod limits;
 mod links;
@@ -187,6 +188,12 @@ pub fn router(state: AppState) -> Router {
         .route("/me/artists", get(me::artists).post(me::follow_musicbrainz))
         .route("/me/artists/{id}", put(me::follow).delete(me::unfollow))
         .route("/me/pins", get(pins::list).put(pins::replace))
+        .route("/me/imports", get(imports::list).post(imports::create))
+        .route("/me/imports/{id}", delete(imports::remove))
+        .route("/me/imports/{id}/plays", post(imports::plays))
+        .route("/me/imports/{id}/lists", post(imports::lists))
+        .route("/me/imports/{id}/finish", post(imports::finish))
+        .route("/me/imports/{id}/missing", get(imports::missing))
         .route("/accounts", get(collections::people))
         .route("/playlists/{id}/copy", post(collections::copy_playlist))
         .route(

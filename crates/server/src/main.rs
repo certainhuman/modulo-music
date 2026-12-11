@@ -243,6 +243,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.ytdlp.clone(),
         config.ffmpeg.clone(),
     ));
+    let links = Arc::new(modulo_server::links::Links::new(
+        config.ytdlp.clone(),
+        config.youtube_direct,
+    ));
+    // What people brought in from other services is gone on with from
+    // where it was left, at half MusicBrainz's pace.
+    let imports = Arc::new(modulo_server::imports::Importer::new(
+        db.clone(),
+        Arc::clone(&musicbrainz),
+        Arc::clone(&links),
+    ));
+    imports.start();
     let state = AppState {
         db,
         musicbrainz,
@@ -258,10 +270,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         art,
         artists: Arc::new(ArtistPages::new()),
         radio,
-        links: Arc::new(modulo_server::links::Links::new(
-            config.ytdlp.clone(),
-            config.youtube_direct,
-        )),
+        links,
         lyrics,
         sign_in_limiter: Arc::new(SignInLimiter::new()),
         trusted_proxies: Arc::new(config.trusted_proxies.clone()),
@@ -272,6 +281,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         housekeeping,
         shares,
         transcodes,
+        imports,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind).await?;

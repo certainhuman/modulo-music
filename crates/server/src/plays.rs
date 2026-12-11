@@ -247,19 +247,19 @@ async fn device(db: &SqlitePool, session: Uuid) -> sqlx::Result<(Option<String>,
 }
 
 /// `given` if it is one of `known`: what else an app might say is not kept.
-fn one_of<'a>(given: Option<&str>, known: &[&'a str]) -> Option<&'a str> {
+pub(crate) fn one_of<'a>(given: Option<&str>, known: &[&'a str]) -> Option<&'a str> {
     known.iter().copied().find(|known| Some(*known) == given)
 }
 
 /// `given` without the space around it, cut to `length` characters; nothing
 /// if that leaves nothing.
-fn cut(given: Option<&str>, length: usize) -> Option<String> {
+pub(crate) fn cut(given: Option<&str>, length: usize) -> Option<String> {
     let cut: String = given?.trim().chars().take(length).collect();
     (!cut.is_empty()).then_some(cut)
 }
 
 /// `given` if a clock could be set that far from UTC.
-fn offset(given: Option<i64>) -> Option<i64> {
+pub(crate) fn offset(given: Option<i64>) -> Option<i64> {
     given.filter(|minutes| (-WIDEST_OFFSET_MIN..=WIDEST_OFFSET_MIN).contains(minutes))
 }
 

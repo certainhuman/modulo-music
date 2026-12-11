@@ -249,6 +249,9 @@ pub struct Capabilities {
     /// long: how it ended, what it was played from and the rest, a play
     /// sent again to say more of it, and `skips`.
     play_details: bool,
+    /// Whether what a person played and kept on another service can be
+    /// brought in, under `/me/imports`.
+    imports: bool,
 }
 
 pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
@@ -261,5 +264,6 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
         song_pages: true,
         top_songs: true,
         play_details: true,
+        imports: true,
     })
 }

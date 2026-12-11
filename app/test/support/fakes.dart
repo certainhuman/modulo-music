@@ -844,6 +844,19 @@ class FakeServer {
   /// When set, recording plays fails with this HTTP status.
   int? playsFailure;
 
+  /// Whether the server brings in other services' exports.
+  bool importsAvailable = true;
+
+  /// The exports brought in, oldest first, each with what was sent of it.
+  final broughtIn = <FakeImport>[];
+
+  /// How many of the next pieces of an import are refused, with
+  /// [importPieceFailure], before one is taken again.
+  int importPiecesToFail = 0;
+
+  /// The HTTP status a refused piece of an import is answered with.
+  int importPieceFailure = 503;
+
   /// The tracks whose audio was asked for, in order.
   final audioRequests = <String>[];
 
@@ -1138,6 +1151,87 @@ class FakeServer {
           )
           .length,
     };
+  }
+
+  /// Bringing in another service's export.
+  http.Response? _imports(http.Request request, Map<String, dynamic> body) {
+    FakeImport? of(String id) =>
+        broughtIn.where((one) => one.id == id).firstOrNull;
+    final missing = _error(404, 'not_found', 'no such import');
+    http.Response? piece(FakeImport? import) {
+      if (import == null) return missing;
+      if (import.state != 'receiving') {
+        return _error(409, 'import_finished', 'that import was finished');
+      }
+      import.requests++;
+      if (importPiecesToFail > 0) {
+        importPiecesToFail--;
+        return _error(importPieceFailure, 'unavailable', 'restarting');
+      }
+      return null;
+    }
+
+    switch ((request.method, request.url.pathSegments)) {
+      case ('POST', ['api', 'v1', 'me', 'imports']):
+        final service = body['service'];
+        if (!const {
+          'spotify',
+          'apple_music',
+          'youtube_music',
+        }.contains(service)) {
+          return _error(400, 'bad_request', 'no such service');
+        }
+        final import = FakeImport('import-${++_serial}', service as String);
+        broughtIn.add(import);
+        return _json({'id': import.id});
+      case ('POST', ['api', 'v1', 'me', 'imports', final id, 'plays']):
+        final import = of(id);
+        if (piece(import) case final refused?) return refused;
+        final plays = (body['plays'] as List<dynamic>)
+            .cast<Map<String, dynamic>>();
+        if (plays.length > 1000) {
+          return _error(400, 'bad_request', 'too many at once');
+        }
+        return _json({'taken': import!.takePlays(plays)});
+      case ('POST', ['api', 'v1', 'me', 'imports', final id, 'lists']):
+        final import = of(id);
+        if (piece(import) case final refused?) return refused;
+        var taken = 0;
+        for (final list in body['lists'] as List<dynamic>) {
+          taken += import!.takePiece(list as Map<String, dynamic>);
+        }
+        return _json({'taken': taken});
+      case ('POST', ['api', 'v1', 'me', 'imports', final id, 'finish']):
+        final import = of(id);
+        if (import == null) return missing;
+        import.state = 'matching';
+        return http.Response('', 204);
+      case ('GET', ['api', 'v1', 'me', 'imports']):
+        return _json({
+          'items': [for (final import in broughtIn.reversed) import.toJson()],
+        });
+      case ('GET', ['api', 'v1', 'me', 'imports', final id, 'missing']):
+        final import = of(id);
+        if (import == null) return missing;
+        final list = request.url.queryParameters['list'];
+        return _json({
+          'items': [
+            for (final item in import.missing)
+              if (list == null || item['list'] == list)
+                {
+                  'title': item['title'],
+                  'artist': item['artist'],
+                  'album': item['album'],
+                },
+          ],
+        });
+      case ('DELETE', ['api', 'v1', 'me', 'imports', final id]):
+        final import = of(id);
+        if (import == null) return missing;
+        broughtIn.remove(import);
+        return http.Response('', 204);
+    }
+    return null;
   }
 
   http.Response? _library(
@@ -2610,6 +2704,8 @@ class FakeServer {
     if (collections != null) return collections;
     final library = _library(request, body, me);
     if (library != null) return library;
+    final brought = _imports(request, body);
+    if (brought != null) return brought;
     final shares = _shares(request, body, me);
     if (shares != null) return shares;
 
@@ -3004,6 +3100,7 @@ class FakeServer {
           'upgrades': upgradesAvailable,
           if (songPagesAvailable) 'song_pages': true,
           if (topSongsAvailable) 'top_songs': true,
+          if (importsAvailable) 'imports': true,
         });
       case ('POST', ['api', 'v1', 'listen', 'link']):
         linksListened.add(body);
@@ -3390,6 +3487,141 @@ class FakeServer {
         return _error(404, 'not_found', 'no such thing');
     }
   });
+}
+
+/// An export brought in to the [FakeServer]: what was sent of it, and how
+/// far the server says it has got.
+class FakeImport {
+  FakeImport(this.id, this.service);
+
+  final String id;
+  final String service;
+
+  /// `receiving` until finished, then `matching`; a test sets `done`.
+  String state = 'receiving';
+
+  /// When set, what the server says of it, whatever was sent: for how an
+  /// import part way through finding its songs looks.
+  Map<String, dynamic>? says;
+
+  /// When it was begun, in Unix milliseconds.
+  int createdAt = 1767225600000;
+
+  /// The requests made with pieces of it, refused ones included.
+  int requests = 0;
+
+  /// The listens taken, one for each song and moment.
+  final plays = <Map<String, dynamic>>[];
+
+  /// The lists taken, by key, each as its kind, its name and its items by
+  /// their place.
+  final lists = <String, FakeImportedList>{};
+
+  /// What the server says it could not find: each a map with `title`,
+  /// `artist`, `album`, and `list` for the ID of the list it is in.
+  final missing = <Map<String, dynamic>>[];
+
+  /// Keeps the plays not kept already, and says how many those were.
+  int takePlays(List<Map<String, dynamic>> sent) {
+    var taken = 0;
+    for (final play in sent) {
+      final known = plays.any(
+        (other) =>
+            other['at'] == play['at'] &&
+            other['title'] == play['title'] &&
+            other['artist'] == play['artist'],
+      );
+      if (known) continue;
+      plays.add(play);
+      taken++;
+    }
+    return taken;
+  }
+
+  /// Keeps a piece of a list at its place, and says how many of its items
+  /// were new.
+  int takePiece(Map<String, dynamic> piece) {
+    final list = lists.putIfAbsent(
+      piece['key'] as String,
+      () => FakeImportedList(
+        'list-${lists.length + 1}',
+        piece['kind'] as String,
+        piece['name'] as String?,
+      ),
+    );
+    var taken = 0;
+    final from = piece['from'] as int;
+    final items = (piece['items'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    for (final (index, item) in items.indexed) {
+      if (list.items.containsKey(from + index)) continue;
+      list.items[from + index] = item;
+      taken++;
+    }
+    return taken;
+  }
+
+  Map<String, dynamic> toJson() {
+    final songs = {
+      for (final play in plays) '${play['title']}\n${play['artist']}',
+      for (final list in lists.values)
+        for (final item in list.items.values)
+          '${item['title']}\n${item['artist']}\n${item['ext_id']}',
+    }.length;
+    if (says case final says?) return {'id': id, 'service': service, ...says};
+    final settled = state == 'done';
+    final times = [for (final play in plays) play['at'] as int]..sort();
+    return {
+      'id': id,
+      'service': service,
+      'state': state,
+      'created_at': createdAt,
+      'plays': plays.length,
+      'first_play': times.firstOrNull,
+      'last_play': times.lastOrNull,
+      'songs': {
+        'found': settled ? songs - missing.length : 0,
+        'waiting': settled ? 0 : songs,
+        'missing': settled ? missing.length : 0,
+      },
+      'lists': [
+        for (final list in lists.values)
+          () {
+            final lost = missing.where((m) => m['list'] == list.id).length;
+            return {
+              'id': list.id,
+              'kind': list.kind,
+              'name': list.name,
+              'items': list.items.length,
+              'found': settled ? list.items.length - lost : 0,
+              'waiting': settled ? 0 : list.items.length,
+              'missing': settled ? lost : 0,
+              'playlist_id': settled && list.kind == 'playlist'
+                  ? 'playlist-of-${list.id}'
+                  : null,
+              'made': settled,
+            };
+          }(),
+      ],
+    };
+  }
+}
+
+/// A list of a [FakeImport].
+class FakeImportedList {
+  FakeImportedList(this.id, this.kind, this.name);
+
+  final String id;
+  final String kind;
+  final String? name;
+
+  /// Its items, by their place in it.
+  final items = <int, Map<String, dynamic>>{};
+
+  /// The items in their order.
+  List<Map<String, dynamic>> get inOrder => [
+    for (final place in items.keys.toList()..sort()) items[place]!,
+  ];
 }
 
 /// An audio engine that plays nothing, records what it was asked to do, and

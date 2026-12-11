@@ -403,6 +403,26 @@ async fn a_song_only_plays_name_is_found_for_what_it_is_and_not_brought_in() {
     // The catalog gained nothing by it.
     assert_eq!(count(&s.state, "SELECT COUNT(*) FROM track").await, 0);
     assert_eq!(count(&s.state, "SELECT COUNT(*) FROM artist").await, 0);
+    // Each one found knows the album MusicBrainz has it on, for its cover,
+    // though the catalog has no track of it.
+    assert_eq!(
+        count(
+            &s.state,
+            "SELECT COUNT(*) FROM imported_song
+             WHERE matched = 'yes' AND mb_release_group_id IS NOT NULL AND album IS NOT NULL",
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            &s.state,
+            "SELECT COUNT(*) FROM imported_song
+             WHERE matched = 'no' AND mb_release_group_id IS NOT NULL",
+        )
+        .await,
+        0
+    );
 
     let import = import(&s.app, &id).await;
     assert_eq!(import["state"], "done");

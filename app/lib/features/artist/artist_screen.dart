@@ -4,6 +4,8 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/features/listening/heard.dart';
+import 'package:modulo/features/listening/heard_words.dart';
 import 'package:modulo/features/search/album_cover.dart';
 import 'package:modulo/features/search/youtube_music_lists.dart';
 import 'package:modulo/offline/connection.dart';
@@ -13,6 +15,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -366,6 +369,9 @@ class _Discography extends ConsumerStatefulWidget {
   ConsumerState<_Discography> createState() => _DiscographyState();
 }
 
+/// The width from which an artist's two lists of songs stand side by side.
+const _sideBySideFrom = 760.0;
+
 class _DiscographyState extends ConsumerState<_Discography> {
   /// The kind of release shown; their albums unless chosen otherwise.
   ReleaseSection? _section;
@@ -375,6 +381,11 @@ class _DiscographyState extends ConsumerState<_Discography> {
 
   /// Whether ten of their popular songs are shown, rather than five.
   bool _morePopular = false;
+
+  /// Where the two lists of their songs share one place, as on a phone:
+  /// whether it shows the person's own most played, not what is popular
+  /// here.
+  bool _yours = false;
 
   @override
   Widget build(BuildContext context) {
@@ -392,6 +403,13 @@ class _DiscographyState extends ConsumerState<_Discography> {
         : kinds.firstOrNull;
     final releases = section == null ? const <_Release>[] : sections[section]!;
     final popular = artist.popular.take(_morePopular ? 10 : 5).toList();
+    // How often the person played them, and which of theirs most: of an
+    // artist the catalog has, where the server says.
+    final heard = switch (artist.catalogId) {
+      final id? => ref.watch(artistHeardProvider(id)).value,
+      null => null,
+    };
+    final yours = heard?.top ?? const <HeardTrack>[];
     final player = ref.read(playbackProvider.notifier);
     final playedFrom =
         'artist:${artist.musicbrainzId ?? artist.catalogId ?? artist.name}';
@@ -399,6 +417,46 @@ class _DiscographyState extends ConsumerState<_Discography> {
       for (final listed in popular)
         QueueItem.listed(listed, playedFrom: playedFrom),
     ], startAt: index);
+    void playYours(int index) => player.playList([
+      for (final song in yours)
+        QueueItem.listed(song.listed, playedFrom: playedFrom),
+    ], startAt: index);
+    // [beside] where the two lists stand side by side, each too narrow
+    // for an album's column: the album is named under the song instead.
+    List<Widget> popularRows({bool beside = false}) => [
+      for (final (index, listed) in popular.indexed)
+        ListedTrackTile(
+          listed: listed,
+          onPlay: () => playPopular(index),
+          theirs: artist.isTheirs,
+          albumUnder: beside,
+        ),
+    ];
+    // The person's own most played say how often, where a song's length
+    // would be, and always which album each is on.
+    final yourRows = [
+      for (final (index, song) in yours.indexed)
+        ListedTrackTile(
+          listed: song.listed,
+          onPlay: () => playYours(index),
+          theirs: artist.isTheirs,
+          plays: song.plays,
+          playsForLength: true,
+          albumUnder: true,
+        ),
+    ];
+    final morePopular = artist.popular.length <= 5
+        ? null
+        : Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: TextButton(
+                onPressed: () => setState(() => _morePopular = !_morePopular),
+                child: Text(_morePopular ? 'Show less' : 'Show more'),
+              ),
+            ),
+          );
     final chips = FilterChips<ReleaseSection>(
       values: kinds,
       selected: section ?? ReleaseSection.albums,
@@ -429,33 +487,73 @@ class _DiscographyState extends ConsumerState<_Discography> {
         ],
         details: artist.details,
         disambiguation: artist.disambiguation,
+        heard: heard,
       ),
       slivers: [
-        if (popular.isNotEmpty) ...[
+        if (yourRows.isEmpty && popular.isNotEmpty) ...[
           const _SectionTitle('Popular here'),
-          SliverList.builder(
-            itemCount: popular.length,
-            itemBuilder: (context, index) => ListedTrackTile(
-              listed: popular[index],
-              onPlay: () => playPopular(index),
-              theirs: artist.isTheirs,
-            ),
-          ),
-          if (artist.popular.length > 5)
-            SliverToBoxAdapter(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: TextButton(
-                    onPressed: () =>
-                        setState(() => _morePopular = !_morePopular),
-                    child: Text(_morePopular ? 'Show less' : 'Show more'),
-                  ),
-                ),
-              ),
-            ),
+          SliverList.list(children: popularRows()),
+          if (morePopular != null) SliverToBoxAdapter(child: morePopular),
         ],
+        // With the person's own most played of theirs: beside what is
+        // popular here where there is room, and in its place, by a chip,
+        // where there is not.
+        if (yourRows.isNotEmpty)
+          SliverLayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.crossAxisExtent >= _sideBySideFrom &&
+                  popular.isNotEmpty) {
+                return SliverToBoxAdapter(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SectionTitle('Popular here'),
+                            ...popularRows(beside: true),
+                            ?morePopular,
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: Space.lg),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SectionTitle('Your most played'),
+                            ...yourRows,
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              if (popular.isEmpty) {
+                return SliverList.list(
+                  children: [
+                    const SectionTitle('Your most played'),
+                    ...yourRows,
+                  ],
+                );
+              }
+              return SliverList.list(
+                children: [
+                  FilterChips<bool>(
+                    values: const [false, true],
+                    selected: _yours,
+                    label: (yours) => yours ? 'Yours' : 'Popular here',
+                    onSelected: (yours) => setState(() => _yours = yours),
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+                  ),
+                  if (_yours) ...yourRows else ...popularRows(),
+                  if (!_yours) ?morePopular,
+                ],
+              );
+            },
+          ),
         if (section != null)
           if (_all) ...[
             SliverToBoxAdapter(
@@ -583,7 +681,7 @@ class _Scaffold extends StatelessWidget {
   }
 }
 
-class _Heading extends StatelessWidget {
+class _Heading extends ConsumerWidget {
   const _Heading({
     required this.name,
     required this.photo,
@@ -591,9 +689,13 @@ class _Heading extends StatelessWidget {
     this.details = const [],
     this.disambiguation,
     this.actions = const [],
+    this.heard,
   });
 
   final String name;
+
+  /// How often the person played them, where the server says.
+  final Plays? heard;
 
   /// What can be done: play, follow.
   final List<Widget> actions;
@@ -610,10 +712,11 @@ class _Heading extends StatelessWidget {
   final String? disambiguation;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final photo = this.photo;
     final disambiguation = this.disambiguation;
+    final heard = this.heard;
     return CollectionHeader(
       art: PhotoArt(photo),
       eyebrow: 'Artist',
@@ -622,6 +725,13 @@ class _Heading extends StatelessWidget {
       footnote: (size) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (heard != null && heard.plays > 0)
+            Text(
+              heardFrom(heard),
+              style: theme.textTheme.bodySmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           if (disambiguation != null && disambiguation.isNotEmpty)
             Text(
               disambiguation,

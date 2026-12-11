@@ -12,6 +12,7 @@ import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
+import 'package:modulo/features/listening/heard.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
@@ -1809,13 +1810,18 @@ class _PagedSongs extends ConsumerWidget {
       ], startAt: startAt);
     }
 
+    // Ordered by how often each was played, each says how often, where
+    // the server does.
+    final counts =
+        query.order == SongOrder.plays.name &&
+        ref.watch(listeningAvailableProvider);
     return PullToRefresh(
       onRefresh: () => ref.refresh(songPagesProvider(query).future),
       child: ListView.builder(
         // The heads of the columns first, on a wide screen.
         itemCount: pages.total + 1,
         itemBuilder: (context, row) {
-          if (row == 0) return const TrackListHeader(album: true);
+          if (row == 0) return TrackListHeader(album: true, plays: counts);
           final index = row - 1;
           final song = pages[index];
           if (song == null) {
@@ -1825,6 +1831,8 @@ class _PagedSongs extends ConsumerWidget {
           songs.need(index + _ahead);
           return ListedTrackTile(
             listed: song.listed,
+            // An older server's songs say none: nothing is shown then.
+            plays: counts ? song.plays : null,
             onPlay: () => playFrom(index),
           );
         },

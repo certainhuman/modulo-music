@@ -23,6 +23,7 @@ pub mod limits;
 pub mod links;
 pub mod listen;
 pub mod listenbrainz;
+pub mod listening;
 pub mod local;
 pub mod loudness;
 pub mod lyrics;

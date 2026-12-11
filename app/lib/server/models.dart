@@ -327,17 +327,22 @@ class ListedTrack {
 
 /// A song on an album in the signed-in person's library.
 class SavedSong {
-  const SavedSong({required this.listed, this.addedAt});
+  const SavedSong({required this.listed, this.addedAt, this.plays});
 
   factory SavedSong.fromJson(Json json) => SavedSong(
     listed: ListedTrack.fromJson(json),
     addedAt: _time(json['added_at']),
+    plays: json['plays'] as int?,
   );
 
   final ListedTrack listed;
 
   /// When its album was added.
   final DateTime? addedAt;
+
+  /// How often the signed-in person played it, where the server says: as
+  /// it does of songs it ordered by that.
+  final int? plays;
 }
 
 /// Some of the songs in the signed-in person's library that match what was
@@ -1469,6 +1474,7 @@ class Capabilities {
     this.songPages = false,
     this.topSongs = false,
     this.imports = false,
+    this.listening = false,
   });
 
   factory Capabilities.fromJson(Json json) => Capabilities(
@@ -1477,6 +1483,7 @@ class Capabilities {
     songPages: json['song_pages'] as bool? ?? false,
     topSongs: json['top_songs'] as bool? ?? false,
     imports: json['imports'] as bool? ?? false,
+    listening: json['listening'] as bool? ?? false,
   );
 
   /// Whether tracks without audio play by streaming them from a source.
@@ -1496,6 +1503,335 @@ class Capabilities {
   /// Whether another service's export can be brought in: its listening
   /// history, playlists, liked songs, albums and artists.
   final bool imports;
+
+  /// Whether it says how often the signed-in person played a song, an
+  /// album or an artist, and what they listened to lately.
+  final bool listening;
+}
+
+/// A moment the server gives in milliseconds.
+DateTime? _moment(Object? milliseconds) => milliseconds is int
+    ? DateTime.fromMillisecondsSinceEpoch(milliseconds, isUtc: true)
+    : null;
+
+/// A day the server gives as `YYYY-MM-DD`: the listener's own day, kept as
+/// that date and no particular moment of it.
+DateTime? _day(Object? day) =>
+    day is String ? DateTime.tryParse('${day}T00:00:00Z') : null;
+
+/// How often the signed-in person played something, and when first and
+/// last.
+class Plays {
+  const Plays({this.plays = 0, this.firstPlayed, this.lastPlayed});
+
+  factory Plays.fromJson(Json json) => Plays(
+    plays: json['plays'] as int? ?? 0,
+    firstPlayed: _moment(json['first_played']),
+    lastPlayed: _moment(json['last_played']),
+  );
+
+  final int plays;
+  final DateTime? firstPlayed;
+  final DateTime? lastPlayed;
+}
+
+/// An album as its songs were played, together and each.
+class AlbumPlays extends Plays {
+  const AlbumPlays({
+    super.plays,
+    super.firstPlayed,
+    super.lastPlayed,
+    this.tracks = const {},
+  });
+
+  factory AlbumPlays.fromJson(Json json) {
+    final all = Plays.fromJson(json);
+    return AlbumPlays(
+      plays: all.plays,
+      firstPlayed: all.firstPlayed,
+      lastPlayed: all.lastPlayed,
+      tracks: {
+        for (final track in json['tracks'] as List<dynamic>? ?? const [])
+          if (track case {
+            'track_id': final String id,
+            'plays': final int plays,
+          })
+            id: plays,
+      },
+    );
+  }
+
+  /// How often each of its songs was played, by track; none for a song
+  /// never played.
+  final Map<String, int> tracks;
+}
+
+/// A song with how often the signed-in person played it.
+class HeardTrack {
+  const HeardTrack({required this.listed, required this.plays});
+
+  factory HeardTrack.fromJson(Json json) => HeardTrack(
+    listed: ListedTrack.fromJson(json),
+    plays: json['plays'] as int? ?? 0,
+  );
+
+  final ListedTrack listed;
+  final int plays;
+}
+
+/// An artist as their songs were played, and the most played of them.
+class ArtistPlays extends Plays {
+  const ArtistPlays({
+    super.plays,
+    super.firstPlayed,
+    super.lastPlayed,
+    this.top = const [],
+  });
+
+  factory ArtistPlays.fromJson(Json json) {
+    final all = Plays.fromJson(json);
+    return ArtistPlays(
+      plays: all.plays,
+      firstPlayed: all.firstPlayed,
+      lastPlayed: all.lastPlayed,
+      top: _list(
+        json['top'] as List<dynamic>? ?? const [],
+        HeardTrack.fromJson,
+      ),
+    );
+  }
+
+  /// The person's own most played of theirs, most first: empty until they
+  /// have played enough of them.
+  final List<HeardTrack> top;
+}
+
+/// A song among those most played: the catalog's track where it has one,
+/// and otherwise only what it is called.
+class HeardSong {
+  const HeardSong({
+    required this.plays,
+    required this.title,
+    required this.artist,
+    this.track,
+    this.recording,
+  });
+
+  factory HeardSong.fromJson(Json json) => HeardSong(
+    plays: json['plays'] as int? ?? 0,
+    title: json['title'] as String? ?? '',
+    artist: json['artist'] as String? ?? '',
+    track: switch (json['track']) {
+      final Json track => ListedTrack.fromJson(track),
+      _ => null,
+    },
+    recording: json['recording'] as String?,
+  );
+
+  final int plays;
+  final String title;
+  final String artist;
+  final ListedTrack? track;
+
+  /// Its MusicBrainz recording, for one the catalog has not got.
+  final String? recording;
+}
+
+/// An artist among those most played.
+class HeardArtist {
+  const HeardArtist({
+    required this.plays,
+    required this.name,
+    this.artistId,
+    this.musicbrainzId,
+  });
+
+  factory HeardArtist.fromJson(Json json) => HeardArtist(
+    plays: json['plays'] as int? ?? 0,
+    name: json['name'] as String? ?? '',
+    artistId: json['artist_id'] as String?,
+    musicbrainzId: json['musicbrainz_id'] as String?,
+  );
+
+  final int plays;
+  final String name;
+  final String? artistId;
+  final String? musicbrainzId;
+}
+
+/// An album among those most played. With neither ID it has no cover and
+/// leads nowhere.
+class HeardAlbum {
+  const HeardAlbum({
+    required this.plays,
+    required this.title,
+    required this.artist,
+    this.albumId,
+    this.releaseGroup,
+  });
+
+  factory HeardAlbum.fromJson(Json json) => HeardAlbum(
+    plays: json['plays'] as int? ?? 0,
+    title: json['title'] as String? ?? '',
+    artist: json['artist'] as String? ?? '',
+    albumId: json['album_id'] as String?,
+    releaseGroup: json['release_group'] as String?,
+  );
+
+  final int plays;
+  final String title;
+  final String artist;
+  final String? albumId;
+  final String? releaseGroup;
+}
+
+/// One bar of the Listening page: a day, or a week, of the window.
+class ListeningBar {
+  const ListeningBar({
+    required this.from,
+    this.days = 1,
+    this.listened = Duration.zero,
+    this.plays = 0,
+    this.album,
+  });
+
+  static ListeningBar? fromJson(Json json) {
+    final from = _day(json['from']);
+    if (from == null) return null;
+    return ListeningBar(
+      from: from,
+      days: json['days'] as int? ?? 1,
+      listened: Duration(milliseconds: json['listened_ms'] as int? ?? 0),
+      plays: json['plays'] as int? ?? 0,
+      album: switch (json['album']) {
+        final Json album => HeardAlbum.fromJson(album),
+        _ => null,
+      },
+    );
+  }
+
+  /// Its first day, as a date.
+  final DateTime from;
+  final int days;
+  final Duration listened;
+  final int plays;
+
+  /// The album most played in it.
+  final HeardAlbum? album;
+}
+
+/// What the signed-in person listened to over the last four weeks or six
+/// months.
+class Listening {
+  const Listening({
+    required this.window,
+    this.from,
+    this.to,
+    this.listened = Duration.zero,
+    this.estimated = false,
+    this.songs = 0,
+    this.artists = 0,
+    this.bars = const [],
+    this.songsTop = const [],
+    this.artistsTop = const [],
+    this.albumsTop = const [],
+  });
+
+  factory Listening.fromJson(Json json) => Listening(
+    window: json['window'] as String? ?? '4w',
+    from: _day(json['from']),
+    to: _day(json['to']),
+    listened: Duration(milliseconds: json['listened_ms'] as int? ?? 0),
+    estimated: json['estimated'] as bool? ?? false,
+    songs: json['songs'] as int? ?? 0,
+    artists: json['artists'] as int? ?? 0,
+    bars: [
+      for (final bar in json['bars'] as List<dynamic>? ?? const [])
+        if (bar is Json) ?ListeningBar.fromJson(bar),
+    ],
+    songsTop: _list(
+      json['songs_top'] as List<dynamic>? ?? const [],
+      HeardSong.fromJson,
+    ),
+    artistsTop: _list(
+      json['artists_top'] as List<dynamic>? ?? const [],
+      HeardArtist.fromJson,
+    ),
+    albumsTop: _list(
+      json['albums_top'] as List<dynamic>? ?? const [],
+      HeardAlbum.fromJson,
+    ),
+  );
+
+  /// `4w` or `6m`.
+  final String window;
+  final DateTime? from;
+  final DateTime? to;
+  final Duration listened;
+
+  /// Whether some of [listened] is a guess, as for plays brought in from a
+  /// service that does not say how long each lasted.
+  final bool estimated;
+  final int songs;
+  final int artists;
+  final List<ListeningBar> bars;
+  final List<HeardSong> songsTop;
+  final List<HeardArtist> artistsTop;
+  final List<HeardAlbum> albumsTop;
+
+  /// Whether nothing at all was played in it.
+  bool get isEmpty => bars.every((bar) => bar.plays == 0) && songsTop.isEmpty;
+}
+
+/// What one bar of the Listening page holds: a day's listening, or a
+/// week's.
+class ListeningSpan {
+  const ListeningSpan({
+    required this.from,
+    this.days = 1,
+    this.listened = Duration.zero,
+    this.estimated = false,
+    this.plays = 0,
+    this.albums = const [],
+  });
+
+  static ListeningSpan? fromJson(Json json) {
+    final from = _day(json['from']);
+    if (from == null) return null;
+    return ListeningSpan(
+      from: from,
+      days: json['days'] as int? ?? 1,
+      listened: Duration(milliseconds: json['listened_ms'] as int? ?? 0),
+      estimated: json['estimated'] as bool? ?? false,
+      plays: json['plays'] as int? ?? 0,
+      albums: _list(
+        json['albums'] as List<dynamic>? ?? const [],
+        HeardAlbum.fromJson,
+      ),
+    );
+  }
+
+  final DateTime from;
+  final int days;
+  final Duration listened;
+  final bool estimated;
+  final int plays;
+  final List<HeardAlbum> albums;
+}
+
+/// A song as it was lately played, with when.
+class RecentPlay {
+  const RecentPlay({required this.listed, required this.playedAt});
+
+  factory RecentPlay.fromJson(Json json) => RecentPlay(
+    listed: ListedTrack.fromJson(json),
+    playedAt:
+        _moment(json['played_at']) ??
+        DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+  );
+
+  final ListedTrack listed;
+  final DateTime playedAt;
 }
 
 /// An export of another service that was brought in, as the server has it.

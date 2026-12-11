@@ -769,10 +769,23 @@ void main() {
       await pumpApp(tester, size);
       await tester.tap(_account);
       await tester.pumpAndSettle();
-      for (final item in ['Devices', 'Upgrades', 'Settings', 'Sign out']) {
+      // With everything a server can offer an administrator in it, its
+      // rows are a little shorter, so the last is still above the gesture
+      // bar.
+      for (final item in [
+        'Devices',
+        'Upgrades',
+        'Listening',
+        'Settings',
+        'Sign out',
+      ]) {
         final rect = tester.getRect(find.text(item).last);
         expect(rect.top, greaterThanOrEqualTo(0), reason: item);
-        expect(rect.bottom, lessThanOrEqualTo(size.height), reason: item);
+        expect(
+          rect.bottom,
+          lessThanOrEqualTo(size.height - _sideInsets.bottom),
+          reason: item,
+        );
       }
       await tester.tap(find.text('Settings').last);
       await tester.pumpAndSettle();

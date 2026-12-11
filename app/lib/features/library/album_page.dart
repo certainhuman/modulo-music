@@ -10,6 +10,8 @@ import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/upgrade.dart';
+import 'package:modulo/features/listening/heard.dart';
+import 'package:modulo/features/listening/heard_words.dart';
 import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/offline/connection.dart';
@@ -61,6 +63,11 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
   Widget build(BuildContext context) {
     final albumId = widget.albumId;
     final album = ref.watch(albumProvider(albumId));
+    // Whether its rows say how often each was played: once any has been.
+    final played = ref.watch(
+      albumHeardProvider(albumId)
+          .select((heard) => (heard.value?.plays ?? 0) > 0),
+    );
     // Each time an upgrade of one of its tracks ends, that track may have
     // better audio: look again. Upgrades are the server's doing, so there
     // is nothing to follow offline.
@@ -96,12 +103,13 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
             ),
           ],
           data: (album) => [
-            const SliverToBoxAdapter(child: TrackListHeader()),
+            SliverToBoxAdapter(child: TrackListHeader(plays: played)),
             SliverList.list(
               children: rowsByDisc(
                 album.tracks,
                 (entry) => entry.disc,
-                (_, entry) => _TrackTile(album: album, entry: entry),
+                (_, entry) =>
+                    _TrackTile(album: album, entry: entry, plays: played),
               ),
             ),
             SliverToBoxAdapter(
@@ -151,10 +159,20 @@ class _Header extends ConsumerWidget {
           );
     final streaming = ref.watch(canStreamProvider);
     final online = ref.watch(onlineProvider);
+    final heard = ref.watch(albumHeardProvider(albumId)).value;
     return CollectionHeader(
       // There from the start, for the cover that opened the page to
       // land on.
       art: CoverArt(ArtSource.album(albumId)),
+      // How often it was played, once it has been.
+      footnote: heard == null || heard.plays == 0
+          ? null
+          : (_) => Text(
+              heardLately(heard, ref.read(clockProvider)()),
+              style: Theme.of(context).textTheme.bodySmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
       title: album_?.title,
       eyebrow: album_ == null ? null : album_.kind ?? 'Album',
       credits: album_ == null
@@ -352,10 +370,17 @@ class _FetchStatus extends ConsumerWidget {
 }
 
 class _TrackTile extends ConsumerWidget {
-  const _TrackTile({required this.album, required this.entry});
+  const _TrackTile({
+    required this.album,
+    required this.entry,
+    this.plays = false,
+  });
 
   final AlbumDetail album;
   final AlbumTrack entry;
+
+  /// Whether the row says how often the song was played.
+  final bool plays;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -397,6 +422,13 @@ class _TrackTile extends ConsumerWidget {
       ),
     );
     final duration = track.duration;
+    final facts = ref.watch(listeningAvailableProvider);
+    final count = plays
+        ? ref.watch(
+            albumHeardProvider(album.album.id)
+                .select((heard) => heard.value?.tracks[track.id]),
+          )
+        : null;
     final best = track.renditions.firstOrNull;
     final availability = switch (best) {
       _ when saved => Availability.downloaded,
@@ -464,6 +496,12 @@ class _TrackTile extends ConsumerWidget {
       progress: upgradeMark == null ? null : rowUpgradeProgress(upgrade!),
       duration: duration == null ? null : formatDuration(duration),
       favorite: FavoriteButton(track: listed),
+      // Nothing for a song never played.
+      plays: plays ? (count == null ? '' : counted(count)) : null,
+      // On a phone its menu is headed with its cover and how often it was
+      // played, where the server says.
+      menuArt: facts ? ArtSource.album(album.album.id) : null,
+      menuDetail: facts ? SongHeardLine(trackId: track.id) : null,
       menu: TrackMenu(track: listed, onAlbum: true),
       contextMenu: (context) =>
           TrackMenu.entries(context, ref, listed, onAlbum: true),

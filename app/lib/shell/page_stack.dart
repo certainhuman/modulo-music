@@ -10,6 +10,7 @@ import 'package:modulo/features/imports/imports_page.dart';
 import 'package:modulo/features/library/album_page.dart';
 import 'package:modulo/features/library/favorites_view.dart';
 import 'package:modulo/features/library/playlists_view.dart';
+import 'package:modulo/features/listening/listening_page.dart';
 import 'package:modulo/features/search/album_preview_page.dart';
 import 'package:modulo/features/search/search.dart';
 import 'package:modulo/features/search/search_page.dart';
@@ -155,6 +156,18 @@ final class ImportsPlace extends Place {
 
   @override
   int get hashCode => (ImportsPlace).hashCode;
+}
+
+/// What the signed-in person has listened to lately: the last four weeks
+/// or six months.
+final class ListeningPlace extends Place {
+  const ListeningPlace();
+
+  @override
+  bool operator ==(Object other) => other is ListeningPlace;
+
+  @override
+  int get hashCode => (ListeningPlace).hashCode;
 }
 
 /// An album or a playlist on YouTube Music that a search found, looked at
@@ -937,6 +950,7 @@ class PlaceView extends StatelessWidget {
     UpgradesPlace() => const UpgradesPage(),
     SharedLinksPlace() => const SharedLinksPage(),
     ImportsPlace() => const ImportsPage(),
+    ListeningPlace() => const ListeningPage(),
   };
 }
 

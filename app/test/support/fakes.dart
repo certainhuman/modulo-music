@@ -847,6 +847,48 @@ class FakeServer {
   /// Whether the server brings in other services' exports.
   bool importsAvailable = true;
 
+  /// Whether the server says how often things were played, and what was
+  /// listened to lately. Older ones do not.
+  bool listeningAvailable = true;
+
+  /// What the Listening page is answered with, by window, `4w` or `6m`. A
+  /// window nothing was given for is one in which nothing was played.
+  final listeningWindows = <String, Map<String, dynamic>>{};
+
+  /// What one bar of it holds, by its first day and how many days it is
+  /// of, as `2027-08-13/1`. A bar nothing was given for holds what the
+  /// window says of it, and the album played most in it.
+  final listeningSpans = <String, Map<String, dynamic>>{};
+
+  /// What was asked of the Listening page, in order: its windows and its
+  /// bars, each with the clock's offset it gave.
+  final listeningAsked = <Uri>[];
+
+  /// How often the tracks [ids] were played together, and when first and
+  /// last, from the [plays] reported.
+  Map<String, dynamic> _heard(Iterable<String> ids) {
+    final wanted = ids.toSet();
+    final times = [
+      for (final play in plays)
+        if (wanted.contains(play['track_id'])) play['played_at'] as int,
+    ]..sort();
+    return {
+      'plays': times.length,
+      'first_played': times.firstOrNull,
+      'last_played': times.lastOrNull,
+    };
+  }
+
+  /// How often each track was played, from the [plays] reported.
+  Map<String, int> get _playsByTrack {
+    final counts = <String, int>{};
+    for (final play in plays) {
+      final id = play['track_id'] as String;
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+    return counts;
+  }
+
   /// The exports brought in, oldest first, each with what was sent of it.
   final broughtIn = <FakeImport>[];
 
@@ -1334,8 +1376,17 @@ class FakeServer {
         final offset = int.parse(query['offset'] ?? '0');
         final limit = int.parse(query['limit'] ?? '100').clamp(1, 500);
         songPagesAsked.add(request.url);
+        // Ordered by plays, each says how many, where the server counts.
+        final counts = order == 'plays' && listeningAvailable
+            ? _playsByTrack
+            : null;
         return _json({
-          'items': found.skip(offset).take(limit).toList(),
+          'items': [
+            for (final song in found.skip(offset).take(limit))
+              counts == null
+                  ? song
+                  : {...song, 'plays': counts[song['id']] ?? 0},
+          ],
           'offset': offset,
           'total': found.length,
           'library_total': all.length,
@@ -3101,6 +3152,105 @@ class FakeServer {
           if (songPagesAvailable) 'song_pages': true,
           if (topSongsAvailable) 'top_songs': true,
           if (importsAvailable) 'imports': true,
+          if (listeningAvailable) 'listening': true,
+        });
+      case ('GET', ['api', 'v1', 'catalog', 'tracks', final id, 'heard'])
+          when listeningAvailable:
+        return _listed(id) == null
+            ? _error(404, 'not_found', 'no such track')
+            : _json(_heard([id]));
+      case ('GET', ['api', 'v1', 'catalog', 'albums', final id, 'heard'])
+          when listeningAvailable:
+        final album = _album(id);
+        if (album == null) return _error(404, 'not_found', 'no such album');
+        final ids = [
+          for (final track in album['tracks'] as List<dynamic>)
+            (track as Map<String, dynamic>)['id'] as String,
+        ];
+        final counts = _playsByTrack;
+        return _json({
+          ..._heard(ids),
+          'tracks': [
+            for (final id in ids)
+              if (counts[id] case final count?)
+                {'track_id': id, 'plays': count},
+          ],
+        });
+      case ('GET', ['api', 'v1', 'catalog', 'artists', final id, 'heard'])
+          when listeningAvailable:
+        // Their songs among those played, most played first, then as
+        // they were first played.
+        final theirs = <(Map<String, dynamic>, int)>[
+          for (final MapEntry(:key, :value) in _playsByTrack.entries)
+            if (_listed(key) case final listed?)
+              if ((listed['artists'] as List<dynamic>).any(
+                (credit) => (credit as Map<String, dynamic>)['artist_id'] == id,
+              ))
+                (listed, value),
+        ]..sort((a, b) => b.$2.compareTo(a.$2));
+        return _json({
+          ..._heard([for (final (listed, _) in theirs) listed['id'] as String]),
+          // None until five different songs of theirs were played.
+          'top': [
+            if (theirs.length >= 5)
+              for (final (listed, count) in theirs.take(5))
+                {...listed, 'plays': count},
+          ],
+        });
+      case ('GET', ['api', 'v1', 'me', 'listening']) when listeningAvailable:
+        listeningAsked.add(request.url);
+        final window = request.url.queryParameters['window'] ?? '4w';
+        return _json(
+          listeningWindows[window] ??
+              {
+                'window': window,
+                'listened_ms': 0,
+                'estimated': false,
+                'songs': 0,
+                'artists': 0,
+                'bars': <dynamic>[],
+                'songs_top': <dynamic>[],
+                'artists_top': <dynamic>[],
+                'albums_top': <dynamic>[],
+              },
+        );
+      case ('GET', ['api', 'v1', 'me', 'listening', 'days', final day])
+          when listeningAvailable:
+        listeningAsked.add(request.url);
+        final days = request.url.queryParameters['days'] ?? '1';
+        // Where nothing more was given of it, what its bar says.
+        final bar = [
+          for (final window in listeningWindows.values)
+            for (final bar in window['bars'] as List<dynamic>)
+              if (bar case {'from': final String from, 'days': final int of}
+                  when from == day && '$of' == days)
+                bar as Map<String, dynamic>,
+        ].firstOrNull;
+        return _json(
+          listeningSpans['$day/$days'] ??
+              {
+                'from': day,
+                'days': int.parse(days),
+                'listened_ms': bar?['listened_ms'] ?? 0,
+                'estimated': false,
+                'plays': bar?['plays'] ?? 0,
+                'albums': [?bar?['album']],
+              },
+        );
+      case ('GET', ['api', 'v1', 'plays', 'recent']):
+        final limit =
+            int.tryParse(request.url.queryParameters['limit'] ?? '') ?? 50;
+        // Newest first; of two at once, the one reported later.
+        final newest = [...plays.reversed]
+          ..sort(
+            (a, b) => (b['played_at'] as int).compareTo(a['played_at'] as int),
+          );
+        return _json({
+          'items': [
+            for (final play in newest)
+              if (_listed(play['track_id'] as String) case final listed?)
+                {...listed, 'played_at': play['played_at']},
+          ].take(limit).toList(),
         });
       case ('POST', ['api', 'v1', 'listen', 'link']):
         linksListened.add(body);

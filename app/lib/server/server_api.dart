@@ -280,6 +280,61 @@ class ServerApi {
   Future<void> removeImport(String id) =>
       _send('DELETE', ['api', 'v1', 'me', 'imports', id]);
 
+  /// How often the signed-in person played a track, and when first and
+  /// last.
+  Future<Plays> trackHeard(String trackId) async => Plays.fromJson(
+    await _get(['api', 'v1', 'catalog', 'tracks', trackId, 'heard']),
+  );
+
+  /// The same of an album's songs, together and each.
+  Future<AlbumPlays> albumHeard(String albumId) async => AlbumPlays.fromJson(
+    await _get(['api', 'v1', 'catalog', 'albums', albumId, 'heard']),
+  );
+
+  /// The same of an artist's songs, with the person's most played of them.
+  Future<ArtistPlays> artistHeard(String artistId) async =>
+      ArtistPlays.fromJson(
+        await _get(['api', 'v1', 'catalog', 'artists', artistId, 'heard']),
+      );
+
+  /// What the signed-in person listened to over [window], `4w` or `6m`,
+  /// by their own days: [utcOffset] is how far this device's clock is from
+  /// UTC, for plays that do not say theirs.
+  Future<Listening> listening(
+    String window, {
+    required Duration utcOffset,
+  }) async => Listening.fromJson(
+    await _get(
+      ['api', 'v1', 'me', 'listening'],
+      query: {'window': window, 'utc_offset_min': '${utcOffset.inMinutes}'},
+    ),
+  );
+
+  /// What one bar of that holds: the [days] from [from], given as
+  /// `YYYY-MM-DD`. `null` where the server's answer names no day.
+  Future<ListeningSpan?> listeningSpan(
+    String from, {
+    int days = 1,
+    required Duration utcOffset,
+  }) async => ListeningSpan.fromJson(
+    await _get(
+      ['api', 'v1', 'me', 'listening', 'days', from],
+      query: {'days': '$days', 'utc_offset_min': '${utcOffset.inMinutes}'},
+    ),
+  );
+
+  /// What the signed-in person played most lately, newest first.
+  Future<List<RecentPlay>> recentPlays({int limit = 50}) async {
+    final answer = await _get(
+      ['api', 'v1', 'plays', 'recent'],
+      query: {'limit': '$limit'},
+    );
+    return [
+      for (final item in answer['items'] as List<dynamic>? ?? const [])
+        RecentPlay.fromJson(item as Json),
+    ];
+  }
+
   /// Changes the signed-in account's password. The server signs it out on
   /// every other device.
   Future<void> changePassword({

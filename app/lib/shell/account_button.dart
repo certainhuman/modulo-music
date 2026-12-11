@@ -5,6 +5,8 @@ import 'package:modulo/auth/sign_out.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/imports/imports.dart';
 import 'package:modulo/features/imports/imports_page.dart';
+import 'package:modulo/features/listening/heard.dart';
+import 'package:modulo/features/listening/listening_page.dart';
 import 'package:modulo/features/upgrades/upgrade_words.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/features/upgrades/upgrades_status.dart';
@@ -57,6 +59,7 @@ class AccountButton extends ConsumerWidget {
     // A desktop has the devices and the party by its player at all times.
     final desktop = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
     final canImport = ref.watch(canImportProvider);
+    final listening = ref.watch(listeningAvailableProvider);
     return MoreButton(
       tooltip: 'Account',
       // So that someone made an administrator, or no longer one, is soon
@@ -101,6 +104,13 @@ class AccountButton extends ConsumerWidget {
                 _ => null,
               },
         ),
+        // What they listened to lately, where the server says.
+        if (listening)
+          MenuAction(
+            'Listening',
+            () => openListening(ref),
+            icon: Icons.headphones_outlined,
+          ),
         MenuAction(
           'Shared links',
           () => openSharedLinks(ref),

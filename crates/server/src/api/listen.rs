@@ -252,6 +252,12 @@ pub struct Capabilities {
     /// Whether what a person played and kept on another service can be
     /// brought in, under `/me/imports`.
     imports: bool,
+    /// Whether the server says how often the asker has played a song, an
+    /// album or an artist (`.../heard`), and what the last weeks held
+    /// (`GET /me/listening`).
+    listening: bool,
+    /// Whether a year can be looked back at, under `/me/years`.
+    years: bool,
 }
 
 pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
@@ -265,5 +271,7 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
         top_songs: true,
         play_details: true,
         imports: true,
+        listening: true,
+        years: true,
     })
 }

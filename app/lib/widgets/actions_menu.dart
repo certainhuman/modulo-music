@@ -697,15 +697,34 @@ class _PhoneMenu extends StatelessWidget {
   /// On a short screen: shorter rows, thinner lines, and no handle.
   final bool short;
 
+  /// How short a row may be made on a short screen, so that every row is
+  /// on screen at once: as short as a desktop menu's.
+  static const _shortestRow = DesktopMenu.rowHeight;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     final subject = this.subject;
-    final rows = <Widget>[];
+    // Each made once it is known how tall a row is.
+    final rows = <Widget Function(double height)>[];
+    // The menu's own heading, where it is not of something: over its rows,
+    // and staying there as they scroll.
+    Widget? heading;
+    // How many rows there are to press, and how much the lines between
+    // them take.
+    var count = 0;
+    var lines = 0.0;
     var divide = false;
     final icons = items.any(DesktopMenu._hasIcon);
-    Widget row({
+    final line = short ? 1.0 : Space.sm + 1;
+    void divider() {
+      lines += line;
+      rows.add((_) => Divider(height: line));
+    }
+
+    Widget row(
+      double height, {
       required String label,
       required IconData? icon,
       required VoidCallback? onTap,
@@ -713,7 +732,7 @@ class _PhoneMenu extends StatelessWidget {
     }) => InkWell(
       onTap: onTap,
       child: SizedBox(
-        height: short ? 40 : 48,
+        height: height,
         child: Row(
           children: [
             const SizedBox(width: Space.xl),
@@ -742,22 +761,20 @@ class _PhoneMenu extends StatelessWidget {
     for (final entry in items) {
       switch (entry) {
         case MenuDivider():
-          divide = rows.isNotEmpty;
+          divide = rows.isNotEmpty || heading != null;
         case MenuHeading(:final label, :final mark):
-          if (subject == null && rows.isEmpty) {
-            rows.add(
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  Space.xl,
-                  0,
-                  Space.xl,
-                  Space.sm,
-                ),
-                child: _HeadingText(
-                  label,
-                  mark,
-                  style: theme.textTheme.titleSmall,
-                ),
+          if (subject == null && rows.isEmpty && heading == null) {
+            heading = Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Space.xl,
+                0,
+                Space.xl,
+                Space.sm,
+              ),
+              child: _HeadingText(
+                label,
+                mark,
+                style: theme.textTheme.titleSmall,
               ),
             );
             divide = true;
@@ -769,10 +786,12 @@ class _PhoneMenu extends StatelessWidget {
           :final enabled,
           :final brief,
         ):
-          if (divide) rows.add(Divider(height: short ? 1 : Space.sm + 1));
+          if (divide) divider();
           divide = false;
+          count++;
           rows.add(
-            row(
+            (height) => row(
+              height,
               label: label,
               icon: icon,
               onTap: enabled ? () => Navigator.of(context).pop(run) : null,
@@ -780,10 +799,12 @@ class _PhoneMenu extends StatelessWidget {
             ),
           );
         case MenuChooser(:final label, :final icon, :final run, :final enabled):
-          if (divide) rows.add(Divider(height: short ? 1 : Space.sm + 1));
+          if (divide) divider();
           divide = false;
+          count++;
           rows.add(
-            row(
+            (height) => row(
+              height,
               label: label,
               icon: icon,
               onTap: enabled ? () => Navigator.of(context).pop(run) : null,
@@ -842,11 +863,30 @@ class _PhoneMenu extends StatelessWidget {
             ),
             const Divider(height: 1),
           ],
+          ?heading,
           Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              padding: const EdgeInsets.only(bottom: Space.sm),
-              children: rows,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                var height = short ? 40.0 : 48.0;
+                var foot = Space.sm;
+                // On a short screen, where the rows as they are would not
+                // all be on screen and a little shorter they would, they
+                // are that much shorter: an account menu with everything
+                // in it, on a phone on its side. A longer menu still keeps
+                // its rows and scrolls.
+                if (short && count > 0 && constraints.maxHeight.isFinite) {
+                  final fitted = (constraints.maxHeight - lines) / count;
+                  if (fitted < height && fitted >= _shortestRow) {
+                    height = fitted;
+                    foot = 0;
+                  }
+                }
+                return ListView(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.only(bottom: foot),
+                  children: [for (final row in rows) row(height)],
+                );
+              },
             ),
           ),
         ],

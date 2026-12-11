@@ -123,6 +123,10 @@ struct Found {
     recording: Option<Uuid>,
     /// The credited artist its artist is, by MusicBrainz's ID.
     artist: Option<Uuid>,
+    /// The album MusicBrainz has it on, by its release group, and that
+    /// album's title.
+    release_group: Option<Uuid>,
+    album: Option<String>,
     /// Its names, learned from reading its page, for a song that came with
     /// only its ID.
     title: Option<String>,
@@ -276,6 +280,8 @@ impl Importer {
                 found.track = Some(import::import_recording(&self.db, chosen.recording).await?);
                 found.recording = Some(chosen.recording.id);
                 found.artist = Some(chosen.artist);
+                (found.release_group, found.album) =
+                    import::best_album(&chosen.recording.releases).unzip();
             }
             if found.recording.is_none()
                 && let Some(chosen) = matching::choose_recording(named, &answer, Rule::Lenient)
@@ -284,6 +290,8 @@ impl Importer {
                 // nothing by it.
                 found.recording = Some(chosen.recording.id);
                 found.artist = Some(chosen.artist);
+                (found.release_group, found.album) =
+                    import::best_album(&chosen.recording.releases).unzip();
             }
             if listed && found.track.is_none() {
                 found.track = self.youtube_music_song(named).await?;
@@ -305,7 +313,9 @@ impl Importer {
                  list_tried = MAX(list_tried, ?5),
                  tried_at = ?6,
                  title = COALESCE(title, ?7),
-                 artist = COALESCE(artist, ?8)
+                 artist = COALESCE(artist, ?8),
+                 mb_release_group_id = COALESCE(?10, mb_release_group_id),
+                 album = COALESCE(album, ?11)
              WHERE id = ?9",
         )
         .bind(found.track)
@@ -317,6 +327,8 @@ impl Importer {
         .bind(found.title)
         .bind(found.by)
         .bind(song.id)
+        .bind(found.release_group)
+        .bind(found.album)
         .execute(&self.db)
         .await?;
         Ok(())

@@ -10,6 +10,7 @@ import 'package:modulo/features/imports/export_reader.dart';
 import 'package:modulo/features/imports/imports.dart';
 import 'package:modulo/features/imports/imports_page.dart';
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/widgets/format.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';

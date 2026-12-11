@@ -149,6 +149,11 @@ class TrackRow extends StatefulWidget {
     this.busyLabel,
     this.album,
     this.wideSubtitle,
+    this.plays,
+    this.orderedByPlays = false,
+    this.endIsCount = false,
+    this.menuArt,
+    this.menuDetail,
   });
 
   final String title;
@@ -213,8 +218,34 @@ class TrackRow extends StatefulWidget {
   /// The subtitle when [album] has a column: who made it, without the album.
   final Widget? wideSubtitle;
 
-  /// The width from which [album] has a column.
+  /// How often the person played it, as a column of its own on a wide
+  /// screen, under [TrackListHeader]'s "Plays": empty for a song never
+  /// played, and `null` where the list has no such column.
+  final String? plays;
+
+  /// Whether the list it is in is ordered by [plays]: they are then what
+  /// the list is about, and set in the color of its names rather than the
+  /// quiet gray they have beside an album's songs.
+  final bool orderedByPlays;
+
+  /// Whether what stands where its length would, [duration], is a count
+  /// the list is about, as of plays among someone's most played: set in
+  /// the color of its name rather than the gray of a length.
+  final bool endIsCount;
+
+  /// The cover its menu is headed with on a phone, for a row that starts
+  /// with a number rather than a cover.
+  final ArtSource? menuArt;
+
+  /// What its menu says under its name on a phone, after [subtitle]: how
+  /// often it was played.
+  final Widget? menuDetail;
+
+  /// The width from which [album] and [plays] have a column.
   static const columnsFrom = 900.0;
+
+  /// How wide the [plays] column is.
+  static const playsWidth = 56.0;
 
   /// The album column's share of a row's width.
   static const albumShare = 0.28;
@@ -289,14 +320,24 @@ class _TrackRowState extends State<TrackRow> {
     // Made as a menu opens.
     MenuSubject subject() => MenuSubject(
       title: widget.title,
-      detail: widget.subtitle,
+      detail: switch ((widget.subtitle, widget.menuDetail)) {
+        (final subtitle?, final more?) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [subtitle, more],
+        ),
+        (final subtitle, final more) => subtitle ?? more,
+      },
       art: switch (widget.leading) {
         TrackCover(:final art) => ArtImage(
           source: art,
           size: 44,
           icon: Icons.music_note,
         ),
-        TrackNumber() => null,
+        TrackNumber() => switch (widget.menuArt) {
+          final art? => ArtImage(source: art, size: 44, icon: Icons.music_note),
+          null => null,
+        },
       },
     );
     final openMenu = contextMenu == null
@@ -345,6 +386,12 @@ class _TrackRowState extends State<TrackRow> {
                     widget.album != null &&
                     settledWidth(context, constraints.maxWidth) >=
                         TrackRow.columnsFrom;
+                // Its plays have a column from the same width, whether or
+                // not it has an album's too.
+                final wide =
+                    settledWidth(context, constraints.maxWidth) >=
+                    TrackRow.columnsFrom;
+                final plays = wide ? widget.plays : null;
                 final phone = isPhone(context);
                 final status = widget.status ?? (phone ? null : widget.format);
                 final progress = phone ? null : widget.progress;
@@ -388,10 +435,41 @@ class _TrackRowState extends State<TrackRow> {
                             ),
                           ),
                         ),
+                      if (plays != null)
+                        SizedBox(
+                          width: TrackRow.playsWidth,
+                          child: Text(
+                            plays,
+                            maxLines: 1,
+                            textAlign: TextAlign.end,
+                            style: meta?.copyWith(
+                              color: widget.orderedByPlays && widget.enabled
+                                  ? theme.colorScheme.onSurface
+                                  : colors.textMuted,
+                            ),
+                          ),
+                        ),
                       if (columns)
                         SizedBox(
                           width: TrackListHeader.statusWidth,
                           child: statusText,
+                        )
+                      else if (plays != null)
+                        // At least as wide in every row, so the counts
+                        // before it line up; its words stay by the mark
+                        // they are of, and longer ones have their room.
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minWidth: TrackListHeader.statusWidth,
+                          ),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            widthFactor: 1,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: statusText,
+                            ),
+                          ),
                         )
                       else if (statusText != null)
                         Padding(
@@ -417,7 +495,11 @@ class _TrackRowState extends State<TrackRow> {
                           constraints: const BoxConstraints(minWidth: 40),
                           child: Text(
                             duration,
-                            style: meta,
+                            style: widget.endIsCount && widget.enabled
+                                ? meta?.copyWith(
+                                    color: theme.colorScheme.onSurface,
+                                  )
+                                : meta,
                             textAlign: TextAlign.end,
                           ),
                         ),
@@ -512,17 +594,31 @@ class TrackRowStandIn extends StatelessWidget {
 /// The heads of a track list's columns, on a wide screen: the number, the
 /// title, and how long. Nothing on a narrow one, where the rows say it all.
 class TrackListHeader extends StatelessWidget {
-  const TrackListHeader({super.key, this.album = false, this.handles = false});
+  const TrackListHeader({
+    super.key,
+    this.album = false,
+    this.handles = false,
+    this.plays = false,
+  });
 
   /// Whether the rows under it have an album column and covers, rather
   /// than numbers.
   final bool album;
+
+  /// Whether the rows under it say how often each was played, in a column
+  /// of its own from [TrackRow.columnsFrom].
+  final bool plays;
 
   /// Whether the rows under it have drag handles at their ends.
   final bool handles;
 
   /// The width of a row's status, in columns.
   static const statusWidth = 72.0;
+
+  /// From the end of the plays to the clock over the lengths, in a list of
+  /// numbered rows: the status, the mark with its gap, the heart, and the
+  /// lengths less the clock itself, which stands 12 short of their end.
+  static const _afterPlays = statusWidth + 26 + 40 + 40 - 16 - 12;
 
   @override
   Widget build(BuildContext context) {
@@ -558,8 +654,18 @@ class TrackListHeader extends StatelessWidget {
                         width: width * TrackRow.albumShare,
                         child: Text('Album', style: style),
                       ),
-                      // Over the status and the heart.
-                      const SizedBox(width: statusWidth + 40),
+                      if (plays)
+                        SizedBox(
+                          width: TrackRow.playsWidth,
+                          child: Text(
+                            'Plays',
+                            style: style,
+                            textAlign: TextAlign.end,
+                          ),
+                        ),
+                      // Over the status and the heart, and with the
+                      // plays, which are set to the right, the mark too.
+                      SizedBox(width: statusWidth + 40 + (plays ? 26 : 0)),
                       // Over the lengths, then the menu, and the handles.
                       SizedBox(
                         width: 40,
@@ -571,6 +677,18 @@ class TrackListHeader extends StatelessWidget {
                       ),
                       SizedBox(width: handles ? 80 : 40),
                     ] else ...[
+                      if (plays && width >= TrackRow.columnsFrom) ...[
+                        SizedBox(
+                          width: TrackRow.playsWidth,
+                          child: Text(
+                            'Plays',
+                            style: style,
+                            textAlign: TextAlign.end,
+                          ),
+                        ),
+                        // Over the status, the mark and the heart.
+                        const SizedBox(width: _afterPlays),
+                      ],
                       Icon(
                         Icons.schedule,
                         size: 16,

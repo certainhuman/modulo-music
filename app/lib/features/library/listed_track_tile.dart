@@ -6,6 +6,8 @@ import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/features/library/upgrade.dart';
+import 'package:modulo/features/listening/heard.dart';
+import 'package:modulo/features/listening/heard_words.dart';
 import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
@@ -190,10 +192,18 @@ class TrackMenu extends ConsumerStatefulWidget {
     VoidCallback? leaving,
   }) => queuedSongMenu(context, ref, current, current: true, leaving: leaving);
 
-  /// What the menu of what is playing is of, over it on a phone.
+  /// What the menu of what is playing is of, over it on a phone: with how
+  /// often it was played, where the server says.
   static MenuSubject playingSubject(QueueItem current) => MenuSubject(
     title: current.track.title,
-    detail: Text(current.track.artist),
+    detail: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(current.track.artist),
+        SongHeardLine(trackId: current.track.id),
+      ],
+    ),
     art: ArtImage(source: current.art, size: 44, icon: Icons.music_note),
   );
 
@@ -282,9 +292,26 @@ class ListedTrackTile extends ConsumerWidget {
     this.more = const [],
     this.handle,
     this.theirs,
+    this.plays,
+    this.playsForLength = false,
+    this.albumUnder = false,
   });
 
   final ListedTrack listed;
+
+  /// How often the person played it, where the list it is in says: in a
+  /// column of its own on a wide screen, and on its second line on a
+  /// narrow one.
+  final int? plays;
+
+  /// Whether [plays] stand at the row's end, where its length would, as
+  /// among someone's most played: the row then says nothing else of them.
+  final bool playsForLength;
+
+  /// Whether its album is named on its second line whatever the width,
+  /// and has no column: for rows with [theirs] in a list too narrow for
+  /// columns, as where two lists stand side by side.
+  final bool albumUnder;
 
   /// Plays the list this row is in, from this row.
   final VoidCallback onPlay;
@@ -344,6 +371,23 @@ class ListedTrackTile extends ConsumerWidget {
       ),
       _ => null,
     };
+    // Nothing is said of a song never played.
+    final plays = this.plays == 0 ? null : this.plays;
+    final played = plays == null || playsForLength
+        ? null
+        : [LinkPart(playsWords(plays))];
+    final facts = ref.watch(listeningAvailableProvider);
+    // Its second line: who made it, or on their own page only who else is
+    // on it, then its album; where its plays are said, they stand for its
+    // album, which there is not room for as well.
+    final under = joinParts([
+      featured ?? creditParts(track.artists, printed: track.artist),
+      if (played != null)
+        played
+      else if (featured == null || albumUnder)
+        if (listed.albumLink case (final title, final place)?)
+          [LinkPart(title, place)],
+    ]);
 
     return TrackRow(
       enabled: saved || (online && (track.isPlayable || streaming)),
@@ -351,22 +395,13 @@ class ListedTrackTile extends ConsumerWidget {
       playing: isCurrent && playing,
       leading: TrackCover(listed.art),
       title: track.title,
-      subtitle: switch (featured) {
-        null => LinkedText(
-          joinParts([
-            creditParts(track.artists, printed: track.artist),
-            if (listed.albumLink case (final title, final place)?)
-              [LinkPart(title, place)],
-          ]),
-        ),
-        [] => null,
-        _ => LinkedText(featured),
-      },
+      subtitle: under.isEmpty ? null : LinkedText(under),
       // On a wide screen, the album has a column of its own.
       wideSubtitle: featured == null
           ? LinkedText(creditParts(track.artists, printed: track.artist))
           : null,
       album: switch (listed.albumLink) {
+        _ when albumUnder => null,
         (final title, final place)? => LinkedText([
           LinkPart(title, place),
         ], maxLines: 1),
@@ -376,8 +411,17 @@ class ListedTrackTile extends ConsumerWidget {
       availability: availability,
       mark: upgradeMark,
       progress: upgradeMark == null ? null : rowUpgradeProgress(mine!.status),
-      duration: duration == null ? null : formatDuration(duration),
+      duration: switch (plays) {
+        final plays? when playsForLength => counted(plays),
+        _ => duration == null ? null : formatDuration(duration),
+      },
+      endIsCount: plays != null && playsForLength,
+      orderedByPlays: true,
       favorite: FavoriteButton(track: listed),
+      plays: this.plays == null || playsForLength
+          ? null
+          : (plays == null ? '' : counted(plays)),
+      menuDetail: facts ? SongHeardLine(trackId: track.id) : null,
       menu: TrackMenu(track: listed, more: more),
       contextMenu: (context) =>
           TrackMenu.entries(context, ref, listed, more: more),

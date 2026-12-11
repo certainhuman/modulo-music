@@ -445,6 +445,8 @@ async fn the_server_says_whether_it_can_stream() {
             "top_songs": true,
             "play_details": true,
             "imports": true,
+            "listening": true,
+            "years": true,
         })
     );
 
@@ -460,6 +462,8 @@ async fn the_server_says_whether_it_can_stream() {
             "top_songs": true,
             "play_details": true,
             "imports": true,
+            "listening": true,
+            "years": true,
         })
     );
 }

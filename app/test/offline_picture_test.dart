@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/home/shortcuts.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/offline/outbox.dart';
+import 'package:modulo/playback/list_play_button.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/offline_banner.dart';
 import 'package:modulo/shell/sidebar.dart';
@@ -76,6 +77,19 @@ void main() {
         expect(_row(tester, 'Night Drive').enabled, isFalse);
         expect(_whyGrayed, findsOneWidget);
         expect(_rawError, findsNothing);
+        // With none of it here, there is nothing to play or shuffle.
+        expect(
+          tester
+              .widget<IconButton>(
+                find.widgetWithIcon(IconButton, Icons.shuffle).first,
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<ListPlayButton>(find.byType(ListPlayButton)).onPlay,
+          isNull,
+        );
 
         // After going away and coming back, the same.
         await _back(tester);

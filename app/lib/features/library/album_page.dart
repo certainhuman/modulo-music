@@ -179,6 +179,17 @@ class _Header extends ConsumerWidget {
           );
     final streaming = ref.watch(canStreamProvider);
     final online = ref.watch(onlineProvider);
+    // Without the server, there is something to play only if a song of it
+    // is on this device.
+    final canPlay =
+        detail == null ||
+        ref.watch(
+          playableNowProvider.select(
+            (playable) => playable.anyOf([
+              for (final entry in detail.tracks) entry.track.id,
+            ]),
+          ),
+        );
     final removing = ref.watch(
       downloadsProvider.select(
         (downloads) => downloads.removing.contains(Downloads.albumKey(albumId)),
@@ -220,10 +231,13 @@ class _Header extends ConsumerWidget {
                   musicbrainzId: detail.album.musicbrainzId,
                 ),
               ),
-              onPlay: () => playAlbum(context, ref, detail.album),
+              onPlay: canPlay
+                  ? () => playAlbum(context, ref, detail.album)
+                  : null,
             ),
-            onShuffle: () =>
-                playAlbum(context, ref, detail.album, shuffle: true),
+            onShuffle: canPlay
+                ? () => playAlbum(context, ref, detail.album, shuffle: true)
+                : null,
             save: _Saved(album: detail.album),
             // Removed offline, it can be undone for a moment, here.
             download: removing

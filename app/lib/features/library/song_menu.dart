@@ -89,6 +89,7 @@ Playable songPlayable(
   QueueItem item, {
   String? trackId,
   FutureOr<List<QueueItem>> Function()? items,
+  FutureOr<List<QueueItem>> Function()? queued,
 }) {
   final known = trackId ?? (item.isUpcoming ? null : item.track.id);
   return Playable(
@@ -102,6 +103,7 @@ Playable songPlayable(
       _ => null,
     },
     radioFirst: item,
+    queued: queued,
   );
 }
 

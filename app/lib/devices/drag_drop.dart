@@ -52,6 +52,7 @@ class Playable {
     this.playlistId,
     this.picture,
     this.current = false,
+    this.queued,
   });
 
   /// A song of the library or of a playlist.
@@ -163,7 +164,41 @@ class Playable {
 
   /// Whether it is what the player has.
   final bool current;
+
+  /// Its songs as a queue takes them at once, where that is not [items]: a
+  /// song found in a search goes in as one to be streamed, made ready as it
+  /// comes up, rather than once the server has made it ready.
+  final FutureOr<List<QueueItem>> Function()? queued;
+
+  /// Its songs for a queue, fetched once, from when it is picked up (see
+  /// [warm]): where it is dropped need not wait for them.
+  Future<List<QueueItem>> forQueue() =>
+      _fetched[this] ??= _fetch(queued ?? items);
+
+  /// Its songs to play now, or to keep in a playlist: [items], made ready
+  /// where a queue would take them as they are.
+  Future<List<QueueItem>> forPlaying() =>
+      queued == null ? forQueue() : Future.sync(items);
+
+  /// Starts fetching its songs for a queue, as it is picked up.
+  void warm() =>
+      unawaited(forQueue().then<void>((_) {}, onError: (Object _) {}));
+
+  Future<List<QueueItem>> _fetch(FutureOr<List<QueueItem>> Function() get) {
+    final fetching = Future.sync(get);
+    // Not kept where it failed: the next drop asks again.
+    fetching.then<void>(
+      (_) {},
+      onError: (Object _) {
+        if (identical(_fetched[this], fetching)) _fetched[this] = null;
+      },
+    );
+    return fetching;
+  }
 }
+
+/// The songs of each [Playable] for a queue, once fetched.
+final _fetched = Expando<Future<List<QueueItem>>>('songs');
 
 /// What is being dragged, if anything: while it is, the player bar holds
 /// the devices it can go to, Radio and Playlist, and what is pinned in the
@@ -728,18 +763,26 @@ VoidCallback? get dropOnEnter => _trip?.enter;
 void sayDropped(ProviderReader read, String text, {void Function()? undo}) =>
     read(dropNoticeProvider.notifier).say(text, undo: undo);
 
-/// The songs of [playable], or `null` where they could not be had, which
-/// is said.
+/// The songs of [playable], for a queue where [queue], or `null` where
+/// they could not be had, which is said. Where they take a moment, that
+/// they are coming is said at once.
 Future<List<QueueItem>?> _itemsOf(
   ProviderReader read,
-  Playable playable,
-) async {
+  Playable playable, {
+  required bool queue,
+}) async {
+  final slow = Timer(
+    const Duration(milliseconds: 300),
+    () => sayDropped(read, 'Getting "${playable.title}"…'),
+  );
   try {
-    final items = await playable.items();
+    final items = await (queue ? playable.forQueue() : playable.forPlaying());
     return items.isEmpty ? null : items;
   } on ServerException catch (error) {
     sayDropped(read, error.message);
     return null;
+  } finally {
+    slow.cancel();
   }
 }
 
@@ -750,7 +793,7 @@ Future<void> dropIntoQueue(
   RoomDevice device,
   int index,
 ) async {
-  final items = await _itemsOf(read, playable);
+  final items = await _itemsOf(read, playable, queue: true);
   if (items == null) return;
   if (device.here) {
     await read(playbackProvider.notifier)
@@ -776,7 +819,7 @@ Future<void> dropIntoPlayerQueue(
   Playable playable,
   int index,
 ) async {
-  final items = await _itemsOf(read, playable);
+  final items = await _itemsOf(read, playable, queue: true);
   if (items == null) return;
   await read(playbackProvider.notifier).enqueue(items, next: false, at: index);
   sayDropped(read, 'Put "${playable.title}" in the queue');
@@ -788,7 +831,7 @@ Future<void> dropOnPlaylist(
   Playable playable,
   Playlist playlist,
 ) async {
-  final items = await _itemsOf(read, playable);
+  final items = await _itemsOf(read, playable, queue: false);
   if (items == null) return;
   try {
     await read(playlistEditorProvider)
@@ -810,7 +853,7 @@ Future<void> dropOnNewPlaylist(
   Playable playable,
   String name,
 ) async {
-  final items = await _itemsOf(read, playable);
+  final items = await _itemsOf(read, playable, queue: false);
   if (items == null) return;
   try {
     final editor = read(playlistEditorProvider);
@@ -918,15 +961,17 @@ Future<void> dropOnDevice(
     }
     return;
   }
+  // Added to its queue, it goes in as a queue takes it, at once.
+  final shift = HardwareKeyboard.instance.isShiftPressed;
   final List<QueueItem> items;
   try {
-    items = await playable.items();
+    items = await (shift ? playable.forQueue() : playable.forPlaying());
   } on ServerException catch (error) {
     say(error.message);
     return;
   }
   if (items.isEmpty) return;
-  if (HardwareKeyboard.instance.isShiftPressed) {
+  if (shift) {
     if (device.here) {
       await controller.enqueue(items, next: false, here: true);
     } else {
@@ -978,6 +1023,8 @@ class _PlayableDragState extends ConsumerState<PlayableDrag> {
       reduced: Motion.reduced(context),
     );
     ref.read(draggingProvider.notifier).start(widget.playable);
+    // Wherever it goes, its songs are on their way.
+    widget.playable.warm();
   }
 
   @override

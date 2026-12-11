@@ -558,6 +558,9 @@ class _TrackTile extends ConsumerWidget {
                     .read(playbackProvider.notifier)
                     .readyFound(track),
               ],
+              // Into a queue at once, made ready as it comes up there, as
+              // the rest of an album played from a search is.
+              queued: () => [item],
             )
           : null,
       current: isCurrent,

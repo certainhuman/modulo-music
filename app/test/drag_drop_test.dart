@@ -601,6 +601,42 @@ void main() {
       await tester.pump(_noticeGone);
     });
 
+    testWidgets('a song found in a search goes into Up next at once, to be '
+        'made ready as it comes up', (tester) async {
+      final server = FakeServer()..streamingAvailable = true;
+      await pumpApp(tester, desktop, server: server);
+      await _playOkComputer(tester);
+      await _search(tester, 'karma police', kind: 'Songs');
+      PlaybackState state() => _container(tester).read(playbackProvider);
+      final at = state().index;
+
+      final gesture = await _pickUp(
+        tester,
+        find.descendant(
+          of: _result('Pierce the Veil · on The Jaws of Life · 4:28'),
+          matching: find.text('Karma Police'),
+        ),
+      );
+      await gesture.moveTo(tester.getCenter(find.text('UP NEXT')));
+      await tester.pumpAndSettle();
+      final playing = find.descendant(
+        of: find.byType(UpNextRail),
+        matching: find.text('Paranoid Android'),
+      );
+      await gesture.moveTo(tester.getBottomLeft(playing) + const Offset(0, 14));
+      await tester.pump(const Duration(milliseconds: 50));
+      await gesture.up();
+      await tester.pump();
+      // In at once: the server has not been asked to make it ready.
+      final added = state().queue[at + 1];
+      expect(added.track.title, 'Karma Police');
+      expect(added.recording, _karmaPoliceCover);
+      expect(server.readyChecks, isEmpty);
+      expect(server.listens, isEmpty);
+      await tester.pumpAndSettle();
+      await tester.pump(_noticeGone);
+    });
+
     testWidgets('an album found in a search, not in the library, plays on '
         'the device it is dropped on, as its page would play it', (
       tester,
@@ -612,8 +648,8 @@ void main() {
 
       final gesture = await _pickUp(tester, find.text('Pablo Honey').first);
       expect(_inBar(find.text('Playlist')), findsOneWidget);
-      // Not before it is dropped.
-      expect(server.previews, isEmpty);
+      // Fetched as it is picked up, so that where it goes need not wait.
+      expect(server.previews, [pabloHoneyMusicbrainzId]);
       await _over(gesture, tester, 'studio-pc');
       await gesture.up();
       await tester.pumpAndSettle();

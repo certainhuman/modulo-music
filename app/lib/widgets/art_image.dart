@@ -191,19 +191,30 @@ class _ArtImageState extends ConsumerState<ArtImage> {
       _bytes = known.bytes;
       return;
     }
-    // A smaller copy, as a cover in a grid leaves, stands in until this
-    // size comes: a little soft for a moment rather than blank.
-    _bytes = [
-      for (final smaller in const [500, 250])
-        if (smaller < pixels) cache.peek(source, smaller)?.bytes,
-    ].nonNulls.firstOrNull;
+    // Another size, as a cover in a grid leaves, stands in until this size
+    // comes: a little soft for a moment rather than blank.
+    _bytes = cache.peekOtherSize(source, pixels);
+    var loaded = false;
     final loading = cache.load(source, pixels);
     _loading = loading;
     loading.then((bytes) {
+      loaded = true;
       if (mounted && identical(_loading, loading)) {
         setState(() => _bytes = bytes ?? _bytes);
       }
     });
+    // Or one on the device, while the server is asked for this size.
+    if (_bytes == null) {
+      cache.standIn(source, pixels)?.then((bytes) {
+        if (bytes != null &&
+            !loaded &&
+            mounted &&
+            identical(_loading, loading) &&
+            _bytes == null) {
+          setState(() => _bytes = bytes);
+        }
+      });
+    }
   }
 
   /// What shows until the picture is ready: the same picture as it is on
@@ -215,14 +226,11 @@ class _ArtImageState extends ConsumerState<ArtImage> {
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final cache = ref.read(artCacheProvider);
     final pixels = artSizeFor(small * ratio);
-    // As the other shows it: its own size, or a smaller copy standing in
-    // while that comes.
+    // As the other shows it: its own size, or another standing in while
+    // that comes.
     final bytes =
         cache.peek(source, pixels)?.bytes ??
-        [
-          for (final smaller in const [500, 250])
-            if (smaller < pixels) cache.peek(source, smaller)?.bytes,
-        ].nonNulls.firstOrNull;
+        cache.peekOtherSize(source, pixels);
     if (bytes == null) return placeholder;
     return Image(
       // As the other asks for it, which is what makes it ready.

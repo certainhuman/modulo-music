@@ -101,6 +101,9 @@ int artSizeFor(double pixels) => switch (pixels) {
   _ => 1200,
 };
 
+/// Every width [artSizeFor] gives, smallest first.
+const artSizes = [250, 500, 1200];
+
 /// How many bytes of pictures not saved for offline play the device keeps:
 /// 300 MB, and less in a web browser, which holds them in memory (see
 /// `startup_web.dart`).
@@ -130,6 +133,10 @@ class ArtCache {
   /// said it has none of, until the app is next started.
   final _memory = <String, Uint8List?>{};
   final _loading = <String, Future<Uint8List?>>{};
+
+  /// For each picture being loaded, a copy of it at another size on the
+  /// device, if there is one and that size is not: see [standIn].
+  final _standIns = <String, Future<Uint8List?>>{};
   int _keptSinceTrim = 0;
 
   /// Whom to credit for pictures whose licenses ask for it, by key; read
@@ -157,8 +164,26 @@ class ArtCache {
     return (bytes: bytes);
   }
 
+  /// The picture of [source] in memory at another size than [size], to
+  /// stand in for it, or `null` if there is none.
+  Uint8List? peekOtherSize(ArtSource source, int size) {
+    for (final other in _otherSizes(source, size)) {
+      if (peek(source, other)?.bytes case final bytes?) return bytes;
+    }
+    return null;
+  }
+
+  /// While the picture of [source] at [size] is asked of the server, a copy
+  /// of it at another size, from memory or the device, to show until it
+  /// comes. `null`, or a future of `null`, when there is none, or none is
+  /// needed: it was not being loaded, or that size was on the device.
+  Future<Uint8List?>? standIn(ArtSource source, int size) =>
+      _standIns[source.key(size)];
+
   /// The picture of [source], [size] wide, or `null` if there is none or
-  /// it cannot be had now.
+  /// it cannot be had now. Without the server, a copy of it at another
+  /// size on the device is given instead, as a saved album keeps its cover
+  /// at one size only.
   Future<Uint8List?> load(ArtSource source, int size) {
     final known = peek(source, size);
     if (known != null) return SynchronousFuture(known.bytes);
@@ -188,27 +213,75 @@ class ArtCache {
     _ref.read(artVersionsProvider.notifier).bump(source);
   }
 
+  /// The other sizes of [source] that can stand in for it at [size], best
+  /// first: the nearest larger, then the largest smaller.
+  static Iterable<int> _otherSizes(ArtSource source, int size) => [
+    ...artSizes.where((other) => other > size),
+    ...artSizes.reversed.where((other) => other < size),
+  ].where((other) => source.key(other) != source.key(size));
+
+  /// Whether what is on the device under [key] was kept before its picture
+  /// was last forgotten, and not had afresh since.
+  bool _outOfDate(String key) {
+    final forgotten = _forgotten.keys.where(key.startsWith).firstOrNull;
+    return forgotten != null && !_forgotten[forgotten]!.contains(key);
+  }
+
+  /// The picture of [source] at another size than [size], from memory or
+  /// the device, or `null` if there is none.
+  Future<Uint8List?> _otherSize(ArtSource source, int size) async {
+    final era = _era;
+    final store = _ref.read(offlineStoreProvider);
+    for (final other in _otherSizes(source, size)) {
+      final key = source.key(other);
+      if (_memory[key] case final bytes?) return bytes;
+      if (_outOfDate(key)) continue;
+      final stored = await store.readArt(key);
+      if (stored == null) continue;
+      // Remembered at its own size, which it is.
+      if (era == _era) _remember(key, stored);
+      return stored;
+    }
+    return null;
+  }
+
   Future<Uint8List?> _fetch(ArtSource source, int size, String key) async {
+    final standIn = Completer<Uint8List?>();
+    _standIns[key] = standIn.future;
+    try {
+      return await _fetchOrStandIn(source, size, key, standIn);
+    } finally {
+      if (!standIn.isCompleted) standIn.complete(null);
+      _standIns.remove(key);
+    }
+  }
+
+  Future<Uint8List?> _fetchOrStandIn(
+    ArtSource source,
+    int size,
+    String key,
+    Completer<Uint8List?> standIn,
+  ) async {
     final era = _era;
     final store = _ref.read(offlineStoreProvider);
     final forgotten = _forgotten.keys.where(key.startsWith).firstOrNull;
-    final outOfDate =
-        forgotten != null && !_forgotten[forgotten]!.contains(key);
-    final stored = outOfDate ? null : await store.readArt(key);
+    final stored = _outOfDate(key) ? null : await store.readArt(key);
     if (stored != null) {
       if (era == _era) _remember(key, stored);
       return stored;
     }
-    // Without the server there is nothing more to be had for now, but
-    // there may be once it is back, so that is not remembered.
-    if (!_ref.read(onlineProvider)) return null;
+    // Without the server there is nothing more to be had for now than
+    // another size, but there may be once it is back, so that is not
+    // remembered for this one.
+    if (!_ref.read(onlineProvider)) return _otherSize(source, size);
+    standIn.complete(_otherSize(source, size));
     final server = _ref.read(serverApiProvider);
     final Picture? picture;
     try {
       picture = await server.picture(source.url(server, size));
     } on ServerException catch (error) {
       log('Could not get a picture', name: 'modulo.art', error: error);
-      return null;
+      return standIn.future;
     }
     final bytes = picture?.bytes;
     // Signed out or in as someone else meanwhile: what was kept for them
@@ -238,7 +311,14 @@ class ArtCache {
   /// it has been loaded, or `null` if there is none.
   Future<Uri?> fileOf(ArtSource source, int size) async {
     if (await load(source, size) == null) return null;
-    return _ref.read(offlineStoreProvider).artFile(source.key(size));
+    final store = _ref.read(offlineStoreProvider);
+    // Or at another size, which is all there is without the server.
+    for (final other in [size, ..._otherSizes(source, size)]) {
+      final key = source.key(other);
+      if (other != size && _outOfDate(key)) continue;
+      if (await store.artFile(key) case final file?) return file;
+    }
+    return null;
   }
 
   /// Whom to credit for the picture of [source] at [size], once it has
@@ -275,7 +355,8 @@ class ArtCache {
   /// saved for offline play.
   Future<void> keep(ArtSource source, int size) async {
     final bytes = await load(source, size);
-    if (bytes != null) {
+    // Only at its own size: another standing in for it is not kept as it.
+    if (bytes != null && identical(peek(source, size)?.bytes, bytes)) {
       await _ref
           .read(offlineStoreProvider)
           .writeArt(source.key(size), bytes, kept: true);

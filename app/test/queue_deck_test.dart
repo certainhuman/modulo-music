@@ -1,8 +1,9 @@
 // Up next's deck: what plays as a card, what played stacked behind it,
-// fanned out by a tap, lifted by a hold on a phone and spread for a mouse,
-// played from, and carried out of into what is next.
+// brought out as rows by scrolling back, a tap or a wheel, played from, and
+// carried out of into what is next.
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
@@ -27,8 +28,8 @@ Finder _inDeck(Finder finder) =>
     find.descendant(of: find.byType(QueueDeck), matching: finder);
 
 /// Plays OK Computer from [title] in a window, with the Up next panel open
-/// beside the page: where a mouse points, and the played songs are spread
-/// over what plays as part of the list.
+/// beside the page: where a mouse points, and the cards of the stack show
+/// their names.
 Future<void> _playInPanel(
   WidgetTester tester,
   String title, {
@@ -62,7 +63,7 @@ Finder _carriedRow(Finder finder) =>
     find.descendant(of: find.byType(DeckCarryLayer), matching: finder);
 
 /// Plays OK Computer from [title] on a phone, with its player showing what
-/// is up next: where a finger holds the stack rather than a mouse pointing.
+/// is up next: where a finger touches the stack rather than a mouse pointing.
 Future<void> _playFrom(
   WidgetTester tester,
   String title, {
@@ -140,7 +141,8 @@ ScrollPosition _list(WidgetTester tester) => tester
     )
     .position;
 
-/// Turns a mouse's wheel over [over], [dy] down.
+/// Turns a mouse's wheel over [over], [dy] down, and waits for the list to
+/// come to rest.
 Future<void> _wheel(WidgetTester tester, Finder over, double dy) async {
   await tester.sendEventToBinding(
     PointerScrollEvent(
@@ -148,8 +150,18 @@ Future<void> _wheel(WidgetTester tester, Finder over, double dy) async {
       scrollDelta: Offset(0, dy),
     ),
   );
+  // Left alone a moment, it settles on a whole song.
+  await tester.pump(const Duration(milliseconds: 200));
   await tester.pumpAndSettle();
 }
+
+/// The played songs that are out of the stack as rows, by their buttons.
+Finder _row(String title) =>
+    find.bySemanticsLabel(RegExp('^Play ${RegExp.escape(title)}(,|\$)'));
+
+/// How tall a row out of the stack is, and how far it is to the next.
+const _rowHeight = 58.0;
+const _pitch = 64.0;
 
 List<String> _queue(WidgetTester tester) => [
   for (final item in _container(tester).read(playbackProvider).queue)
@@ -178,204 +190,179 @@ void main() {
     }
     expect(_inDeck(find.text('Airbag')), findsNothing);
     expect(_inDeck(find.text('+2')), findsOneWidget);
+    // Edges of cards, not rows: none is pressed by itself.
+    expect(_row('Let Down'), findsNothing);
   });
 
-  testWidgets('tapped, the deck fans out into every song played, and one '
-      'tapped plays from there', (tester) async {
+  testWidgets('dragged down at its top, the list goes on into the stack: a '
+      'song comes out as a row, what plays goes down with the finger, and '
+      'the stack stays where it is', (tester) async {
     await _playFrom(tester, 'Karma Police');
-    await tester.tap(find.bySemanticsLabel('5 played songs'));
-    await tester.pumpAndSettle();
-    expect(_inDeck(find.text('Played')), findsOneWidget);
-    expect(_inDeck(find.text('Airbag')), findsOneWidget);
-    expect(_inDeck(find.text('Paranoid Android')), findsOneWidget);
-
-    await tester.tap(_inDeck(find.text('Paranoid Android')));
-    await tester.pumpAndSettle();
-    expect(_playing(tester), 'Paranoid Android');
-    // Stacked again, with one played.
-    expect(find.bySemanticsLabel('1 played song'), findsOneWidget);
-    expect(_inDeck(find.text('Played')), findsNothing);
-  });
-
-  testWidgets('pulled down far enough, the deck fans out; not far enough, '
-      'it settles back', (tester) async {
-    await _playFrom(tester, 'Karma Police');
-    await tester.drag(find.byType(QueueDeck), const Offset(0, 30));
-    await tester.pumpAndSettle();
-    expect(_inDeck(find.text('Airbag')), findsNothing);
-    await tester.drag(find.byType(QueueDeck), const Offset(0, 200));
-    await tester.pumpAndSettle();
-    expect(_inDeck(find.text('Played')), findsOneWidget);
-    expect(_inDeck(find.text('Airbag')), findsOneWidget);
-    // Nothing played from it: it only fanned out.
-    expect(_playing(tester), 'Karma Police');
-  });
-
-  testWidgets('pulled, what plays follows the finger, down and back up, and '
-      'the list does not scroll', (tester) async {
-    await _playFrom(tester, 'Karma Police');
-    final now = _inDeck(find.text('Karma Police'));
-    final upNext = find.text('Fitter Happier').last;
-    final pull = await tester.startGesture(
-      tester.getCenter(find.byType(QueueDeck)),
-    );
-    // Past where a drag is told from a tap.
-    await pull.moveBy(const Offset(0, 30));
-    await tester.pump();
-    final from = tester.getTopLeft(now).dy;
-    final gap = tester.getTopLeft(upNext).dy - from;
-    await pull.moveBy(const Offset(0, 40));
-    await tester.pump();
-    expect(tester.getTopLeft(now).dy, closeTo(from + 40, 0.5));
-    // The list under it moves with it: the deck grew, nothing scrolled.
-    expect(tester.getTopLeft(upNext).dy - tester.getTopLeft(now).dy, gap);
-    // Every played song is coming out of the stack.
-    expect(_inDeck(find.text('Airbag')), findsOneWidget);
-
-    await pull.moveBy(const Offset(0, -40));
-    await tester.pump();
-    expect(tester.getTopLeft(now).dy, closeTo(from, 0.5));
-    await pull.moveBy(const Offset(0, -12));
-    await pull.up();
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('5 played songs'), findsOneWidget);
-    expect(_inDeck(find.text('Airbag')), findsNothing);
-  });
-
-  testWidgets('flicked down a little, the deck opens all the same', (
-    tester,
-  ) async {
-    await _playFrom(tester, 'Karma Police');
-    // Too short to open it by how far it went: by how fast.
-    await tester.fling(find.byType(QueueDeck), const Offset(0, 60), 1500);
-    await tester.pumpAndSettle();
-    expect(_inDeck(find.text('Played')), findsOneWidget);
-    // Pulled again once open, it stays as it is.
-    await tester.drag(_inDeck(find.text('Played')), const Offset(0, 120));
-    await tester.pumpAndSettle();
-    expect(_inDeck(find.text('Played')), findsOneWidget);
-    expect(_playing(tester), 'Karma Police');
-  });
-
-  testWidgets('open, dragged back up, the deck closes with the finger; '
-      'dragged only a little, it springs open again', (tester) async {
-    await _playFrom(tester, 'Karma Police');
-    await tester.tap(find.bySemanticsLabel('5 played songs'));
-    await tester.pumpAndSettle();
-    final now = _inDeck(find.text('Karma Police'));
-    final opened = tester.getTopLeft(now).dy;
-
-    // A little: back where it was.
-    await tester.drag(find.text('Up next').last, const Offset(0, -40));
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(now).dy, opened);
-    expect(_inDeck(find.text('Played')), findsOneWidget);
-
-    // Further: what plays comes up with the finger, and it closes.
+    final list = _list(tester);
+    final rest = list.pixels;
+    double top(String title) => tester.getTopLeft(_inDeck(find.text(title))).dy;
+    final stack = top('Subterranean Homesick Alien');
     final drag = await tester.startGesture(
       tester.getCenter(find.text('Up next').last),
     );
-    await drag.moveBy(const Offset(0, -30));
+    // Past where a drag is told from a tap.
+    await drag.moveBy(const Offset(0, 30));
     await tester.pump();
-    final from = tester.getTopLeft(now).dy;
-    await drag.moveBy(const Offset(0, -70));
+    final now = top('Karma Police');
+    final from = list.pixels;
+    await drag.moveBy(const Offset(0, 40));
     await tester.pump();
-    expect(tester.getTopLeft(now).dy, closeTo(from - 70, 0.5));
+    // The list scrolled, as any list does, and nothing else moved it.
+    expect(list.pixels, closeTo(from - 40, 0.5));
+    expect(top('Karma Police'), closeTo(now + 40, 0.5));
+    // The stack is over it still, the next one back now on its last edge.
+    expect(top('Paranoid Android'), closeTo(stack, 0.5));
+
     await drag.up();
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('5 played songs'), findsOneWidget);
-    expect(_inDeck(find.text('Played')), findsNothing);
+    // At rest with a whole song out.
+    expect(list.pixels, rest - _pitch);
+    expect(tester.getSize(_row('Let Down')).height, _rowHeight);
+    expect(_row('Exit Music (for a Film)'), findsNothing);
+    expect(top('Paranoid Android'), stack);
+    expect(_inDeck(find.text('+1')), findsOneWidget);
     expect(_playing(tester), 'Karma Police');
   });
 
-  testWidgets('open, a turn of the wheel down closes the deck', (tester) async {
+  testWidgets('thrown down, they keep coming, and the list comes to rest '
+      'with a whole song out', (tester) async {
     await _playFrom(tester, 'Karma Police');
-    await tester.tap(find.bySemanticsLabel('5 played songs'));
+    final list = _list(tester);
+    final rest = list.pixels;
+    await tester.fling(find.text('Up next').last, const Offset(0, 90), 1400);
     await tester.pumpAndSettle();
-    final pointer = TestPointer(1, PointerDeviceKind.mouse);
-    final over = tester.getCenter(find.text('Up next').last);
-    await tester.sendEventToBinding(pointer.hover(over));
-    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 80)));
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('5 played songs'), findsOneWidget);
+    expect(list.pixels, lessThan(rest - _pitch));
+    // Where each of the five leaves it whole: an edge less to go for each
+    // of the last three, as the stack gets shorter.
+    expect([0.0, 36.0, 80.0, 124.0, 188.0], contains(list.pixels));
+    expect(_playing(tester), 'Karma Police');
   });
 
-  testWidgets('open, the deck shows what fits with what plays; asked for '
-      'the rest, it is taller than the screen, and scrolls', (tester) async {
-    await _playFrom(tester, 'The Tourist', window: const Size(400, 620));
+  testWidgets('dragged back up, they go back into the stack before the list '
+      'moves on', (tester) async {
+    await _playFrom(tester, 'Subterranean Homesick Alien');
+    final list = _list(tester);
+    final rest = list.pixels;
+    await tester.tap(find.bySemanticsLabel('2 played songs'));
+    await tester.pumpAndSettle();
+    expect(list.pixels, 0);
+    expect(_row('Airbag'), findsOneWidget);
+
+    await tester.drag(find.text('Up next').last, Offset(0, -rest - 80));
+    await tester.pumpAndSettle();
+    // Both back in it, and the list on down past where it rests.
+    expect(find.bySemanticsLabel('2 played songs'), findsOneWidget);
+    expect(_row('Airbag'), findsNothing);
+    expect(list.pixels, greaterThan(rest + 20));
+  });
+
+  testWidgets('tapped, the stack brings five more out, and one tapped plays '
+      'from there', (tester) async {
+    await _playFrom(tester, 'The Tourist');
+    final list = _list(tester);
+    final rest = list.pixels;
+    expect(_inDeck(find.text('+8')), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('11 played songs'));
     await tester.pumpAndSettle();
-    // Only the last few, with what plays still on screen under them.
-    expect(_inDeck(find.text('Airbag')), findsNothing);
-    expect(_inDeck(find.text('Lucky')), findsOneWidget);
-    final now = _inDeck(find.text('The Tourist'));
+    expect(list.pixels, rest - 5 * _pitch);
+    for (final title in [
+      'Fitter Happier',
+      'Electioneering',
+      'Climbing Up the Walls',
+      'No Surprises',
+      'Lucky',
+    ]) {
+      expect(tester.getSize(_row(title)).height, _rowHeight);
+    }
+    // The rest are a stack still, over the rows, the next three named.
+    expect(_inDeck(find.text('+3')), findsOneWidget);
+    expect(_row('Karma Police'), findsNothing);
     expect(
-      tester.getBottomLeft(now).dy,
-      lessThan(tester.getRect(find.byType(QueueView)).bottom),
+      tester.getTopLeft(_inDeck(find.text('Karma Police'))).dy,
+      lessThan(tester.getRect(_row('Fitter Happier')).top),
     );
 
-    final earlier = _inDeck(find.textContaining(RegExp(r'^Show \d+ earlier$')));
-    await tester.tap(earlier);
+    await tester.tap(_row('No Surprises'));
     await tester.pumpAndSettle();
-    expect(_inDeck(find.text('Airbag')), findsOneWidget);
-    // Dragged up now, it scrolls: still open.
-    final played = tester.getTopLeft(_inDeck(find.text('Played'))).dy;
-    await tester.drag(_inDeck(find.text('Airbag')), const Offset(0, -120));
-    await tester.pumpAndSettle();
-    expect(_inDeck(find.text('Played')), findsOneWidget);
-    expect(
-      tester.getTopLeft(_inDeck(find.text('Played'))).dy,
-      lessThan(played),
-    );
+    expect(_playing(tester), 'No Surprises');
+    // Whole again around it: none out, and the list at rest.
+    expect(find.bySemanticsLabel('9 played songs'), findsOneWidget);
+    expect(_row('Climbing Up the Walls'), findsNothing);
+    expect(list.pixels, rest - 2 * _pitch);
   });
 
-  testWidgets('Stack gathers a fanned deck back', (tester) async {
+  testWidgets('what plays, tapped with songs out over it, gathers them', (
+    tester,
+  ) async {
     await _playFrom(tester, 'Karma Police');
+    final list = _list(tester);
+    final rest = list.pixels;
     await tester.tap(find.bySemanticsLabel('5 played songs'));
     await tester.pumpAndSettle();
-    await tester.tap(_inDeck(find.text('Stack')));
+    expect(list.pixels, 0);
+    expect(_row('Airbag'), findsOneWidget);
+    // All of them out: no stack left to count.
+    expect(find.bySemanticsLabel('5 played songs'), findsNothing);
+
+    await tester.tap(_inDeck(find.text('Karma Police')));
     await tester.pumpAndSettle();
-    expect(_inDeck(find.text('Airbag')), findsNothing);
+    expect(list.pixels, rest);
+    expect(_row('Airbag'), findsNothing);
     expect(find.bySemanticsLabel('5 played songs'), findsOneWidget);
-  });
-
-  testWidgets('held, the deck lifts, and what the finger is let go on '
-      'plays', (tester) async {
-    await _playFrom(tester, 'Karma Police');
-    final hold = await tester.startGesture(
-      tester.getCenter(find.bySemanticsLabel('5 played songs')),
-    );
-    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
-    await tester.pumpAndSettle();
-    await hold.moveTo(
-      tester.getCenter(_inDeck(find.text('Exit Music (for a Film)'))),
-    );
-    await tester.pump();
-    await hold.up();
-    await tester.pumpAndSettle();
-    expect(_playing(tester), 'Exit Music (for a Film)');
-  });
-
-  testWidgets('let go on nothing, a held deck settles back and nothing '
-      'changes', (tester) async {
-    await _playFrom(tester, 'Karma Police');
-    final deck = find.bySemanticsLabel('5 played songs');
-    final hold = await tester.startGesture(
-      tester.getTopLeft(deck) + const Offset(20, 2),
-    );
-    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
-    await tester.pumpAndSettle();
-    await hold.moveTo(tester.getCenter(_inDeck(find.text('Karma Police'))));
-    await tester.pump();
-    await hold.up();
-    await tester.pumpAndSettle();
     expect(_playing(tester), 'Karma Police');
+  });
+
+  testWidgets('with so many out that what plays is off the foot of the '
+      'list, there is a way back to it', (tester) async {
+    await _playFrom(tester, 'The Tourist');
+    final list = _list(tester);
+    final rest = list.pixels;
+    await tester.tap(find.bySemanticsLabel('11 played songs'));
+    await tester.pumpAndSettle();
+    expect(find.text('Now playing'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('11 played songs'));
+    await tester.pumpAndSettle();
+    expect(_inDeck(find.text('The Tourist')).hitTestable(), findsNothing);
+
+    await tester.tap(find.text('Now playing'));
+    await tester.pumpAndSettle();
+    expect(list.pixels, rest);
+    expect(find.text('Now playing'), findsNothing);
+    expect(_inDeck(find.text('The Tourist')).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('with songs out, one that ends is the row over what plays, '
+      'which stays where it is', (tester) async {
+    await _playFrom(tester, 'Karma Police');
+    final list = _list(tester);
+    await tester.drag(find.text('Up next').last, const Offset(0, 150));
+    await tester.pumpAndSettle();
+    final out = list.pixels;
+    expect(_row('Exit Music (for a Film)'), findsOneWidget);
+    expect(_row('Subterranean Homesick Alien'), findsNothing);
+    final now = tester.getRect(_inDeck(find.byTooltip('Song options')));
+
+    _container(tester).read(playbackProvider.notifier).next();
+    await tester.pumpAndSettle();
+    expect(_playing(tester), 'Fitter Happier');
+    expect(tester.getRect(_inDeck(find.byTooltip('Song options'))), now);
+    // As many out as were: the one that ended, and one fewer of the others.
+    expect(list.pixels, out + _pitch);
+    expect(tester.getSize(_row('Karma Police')).height, _rowHeight);
+    expect(_row('Let Down'), findsOneWidget);
+    expect(_row('Exit Music (for a Film)'), findsNothing);
   });
 
   group('for a mouse, in a window', () {
-    testWidgets('the played songs are spread over what plays, and nothing '
-        'moves as they are pointed at; a click plays the one under the '
-        'pointer', (tester) async {
+    testWidgets('the cards of the stack show their names, and nothing moves '
+        'as they are pointed at; a click plays the one under the pointer', (
+      tester,
+    ) async {
       final semantics = tester.ensureSemantics();
       await _playInPanel(tester, 'Karma Police');
       final now = tester.getRect(_inDeck(find.text('Karma Police')));
@@ -396,13 +383,15 @@ void main() {
           edge,
         );
       }
-      // Nothing to open: neither a count that does, nor a way back.
-      expect(find.bySemanticsLabel(RegExp(r'played songs?$')), findsNothing);
-      expect(_inDeck(find.text('Played')), findsNothing);
-      expect(_inDeck(find.text('Stack')), findsNothing);
+      // The stack is not one thing to press: its count is, for more.
+      expect(
+        find.bySemanticsLabel(RegExp(r'^\d+ played songs?$')),
+        findsNothing,
+      );
+      expect(find.bySemanticsLabel('2 more played songs'), findsOneWidget);
 
-      // Each is a button of its own, as a row is.
-      expect(find.bySemanticsLabel('Play Let Down'), findsOneWidget);
+      // Each card is a button of its own, as a row is.
+      expect(_row('Let Down'), findsOneWidget);
       final letDown = tester.getCenter(_inDeck(find.text('Let Down')));
       await mouse.moveTo(letDown);
       await tester.pumpAndSettle();
@@ -429,48 +418,118 @@ void main() {
       expect(_playing(tester), 'Let Down');
     });
 
-    testWidgets('they are part of the list: it rests with the last three '
-        'showing, and the wheel scrolls up to the rest as far as it is '
-        'turned', (tester) async {
+    testWidgets('the wheel at the top of the list goes on into the stack, '
+        'two songs a turn, gliding; and back out of it before the list '
+        'moves on', (tester) async {
+      await pumpApp(
+        tester,
+        desktop,
+        server: FakeServer()..streamingAvailable = true,
+        motion: true,
+      );
+      await tester.tap(find.text('OK Computer'));
+      await _aWhile(tester);
+      await tester.tap(find.text('Karma Police'));
+      await _aWhile(tester);
       // A window short enough that the list is longer than it.
+      resize(tester, const Size(1280, 520));
+      await _aWhile(tester);
+      await tester.tap(find.byTooltip('Up next').first);
+      await _aWhile(tester, 20);
+      _container(tester).read(playbackProvider.notifier).jumpTo(7);
+      await _aWhile(tester, 20);
+      expect(_playing(tester), 'Electioneering');
+      final list = _list(tester);
+      final rest = list.pixels;
+      double top(String title) => tester.getRect(_inDeck(find.text(title))).top;
+      final now = top('Electioneering');
+      final stack = top('Let Down');
+      // Over the middle of the list, whatever is there.
+      final over = tester.getCenter(find.byType(QueueView));
+      Future<void> turn(double dy) async {
+        await tester.sendEventToBinding(
+          PointerScrollEvent(position: over, scrollDelta: Offset(0, dy)),
+        );
+      }
+
+      await turn(-100);
+      // Not there at once: it glides.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(list.pixels, lessThan(rest));
+      expect(list.pixels, greaterThan(rest - 2 * _pitch));
+      await _aWhile(tester, 20);
+      expect(list.pixels, rest - 2 * _pitch);
+      expect(top('Electioneering'), now + 2 * _pitch);
+      expect(tester.getSize(_row('Fitter Happier')).height, _rowHeight);
+      expect(tester.getSize(_row('Karma Police')).height, _rowHeight);
+      // The stack is where it was, the next three on it.
+      expect(top('Subterranean Homesick Alien'), stack);
+      expect(tester.getSize(_row('Let Down')).height, greaterThan(_rowHeight));
+
+      // On up to the first of them, and no further.
+      await turn(-900);
+      await _aWhile(tester, 30);
+      expect(list.pixels, 0);
+      expect(tester.getSize(_row('Airbag')).height, _rowHeight);
+
+      // Back down: they go in first, and the list stops where it rests.
+      await turn(900);
+      await _aWhile(tester, 30);
+      expect(list.pixels, rest);
+      expect(top('Electioneering'), now);
+      // The next turn is the list's own, as far as it is turned.
+      await turn(60);
+      await _aWhile(tester, 30);
+      expect(list.pixels, rest + 60);
+    });
+
+    testWidgets('for someone who asks for less motion, the wheel moves it as '
+        'far as it turns, and it comes to rest on a whole song', (
+      tester,
+    ) async {
+      await _playInPanel(tester, 'Karma Police', window: const Size(1280, 520));
+      final list = _list(tester);
+      final rest = list.pixels;
+      // Over what plays, which is on screen wherever the list is.
+      final over = _inDeck(find.byTooltip('Song options'));
+      await _wheel(tester, over, -50);
+      expect(list.pixels, rest - _pitch);
+      expect(tester.getSize(_row('Let Down')).height, _rowHeight);
+      await _wheel(tester, over, 80);
+      expect(list.pixels, rest + 16);
+    });
+
+    testWidgets('the count, clicked, brings five more out; pointed at, a '
+        'handle says what it is while the list moves under it', (tester) async {
+      final semantics = tester.ensureSemantics();
       await _playInPanel(tester, 'Karma Police', window: const Size(1280, 520));
       _container(tester).read(playbackProvider.notifier).jumpTo(7);
       await tester.pumpAndSettle();
-      expect(_playing(tester), 'Electioneering');
-      final view = tester.getRect(find.byType(QueueView));
-      double top(String title) => tester.getRect(_inDeck(find.text(title))).top;
-      double bottom(String title) =>
-          tester.getRect(_inDeck(find.text(title))).bottom;
+      final list = _list(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(10, 10));
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(
+        tester.getCenter(_inDeck(find.byTooltip('Drag into Up next')).last),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Drag into Up next'), findsOneWidget);
 
-      // At rest: the last three, and of the one before them only an edge.
-      for (final title in ['Let Down', 'Karma Police', 'Fitter Happier']) {
-        expect(top(title), greaterThan(view.top));
-      }
-      expect(bottom('Exit Music (for a Film)'), lessThanOrEqualTo(view.top));
-      final rest = _list(tester).pixels;
-      expect(rest, greaterThan(100));
-      final now = top('Electioneering');
-
-      // A turn of the wheel is that much of the list, and no more.
-      await _wheel(tester, _slot('Climbing Up the Walls'), -60);
-      expect(_list(tester).pixels, rest - 60);
-      expect(top('Electioneering'), now + 60);
-      expect(top('Exit Music (for a Film)'), greaterThan(view.top));
-      expect(bottom('Paranoid Android'), lessThanOrEqualTo(view.top));
-      expect(_inDeck(find.text('Played')), findsNothing);
-
-      // On up to the first of them, and no further.
-      await _wheel(tester, _inDeck(find.text('Let Down')), -400);
-      expect(_list(tester).pixels, 0);
-      expect(top('Airbag'), greaterThan(view.top));
-
-      // And back down the same way, on into what is next: nothing closes.
-      await _wheel(tester, _inDeck(find.text('Let Down')), rest);
-      expect(_list(tester).pixels, rest);
-      expect(top('Electioneering'), now);
-      await _wheel(tester, _slot('Climbing Up the Walls'), 60);
-      expect(_list(tester).pixels, rest + 60);
-      expect(_inDeck(find.text('Airbag')), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('4 more played songs'));
+      await tester.pumpAndSettle();
+      // Seven played: five rows, and two left in the stack with no count.
+      expect(list.pixels, 2 * (_pitch - 40) - 8);
+      expect(
+        tester.getSize(_row('Subterranean Homesick Alien')).height,
+        _rowHeight,
+      );
+      expect(
+        tester.getSize(_row('Paranoid Android')).height,
+        greaterThan(_rowHeight),
+      );
+      expect(find.bySemanticsLabel(RegExp('more played songs?')), findsNothing);
+      semantics.dispose();
     });
 
     testWidgets('a song that ends goes in over what plays, and one gone '
@@ -533,6 +592,36 @@ void main() {
         expect(heading(), closeTo(was, 0.5));
       }
       expect(_inDeck(find.text('Exit Music (for a Film)')), findsOneWidget);
+    });
+
+    testWidgets('the first song to end comes in over what plays, which goes '
+        'down to make room for it a little at a time', (tester) async {
+      await pumpApp(
+        tester,
+        desktop,
+        server: FakeServer()..streamingAvailable = true,
+        motion: true,
+      );
+      await tester.tap(find.text('OK Computer'));
+      await _aWhile(tester);
+      await tester.tap(find.text('Airbag'));
+      await _aWhile(tester);
+      await tester.tap(find.byTooltip('Up next').first);
+      await _aWhile(tester, 20);
+      double heading() => tester.getTopLeft(find.text('Up next').last).dy;
+      final was = heading();
+      var at = was;
+      _container(tester).read(playbackProvider.notifier).next();
+      for (var frame = 0; frame < 40; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.takeException(), isNull);
+        // Down, never a card's edge in one frame.
+        expect(heading() - at, inInclusiveRange(-0.01, 14));
+        at = heading();
+      }
+      await _aWhile(tester);
+      expect(heading(), greaterThan(was + 30));
+      expect(_row('Airbag'), findsOneWidget);
     });
   });
 
@@ -642,8 +731,8 @@ void main() {
       'Electioneering',
     ];
 
-    testWidgets('with a mouse, a card of the open deck is carried as a row '
-        'of what is next, which the rows there part for', (tester) async {
+    testWidgets('with a mouse, a row out of the stack is carried as a row of '
+        'what is next, which the rows there part for', (tester) async {
       await _playFrom(tester, 'Exit Music (for a Film)');
       await tester.tap(find.bySemanticsLabel('3 played songs'));
       await tester.pumpAndSettle();
@@ -764,7 +853,7 @@ void main() {
       );
     });
 
-    /// Picks [title] up out of the spread stack with the mouse.
+    /// Picks [title] up out of the stack with the mouse.
     Future<TestGesture> pickUpFromStack(
       WidgetTester tester,
       String title,
@@ -880,7 +969,7 @@ void main() {
       await _playFrom(tester, 'Karma Police');
       await tester.tap(find.bySemanticsLabel('5 played songs'));
       await tester.pumpAndSettle();
-      // The last card's handle: Let Down's.
+      // The last row's handle: Let Down's.
       final handle = _inDeck(find.byTooltip('Drag into Up next')).last;
       final row = tester.getRect(
         find.ancestor(
@@ -906,45 +995,85 @@ void main() {
         'Fitter Happier',
       ]);
       expect(_playing(tester), 'Karma Police');
+      // The rows closed up over where it was: the four left, still out.
+      expect(_row('Exit Music (for a Film)'), findsOneWidget);
+      expect(_row('Let Down'), findsNothing);
     });
 
-    testWidgets('out of the held stack: slid on down past what plays, the '
-        'card comes with the finger', (tester) async {
-      await _playFrom(tester, 'Karma Police');
-      final hold = await tester.startGesture(
-        tester.getCenter(find.bySemanticsLabel('5 played songs')),
+    testWidgets('by the handle of a card of the stack, with a mouse', (
+      tester,
+    ) async {
+      await _playInPanel(tester, 'Karma Police');
+      final handle = find.descendant(
+        of: _row('Exit Music (for a Film)'),
+        matching: find.byTooltip('Drag into Up next'),
       );
-      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      final row = tester.getRect(_slot('Electioneering'));
+      final mouse = await tester.startGesture(
+        tester.getCenter(handle),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveBy(const Offset(0, 4));
+      await tester.pump();
+      expect(_carriedRow(find.text('Exit Music (for a Film)')), findsOneWidget);
+      await mouse.moveTo(Offset(row.center.dx, row.top + 6));
       await tester.pumpAndSettle();
-      await hold.moveTo(
-        tester.getCenter(_inDeck(find.text('Exit Music (for a Film)'))),
-      );
-      await tester.pump();
-      // Down over what plays: carried, but nowhere to go yet.
-      await hold.moveTo(tester.getCenter(_inDeck(find.text('Karma Police'))));
-      await tester.pump();
-      final row = tester.getRect(
-        find.ancestor(
-          of: find.text('Electioneering').last,
-          matching: find.byType(UpNextSlot),
-        ),
-      );
-      await hold.moveTo(Offset(row.center.dx, row.top + 6));
-      await tester.pump();
-      await hold.up();
+      await mouse.up();
       await tester.pumpAndSettle();
-      expect(_queue(tester).take(8), [
-        'Airbag',
-        'Paranoid Android',
-        'Subterranean Homesick Alien',
+      expect(_queue(tester).skip(3).take(5), [
         'Let Down',
         'Karma Police',
         'Fitter Happier',
         'Exit Music (for a Film)',
         'Electioneering',
       ]);
-      // Carried, not played.
       expect(_playing(tester), 'Karma Police');
+    });
+
+    testWidgets('held at the foot of the list with songs out, the list goes '
+        'on under it: they go back into the stack, its own card with them, '
+        'and it is still let go among what is next', (tester) async {
+      await _playFrom(tester, 'Lucky');
+      final list = _list(tester);
+      final rest = list.pixels;
+      await tester.tap(find.bySemanticsLabel('10 played songs'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('10 played songs'));
+      await tester.pumpAndSettle();
+      expect(list.pixels, 0);
+      // What is next is off the foot of the list.
+      expect(_slot('The Tourist').hitTestable(), findsNothing);
+
+      final handle = find.descendant(
+        of: _row('Paranoid Android'),
+        matching: find.byTooltip('Drag into Up next'),
+      );
+      final finger = await tester.startGesture(tester.getCenter(handle));
+      await finger.moveBy(const Offset(0, 30));
+      await tester.pump();
+      final view = tester.getRect(find.byType(QueueView));
+      await finger.moveTo(Offset(view.center.dx, view.bottom - 6));
+      for (var frame = 0; frame < 160; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      // All back in the stack, the one carried with them.
+      expect(list.pixels, rest);
+      expect(_row('Paranoid Android'), findsNothing);
+      expect(_carriedRow(find.text('Paranoid Android')), findsOneWidget);
+
+      final slot = tester.getRect(_slot('The Tourist'));
+      await finger.moveTo(Offset(slot.center.dx, slot.top + 6));
+      await tester.pump();
+      await finger.up();
+      await tester.pumpAndSettle();
+      final queue = _queue(tester);
+      expect(queue.sublist(queue.length - 3), [
+        'Lucky',
+        'Paranoid Android',
+        'The Tourist',
+      ]);
+      expect(_carriedRow(find.text('Paranoid Android')), findsNothing);
+      expect(find.bySemanticsLabel('9 played songs'), findsOneWidget);
     });
   });
 
@@ -982,8 +1111,8 @@ void main() {
       expect(_inDeck(find.text('Airbag')), findsNothing);
     });
 
-    testWidgets('one is clicked to play from it, and the wheel scrolls up '
-        'to the ones before, with nothing to open', (tester) async {
+    testWidgets('one is clicked to play from it, and the wheel brings the '
+        'ones before out from under the stack', (tester) async {
       final semantics = tester.ensureSemantics();
       // A window short enough that the list is longer than its column.
       await _playInPlayer(
@@ -1002,17 +1131,22 @@ void main() {
       await tester.pumpAndSettle();
       // Nothing moves for being pointed at.
       expect(tester.getRect(_slot('Electioneering')), next);
-      expect(find.bySemanticsLabel(RegExp(r'played songs?$')), findsNothing);
 
-      // The wheel is that much of the list.
+      // The wheel takes the list back into the stack: the nearest comes out
+      // as a row, and what is next goes down by as much.
       final rest = _list(tester).pixels;
-      expect(rest, greaterThan(60));
-      await _wheel(tester, _slot('Electioneering'), -60);
-      expect(_list(tester).pixels, rest - 60);
-      expect(tester.getRect(_slot('Electioneering')).top, next.top + 60);
-      expect(_inDeck(find.text('Played')), findsNothing);
+      final edge = tester.getSize(_row('Karma Police')).height;
+      await _wheel(tester, _slot('Electioneering'), -40);
+      final out = tester.getSize(_row('Karma Police')).height;
+      expect(out, greaterThan(edge));
+      expect(_list(tester).pixels, closeTo(rest - out - 6, 0.01));
+      expect(
+        tester.getRect(_slot('Electioneering')).top,
+        closeTo(next.top + out + 6, 0.01),
+      );
       await _wheel(tester, _slot('Electioneering'), 60);
       expect(tester.getRect(_slot('Electioneering')), next);
+      expect(_list(tester).pixels, rest);
 
       await mouse.down(card);
       await mouse.up();
@@ -1080,11 +1214,24 @@ void main() {
 
       // The played songs' cards.
       for (final title in ['Exit Music (for a Film)', 'Let Down']) {
-        final card = find.bySemanticsLabel(
-          RegExp('^Play ${RegExp.escape(title)}'),
-        );
+        final card = _row(title);
         expect(cover(card).bottom, lessThan(tester.getRect(card).bottom));
       }
+
+      // The count of those further back has room for its words, set large
+      // as they are, and is not cut off at the top of the list.
+      final count = _inDeck(find.text('+2'));
+      final words = tester.renderObject<RenderParagraph>(count);
+      expect(words.textSize.height, lessThanOrEqualTo(words.size.height));
+      final list = tester.getRect(
+        find
+            .ancestor(
+              of: find.byType(QueueDeck),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(tester.getRect(count).top, greaterThanOrEqualTo(list.top));
     });
   });
 }

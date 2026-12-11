@@ -283,6 +283,7 @@ class ListedTrackTile extends ConsumerWidget {
     this.more = const [],
     this.handle,
     this.theirs,
+    this.pick,
   });
 
   final ListedTrack listed;
@@ -300,6 +301,10 @@ class ListedTrackTile extends ConsumerWidget {
   /// line then names only who else is on it, as "ft. B & C", and it has
   /// none if nobody is; the album keeps its column on a wide screen.
   final bool Function(ArtistCredit credit)? theirs;
+
+  /// What names the row among the others of its list, where several can
+  /// be picked there to be carried together, as [TrackRow.pick].
+  final Object? pick;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -348,6 +353,7 @@ class ListedTrackTile extends ConsumerWidget {
 
     return TrackRow(
       drag: Playable.song(listed),
+      pick: pick,
       enabled: saved || (online && (track.isPlayable || streaming)),
       current: isCurrent,
       playing: isCurrent && playing,

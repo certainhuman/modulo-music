@@ -26,7 +26,7 @@ const dropRest = Duration(milliseconds: 450);
 /// there, in place of what it plays; or, with [shift], adds it to the end
 /// of its queue. What plays moves there.
 String deviceSays(Playable playable, RoomDevice device, {required bool shift}) {
-  final title = '"${playable.title}"';
+  final title = playable.named;
   if (playable.current) {
     return device.here ? 'Bring $title here' : 'Move $title to ${device.name}';
   }
@@ -61,8 +61,8 @@ class DropWording extends ConsumerWidget {
     if (typed.isNotEmpty) {
       final found = playlistsFound(ref.watch(playlistsProvider).value, typed);
       final enter = found.isEmpty
-          ? 'Make a playlist "$typed" of "${playable.title}"'
-          : 'Add "${playable.title}" to "${found.first.name}"';
+          ? 'Make a playlist "$typed" of ${playable.named}'
+          : 'Add ${playable.named} to "${found.first.name}"';
       said = over?.says(playable, shift: shift) ?? enter;
       hint = found.isEmpty
           ? 'No playlist has "$typed" in its name · Enter makes one · '
@@ -82,7 +82,7 @@ class DropWording extends ConsumerWidget {
         Text(
           said ??
               (playable.current
-                  ? 'Move "${playable.title}" to a device'
+                  ? 'Move ${playable.named} to a device'
                   : 'Drop on a device, a playlist or Up next'),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
@@ -394,7 +394,7 @@ class _RadioStation extends ConsumerWidget {
     return DropPlace(
       id: id,
       says: (playable, {required shift}) =>
-          'Start radio from "${playable.title}"',
+          'Start radio from ${playable.named}',
       accepts: (playable) => playable.radio != null,
       onDrop: (playable, read) => dropOnRadio(read, playable),
       builder: (context, over) => _Station(
@@ -715,8 +715,8 @@ class _ChooserListState extends ConsumerState<_ChooserList> {
         title: typed.isEmpty ? 'New playlist' : 'New playlist "$typed"',
         enter: typed.isNotEmpty && found.isEmpty,
         says: (playable, {required shift}) => typed.isEmpty
-            ? 'Make a new playlist of "${playable.title}"'
-            : 'Make a playlist "$typed" of "${playable.title}"',
+            ? 'Make a new playlist of ${playable.named}'
+            : 'Make a playlist "$typed" of ${playable.named}',
         onDrop: (playable, read) =>
             dropOnNewPlaylist(read, playable, newPlaylistName(playable, typed)),
       ),
@@ -728,7 +728,7 @@ class _ChooserListState extends ConsumerState<_ChooserList> {
           detail: trackCount(playlist.trackCount),
           enter: typed.isNotEmpty && index == 0,
           says: (playable, {required shift}) =>
-              'Add "${playable.title}" to "${playlist.name}"',
+              'Add ${playable.named} to "${playlist.name}"',
           onDrop: (playable, read) => dropOnPlaylist(read, playable, playlist),
         ),
     ];
@@ -766,7 +766,7 @@ class _ChooserListState extends ConsumerState<_ChooserList> {
                   Space.sm,
                 ),
                 child: Text(
-                  'Add "${playable.title}" to',
+                  'Add ${playable.named} to',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -1151,7 +1151,7 @@ class _RailQueue extends ConsumerWidget {
     Widget place(int at, String after, {Widget? child}) => DropPlace(
       id: id(at),
       says: (playable, {required shift}) =>
-          'Put "${playable.title}" after "$after"$whose',
+          'Put ${playable.named} after "$after"$whose',
       onDrop: (playable, read) => dropIntoQueue(read, playable, device, at),
       builder: (context, _) => child ?? const SizedBox.expand(),
     );

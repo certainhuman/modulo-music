@@ -53,6 +53,7 @@ class Playable {
     this.picture,
     this.current = false,
     this.queued,
+    this.picked,
   });
 
   /// A song of the library or of a playlist.
@@ -68,6 +69,37 @@ class Playable {
       song: listed,
     );
   }
+
+  /// Songs picked together in a list, all of them where they are dropped,
+  /// in [songs]' order. Radio from them is built around them all, the
+  /// first counting most, and starts with the first.
+  factory Playable.several(List<Playable> songs) {
+    if (songs.length == 1) return songs.single;
+    final first = songs.first;
+    final seeds = [
+      for (final song in songs)
+        ?switch (song.radio) {
+          TrackSeed(:final trackId) => trackId,
+          RecordingSeed(:final musicbrainzId) => musicbrainzId,
+          _ => null,
+        },
+    ].take(_seedsAtMost).toList();
+    return Playable(
+      title: '${songs.length} songs',
+      // Each as it would be on its own, fetched once as it is.
+      items: () async => [for (final song in songs) ...await song.forPlaying()],
+      queued: () async => [for (final song in songs) ...await song.forQueue()],
+      art: first.art,
+      count: songs.length,
+      // The latest of those it is built around count most.
+      radio: seeds.isEmpty ? null : RecentSeed(seeds.reversed.toList()),
+      radioFirst: first.radioFirst,
+      picked: List.unmodifiable(songs),
+    );
+  }
+
+  /// How many of several songs radio from them is built around at most.
+  static const _seedsAtMost = 25;
 
   /// What the player has. Dropped on a device, it moves there.
   factory Playable.current(QueueItem item) => Playable(
@@ -164,6 +196,15 @@ class Playable {
 
   /// Whether it is what the player has.
   final bool current;
+
+  /// The songs it is, where it is several picked together, in their list's
+  /// order.
+  final List<Playable>? picked;
+
+  /// What it is called where what is done with it is said: its title in
+  /// quotes, or how many songs it is where it is several picked together,
+  /// as in `Put 3 songs after "Lucky"`.
+  String get named => picked == null ? '"$title"' : '$count songs';
 
   /// Its songs as a queue takes them at once, where that is not [items]: a
   /// song found in a search goes in as one to be streamed, made ready as it
@@ -773,7 +814,7 @@ Future<List<QueueItem>?> _itemsOf(
 }) async {
   final slow = Timer(
     const Duration(milliseconds: 300),
-    () => sayDropped(read, 'Getting "${playable.title}"…'),
+    () => sayDropped(read, 'Getting ${playable.named}…'),
   );
   try {
     final items = await (queue ? playable.forQueue() : playable.forPlaying());
@@ -807,8 +848,8 @@ Future<void> dropIntoQueue(
   sayDropped(
     read,
     device.here
-        ? 'Put "${playable.title}" in the queue'
-        : 'Put "${playable.title}" in ${device.name}\'s queue',
+        ? 'Put ${playable.named} in the queue'
+        : 'Put ${playable.named} in ${device.name}\'s queue',
   );
 }
 
@@ -822,7 +863,7 @@ Future<void> dropIntoPlayerQueue(
   final items = await _itemsOf(read, playable, queue: true);
   if (items == null) return;
   await read(playbackProvider.notifier).enqueue(items, next: false, at: index);
-  sayDropped(read, 'Put "${playable.title}" in the queue');
+  sayDropped(read, 'Put ${playable.named} in the queue');
 }
 
 /// Adds [playable]'s songs to [playlist].
@@ -836,16 +877,19 @@ Future<void> dropOnPlaylist(
   try {
     await read(playlistEditorProvider)
         .addAll(playlist.id, await catalogTrackIdsBy(read, items));
-    sayDropped(read, 'Added "${playable.title}" to "${playlist.name}"');
+    sayDropped(read, 'Added ${playable.named} to "${playlist.name}"');
   } on ServerException catch (error) {
     sayDropped(read, error.message);
   }
 }
 
 /// What a new playlist made of [playable] is called: [typed], where a
-/// name was typed for it, and otherwise what it is.
-String newPlaylistName(Playable playable, String typed) =>
-    typed.trim().isNotEmpty ? typed.trim() : playable.title;
+/// name was typed for it, and otherwise what it is, or "New playlist" for
+/// several songs picked together.
+String newPlaylistName(Playable playable, String typed) {
+  if (typed.trim().isNotEmpty) return typed.trim();
+  return playable.picked == null ? playable.title : 'New playlist';
+}
 
 /// Makes a playlist of [playable]'s songs, called [name].
 Future<void> dropOnNewPlaylist(
@@ -865,23 +909,54 @@ Future<void> dropOnNewPlaylist(
   }
 }
 
-/// Whether [playable] can be liked: one song.
-bool canLike(Playable playable) => playable.song != null;
+/// The songs [playable] is that can be liked: the one it is, or those of
+/// several picked together, each once.
+List<ListedTrack> _likable(Playable playable) {
+  final seen = <String>{};
+  return [
+    for (final part in playable.picked ?? [playable])
+      if (part.song case final song? when seen.add(song.track.id)) song,
+  ];
+}
 
-/// Likes the song [playable] is.
+/// Whether [playable] can be liked: a song, or songs picked together.
+bool canLike(Playable playable) => _likable(playable).isNotEmpty;
+
+/// Likes the songs [playable] is that are not liked yet.
 Future<void> dropOnFavorites(ProviderReader read, Playable playable) async {
-  final song = playable.song;
-  if (song == null) return;
-  final liked = (read(favoritesProvider).value ?? const []).any(
-    (listed) => listed.track.id == song.track.id,
-  );
-  if (liked) {
-    sayDropped(read, '"${playable.title}" is in your favorites already');
+  final songs = _likable(playable);
+  if (songs.isEmpty) return;
+  final liked = {
+    for (final listed in read(favoritesProvider).value ?? const [])
+      listed.track.id,
+  };
+  final fresh = [
+    for (final song in songs)
+      if (!liked.contains(song.track.id)) song,
+  ];
+  final several = playable.picked != null;
+  if (fresh.isEmpty) {
+    sayDropped(
+      read,
+      '${playable.named} ${several ? 'are' : 'is'} in your favorites '
+      'already',
+    );
     return;
   }
   try {
-    await read(favoritesProvider.notifier).toggle(song);
-    sayDropped(read, 'Liked "${playable.title}"');
+    for (final song in fresh) {
+      await read(favoritesProvider.notifier).toggle(song);
+    }
+    final already = songs.length - fresh.length;
+    sayDropped(
+      read,
+      !several
+          ? 'Liked ${playable.named}'
+          : already == 0
+          ? 'Liked ${fresh.length} songs'
+          : 'Liked ${fresh.length} songs; $already '
+                '${already == 1 ? 'was' : 'were'} liked already',
+    );
   } on ServerException catch (error) {
     sayDropped(read, error.message);
   }
@@ -894,7 +969,7 @@ Future<void> dropOnRadio(ProviderReader read, Playable playable) async {
   try {
     await read(playbackProvider.notifier)
         .startRadio(radio, title: playable.title, first: playable.radioFirst);
-    sayDropped(read, 'Started radio from "${playable.title}"');
+    sayDropped(read, 'Started radio from ${playable.named}');
   } on ServerException catch (error) {
     sayDropped(read, error.message);
   }
@@ -980,7 +1055,7 @@ Future<void> dropOnDevice(
         'next': false,
       });
     }
-    notices.say('Added "${playable.title}" to ${device.name}');
+    notices.say('Added ${playable.named} to ${device.name}');
     return;
   }
   // From the first song that has audio, as an album or a playlist plays.
@@ -992,7 +1067,7 @@ Future<void> dropOnDevice(
   );
   notices.say(
     device.here
-        ? 'Playing "${playable.title}" here'
+        ? 'Playing ${playable.named} here'
         : 'Started on ${device.name}',
     undo: undo,
   );
@@ -1035,7 +1110,10 @@ class _PlayableDragState extends ConsumerState<PlayableDrag> {
       dragAnchorStrategy: pointerDragAnchorStrategy,
       onDragStarted: _started,
       feedback: PlayableGhost(playable: widget.playable),
-      childWhenDragging: Opacity(opacity: 0.4, child: widget.child),
+      // Several picked together dim their own rows as they are carried.
+      childWhenDragging: widget.playable.picked != null
+          ? null
+          : Opacity(opacity: 0.4, child: widget.child),
       child: widget.child,
     );
   }
@@ -1221,7 +1299,7 @@ class PlayOnRow extends ConsumerWidget {
                   width: 84,
                   child: Semantics(
                     button: true,
-                    label: 'Play "${playable.title}" on ${device.name}',
+                    label: 'Play ${playable.named} on ${device.name}',
                     excludeSemantics: true,
                     onTap: () => play(device),
                     child: InkWell(

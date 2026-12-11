@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/song_pick.dart';
 import 'package:modulo/features/library/album_fetch.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
@@ -108,83 +110,94 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     Widget filling(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
 
-    return CollectionPage(
-      art: art,
-      title: detail?.playlist.name,
-      slivers: [
-        SliverToBoxAdapter(
-          child: _Header(
-            detail: detail,
-            playlistId: _id,
-            art: art,
-            items: items,
-          ),
-        ),
-        switch (entries) {
-          null when answer.hasError => filling(
-            ErrorState(
-              message: '${answer.error}',
-              onRetry: () => ref.invalidate(playlistProvider(_id)),
+    final shown = entries ?? const <PlaylistEntry>[];
+    // Several of its songs can be picked, to be carried together.
+    return SongPicking(
+      count: shown.length,
+      keyAt: (index) => shown[index].entryId,
+      playableAt: (index) => Playable.song(shown[index].listed),
+      trackIdAt: (index) => shown[index].listed.track.id,
+      child: CollectionPage(
+        art: art,
+        title: detail?.playlist.name,
+        slivers: [
+          SliverToBoxAdapter(
+            child: _Header(
+              detail: detail,
+              playlistId: _id,
+              art: art,
+              items: items,
             ),
           ),
-          null => const SliverToBoxAdapter(child: SkeletonRows()),
-          [] => filling(
-            const EmptyState(
-              icon: Icons.queue_music,
-              title: 'Nothing in this playlist yet',
-              message: "Add songs from a song's ⋯ menu.",
-            ),
-          ),
-          final entries => SliverMainAxisGroup(
-            slivers: [
-              SliverToBoxAdapter(
-                child: TrackListHeader(
-                  album: true,
-                  handles: online && (detail?.playlist.canEdit ?? false),
-                ),
+          switch (entries) {
+            null when answer.hasError => filling(
+              ErrorState(
+                message: '${answer.error}',
+                onRetry: () => ref.invalidate(playlistProvider(_id)),
               ),
-              SliverReorderableList(
-                itemCount: entries.length,
-                // `to` is the place among the rows once the dragged one is
-                // lifted out, which is also how the server counts it.
-                onReorderItem: (from, to) => _move(entries, from, to),
-                proxyDecorator: (child, index, animation) => Material(
-                  color: Palette.raised,
-                  elevation: 6,
-                  borderRadius: BorderRadius.circular(Radii.cover),
-                  child: child,
+            ),
+            null => const SliverToBoxAdapter(child: SkeletonRows()),
+            [] => filling(
+              const EmptyState(
+                icon: Icons.queue_music,
+                title: 'Nothing in this playlist yet',
+                message: "Add songs from a song's ⋯ menu.",
+              ),
+            ),
+            final entries => SliverMainAxisGroup(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: TrackListHeader(
+                    album: true,
+                    handles: online && (detail?.playlist.canEdit ?? false),
+                  ),
                 ),
-                itemBuilder: (context, index) {
-                  final entry = entries[index];
-                  final canEdit = detail?.playlist.canEdit ?? false;
-                  return ListedTrackTile(
-                    key: ValueKey(entry.entryId),
-                    listed: entry.listed,
-                    onPlay: () => playFrom(index),
-                    more: [
-                      if (canEdit)
-                        TrackAction(
-                          'Remove from this playlist',
-                          () => attemptPlaylistChange(
-                            context,
-                            () => ref
-                                .read(playlistEditorProvider)
-                                .remove(_id, entry.entryId),
+                SliverReorderableList(
+                  itemCount: entries.length,
+                  // `to` is the place among the rows once the dragged one is
+                  // lifted out, which is also how the server counts it.
+                  onReorderItem: (from, to) => _move(entries, from, to),
+                  proxyDecorator: (child, index, animation) => Material(
+                    color: Palette.raised,
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(Radii.cover),
+                    child: child,
+                  ),
+                  itemBuilder: (context, index) {
+                    final entry = entries[index];
+                    final canEdit = detail?.playlist.canEdit ?? false;
+                    return ListedTrackTile(
+                      key: ValueKey(entry.entryId),
+                      listed: entry.listed,
+                      pick: entry.entryId,
+                      onPlay: () => playFrom(index),
+                      more: [
+                        if (canEdit)
+                          TrackAction(
+                            'Remove from this playlist',
+                            () => attemptPlaylistChange(
+                              context,
+                              () => ref
+                                  .read(playlistEditorProvider)
+                                  .remove(_id, entry.entryId),
+                            ),
+                            icon: Icons.remove_circle_outline,
                           ),
-                          icon: Icons.remove_circle_outline,
-                        ),
-                    ],
-                    // Reordering is a change on the server, and not for those
-                    // it is shared with to listen to.
-                    handle: online && canEdit ? DragHandle(index: index) : null,
-                  );
-                },
-              ),
-            ],
-          ),
-        },
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
-      ],
+                      ],
+                      // Reordering is a change on the server, and not for those
+                      // it is shared with to listen to.
+                      handle: online && canEdit
+                          ? DragHandle(index: index)
+                          : null,
+                    );
+                  },
+                ),
+              ],
+            ),
+          },
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
+        ],
+      ),
     );
   }
 }

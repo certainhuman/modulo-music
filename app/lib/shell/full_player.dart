@@ -2463,8 +2463,8 @@ class _QueueViewState extends ConsumerState<QueueView> {
           DropOver(
             _dropId,
             (playable, {required shift}) => after == null
-                ? 'Put "${playable.title}" in the queue'
-                : 'Put "${playable.title}" after "$after"',
+                ? 'Put ${playable.named} in the queue'
+                : 'Put ${playable.named} after "$after"',
           ),
         );
   }

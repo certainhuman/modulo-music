@@ -1041,7 +1041,7 @@ class _NewPlaylistDrop extends ConsumerWidget {
       id: 'pin new playlist',
       accepts: (playable) => !playable.current,
       says: (playable, {required shift}) =>
-          'Make a new playlist of "${playable.title}"',
+          'Make a new playlist of ${playable.named}',
       onDrop: (playable, read) =>
           dropOnNewPlaylist(read, playable, newPlaylistName(playable, '')),
       builder: (context, over) => DecoratedBox(
@@ -1122,7 +1122,7 @@ class _LibraryRow extends ConsumerWidget {
       return DropPlace(
         id: 'pin favorites',
         accepts: canLike,
-        says: (playable, {required shift}) => 'Like "${playable.title}"',
+        says: (playable, {required shift}) => 'Like ${playable.named}',
         onDrop: (playable, read) => dropOnFavorites(read, playable),
         builder: (context, over) => lit(over),
       );
@@ -1132,7 +1132,7 @@ class _LibraryRow extends ConsumerWidget {
       id: 'pin ${playlist.id}',
       accepts: (playable) => !playable.current || playable.song != null,
       says: (playable, {required shift}) =>
-          'Add "${playable.title}" to "${playlist.name}"',
+          'Add ${playable.named} to "${playlist.name}"',
       onDrop: (playable, read) => dropOnPlaylist(read, playable, playlist),
       builder: (context, over) => lit(over),
     );

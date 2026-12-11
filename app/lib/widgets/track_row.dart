@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/song_pick.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/typography.dart';
@@ -153,6 +155,7 @@ class TrackRow extends StatefulWidget {
     this.album,
     this.wideSubtitle,
     this.drag,
+    this.pick,
   });
 
   final String title;
@@ -161,6 +164,10 @@ class TrackRow extends StatefulWidget {
   /// What the row is picked up as, with a pointer in a window, to drop on a
   /// device or on what to do with it.
   final Playable? drag;
+
+  /// What names the row among the others of its list, where several can
+  /// be picked there to be carried together (see [SongPicking]).
+  final Object? pick;
 
   /// Who made it, its album, or why it cannot be played.
   final Widget? subtitle;
@@ -381,7 +388,30 @@ class _TrackRowState extends State<TrackRow> {
       color: widget.enabled ? colors.textSecondary : colors.textMuted,
       fontFeatures: tabularFigures,
     );
-    final Widget row = MouseRegion(
+    // Picked with others of its list, in a window: Ctrl-click picks it or
+    // lets it go, and Shift-click picks those up to it. A click alone plays
+    // from it, as ever, and lets them go.
+    final key = widget.pick;
+    final pick = key == null || isPhone(context)
+        ? null
+        : SongPick.maybeOf(context);
+    final picked = pick != null && pick.isPicked(key!);
+    final onTap = pick == null
+        ? widget.onTap
+        : () {
+            final keyboard = HardwareKeyboard.instance;
+            final adding = keyboard.isControlPressed || keyboard.isMetaPressed;
+            if (keyboard.isShiftPressed) {
+              pick.pickTo(key!, adding: adding);
+            } else if (adding) {
+              pick.toggle(key!);
+            } else {
+              pick.clear();
+              widget.onTap?.call();
+            }
+          };
+    final pickedColor = picked ? colors.accent.withValues(alpha: 0.18) : null;
+    Widget row = MouseRegion(
       onEnter: (_) => _hovered.value = true,
       onExit: (_) => _hovered.value = false,
       child: RowHover(
@@ -433,6 +463,8 @@ class _TrackRowState extends State<TrackRow> {
                 return ListTile(
                   enabled: widget.enabled,
                   selected: widget.current,
+                  tileColor: pickedColor,
+                  selectedTileColor: pickedColor,
                   // Close together, as a track list is read down.
                   visualDensity: const VisualDensity(vertical: -2),
                   minTileHeight: _tileHeight(context),
@@ -499,7 +531,7 @@ class _TrackRowState extends State<TrackRow> {
                         RevealOnRowHover(child: handle),
                     ],
                   ),
-                  onTap: widget.onTap,
+                  onTap: onTap,
                   onLongPress: openMenu,
                 );
               },
@@ -508,10 +540,16 @@ class _TrackRowState extends State<TrackRow> {
         ),
       ),
     );
+    if (pick != null) {
+      row = Semantics(selected: picked ? true : null, child: row);
+      // Carried with the others picked, it stays dimmed where it is.
+      if (picked && pick.carried) row = Opacity(opacity: 0.4, child: row);
+    }
     // Picked up with a pointer; a finger scrolls, and holds for the menu.
+    // Picked with others, it carries them all.
     return switch (widget.drag) {
       final drag? when widget.enabled => PlayableDrag(
-        playable: drag,
+        playable: (picked ? pick.several : null) ?? drag,
         child: row,
       ),
       _ => row,

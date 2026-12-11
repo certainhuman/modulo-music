@@ -909,6 +909,8 @@ class _Backdrop extends StatelessWidget {
                     size: 500,
                     radius: 0,
                     icon: Icons.music_note,
+                    // The bar's, until this one is ready.
+                    standIn: NowPlayingBar.coverSize,
                   ),
                 ),
               ),
@@ -988,6 +990,8 @@ class _Cover extends ConsumerWidget {
           source: current.art,
           size: size,
           icon: Icons.music_note,
+          // The bar's, which it comes out of, until this one is ready.
+          standIn: NowPlayingBar.coverSize,
         ),
       ),
     );

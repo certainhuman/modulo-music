@@ -65,6 +65,11 @@ class NowPlayingBar extends ConsumerWidget {
 
   final bool compact;
 
+  /// How large the cover in it is, in a window. It is on screen wherever
+  /// the full player opens there, so the player's own pictures of the
+  /// cover have this one to draw until theirs are ready.
+  static const coverSize = _TrackSummary.cover;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) =>
       compact ? const _MiniPlayer() : const _PlayerBar();

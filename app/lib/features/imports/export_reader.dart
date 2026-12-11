@@ -479,6 +479,11 @@ final class _Reader {
     List<ImportedList> lists,
   ) async {
     final songs = <String, YoutubeSong>{};
+    // The videos known to be YouTube Music's, and whether anything read
+    // could say: without a history or a library there is nothing to tell
+    // a playlist of music from one of ordinary videos by.
+    final music = <String>{};
+    var canTell = false;
     final playlists = <({String name, List<ImportedItem> items})>[];
     for (final source in sources) {
       await _breathe();
@@ -492,6 +497,8 @@ final class _Reader {
             for (final MapEntry(:key, :value) in history.songs.entries) {
               songs.putIfAbsent(key, () => value);
             }
+            music.addAll(history.music);
+            canTell = true;
             _kept(source, plays, history.plays);
           case _Kind.youtubeHistoryPage:
             // The same history as JSON, where both are there, is the one
@@ -513,11 +520,16 @@ final class _Reader {
             for (final MapEntry(:key, :value) in read.history.songs.entries) {
               songs.putIfAbsent(key, () => value);
             }
+            music.addAll(read.history.music);
+            canTell = true;
             _kept(source, plays, read.history.plays);
           case _Kind.youtubeSongs:
-            songs.addAll(
-              await YoutubeMusicExport.librarySongs(csvRows(source.open())),
+            final library = await YoutubeMusicExport.librarySongs(
+              csvRows(source.open()),
             );
+            songs.addAll(library);
+            music.addAll(library.keys);
+            canTell = true;
             _read.add(source.name);
           case _Kind.youtubeSubscriptions:
             final artists = await YoutubeMusicExport.subscriptions(
@@ -552,11 +564,29 @@ final class _Reader {
     }
     var made = 0;
     var liked = 0;
+    bool isMusic(ImportedItem item) => music.contains(item.extId);
     for (final playlist in playlists) {
-      final items = YoutubeMusicExport.named(playlist.items, songs);
+      var items = YoutubeMusicExport.named(playlist.items, songs);
       final lower = playlist.name.toLowerCase();
       // Not music, and not anyone's list of it.
       if (lower == 'watch later') continue;
+      // Takeout hands over every YouTube playlist, not only those of
+      // music. One with no video of YouTube Music's is left out; what was
+      // liked on all of YouTube keeps only the songs.
+      if (canTell && lower != 'liked music') {
+        if (_likedNames.contains(lower)) {
+          items = items.where(isMusic).toList();
+        }
+        if (!items.any(isMusic)) {
+          _unread.add(
+            UnreadFile(
+              playlist.name,
+              'Left out: none of its videos are YouTube Music’s.',
+            ),
+          );
+          continue;
+        }
+      }
       if (_likedNames.contains(lower)) {
         lists.add(
           ImportedList(

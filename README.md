@@ -831,8 +831,15 @@ server.
   unambiguously or as `GMT+10:30`; a page in another form is refused, with
   word to export the history as JSON. Only records headed "YouTube Music"
   are plays. Ordinary YouTube's are not, though they name a video that a
-  playlist holds by its ID alone. Takeout's playlists are every YouTube
-  playlist, not only those of music.
+  playlist holds by its ID alone.
+- **Takeout's playlists are every YouTube playlist, not only those of
+  music.** A video is YouTube Music's if it was played there, is among the
+  library's songs, or comes from one of YouTube's own channels for an
+  artist's songs ("Artist - Topic"). A playlist with no such video is left
+  out, and the app says which; one with any is brought in whole. "Liked
+  videos", which is everything liked on YouTube, keeps only its songs.
+  "Watch later" is never brought in. An export with no history and no
+  library songs has nothing to tell by, and its playlists are all kept.
 - **Plays there are kept apart from plays here**, each on the song as the
   export names it, never among the plays `POST /plays` records. Nothing
   that goes by plays reads them: not what is popular here, not

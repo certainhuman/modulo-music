@@ -943,6 +943,89 @@ void main() {
       },
     );
 
+    test(
+      'a Takeout playlist with no video of YouTube Music’s is left '
+      'out, and what was liked on all of YouTube keeps only the songs',
+      () async {
+        const head = 'Video ID,Playlist Video Creation Timestamp\n';
+        const when = ',2023-06-01T00:00:00+00:00\n';
+        final reading = await readExport([
+          _json('watch-history.json', const [
+            {
+              'header': 'YouTube Music',
+              'title': 'Watched Cherry-coloured Funk',
+              'titleUrl': 'https://music.youtube.com/watch?v=aaaaaaaaaaa',
+              'subtitles': [
+                {'name': 'Cocteau Twins - Topic', 'url': 'x'},
+              ],
+              'time': '2024-07-17T09:10:00Z',
+            },
+            {
+              'header': 'YouTube',
+              'title': 'Watched How to tile a bathroom',
+              'titleUrl': 'https://www.youtube.com/watch?v=bbbbbbbbbbb',
+              'subtitles': [
+                {'name': 'Tiling', 'url': 'x'},
+              ],
+              'time': '2024-07-17T10:10:00Z',
+            },
+            {
+              // A song, though watched on ordinary YouTube.
+              'header': 'YouTube',
+              'title': 'Watched Olson',
+              'titleUrl': 'https://www.youtube.com/watch?v=ccccccccccc',
+              'subtitles': [
+                {'name': 'Boards of Canada - Topic', 'url': 'x'},
+              ],
+              'time': '2024-07-17T11:10:00Z',
+            },
+          ]),
+          _text('How to-videos.csv', '${head}bbbbbbbbbbb$when'),
+          _text(
+            'Mixed-videos.csv',
+            '${head}bbbbbbbbbbb${when}aaaaaaaaaaa$when',
+          ),
+          _text('Topic only-videos.csv', '${head}ccccccccccc$when'),
+          _text(
+            'Liked videos-videos.csv',
+            '${head}bbbbbbbbbbb${when}aaaaaaaaaaa$when',
+          ),
+        ]);
+
+        expect(
+          {
+            for (final list in reading.playlists)
+              list.name: [for (final item in list.items) item.extId],
+          },
+          {
+            // One of music is kept whole.
+            'Mixed': ['bbbbbbbbbbb', 'aaaaaaaaaaa'],
+            'Topic only': ['ccccccccccc'],
+          },
+        );
+        final liked = reading.lists.singleWhere(
+          (list) => list.kind == ImportedListKind.liked,
+        );
+        expect([for (final item in liked.items) item.extId], ['aaaaaaaaaaa']);
+        expect([for (final unread in reading.unread) unread.name], ['How to']);
+        expect(reading.unread.single.why, contains('YouTube Music'));
+      },
+    );
+
+    test('with no history or library to tell music by, Takeout’s '
+        'playlists are all kept', () async {
+      final reading = await readExport([
+        _text(
+          'Anything-videos.csv',
+          'Video ID,Playlist Video Creation Timestamp\n'
+              'bbbbbbbbbbb,2023-06-01T00:00:00+00:00\n',
+        ),
+      ]);
+
+      expect(reading.playlists.single.name, 'Anything');
+      expect(reading.unread, isEmpty);
+    });
+
     test('files of two services are read as the one most are from', () async {
       final reading = await readExportHere([
         _json('Streaming_History_Audio_2023_1.json', _extended),

@@ -13,6 +13,12 @@ typedef YoutubeHistory = ({
   /// looked up in.
   Map<String, YoutubeSong> songs,
 
+  /// The videos that are YouTube Music's: played there, or from one of
+  /// YouTube's own channels for an artist's songs ("Artist - Topic"),
+  /// wherever they were watched. What tells a playlist of music from one of
+  /// ordinary videos.
+  Set<String> music,
+
   /// Records left out as ordinary YouTube's, not YouTube Music's.
   int others,
 });
@@ -34,12 +40,14 @@ abstract final class YoutubeMusicExport {
   static YoutubeHistory watchHistory(Object? json) {
     final plays = <ImportedPlay>[];
     final songs = <String, YoutubeSong>{};
+    final music = <String>{};
     var others = 0;
     for (final record in mapsIn(json)) {
       final id = videoId(textOf(record['titleUrl']));
       final title = _watched(textOf(record['title']));
       final channel = mapsIn(record['subtitles']).firstOrNull;
       final artist = _artist(textOf(channel?['name']));
+      if (id != null && _isTopic(textOf(channel?['name']))) music.add(id);
       if (textOf(record['header']) != header) {
         others++;
         // Not a play of YouTube Music's, but it names the video, which a
@@ -52,6 +60,7 @@ abstract final class YoutubeMusicExport {
         }
         continue;
       }
+      if (id != null) music.add(id);
       final at = timeOf(record['time']);
       if (id == null || at == null || title == null) continue;
       songs[id] = (title: title, artist: artist, album: null);
@@ -65,7 +74,7 @@ abstract final class YoutubeMusicExport {
         ),
       );
     }
-    return (plays: plays, songs: songs, others: others);
+    return (plays: plays, songs: songs, music: music, others: others);
   }
 
   /// The plays in `watch-history.html`, which is what Takeout writes
@@ -79,21 +88,24 @@ abstract final class YoutubeMusicExport {
   static ({YoutubeHistory history, int undated}) watchHistoryPage(String page) {
     final plays = <ImportedPlay>[];
     final songs = <String, YoutubeSong>{};
+    final music = <String>{};
     var others = 0;
     var undated = 0;
     for (final cell in _cell.allMatches(page)) {
-      final music = _unescaped(cell[1]!).trim() == header;
-      if (!music) others++;
+      final inMusic = _unescaped(cell[1]!).trim() == header;
+      if (!inMusic) others++;
       final watched = _watchedLink.firstMatch(cell[2]!);
       if (watched == null) continue;
       final id = videoId(_unescaped(watched[1]!));
       final title = _unescaped(watched[2]!).trim();
       if (id == null || title.isEmpty) continue;
-      final artist = switch (watched[3]) {
-        final channel? => _artist(_unescaped(channel).trim()),
+      final channel = switch (watched[3]) {
+        final channel? => _unescaped(channel).trim(),
         null => null,
       };
-      if (!music) {
+      final artist = _artist(channel);
+      if (inMusic || _isTopic(channel)) music.add(id);
+      if (!inMusic) {
         // As in the JSON: it names the video for a playlist that holds it.
         songs.putIfAbsent(
           id,
@@ -118,7 +130,7 @@ abstract final class YoutubeMusicExport {
       );
     }
     return (
-      history: (plays: plays, songs: songs, others: others),
+      history: (plays: plays, songs: songs, music: music, others: others),
       undated: undated,
     );
   }
@@ -226,6 +238,10 @@ abstract final class YoutubeMusicExport {
         : title;
     return name.isEmpty ? null : name;
   }
+
+  /// Whether a channel is one of YouTube's own for an artist's songs.
+  static bool _isTopic(String? channel) =>
+      channel != null && channel.endsWith(' - Topic');
 
   /// A channel's name as an artist's: YouTube's own channels for an
   /// artist's songs are named "Artist - Topic".

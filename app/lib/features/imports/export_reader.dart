@@ -494,13 +494,26 @@ final class _Reader {
             }
             _kept(source, plays, history.plays);
           case _Kind.youtubeHistoryPage:
-            _unread.add(
-              UnreadFile(
-                source.name,
-                'Takeout wrote the history as a web page. Export it again '
-                'with the history’s format set to JSON.',
-              ),
-            );
+            // The same history as JSON, where both are there, is the one
+            // read.
+            if (sources.any((s) => s.kind == _Kind.youtubeHistory)) continue;
+            final page = await utf8.decodeStream(_withoutMark(source.open()));
+            final read = YoutubeMusicExport.watchHistoryPage(page);
+            if (read.history.plays.isEmpty && read.undated > 0) {
+              _unread.add(
+                UnreadFile(
+                  source.name,
+                  'Takeout wrote the history as a web page, with times in a '
+                  'form this cannot read. Export it again with the '
+                  'history’s format set to JSON.',
+                ),
+              );
+              continue;
+            }
+            for (final MapEntry(:key, :value) in read.history.songs.entries) {
+              songs.putIfAbsent(key, () => value);
+            }
+            _kept(source, plays, read.history.plays);
           case _Kind.youtubeSongs:
             songs.addAll(
               await YoutubeMusicExport.librarySongs(csvRows(source.open())),

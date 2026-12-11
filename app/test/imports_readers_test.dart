@@ -512,6 +512,106 @@ void main() {
       ));
     });
 
+    /// A record as Takeout's page writes one.
+    String cell(
+      String product,
+      String address,
+      String title,
+      String when, {
+      String? channel,
+    }) =>
+        '<div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp">'
+        '<div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col">'
+        '<p class="mdl-typography--title">$product<br></p></div>'
+        '<div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">'
+        'Watched <a href="$address">$title</a><br>'
+        '${channel == null ? '' : '<a href="https://www.youtube.com/channel/UC1">$channel</a><br>'}'
+        '$when<br></div><div class="content-cell mdl-cell mdl-cell--6-col '
+        'mdl-typography--body-1 mdl-typography--text-right"></div>'
+        '<div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">'
+        '<b>Products:</b><br>&emsp;YouTube<br></div></div></div>';
+
+    test('the history as a web page is read as the JSON is', () {
+      final page =
+          '<html><body>'
+          '${cell('YouTube Music', 'https://music.youtube.com/watch?v=aaaaaaaaaaa', 'Cherry-coloured Funk', 'Jul 17, 2024, 9:10:00 PM EST', channel: 'Cocteau Twins - Topic')}'
+          '${cell('YouTube', 'https://www.youtube.com/watch?v=bbbbbbbbbbb', 'How to fold a map', 'Jul 17, 2024, 9:20:00 PM EST', channel: 'Maps &amp; More')}'
+          '${cell('YouTube Music', 'https://music.youtube.com/watch?v=ccccccccccc', 'Rock &amp; Roll &#39;94', 'Jan 2, 2025, 12:05:09 AM GMT+10:30')}'
+          '${cell('YouTube Music', 'https://music.youtube.com/watch?v=ddddddddddd', 'Olson', '17 juil. 2024, 21:10:00 UTC')}'
+          '</body></html>';
+
+      final read = YoutubeMusicExport.watchHistoryPage(page);
+
+      expect(read.undated, 1);
+      expect(read.history.others, 1);
+      expect(
+        [
+          for (final play in read.history.plays)
+            (play.title, play.artist, play.extId, play.at),
+        ],
+        [
+          (
+            'Cherry-coloured Funk',
+            'Cocteau Twins',
+            'aaaaaaaaaaa',
+            DateTime.utc(2024, 7, 18, 2, 10),
+          ),
+          (
+            "Rock & Roll '94",
+            '',
+            'ccccccccccc',
+            DateTime.utc(2025, 1, 1, 13, 35, 9),
+          ),
+        ],
+      );
+      expect(read.history.plays.first.listened, isNull);
+      // An ordinary video is no play, but is named for a playlist's sake.
+      expect(read.history.songs['bbbbbbbbbbb'], (
+        title: 'How to fold a map',
+        artist: 'Maps & More',
+        album: null,
+      ));
+    });
+
+    test('an ordinary YouTube record names a video without being a play', () {
+      final read = YoutubeMusicExport.watchHistory(history);
+
+      expect(read.plays.any((play) => play.extId == 'bbbbbbbbbbb'), isFalse);
+      expect(read.songs['bbbbbbbbbbb']?.title, isNotNull);
+    });
+
+    test('a web-page history alone is read, and one with times it cannot '
+        'read says to ask for JSON', () async {
+      final good = await readExport([
+        _text(
+          'watch-history.html',
+          cell(
+            'YouTube Music',
+            'https://music.youtube.com/watch?v=aaaaaaaaaaa',
+            'Cherry-coloured Funk',
+            'Jul 17, 2024, 9:10:00 PM EST',
+          ),
+        ),
+      ]);
+      expect(good.service, ExportService.youtubeMusic);
+      expect(good.plays.single.title, 'Cherry-coloured Funk');
+      expect(good.unread, isEmpty);
+
+      final other = await readExport([
+        _text(
+          'watch-history.html',
+          cell(
+            'YouTube Music',
+            'https://music.youtube.com/watch?v=aaaaaaaaaaa',
+            'Cherry-coloured Funk',
+            '17 juil. 2024, 21:10:00 UTC',
+          ),
+        ),
+      ]);
+      expect(other.plays, isEmpty);
+      expect(other.unread.single.why, contains('JSON'));
+    });
+
     test('a video’s ID is read from either kind of address', () {
       expect(
         YoutubeMusicExport.videoId(
@@ -838,8 +938,8 @@ void main() {
         );
         expect(trip.first.album, 'Music Has the Right to Children');
         expect(reading.liked, 1);
-        expect(reading.unread.single.name, 'watch-history.html');
-        expect(reading.unread.single.why, contains('JSON'));
+        // The same history as a page is passed over for the JSON.
+        expect(reading.unread, isEmpty);
       },
     );
 

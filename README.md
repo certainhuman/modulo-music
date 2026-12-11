@@ -825,6 +825,14 @@ above). The app reads the export on the device and sends the server only
 its plays and its lists, in pieces. The file itself never reaches the
 server.
 
+- **Google's Takeout writes the history as a web page** unless it is asked
+  for JSON. The app reads either. The page says when in words ("Dec 10,
+  2026, 8:35:47 PM EST"), which it reads in English and for zones named
+  unambiguously or as `GMT+10:30`; a page in another form is refused, with
+  word to export the history as JSON. Only records headed "YouTube Music"
+  are plays. Ordinary YouTube's are not, though they name a video that a
+  playlist holds by its ID alone. Takeout's playlists are every YouTube
+  playlist, not only those of music.
 - **Plays there are kept apart from plays here**, each on the song as the
   export names it, never among the plays `POST /plays` records. Nothing
   that goes by plays reads them: not what is popular here, not
@@ -2023,9 +2031,9 @@ library's "+" has "Add from a link" too.
 
 What you had on Spotify, Apple Music or YouTube Music comes in from the
 export that service gives you (see Bringing in from another service), on
-the page "Bring in from elsewhere": under the library's "+" on a desktop
-with the sidebar unfolded, and in the account menu on a phone, where the
-server can do it. "How to get one" says, for each service, what to ask it
+the page "Bring in from elsewhere": in the account menu, and under the
+library's "+" on a desktop with the sidebar unfolded, where the server can
+do it. "How to get one" says, for each service, what to ask it
 for and where; the address is copied when pressed, since the app opens
 nothing outside itself.
 

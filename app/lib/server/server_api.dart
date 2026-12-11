@@ -110,6 +110,7 @@ class ServerApi {
     this._token,
     this._onSignedOut,
     this._onUnreachable,
+    this._onWrite,
   });
 
   /// The server's address, e.g. `http://192.168.1.10:4650`. It may include a
@@ -125,6 +126,11 @@ class ServerApi {
 
   /// Called when the server cannot be reached, with what is thrown.
   final void Function(ServerUnreachableException error)? _onUnreachable;
+
+  /// Called as the server is asked to change something, and again once it
+  /// has answered or failed to: what is read from it between the two may
+  /// be from before the change, or after.
+  final void Function()? _onWrite;
 
   /// Tells [_onUnreachable] of [error], and returns it to be thrown.
   ServerUnreachableException _unreachable(ServerUnreachableException error) {
@@ -1421,6 +1427,32 @@ class ServerApi {
   /// Sends a request and returns the JSON object in the answer, or an empty
   /// one when the server answers with no content.
   Future<Json> _send(
+    String method,
+    List<String> path, {
+    Map<String, String>? query,
+    Json? body,
+    Duration timeout = _timeout,
+  }) async {
+    if (method == 'GET') {
+      return _ask(method, path, query: query, body: body, timeout: timeout);
+    }
+    _onWrite?.call();
+    try {
+      return await _ask(
+        method,
+        path,
+        query: query,
+        body: body,
+        timeout: timeout,
+      );
+    } finally {
+      // Failed or not: it may have reached the server all the same.
+      _onWrite?.call();
+    }
+  }
+
+  /// Makes the request [_send] is asked for.
+  Future<Json> _ask(
     String method,
     List<String> path, {
     Map<String, String>? query,

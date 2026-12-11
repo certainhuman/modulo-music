@@ -34,6 +34,7 @@ class LibraryRepository {
     required this._store,
     required this._reportOnline,
     this._isOnline = _always,
+    this._writes = _none,
     this._now = DateTime.now,
     this._onSongsKept = _nothing,
   });
@@ -44,6 +45,12 @@ class LibraryRepository {
 
   /// Whether the app takes the server to be reachable now.
   final bool Function() _isOnline;
+
+  /// A number that moves each time the server is asked to change something
+  /// and each time that is over: see `ServerWrites`. An answer fetched
+  /// behind a saved copy while it moved may be from before the change, so
+  /// it is not shown in place of what was asked for since.
+  final int Function() _writes;
   final DateTime Function() _now;
 
   /// Told when the copy of the songs has been fetched again in the
@@ -52,11 +59,19 @@ class LibraryRepository {
 
   static void _nothing() {}
   static bool _always() => true;
+  static int _none() => 0;
 
   /// The server's answers fetched behind a saved copy that a provider
   /// showed, or the failures that came instead, by document: each waits
-  /// for that provider to be built again, as it is told to.
-  final _fresher = <String, Object>{};
+  /// for that provider to be built again, as it is told to. With each,
+  /// what [_writes] said when it came.
+  final _fresher = <String, ({Object answer, int writes})>{};
+
+  /// How many times each document has been asked of the server, and which
+  /// of those askings' answers was last saved: an earlier asking's answer
+  /// that comes after a later one's is not saved over it.
+  final _asked = <String, int>{};
+  final _saved = <String, int>{};
 
   static const _albums = 'me-albums';
   static const _songs = 'me-songs';
@@ -405,11 +420,16 @@ class LibraryRepository {
     Ref? shownBy,
   ) async {
     if (shownBy != null) {
-      switch (_fresher.remove(name)) {
-        case final Json answer:
-          return answer;
-        case final Object failure:
-          throw failure;
+      final held = _fresher.remove(name);
+      // One from before the server was last changed may lack the change:
+      // the server is asked again instead.
+      if (held != null && held.writes == _writes()) {
+        switch (held.answer) {
+          case final Json answer:
+            return answer;
+          case final Object failure:
+            throw failure;
+        }
       }
     }
     if (!_isOnline()) {
@@ -441,6 +461,7 @@ class LibraryRepository {
     Future<Json> Function() fresh,
     Ref shownBy,
   ) async {
+    final before = _writes();
     final Object answer;
     try {
       answer = await fresh();
@@ -448,12 +469,15 @@ class LibraryRepository {
       return;
     } on ServerException catch (error) {
       if (!shownBy.mounted) return;
-      _fresher[name] = error;
+      _fresher[name] = (answer: error, writes: _writes());
       shownBy.invalidateSelf();
       return;
     }
     if (!shownBy.mounted) return;
-    _fresher[name] = answer;
+    // The server was changed while it answered, as by what waited to be
+    // sent as the app opened: the answer may be from before the change, so
+    // the provider asks again rather than show it.
+    if (_writes() == before) _fresher[name] = (answer: answer, writes: before);
     shownBy.invalidateSelf();
   }
 
@@ -464,8 +488,12 @@ class LibraryRepository {
     Future<Json> Function() fetch, {
     Future<void> Function(Json fresh)? then,
   }) async {
+    final asked = _asked[name] = (_asked[name] ?? 0) + 1;
     final fresh = await fetch();
     _reportOnline(true);
+    // The answer to a later asking is saved already: this is the older.
+    if ((_saved[name] ?? 0) > asked) return fresh;
+    _saved[name] = asked;
     await _store.writeDocument(name, fresh);
     await then?.call(fresh);
     return fresh;
@@ -487,6 +515,7 @@ final libraryRepositoryProvider = Provider<LibraryRepository>(
       if (ref.mounted) ref.read(onlineProvider.notifier).set(online: online);
     },
     isOnline: () => ref.mounted && ref.read(onlineProvider),
+    writes: () => ref.mounted ? ref.read(serverWritesProvider).count : 0,
     now: ref.watch(clockProvider),
     onSongsKept: () {
       if (ref.mounted) ref.invalidate(songsProvider);

@@ -55,6 +55,15 @@ final anonymousApiProvider = Provider<ServerApi>(
 
 /// The server as seen by whoever is signed in. If the server stops accepting
 /// the sign-in, the app is signed out and returns to the sign-in page.
+/// Counts the times the server was asked to change something, and the
+/// times it answered or failed to. What was read from the server while the
+/// count moved may be from before a change: see `LibraryRepository`.
+class ServerWrites {
+  int count = 0;
+}
+
+final serverWritesProvider = Provider<ServerWrites>((ref) => ServerWrites());
+
 final serverApiProvider = Provider<ServerApi>(
   (ref) => ServerApi(
     baseUrl: ref.watch(serverUrlProvider),
@@ -76,6 +85,9 @@ final serverApiProvider = Provider<ServerApi>(
     },
     onUnreachable: (error) {
       if (ref.mounted) ref.read(onlineProvider.notifier).unreachable(error);
+    },
+    onWrite: () {
+      if (ref.mounted) ref.read(serverWritesProvider).count++;
     },
   ),
 );

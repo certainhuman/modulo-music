@@ -2479,13 +2479,13 @@ class _QueueViewState extends ConsumerState<QueueView> {
       padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
       child: Row(
         children: [
-          Flexible(
+          // All the room but the button's, which is so at the end.
+          Expanded(
             child: Semantics(
               header: true,
               child: Text(text, style: theme.textTheme.titleMedium),
             ),
           ),
-          const Spacer(),
           ?action,
         ],
       ),

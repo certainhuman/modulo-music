@@ -57,10 +57,16 @@ class PartyFollower {
 
   PartyState get _party => _ref.read(partyProvider);
 
+  /// Whether there is a host to keep in step with: not while sitting out,
+  /// nor while out of touch, when what was last heard of the host would
+  /// soon be wrong. This device then plays on by itself.
+  static bool _keepsUp(PartyState party) =>
+      party.following && !party.sittingOut && !party.outOfTouch;
+
   /// Checks now, and goes on checking while the host plays.
   void check() {
     final party = _party;
-    if (!party.following || party.sittingOut) {
+    if (!_keepsUp(party)) {
       stop();
       return;
     }
@@ -104,7 +110,7 @@ class PartyFollower {
   Future<void> _alignOnce() async {
     final party = _party;
     final host = party.party?.host;
-    if (!party.following || party.sittingOut || host == null) return;
+    if (!_keepsUp(party) || host == null) return;
     final controller = _controller;
     final snapshot = host.state;
     final wanted = snapshot?.current;

@@ -215,6 +215,8 @@ class PlaybackSync {
         _endMove();
         _controller.controlThisDevice();
         _party = const PartyState();
+        _leaveOwed = null;
+        _partyOutOfTouch?.cancel();
         _restart();
       })
       ..listen(partyProvider, (_, party) {
@@ -437,6 +439,14 @@ class PlaybackSync {
 
   set _party(PartyState state) => _ref.read(partyProvider.notifier).set(state);
 
+  /// Running while this device, listening to a party, is out of touch with
+  /// it, until it can no longer be expected back any moment.
+  Timer? _partyOutOfTouch;
+
+  /// The party this device left while out of touch, which the server is
+  /// told of once it is back in touch, if it still has it in that party.
+  String? _leaveOwed;
+
   Timer? _steady;
   Timer? _outOfTouch;
   Timer? _outOfTouchSaid;
@@ -612,6 +622,19 @@ class PlaybackSync {
         _devices.devices[remote.id] ?? remote.copyWith(online: false),
       );
     }
+    // Listening to a party, this device plays on by itself, and what would
+    // be asked of the host waits, as for a device controlled.
+    final party = _partyState;
+    if (party.following && !party.outOfTouch) {
+      _party = party.copyWith(outOfTouch: true);
+      _partyOutOfTouch?.cancel();
+      _partyOutOfTouch = Timer(cantReachAfter, () {
+        final now = _partyState;
+        if (now.following && now.outOfTouch) {
+          _party = now.copyWith(cantReach: true);
+        }
+      });
+    }
   }
 
   /// Says, after a while, that a device controlled that is out of touch
@@ -686,7 +709,7 @@ class PlaybackSync {
         _quickestTrip = null;
         _clocked = 0;
         _sendClock();
-        _heardParty(frame['party'], now: now);
+        _heardParty(frame['party'], now: now, welcome: true);
         _queueToSend = true;
         // Whatever it was told before may not have reached it.
         _told = null;
@@ -817,25 +840,50 @@ class PlaybackSync {
 
   // --- Listen parties -----------------------------------------------------------
 
-  /// Takes in what the server says of the party this device is in.
-  void _heardParty(Object? json, {required DateTime now}) {
+  /// Takes in what the server says of the party this device is in: on
+  /// connecting, the [welcome] says it.
+  void _heardParty(
+    Object? json, {
+    required DateTime now,
+    bool welcome = false,
+  }) {
     final before = _partyState;
-    final party = Party.fromJson(
+    var party = Party.fromJson(
       json,
       previous: before.party,
       now: now,
       serverAhead: _serverAhead,
     );
+    if (welcome) {
+      // Left while out of touch, which the server is told now, if it still
+      // has this device in it.
+      final owed = _leaveOwed;
+      _leaveOwed = null;
+      if (owed != null && party?.id == owed) {
+        _channel?.send(jsonEncode({'type': 'party_leave'}));
+        party = null;
+      }
+    }
+    _partyOutOfTouch?.cancel();
+    final was = before.party;
+    // Ended while this device was out of touch, or gone when it came back.
+    final endedAway =
+        before.following && before.outOfTouch && party?.id != was!.id
+        ? "${was.hostName}'s listen party ended while you were away"
+        : null;
     final hosting = party != null && party.host.id == _devices.thisDevice;
     _party = PartyState(
       party: party,
       hosting: hosting,
-      sittingOut: party != null && party.id == before.party?.id
+      sittingOut: party != null && party.id == was?.id
           ? before.sittingOut
           : false,
+      endedAway: party == null ? endedAway ?? before.endedAway : null,
     );
+    if (endedAway != null) {
+      _ref.read(partyHintProvider.notifier).say(endedAway);
+    }
     // The host hears who has come, by the party's button, which counts them.
-    final was = before.party;
     if (was != null && hosting && was.id == party.id) {
       for (final person in party.people) {
         if (!was.people.any((old) => old.accountId == person.accountId)) {
@@ -923,7 +971,20 @@ class PlaybackSync {
       _sendFrame({'type': 'party_join', 'code': code});
 
   /// Stops listening to the party. What plays here plays on.
-  void leaveParty() => _sendFrame({'type': 'party_leave'});
+  ///
+  /// Out of touch, it is left here at once, and the server is told once
+  /// this device is back in touch.
+  void leaveParty() {
+    final state = _partyState;
+    final party = state.party;
+    if (party != null && state.following && state.outOfTouch) {
+      _partyOutOfTouch?.cancel();
+      _leaveOwed = party.id;
+      _party = const PartyState();
+      return;
+    }
+    _sendFrame({'type': 'party_leave'});
+  }
 
   /// What is done to the player while this device listens to a party: see
   /// [RemoteLink.toParty].
@@ -931,6 +992,25 @@ class PlaybackSync {
     final state = _partyState;
     final party = state.party;
     if (party == null || state.hosting) return null;
+    if (state.outOfTouch) {
+      switch (action) {
+        // This device's own, as ever: paused, it sits out until played
+        // again, and played, it plays on from where it is, by itself until
+        // back in touch.
+        case 'pause':
+          _party = state.copyWith(sittingOut: true);
+          return null;
+        case 'resume':
+          _party = state.copyWith(sittingOut: false);
+          return null;
+        case 'volume':
+          return null;
+      }
+      // The rest waits, as the controls look, and as for a device
+      // controlled: nothing is done here in the host's place.
+      _ref.read(partyHintProvider.notifier).say(partyOutOfTouch(state));
+      return false;
+    }
     final host = party.host;
     bool ask() {
       final version = host.state?.queueVersion;
@@ -948,6 +1028,11 @@ class PlaybackSync {
     }
 
     if (party.mode == PartyMode.everyone) {
+      // Played after sitting out, as it may have while out of touch, it
+      // keeps up again.
+      if (action == 'resume' && state.sittingOut) {
+        _party = state.copyWith(sittingOut: false);
+      }
       // Its volume is this device's own.
       return action == 'volume' ? null : ask();
     }
@@ -1950,6 +2035,7 @@ class PlaybackSync {
       _retry,
       _settling,
       _beat,
+      _partyOutOfTouch,
       _justAsked,
       _steady,
       _outOfTouch,

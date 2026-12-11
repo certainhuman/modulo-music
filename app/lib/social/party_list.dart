@@ -46,15 +46,18 @@ String? partyInWords(PartyState state) => switch (state.party) {
   null => null,
   final party when state.hosting =>
     party.listening == 0 ? null : '${party.listening} listening',
+  _ when state.outOfTouch =>
+    state.cantReach ? "can't be reached" : 'reconnecting',
   final party when !party.host.online => 'waiting for ${party.hostName}',
   final party when state.sittingOut => 'with ${party.hostName}, paused here',
   final party => 'with ${party.hostName}',
 };
 
 /// Whether this device is in a party and keeping up with it: hosting one,
-/// or listening and not paused here.
+/// or listening, in touch and not paused here.
 bool _lit(PartyState state) =>
-    state.party != null && (state.hosting || !state.sittingOut);
+    state.party != null &&
+    (state.hosting || !state.sittingOut && !state.outOfTouch);
 
 /// What marks the party's button and tab: how many listen to the party
 /// this device hosts, by its link too.
@@ -99,7 +102,9 @@ class PartyButton extends ConsumerWidget {
     // At the foot of a phone's player it is one of the pills there, and
     // filled as they are while what it shows is shown.
     final filled = open && inPlayer && forThumb;
-    final hint = party == null ? null : ref.watch(partyHintProvider);
+    final hint = party == null && state.endedAway == null
+        ? null
+        : ref.watch(partyHintProvider);
     return IconButton(
       tooltip:
           hint ??
@@ -244,7 +249,9 @@ class _PartyListState extends ConsumerState<PartyList> {
     );
 
     final List<Widget> rows;
-    if (!online || !connected) {
+    // Without the server, nothing can be done with parties but leave the
+    // one this device listens to, which shows as it was.
+    if ((!online || !connected) && !state.following) {
       _ending = false;
       rows = [
         note(
@@ -257,6 +264,7 @@ class _PartyListState extends ConsumerState<PartyList> {
     } else if (party == null) {
       _ending = false;
       rows = [
+        if (state.endedAway case final ended?) note(ended),
         _Row(
           icon: Icons.groups_outlined,
           title: 'Listen together',
@@ -333,7 +341,12 @@ class _PartyListState extends ConsumerState<PartyList> {
           icon: Icons.groups,
           title: "${party.hostName}'s listen party",
           named: widget.headed,
-          subtitle: !party.host.online
+          // As for a device controlled that is out of touch.
+          subtitle: state.outOfTouch
+              ? state.cantReach
+                    ? "Can't be reached"
+                    : 'Reconnecting'
+              : !party.host.online
               ? 'Waiting for ${party.hostName}'
               : state.sittingOut
               ? 'Paused here: play to catch up'
@@ -345,22 +358,24 @@ class _PartyListState extends ConsumerState<PartyList> {
           ),
         ),
         _Code(party: party, flush: widget.headed),
-        ..._people(context, [
-          _Person(
-            name: party.hostName,
-            // Older servers did not say whose account the host is.
-            account: party.hostAccount.isEmpty ? null : party.hostAccount,
-            away: !party.host.online,
-            note: 'host',
-          ),
-          for (final person in party.people)
-            if (person.accountId != me)
-              _Person(
-                name: person.username,
-                account: person.accountId,
-                away: !person.online,
-              ),
-        ]),
+        // Who is there now is not known out of touch.
+        if (!state.outOfTouch)
+          ..._people(context, [
+            _Person(
+              name: party.hostName,
+              // Older servers did not say whose account the host is.
+              account: party.hostAccount.isEmpty ? null : party.hostAccount,
+              away: !party.host.online,
+              note: 'host',
+            ),
+            for (final person in party.people)
+              if (person.accountId != me)
+                _Person(
+                  name: person.username,
+                  account: person.accountId,
+                  away: !person.online,
+                ),
+          ]),
       ];
     }
     const padding = EdgeInsets.symmetric(

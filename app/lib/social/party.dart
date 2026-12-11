@@ -194,7 +194,14 @@ class Party {
 
 /// The party this device is in, if any.
 class PartyState {
-  const PartyState({this.party, this.hosting = false, this.sittingOut = false});
+  const PartyState({
+    this.party,
+    this.hosting = false,
+    this.sittingOut = false,
+    this.outOfTouch = false,
+    this.cantReach = false,
+    this.endedAway,
+  });
 
   final Party? party;
 
@@ -205,6 +212,19 @@ class PartyState {
   /// once played.
   final bool sittingOut;
 
+  /// Whether this device, listening, has lost touch with the server, and
+  /// so with the host: it plays on by itself, and what would be asked of
+  /// the host waits, until it is back in touch or leaves.
+  final bool outOfTouch;
+
+  /// Whether it has been out of touch too long to be expected back any
+  /// moment.
+  final bool cantReach;
+
+  /// In a few words, that the party this device listened to ended while
+  /// it was out of touch, or was gone when it came back.
+  final String? endedAway;
+
   /// Whether this device listens to a party.
   bool get following => party != null && !hosting;
 
@@ -212,10 +232,15 @@ class PartyState {
     Party? Function()? party,
     bool? hosting,
     bool? sittingOut,
+    bool? outOfTouch,
+    bool? cantReach,
   }) => PartyState(
     party: party == null ? this.party : party(),
     hosting: hosting ?? this.hosting,
     sittingOut: sittingOut ?? this.sittingOut,
+    outOfTouch: outOfTouch ?? this.outOfTouch,
+    cantReach: cantReach ?? this.cantReach,
+    endedAway: endedAway,
   );
 }
 
@@ -234,12 +259,18 @@ final partyProvider = NotifierProvider<PartyNotifier, PartyState>(
 
 /// Whether the player's own controls are the host's to use, this device
 /// listening to a party in which those listening may not change what
-/// plays: they look it, and say so when pressed. Play and pause, and the
-/// volume, stay this device's.
+/// plays, or out of touch with it: they look it, and say so when pressed.
+/// Play and pause, and the volume, stay this device's.
 final heldByHostProvider = Provider<bool>((ref) {
   final state = ref.watch(partyProvider);
-  return state.following && state.party!.mode != PartyMode.everyone;
+  return state.following &&
+      (state.outOfTouch || state.party!.mode != PartyMode.everyone);
 });
+
+/// What a listen party's controls say while this device is out of touch
+/// with it, as [state] is.
+String partyOutOfTouch(PartyState state) =>
+    state.cantReach ? "Can't reach the party" : 'Reconnecting to the party';
 
 /// A few words on the listen party, for a moment: what those listening
 /// can't do, as they try it, and who has come to listen. Spoken where the

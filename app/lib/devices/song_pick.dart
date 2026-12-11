@@ -7,7 +7,7 @@ import 'package:modulo/playback/playback_controller.dart';
 
 /// Songs picked in one list, to be carried together: Ctrl-click picks a
 /// row or lets it go, and Shift-click picks those from the last picked, or
-/// from what plays, to it. Dragging any of them carries them all, in the
+/// from what plays, to it, as well as those picked already. Dragging any of them carries them all, in the
 /// list's order (see [several]).
 ///
 /// Made by a [SongPicking] around the list, and found by its rows, each
@@ -57,8 +57,8 @@ class SongPick extends ChangeNotifier {
 
   /// Picks the rows from the last picked to [key], or, with nothing
   /// picked, from what plays, if it is in the list, or else from its first
-  /// row: in place of those picked, or, [adding], with them.
-  void pickTo(Object key, {bool adding = false}) {
+  /// row: with those picked already, which stay.
+  void pickTo(Object key) {
     final list = _list.widget;
     final to = _indexOf(key);
     if (to == null) return;
@@ -66,7 +66,6 @@ class SongPick extends ChangeNotifier {
         _indexOf(_anchor) ??
         (_picked.isEmpty ? _playingIndex() : null) ??
         (_picked.isEmpty ? 0 : to);
-    if (!adding) _picked.clear();
     final (first, last) = from <= to ? (from, to) : (to, from);
     for (var index = first; index <= last; index++) {
       if (list.keyAt(index) case final key?) _picked.add(key);

@@ -389,8 +389,8 @@ class _TrackRowState extends State<TrackRow> {
       fontFeatures: tabularFigures,
     );
     // Picked with others of its list, in a window: Ctrl-click picks it or
-    // lets it go, and Shift-click picks those up to it. A click alone plays
-    // from it, as ever, and lets them go.
+    // lets it go, and Shift-click picks those up to it too. A click alone
+    // plays from it, as ever, and lets them go.
     final key = widget.pick;
     final pick = key == null || isPhone(context)
         ? null
@@ -402,7 +402,7 @@ class _TrackRowState extends State<TrackRow> {
             final keyboard = HardwareKeyboard.instance;
             final adding = keyboard.isControlPressed || keyboard.isMetaPressed;
             if (keyboard.isShiftPressed) {
-              pick.pickTo(key!, adding: adding);
+              pick.pickTo(key!);
             } else if (adding) {
               pick.toggle(key!);
             } else {

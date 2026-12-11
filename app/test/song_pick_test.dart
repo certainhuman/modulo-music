@@ -151,6 +151,27 @@ void main() {
       await tester.pump(_noticeGone);
     });
 
+    testWidgets('Shift-click adds the songs up to it to those picked, '
+        'which stay', (tester) async {
+      final server = FakeServer()..streamingAvailable = true;
+      await pumpApp(tester, desktop, server: server);
+      await _openOkComputer(tester);
+
+      await _click(tester, 'Airbag', ctrl: true);
+      await _click(tester, 'Paranoid Android', shift: true);
+      await _click(tester, 'Exit Music (for a Film)', ctrl: true);
+      await _click(tester, 'Let Down', shift: true);
+      for (final (title, picked) in const [
+        ('Airbag', true),
+        ('Paranoid Android', true),
+        ('Subterranean Homesick Alien', false),
+        ('Exit Music (for a Film)', true),
+        ('Let Down', true),
+      ]) {
+        expect(_picked(tester, title), picked, reason: title);
+      }
+    });
+
     testWidgets('Ctrl-click lets a picked song go; a click on the page '
         'lets them all go, and one on a song plays it as ever', (tester) async {
       final server = FakeServer()..streamingAvailable = true;

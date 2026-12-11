@@ -9,6 +9,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
@@ -67,6 +68,7 @@ Future<TestApp> _play(
   Map<String, dynamic>? lyrics = _timed,
   bool motion = false,
   WindowState? window,
+  List<Override> overrides = const [],
 }) async {
   final server = FakeServer()..streamingAvailable = true;
   if (lyrics != null) server.lyricsOf[paranoidAndroidTrackId] = lyrics;
@@ -76,6 +78,7 @@ Future<TestApp> _play(
     server: server,
     motion: motion,
     window: window,
+    overrides: overrides,
   );
   await tester.tap(find.text('OK Computer'));
   await (motion ? _run(tester) : tester.pumpAndSettle());
@@ -1012,6 +1015,38 @@ void main() {
   });
 
   group('over the whole screen', () {
+    testWidgets('on Linux too, where the system keeps the title bar: F11 '
+        'there, Esc back, and no buttons of the app\'s', (tester) async {
+      final runner = FakeWindowRunner(tester);
+      await _play(tester, overrides: asOnLinux);
+      await _open(tester);
+      expect(find.byType(CaptionButtons), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(runner.calls, ['setFullscreen']);
+      expect(runner.fullscreen, isTrue);
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(find.byType(CaptionButtons), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isFalse);
+      expect(find.byType(FullPlayer), findsOneWidget);
+
+      // Brought back by the desktop itself, as by a shortcut of its own,
+      // the app follows: Esc then closes the player, and nothing more is
+      // asked of the window.
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(runner.fullscreen, isTrue);
+      await runner.says(fullscreen: false);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsNothing);
+      expect(runner.calls, List.filled(3, 'setFullscreen'));
+    });
+
     testWidgets('F11 has it there, and brings the window back with the '
         'player still in it', (tester) async {
       final runner = FakeWindowRunner(tester);

@@ -31,12 +31,15 @@ Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
   // way it may clear a cache folder: downloads are meant to stay.
   final dataFolder = await getApplicationSupportDirectory();
   // On Windows the app draws the window's title bar itself, before the
-  // window is first shown.
-  final window = await WindowChrome.takeOver();
+  // window is first shown. On Linux the system keeps it, and the runner
+  // says how the window is, and can have it cover the whole screen.
+  final chrome = await WindowChrome.takeOver();
+  final window = chrome ?? await WindowChrome.ask();
 
   return [
     deviceNameProvider.overrideWithValue(await name),
-    windowChromeProvider.overrideWithValue(window),
+    windowChromeProvider.overrideWithValue(chrome),
+    windowAtStartProvider.overrideWithValue(window),
     systemMediaSessionProvider.overrideWithValue(systemMedia),
     tokenStoreProvider.overrideWithValue(createTokenStore(preferences)),
     offlineStoreProvider.overrideWithValue(

@@ -40,7 +40,7 @@ List<String> _answerFor(WidgetTester tester, {Object? state}) {
     WindowChrome.channel,
     (call) async {
       calls.add(call.method);
-      return call.method == 'enable' ? state : null;
+      return call.method == 'enable' || call.method == 'state' ? state : null;
     },
   );
   addTearDown(
@@ -498,8 +498,54 @@ void main() {
       (tester) async {
         final calls = _answerFor(tester);
         expect(await WindowChrome.takeOver(), isNull);
+        expect(await WindowChrome.ask(), isNull);
         expect(calls, isEmpty);
       },
     );
+
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+
+    testWidgets(
+      'on Linux the system keeps it, and the runner is asked how the window '
+      'is, and whether it can cover the whole screen',
+      variant: linux,
+      (tester) async {
+        final calls = _answerFor(
+          tester,
+          state: {'maximized': false, 'active': true, 'fullscreen': false},
+        );
+        expect(await WindowChrome.takeOver(), isNull);
+        final state = await WindowChrome.ask();
+        expect(calls, ['state']);
+        expect(state?.canFullscreen, isTrue);
+        expect(state?.fullscreen, isFalse);
+      },
+    );
+
+    testWidgets(
+      'a Linux runner built before it listened is taken for none',
+      variant: linux,
+      (tester) async {
+        tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+          WindowChrome.channel.name,
+          (_) async => null,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+            WindowChrome.channel.name,
+            null,
+          ),
+        );
+        expect(await WindowChrome.ask(), isNull);
+      },
+    );
+
+    testWidgets('on Windows it is asked nothing more', variant: windows, (
+      tester,
+    ) async {
+      final calls = _answerFor(tester);
+      expect(await WindowChrome.ask(), isNull);
+      expect(calls, isEmpty);
+    });
   });
 }

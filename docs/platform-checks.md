@@ -125,6 +125,16 @@ Checked on Windows 11 on 2026-11-17, against a throwaway server:
   and moved to the other screen, it covered that one and came back there.
   F11 itself, which asks for it from the full player, is pressed in
   the widget tests only.
+- The window over the whole screen on Linux, on 2026-12-10, with
+  `window_linux_test.dart` on a runner built in WSL (Ubuntu 24.04, GTK
+  3.24) and shown through WSLg, once under GTK's Wayland backend and once
+  under its X11 one: asked to cover the screen, the window was the size of
+  the screen it was on, 3840 by 2160, and the runner said so; asked back,
+  it was the size it had been; three times over each way. Asked a fifth of
+  a second apart on Wayland, WSLg's compositor twice left the window
+  covering the screen, which a bare GTK window did not show, and nothing
+  did a second apart; the test waits that second. KDE's own compositor,
+  and F11 on a real keyboard there, were left to a person.
 - Pointing at things, on 2026-11-18, with a UI Automation client reading
   the window so that the engine kept its accessibility tree: a test
   pointed at the title bar's buttons, the hearts on an album's rows and
@@ -200,8 +210,13 @@ under `/mnt/c` in WSL does not build for Linux). Then from `app/`:
 flutter test integration_test -d linux --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4651
 ```
 
-and by hand: the media keys and the desktop's media controls (MPRIS) pause,
-skip and show the track; the token survives a restart of the app (Secret
+`window_linux_test.dart` among them needs no server, but a desktop session:
+it is the window manager, or the Wayland compositor, that lets the window
+cover the whole screen.
+
+And by hand: F11 in the full player covers the whole screen, and F11 or
+Esc brings the window back; the media keys and the desktop's media controls
+(MPRIS) pause, skip and show the track; the token survives a restart of the app (Secret
 Service); downloads, offline playback and reconnecting as on Android.
 
 ## macOS

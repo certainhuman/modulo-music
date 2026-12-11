@@ -1434,7 +1434,7 @@ And in the full player, in a window:
 
 | Keys | What they do |
 |---|---|
-| F11 | Over the whole screen, and back into the window, as Esc is (on Windows) |
+| F11 | Over the whole screen, and back into the window, as Esc is (on Windows and Linux) |
 | L, Q, D | The lyrics, what is up next, and the devices: on or off |
 | ←, → | Five seconds back, or on |
 | ↓, ↑ | Quieter, or louder |
@@ -1509,10 +1509,11 @@ the one that closes the player, as the arrow at the top left and Esc do.
 Whatever is lit in it is lit in the cover's color. The cover takes the room of what is
 off, and a song with no lyrics has the cover in the middle, its lyrics
 button saying why. Whether the lyrics show is kept for next time. In a
-window too narrow for both, the column has the lyrics' room. On Windows,
-F11 has it over the whole screen, with nothing of the window or the
-taskbar around it; F11 or Esc brings the window back where it was, the
-player still in it, and closing the player does too. On a phone, it says
+window too narrow for both, the column has the lyrics' room. On Windows
+and Linux, F11 has it over the whole screen, with nothing of the window,
+the taskbar or the desktop's panels around it; F11 or Esc brings the window
+back where it was, the player still in it, and closing the player does
+too. On a phone, it says
 what it is playing from and
 takes the cover's color; the cover is swiped sideways to go on a track or
 back one, the next cover coming with the finger; the title and heart, seek

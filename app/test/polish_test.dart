@@ -167,6 +167,15 @@ void main() {
       expect(find.text('F11'), findsOneWidget);
     });
 
+    testWidgets('on Linux as well, where the system keeps the title bar', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, overrides: asOnLinux);
+      await openSettings(tester);
+      await scrollTo(tester, find.text('In the player: the whole screen'));
+      expect(find.text('F11'), findsOneWidget);
+    });
+
     testWidgets('leave them out on a phone', (tester) async {
       await pumpApp(tester, phone);
       await openSettings(tester);

@@ -135,8 +135,8 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
 
   late final WindowButtonsAway _windowButtons;
 
-  /// The window, where it can be made to cover the whole screen: `null` on
-  /// other systems, and with a runner built before it could.
+  /// The window, where it can be made to cover the whole screen: `null`
+  /// where no runner does that, and with one built before it could.
   WindowStateNotifier? _window;
 
   /// How far in the player's page is, where there is a [_window]: on its
@@ -147,7 +147,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
   void initState() {
     super.initState();
     _windowButtons = ref.read(windowButtonsAwayProvider.notifier);
-    if (ref.read(windowChromeProvider)?.canFullscreen ?? false) {
+    if (ref.read(windowAtStartProvider)?.canFullscreen ?? false) {
       _window = ref.read(windowStateProvider.notifier);
     }
     _ease();

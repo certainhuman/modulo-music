@@ -573,7 +573,7 @@ class _KeyboardGroup extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // Only where the window can cover the whole screen.
     final wholeScreen = ref.watch(
-      windowChromeProvider.select((window) => window?.canFullscreen ?? false),
+      windowAtStartProvider.select((window) => window?.canFullscreen ?? false),
     );
     final apple = switch (defaultTargetPlatform) {
       TargetPlatform.macOS || TargetPlatform.iOS => true,

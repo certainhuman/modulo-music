@@ -50,8 +50,10 @@ class WindowState {
   final bool canFullscreen;
 }
 
-/// Talks to the window around the app, where the runner lets the app draw
-/// the window's title bar itself: on Windows.
+/// Talks to the window around the app, where its runner listens: on
+/// Windows, where the runner lets the app draw the window's title bar
+/// itself, and on Linux, where the system keeps the title bar and the app
+/// can only have the window cover the whole screen.
 abstract final class WindowChrome {
   static const channel = MethodChannel('modulo/window');
 
@@ -63,6 +65,20 @@ abstract final class WindowChrome {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return null;
     try {
       final state = await channel.invokeMethod<Object?>('enable');
+      return WindowState.from(state);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Asks the runner how the window is, where the system keeps its title
+  /// bar and the runner still listens, as to have the window cover the
+  /// whole screen: on Linux. Nothing elsewhere, nor from a runner built
+  /// before it listened.
+  static Future<WindowState?> ask() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.linux) return null;
+    try {
+      final state = await channel.invokeMethod<Object?>('state');
       return WindowState.from(state);
     } on MissingPluginException {
       return null;
@@ -87,9 +103,9 @@ abstract final class WindowChrome {
       channel.invokeMethod<void>('showSystemMenu');
 
   /// Has the window cover the whole of the screen it is on, with no frame
-  /// and over the taskbar, or brings it back to where it was. Only where
-  /// the runner can ([WindowState.canFullscreen]); see
-  /// [WindowStateNotifier.setFullscreen].
+  /// and over the taskbar or the desktop's panels, or brings it back to
+  /// where it was. Only where the runner can
+  /// ([WindowState.canFullscreen]); see [WindowStateNotifier.setFullscreen].
   static Future<void> setFullscreen(bool fullscreen) =>
       channel.invokeMethod<void>('setFullscreen', fullscreen);
 }
@@ -98,11 +114,20 @@ abstract final class WindowChrome {
 /// where the system draws the title bar. Set when the app starts.
 final windowChromeProvider = Provider<WindowState?>((ref) => null);
 
+/// How the window was when the app started, wherever its runner says:
+/// where the app has the window's title bar ([windowChromeProvider]), and
+/// on Linux, where the system keeps it. `null` where no runner says, and
+/// the window is only what the system makes of it. Set when the app
+/// starts.
+final windowAtStartProvider = Provider<WindowState?>(
+  (ref) => ref.watch(windowChromeProvider),
+);
+
 /// How the window is now, as the runner says when it changes.
 class WindowStateNotifier extends Notifier<WindowState> {
   @override
   WindowState build() {
-    final initial = ref.watch(windowChromeProvider) ?? const WindowState();
+    final initial = ref.watch(windowAtStartProvider) ?? const WindowState();
     WindowChrome.channel.setMethodCallHandler((call) async {
       if (call.method == 'changed') state = WindowState.from(call.arguments);
     });

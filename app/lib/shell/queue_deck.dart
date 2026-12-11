@@ -226,6 +226,14 @@ class DeckPull {
     return _layer?._rowHeight ?? 64;
   }
 
+  /// Where something dragged in from elsewhere, centered at [y], goes in
+  /// the queue: before the row it is over, as [carrying] has it, for the
+  /// rows to part there. `null` with no rows at all.
+  int? placeAt(double y) => _placeAt(y);
+
+  /// How much room a row of what is next takes, to part for another.
+  double get rowHeight => _rowHeight;
+
   /// The row of what is next that something centered at [y] is over, as
   /// the rows are with none of them parted: carried there, it goes in
   /// before that row. Over none, before the nearest row under it, as over

@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drop_bar.dart';
 import 'package:modulo/features/upgrades/upgrades_status.dart';
 import 'package:modulo/shell/account_button.dart';
 import 'package:modulo/shell/destination.dart';
@@ -96,8 +96,6 @@ class DesktopShell extends ConsumerWidget {
       backgroundColor: colors.canvas,
       // Clear of what a phone or tablet keeps for itself at its edges: the
       // status bar, a camera, the gesture bar. A desktop keeps nothing.
-      // While something is dragged, the shelf of where it can go rises
-      // over the foot of the page.
       body: Stack(
         children: [
           Positioned.fill(
@@ -147,6 +145,16 @@ class DesktopShell extends ConsumerWidget {
                                       right: Space.md,
                                       child: AccountButton(),
                                     ),
+                                  // While something is dragged, Up next at
+                                  // the page's edge, to drop between songs.
+                                  Positioned(
+                                    top: Space.sm,
+                                    right: Space.sm,
+                                    bottom: Space.sm,
+                                    child: UpNextRail(
+                                      panelOpen: panel == RightPanel.queue,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -191,7 +199,6 @@ class DesktopShell extends ConsumerWidget {
               ),
             ),
           ),
-          const Positioned(left: 0, right: 0, bottom: 0, child: DragShelf()),
         ],
       ),
       // In this slot rather than in the body so that passing messages

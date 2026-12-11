@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridGeometry, SliverGridLayout;
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';

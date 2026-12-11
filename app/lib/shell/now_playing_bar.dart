@@ -5,7 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/devices_list.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/drop_bar.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/features/library/favorite_button.dart';
@@ -96,9 +97,17 @@ class _PlayerBar extends ConsumerWidget {
       onPhone: false,
     );
     final canvas = ModuloColors.of(context).canvas;
+    // While something is dragged, and as it lands, the devices it can go
+    // to, Radio and Playlist are where the controls are, and what dropping
+    // it would do is said where what plays is named. What plays stays
+    // under that, as it may be what is dragged.
+    final dropping =
+        ref.watch(draggingProvider.select((playable) => playable != null)) ||
+        ref.watch(landedProvider) != null;
+    final reduced = Motion.reduced(context);
     // Over the bar, taking no room from it.
     return AnimatedContainer(
-      duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
+      duration: reduced ? Duration.zero : Motion.hover,
       color: canvas,
       foregroundDecoration: BoxDecoration(
         border: Border(
@@ -110,17 +119,49 @@ class _PlayerBar extends ConsumerWidget {
           ),
         ),
       ),
-      child: const SizedBox(
+      child: SizedBox(
         height: _height,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
+          padding: const EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
           child: Row(
             children: [
-              Expanded(flex: 3, child: _TrackSummary()),
-              SizedBox(width: Space.lg),
-              Expanded(flex: 4, child: _Playing()),
-              SizedBox(width: Space.lg),
-              Expanded(flex: 3, child: _Extras()),
+              Expanded(
+                flex: 3,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        ignoring: dropping,
+                        child: AnimatedOpacity(
+                          opacity: dropping ? 0 : 1,
+                          duration: reduced ? Duration.zero : Motion.hover,
+                          child: const _TrackSummary(),
+                        ),
+                      ),
+                    ),
+                    if (dropping) const Positioned.fill(child: DropWording()),
+                  ],
+                ),
+              ),
+              const SizedBox(width: Space.lg),
+              Expanded(
+                flex: 4,
+                child: dropping
+                    ? const Center(child: DropStations())
+                    : const _Playing(),
+              ),
+              const SizedBox(width: Space.lg),
+              Expanded(
+                flex: 3,
+                child: IgnorePointer(
+                  ignoring: dropping,
+                  child: AnimatedOpacity(
+                    opacity: dropping ? 0.3 : 1,
+                    duration: reduced ? Duration.zero : Motion.hover,
+                    child: const _Extras(),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -184,8 +225,12 @@ class _TrackSummary extends ConsumerWidget {
                         color: colors.textSecondary,
                       ),
                     ),
-                    // What another device plays, to carry on with.
-                    const PlayingElsewhere(),
+                    // What another device plays, to carry on with; or what
+                    // a drop has just done.
+                    const PlaysWhere(
+                      where: false,
+                      otherwise: PlayingElsewhere(),
+                    ),
                   ],
                 )
               : Column(

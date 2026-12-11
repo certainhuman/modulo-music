@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/album_cover.dart';

@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';

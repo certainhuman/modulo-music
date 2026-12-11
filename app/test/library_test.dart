@@ -9,7 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/offline/connection.dart';

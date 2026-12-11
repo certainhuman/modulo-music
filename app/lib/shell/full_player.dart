@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/drop_bar.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -2442,6 +2444,58 @@ class _QueueViewState extends ConsumerState<QueueView> {
     super.dispose();
   }
 
+  /// Where something dragged in goes, at [at] in the window: before the row
+  /// it is over, never before what plays after [start].
+  int? _dropTo;
+
+  static const _dropId = 'up next';
+
+  void _dragOver(Offset at, int start) {
+    final queue = ref.read(playbackProvider).queue;
+    final to = math.max(start, _pull.placeAt(at.dy) ?? queue.length);
+    if (to == _dropTo) return;
+    _dropTo = to;
+    _pull.carrying.value = DeckCarry(to: to, room: _pull.rowHeight);
+    final after = to - 1 < queue.length ? queue[to - 1].track.title : null;
+    ref
+        .read(dropOverProvider.notifier)
+        .over(
+          DropOver(
+            _dropId,
+            (playable, {required shift}) => after == null
+                ? 'Put "${playable.title}" in the queue'
+                : 'Put "${playable.title}" after "$after"',
+          ),
+        );
+  }
+
+  void _dragLeft() {
+    _dropTo = null;
+    _pull.carrying.value = null;
+    ref.read(dropOverProvider.notifier).left(_dropId);
+  }
+
+  void _dropped(Playable playable) {
+    final to = _dropTo;
+    ref.read(dropOverProvider.notifier).left(_dropId);
+    _dropTo = null;
+    if (to == null) {
+      _pull.carrying.value = null;
+      return;
+    }
+    landOn(context, ref, _dropId);
+    final read = ProviderScope.containerOf(context, listen: false).read;
+    unawaited(
+      dropIntoPlayerQueue(read, playable, to).whenComplete(() {
+        // The rows are where they are to be already: none of them glides.
+        _pull
+          ..snap = true
+          ..carrying.value = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _pull.snap = false);
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bare = widget.bare;
@@ -2491,7 +2545,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
       ),
     );
 
-    return Stack(
+    final stack = Stack(
       fit: StackFit.expand,
       children: [
         ReorderableListView.builder(
@@ -2691,6 +2745,18 @@ class _QueueViewState extends ConsumerState<QueueView> {
               : const SizedBox.shrink(),
         ),
       ],
+    );
+    // Something dragged in from a page goes in where it is let go, the rows
+    // parting for it as they do for a played song carried out of the deck;
+    // held near the list's top or foot, the list scrolls.
+    return DragTarget<Playable>(
+      onWillAcceptWithDetails: (details) =>
+          !details.data.current && current != null,
+      onMove: (details) => _dragOver(details.offset, start),
+      onLeave: (_) => _dragLeft(),
+      onAcceptWithDetails: (details) => _dropped(details.data),
+      builder: (context, _, _) =>
+          DragEdgeScroll(controller: _scroll, builder: (context, _) => stack),
     );
   }
 }

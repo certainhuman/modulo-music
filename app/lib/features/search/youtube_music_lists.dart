@@ -1,5 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/playlist_actions.dart';

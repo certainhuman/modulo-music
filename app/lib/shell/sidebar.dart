@@ -6,7 +6,8 @@ import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/drop_bar.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/art/art.dart';
@@ -14,7 +15,6 @@ import 'package:modulo/features/collections/collection_shelves.dart';
 import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
-import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -862,30 +862,33 @@ class _Library extends ConsumerWidget {
               ),
             ),
           ),
-          // Playlists and music from links are kept on the server.
+          // Playlists and music from links are kept on the server. Something
+          // dragged and dropped on it makes a playlist of it.
           fold.unfoldedOnly(
-            MoreButton(
-              tooltip: 'Add to your library',
-              icon: Icons.add,
-              enabled: ref.watch(onlineProvider),
-              entries: (context) => [
-                MenuAction(
-                  'New playlist',
-                  () => _newPlaylist(context, ref),
-                  icon: Icons.playlist_add,
-                ),
-                MenuAction(
-                  'New collection',
-                  () => _newCollection(context, ref),
-                  icon: Icons.library_add_outlined,
-                ),
-                const MenuDivider(),
-                MenuAction(
-                  'Add from a link',
-                  () => showAddFromLink(context),
-                  icon: Icons.add_link,
-                ),
-              ],
+            _NewPlaylistDrop(
+              child: MoreButton(
+                tooltip: 'Add to your library',
+                icon: Icons.add,
+                enabled: ref.watch(onlineProvider),
+                entries: (context) => [
+                  MenuAction(
+                    'New playlist',
+                    () => _newPlaylist(context, ref),
+                    icon: Icons.playlist_add,
+                  ),
+                  MenuAction(
+                    'New collection',
+                    () => _newCollection(context, ref),
+                    icon: Icons.library_add_outlined,
+                  ),
+                  const MenuDivider(),
+                  MenuAction(
+                    'Add from a link',
+                    () => showAddFromLink(context),
+                    icon: Icons.add_link,
+                  ),
+                ],
+              ),
             ),
           ),
           fold.unfoldedOnly(
@@ -957,27 +960,34 @@ class _Library extends ConsumerWidget {
                       .copyWith(scrollbars: fold.at == 0),
                   // A row is dragged up or down to another place among the
                   // pins; clicked, it opens.
-                  child: ReorderableListView.builder(
-                    padding: EdgeInsets.fromLTRB(
-                      fold.lerp(Space.sm, 0),
-                      0,
-                      fold.lerp(Space.sm, 0),
-                      Space.sm,
-                    ),
-                    buildDefaultDragHandles: false,
-                    proxyDecorator: (child, _, _) =>
-                        Material(color: Colors.transparent, child: child),
-                    onReorderItem: (from, to) => _move(context, ref, from, to),
-                    itemCount: items.length,
-                    itemBuilder: (context, index) =>
-                        ReorderableDragStartListener(
-                          key: ValueKey(items[index].pin),
-                          index: index,
-                          child: _LibraryRow(
-                            item: items[index],
-                            playing: markOf(items[index]),
-                            fold: fold,
+                  child: DragEdgeScroll(
+                    inside: 14,
+                    outside: 44,
+                    builder: (context, controller) =>
+                        ReorderableListView.builder(
+                          scrollController: controller,
+                          padding: EdgeInsets.fromLTRB(
+                            fold.lerp(Space.sm, 0),
+                            0,
+                            fold.lerp(Space.sm, 0),
+                            Space.sm,
                           ),
+                          buildDefaultDragHandles: false,
+                          proxyDecorator: (child, _, _) =>
+                              Material(color: Colors.transparent, child: child),
+                          onReorderItem: (from, to) =>
+                              _move(context, ref, from, to),
+                          itemCount: items.length,
+                          itemBuilder: (context, index) =>
+                              ReorderableDragStartListener(
+                                key: ValueKey(items[index].pin),
+                                index: index,
+                                child: _LibraryRow(
+                                  item: items[index],
+                                  playing: markOf(items[index]),
+                                  fold: fold,
+                                ),
+                              ),
                         ),
                   ),
                 ),
@@ -1014,6 +1024,45 @@ class _Library extends ConsumerWidget {
   }
 
   static const _iconSize = 24.0;
+}
+
+/// The library's + while something is dragged: dropped on, it makes a
+/// playlist of what was dropped, called what it is.
+class _NewPlaylistDrop extends ConsumerWidget {
+  const _NewPlaylistDrop({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final dragging = ref.watch(draggingProvider);
+    final accent = Theme.of(context).colorScheme.primary;
+    return DropPlace(
+      id: 'pin new playlist',
+      accepts: (playable) => !playable.current,
+      says: (playable, {required shift}) =>
+          'Make a new playlist of "${playable.title}"',
+      onDrop: (playable, read) =>
+          dropOnNewPlaylist(read, playable, newPlaylistName(playable, '')),
+      builder: (context, over) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          color: over ? accent.withValues(alpha: 0.14) : null,
+          shape: CircleBorder(
+            side: BorderSide(
+              color: over
+                  ? accent
+                  : dragging != null && !dragging.current
+                  ? ModuloColors.of(context).textMuted
+                  : Colors.transparent,
+              width: over ? 2 : 1.5,
+            ),
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
 }
 
 /// A tooltip saying [message] over [child] while the sidebar is folded, or
@@ -1055,47 +1104,37 @@ class _LibraryRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final playlist = item.playlist;
     final row = _row(context, ref);
-    if (playlist == null) return row;
-    // Songs dropped on a playlist of one's own are added to it.
-    return DragTarget<Playable>(
-      onWillAcceptWithDetails: (details) =>
-          !details.data.current || details.data.song != null,
-      onAcceptWithDetails: (details) async {
-        final messenger = ScaffoldMessenger.of(context);
-        try {
-          final items = await details.data.items();
-          await ref
-              .read(playlistEditorProvider)
-              .addAll(playlist.id, await catalogTrackIds(ref, items));
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Added "${details.data.title}" to "${playlist.name}".',
-                ),
+    Widget lit(bool over) => over
+        ? DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(Radii.cover),
+              border: Border.all(
+                color: Theme.of(context).colorScheme.primary,
+                width: 2,
               ),
-            );
-        } on ServerException catch (error) {
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(error.message)));
-        }
-      },
-      builder: (context, candidates, _) => candidates.isEmpty
-          ? row
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(Radii.cover),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.primary,
-                  width: 2,
-                ),
-                color: Theme.of(context).colorScheme.primary
-                    .withValues(alpha: 0.12),
-              ),
-              child: row,
+              color: Theme.of(context).colorScheme.primary
+                  .withValues(alpha: 0.12),
             ),
+            child: row,
+          )
+        : row;
+    if (item.pin.kind == PinKind.favorites) {
+      return DropPlace(
+        id: 'pin favorites',
+        accepts: canLike,
+        says: (playable, {required shift}) => 'Like "${playable.title}"',
+        onDrop: (playable, read) => dropOnFavorites(read, playable),
+        builder: (context, over) => lit(over),
+      );
+    }
+    if (playlist == null) return row;
+    return DropPlace(
+      id: 'pin ${playlist.id}',
+      accepts: (playable) => !playable.current || playable.song != null,
+      says: (playable, {required shift}) =>
+          'Add "${playable.title}" to "${playlist.name}"',
+      onDrop: (playable, read) => dropOnPlaylist(read, playable, playlist),
+      builder: (context, over) => lit(over),
     );
   }
 

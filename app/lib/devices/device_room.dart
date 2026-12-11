@@ -8,7 +8,7 @@ import 'package:modulo/devices/device_glyph.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/device_parts.dart';
 import 'package:modulo/devices/devices_list.dart';
-import 'package:modulo/devices/drag_shelf.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -230,7 +230,7 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
       menuOf: _menuOf,
       onDrop: _drop,
       onPlay: (playable, target) => dropOnDevice(
-        ref,
+        ref.read,
         playable,
         target,
         say: (message) => ScaffoldMessenger.maybeOf(context)

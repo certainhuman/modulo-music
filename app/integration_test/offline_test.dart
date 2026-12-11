@@ -80,6 +80,8 @@ class _WatchedEngine implements PlaybackEngine {
   @override
   Stream<String> get errors => _real.errors;
   @override
+  Stream<bool> get buffering => _real.buffering;
+  @override
   Future<void> append(
     List<Uri> queue, {
     Map<String, String> headers = const {},

@@ -52,6 +52,9 @@ class StreamAddresses {
   /// Nothing says, so nothing is taken to have stalled.
   bool begun(String address) => false;
 
+  /// Nothing says that either.
+  bool get outOfReach => false;
+
   /// [text] as it is: the player was given the server's own addresses.
   String restore(String text) => text;
 

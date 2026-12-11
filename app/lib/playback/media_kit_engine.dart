@@ -14,15 +14,23 @@ import 'package:modulo/server/server_api.dart' show ServerUnreachableException;
 ///
 /// It asks for songs at the most kbps [quality] says, and tells
 /// [onUnreachable] when the server could not be reached for one, as any
-/// request does.
+/// request does. What libmpv says goes to [onLog] too, if given, as to the
+/// app's log when it keeps one.
 class MediaKitEngine implements PlaybackEngine {
-  MediaKitEngine({QualityPolicy? quality, this.onUnreachable})
-    : quality = quality ?? QualityPolicy() {
+  MediaKitEngine({QualityPolicy? quality, this.onUnreachable, this.onLog})
+    : quality = quality ?? QualityPolicy(),
+      _player = Player(
+        // libmpv says more about what it does when someone reads it.
+        configuration: LaunchLog.current == null && onLog == null
+            ? const PlayerConfiguration()
+            : const PlayerConfiguration(logLevel: MPVLogLevel.info),
+      ) {
     // Skipping or pausing before the sound starts is no error.
     allowInterruptedPlay(_player);
     // Opens the next track before the current one ends, so one that has to
     // be streamed from a source is ready when it is reached.
     if (_mpv case final mpv?) {
+      if (silent) unawaited(mpv.setProperty('ao', 'null'));
       unawaited(mpv.setProperty('prefetch-playlist', 'yes'));
       // media_kit gives up on an address after 5 seconds. A track the server
       // streams from a source can take longer than that to start, while the
@@ -35,19 +43,29 @@ class MediaKitEngine implements PlaybackEngine {
     // arrive, may be more than the connection carries.
     _buffering = _player.stream.buffering.listen(_onBuffering);
     // What libmpv says goes into the log, when the app keeps one.
-    if (LaunchLog.current case final log?) {
+    final log = LaunchLog.current;
+    if (log != null || onLog != null) {
       _logged = _player.stream.log
           // libmpv also sends blank lines, to space out what it prints.
           .where((entry) => entry.text.trim().isNotEmpty)
-          .listen(
-            (entry) => log.write(
+          .listen((entry) {
+            log?.write(
               entry.text,
               name: 'mpv.${entry.prefix}',
               level: levelOfMpv(entry.level),
-            ),
-          );
+            );
+            onLog?.call('${entry.prefix}: ${entry.text.trim()}');
+          });
     }
   }
+
+  /// Whether no sound comes out, as tests run on a computer where someone
+  /// may be listening ask with `--dart-define=MODULO_SILENT=true`. libmpv
+  /// plays as ever, in real time, into nothing.
+  static const silent = bool.fromEnvironment('MODULO_SILENT');
+
+  /// Told what libmpv says, line by line.
+  final void Function(String line)? onLog;
 
   /// What libmpv says, while it goes into the log.
   StreamSubscription<PlayerLog>? _logged;
@@ -96,12 +114,7 @@ class MediaKitEngine implements PlaybackEngine {
   /// How long a track may take to start sending, or stall, before it fails.
   static const networkTimeout = Duration(seconds: 30);
 
-  final Player _player = Player(
-    // libmpv says more about what it does when the app keeps a log.
-    configuration: LaunchLog.current == null
-        ? const PlayerConfiguration()
-        : const PlayerConfiguration(logLevel: MPVLogLevel.info),
-  );
+  final Player _player;
 
   /// Where libmpv fetches the server's audio from: through a proxy on this
   /// device that keeps its connections to the server open, because libmpv
@@ -162,6 +175,9 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Stream<int> get index =>
       _player.stream.playlist.map((playlist) => playlist.index).distinct();
+
+  @override
+  Stream<bool> get buffering => _player.stream.buffering;
 
   @override
   Stream<String> get errors => _player.stream.error.map(_addresses.restore);
@@ -290,6 +306,9 @@ class MediaKitEngine implements PlaybackEngine {
     final index = playlist.index;
     final address = playlist.medias.elementAtOrNull(index)?.uri;
     if (address == null ||
+        // Not for want of the server, which is only out of reach: the same
+        // song at fewer kbps would not arrive either.
+        _addresses.outOfReach ||
         !_storedAddresses.contains(address) ||
         !_addresses.begun(address) ||
         !quality.stalled() ||
@@ -430,6 +449,18 @@ class MediaKitEngine implements PlaybackEngine {
         ? _addresses.restore(playlist.medias[index].uri)
         : null;
   }
+
+  /// The addresses of libmpv's queue, as the server's own where they are
+  /// the proxy's, for tests.
+  List<String> get queued => [
+    for (final media in _player.state.playlist.medias)
+      _addresses.restore(media.uri),
+  ];
+
+  /// Where libmpv's sound goes, once it has begun to play, for tests:
+  /// `null` while silent.
+  Future<String> audioOutput() async =>
+      await _mpv?.getProperty('current-ao') ?? '';
 
   /// libmpv's version, for tests.
   Future<String> mpvVersion() async =>

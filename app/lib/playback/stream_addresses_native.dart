@@ -47,6 +47,9 @@ class StreamAddresses {
   /// Whether the server has begun sending the file at [address].
   bool begun(String address) => _proxy.begun(Uri.parse(address));
 
+  /// Whether the server could not be reached the last time it was asked.
+  bool get outOfReach => _proxy.outOfReach;
+
   /// [text] with the proxy's addresses put back as the server's own.
   String restore(String text) => _proxy.restore(text);
 

@@ -562,6 +562,15 @@ class SongCache extends Notifier<CachedSongs> {
     }
   }
 
+  /// Lets go of the song kept of [trackId], whose file could not be
+  /// played, and keeps it no more in this run.
+  Future<void> letGo(String trackId) async {
+    await _ready;
+    if (!ref.mounted) return;
+    _refused.add(trackId);
+    await _forget({trackId});
+  }
+
   /// Lets go of every song kept, as when the setting is turned off or every
   /// download is removed.
   Future<void> removeAll() async {

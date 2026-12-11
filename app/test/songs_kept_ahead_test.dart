@@ -164,6 +164,49 @@ void main() {
     await _close(tester);
   });
 
+  testWidgets('one whose file cannot be opened is let go of, and streams '
+      'as before, from where it was', (tester) async {
+    final server = FakeServer();
+    final album = server.addLongAlbum(title: 'Tapes', count: 4);
+    final app = await pumpApp(
+      tester,
+      desktop,
+      server: server,
+      keepUpcomingSongs: true,
+    );
+    await _play(tester, album);
+    expect(app.engine.queue[1].scheme, 'file');
+    final file = app.engine.queue[1];
+
+    // Opened ahead, it fails about a track not playing: nothing is shown,
+    // and it streams when it comes.
+    app.engine.reportError('Failed to open ${file.toFilePath()}.');
+    await tester.pumpAndSettle();
+    expect(_playback(tester).error, isNull);
+    expect(app.engine.queue[1].scheme, 'http');
+    expect(
+      _container(tester).read(songCacheProvider).contains(_song(album, 2)),
+      isFalse,
+    );
+    // And it is not kept again.
+    expect(app.offline.cached, isNot(contains(_song(album, 2))));
+
+    // The one playing, failing, plays on streamed from where it was.
+    final playing = app.engine.queue[2];
+    await _controller(tester).jumpTo(2);
+    await tester.pumpAndSettle();
+    app.engine.reportPosition(const Duration(seconds: 12));
+    await tester.pumpAndSettle();
+    app.engine.reportError('Failed to open ${playing.toFilePath()}.');
+    await tester.pumpAndSettle();
+    expect(_playback(tester).error, isNull);
+    expect(_playback(tester).index, 2);
+    expect(app.engine.queue[2].scheme, 'http');
+    expect(app.engine.current, 2);
+    expect(app.engine.openedAt, const Duration(seconds: 12));
+    await _close(tester);
+  });
+
   testWidgets('they take up no more than the room left, the songs played '
       'longest ago going first', (tester) async {
     final server = FakeServer();

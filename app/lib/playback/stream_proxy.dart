@@ -46,9 +46,11 @@ import 'package:modulo/server/server_api.dart'
 /// server's parts arrive goes to [onThroughput], to choose by.
 ///
 /// When the server cannot be reached for a part, as when the connection is
-/// refused or drops, or something else answers for the server, that goes
-/// to [onUnreachable] as any request's failure does, so that the app goes
-/// offline. A part of a file the server has begun to send is then asked
+/// refused or drops, or something else answers for the server, and asking
+/// again at once does no better, that goes to [onUnreachable] as any
+/// request's failure does, so that the app goes offline; and [outOfReach]
+/// says so until a part arrives. A part of a file the server has begun to
+/// send is then asked
 /// for again, waiting longer each time, for [keepTrying]: libmpv plays on
 /// from what it has meanwhile, and a moment without signal costs nothing.
 /// Only after that does the answer end.
@@ -133,6 +135,11 @@ class StreamProxy {
   /// after its first part: a song, not a recording hours long, which is
   /// still read part by part.
   static const restOfStreamed = 24 * 1024 * 1024;
+
+  /// Whether the server could not be reached the last time a part was
+  /// asked of it: until one arrives again.
+  bool get outOfReach => _outOfReach;
+  bool _outOfReach = false;
 
   final String _secret = _randomPath();
   final _byId = <String, _Resource>{};
@@ -535,6 +542,7 @@ class StreamProxy {
     for (var attempt = 1; ; attempt++) {
       try {
         await _fillOnce(resource, piece, range);
+        _outOfReach = false;
         return;
       } on _NotRanged catch (error) {
         piece.fail(error);
@@ -545,8 +553,11 @@ class StreamProxy {
         return;
       } on Object catch (error) {
         final refused = piece.isAnswered && piece.outcome is _Refused;
-        final unreachable = !refused && _outOfReach(error);
-        if (unreachable) {
+        final unreachable = !refused && _unreachable(error);
+        // A connection the server had let go of just then fails once, and
+        // the next is made at once: only a second failure says anything.
+        if (unreachable && attempt >= 2) {
+          _outOfReach = true;
           onUnreachable?.call(
             ServerUnreachableException(
               'Could not reach the server for a song.',
@@ -585,7 +596,7 @@ class StreamProxy {
   /// Whether [error], from asking for a part, says that the server could
   /// not be reached: the connection could not be made, dropped or went
   /// quiet, or something else answered for the server.
-  static bool _outOfReach(Object error) =>
+  static bool _unreachable(Object error) =>
       error is SocketException ||
       error is TimeoutException ||
       error is TlsException ||
@@ -679,6 +690,7 @@ class StreamProxy {
       if (standIn) {
         // Handed on to libmpv as it came, which fails at once rather than
         // waiting; the app is told why.
+        _outOfReach = true;
         onUnreachable?.call(
           ServerUnreachableException(
             'Could not reach the server for a song.',

@@ -189,6 +189,9 @@ Future<void> signInThroughTheApp(
   // first shows, just after this.
   final preferences = await SharedPreferences.getInstance();
   await preferences.setBool('sidebar_collapsed', true);
+  // The albums alone, as these tests look at them, rather than a little of
+  // each, which the library shows at first.
+  await preferences.setString('library_view', 'albums');
   await tester.tap(firstAccount ? createAccount : signIn);
 
   await waitFor(
@@ -212,11 +215,19 @@ Future<void> signInThroughTheApp(
 /// Opens the library's first album by title and waits for its tracks.
 Future<void> openFirstAlbum(WidgetTester tester) async {
   await waitFor(tester, 'the albums', () => shown(find.byType(CoverTile)));
-  await tester.tap(find.byTooltip('Sort'));
-  await tester.pump(const Duration(milliseconds: 500));
-  await tester.tap(
-    find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, 'Title'),
-  );
+  // Its own menu, or, in a narrow window, the one it shares with the
+  // library's other buttons.
+  if (shown(find.byTooltip('Sort'))) {
+    await tester.tap(find.byTooltip('Sort'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, 'Title'),
+    );
+  } else {
+    await tester.tap(find.byTooltip('Order and show'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Title').last);
+  }
   await tester.pump(const Duration(milliseconds: 500));
   await tester.tap(find.byType(CoverTile).first);
   await waitFor(

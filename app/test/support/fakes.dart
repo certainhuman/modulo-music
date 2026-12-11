@@ -3412,6 +3412,14 @@ class FakeEngine implements PlaybackEngine {
 
   void reportError(String message) => _errors.add(message);
 
+  final _buffering = StreamController<bool>.broadcast();
+
+  /// Says that what plays stopped to wait for more of it, or goes on.
+  void reportBuffering(bool buffering) => _buffering.add(buffering);
+
+  @override
+  Stream<bool> get buffering => _buffering.stream;
+
   @override
   Stream<bool> get playing => _playing.stream;
 

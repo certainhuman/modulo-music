@@ -583,9 +583,16 @@ class PlaybackController extends Notifier<PlaybackState> {
         }
       }),
       _engine.position.listen(_heard),
+      _engine.buffering.listen(_onBuffering),
       _engine.errors.listen((error) {
         // Trying to open what it cannot have while it waits for the server.
         if (_heldAt != null) return;
+        // A song kept on the device whose file cannot be opened, as one
+        // removed from the disk meanwhile, streams again instead.
+        if (_keptNamedIn(error) case final trackId?) {
+          unawaited(_unkeep(trackId));
+          return;
+        }
         // The engine opens the next track a little early. If that fails it
         // says so then, about a track that is not playing, and tries again
         // when the track is reached, saying so again if it still fails.
@@ -645,6 +652,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
     ref.onDispose(() {
       _guessing?.cancel();
+      _starving?.cancel();
       for (final subscription in subscriptions) {
         subscription.cancel();
       }
@@ -1186,12 +1194,62 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// other than the one playing.
   bool _aboutAnotherTrack(String error) {
     final current = _local.current;
-    if (current == null || error.contains(_addressOf(current).toString())) {
+    if (current == null || _names(error, _addressOf(current))) return false;
+    return _local.queue.any((item) => _names(error, _addressOf(item)));
+  }
+
+  /// Whether the engine's [error] names [address]: as it is, or, for a
+  /// file, by its path, as libmpv names files.
+  static bool _names(String error, Uri address) {
+    if (error.contains(address.toString())) return true;
+    if (!address.isScheme('file')) return false;
+    try {
+      return error.contains(address.toFilePath());
+    } on UnsupportedError {
       return false;
     }
-    return _local.queue.any(
-      (item) => error.contains(_addressOf(item).toString()),
-    );
+  }
+
+  /// The track whose song kept on the device the engine's [error] names,
+  /// if any.
+  String? _keptNamedIn(String error) {
+    final cache = ref.read(songCacheProvider);
+    for (final item in _local.queue) {
+      final kept = cache.locationOf(item.track.id);
+      if (kept != null && _given[item] == kept && _names(error, kept)) {
+        return item.track.id;
+      }
+    }
+    return null;
+  }
+
+  /// Lets go of the song kept of [trackId], which the engine could not
+  /// open, and has the engine stream it where it is in the queue: the
+  /// track playing from where it was, the rest when they come.
+  Future<void> _unkeep(String trackId) async {
+    await ref.read(songCacheProvider.notifier).letGo(trackId);
+    if (!ref.mounted) return;
+    final local = _local;
+    final headers = ref.read(serverApiProvider).authHeaders;
+    for (final (index, item) in local.queue.indexed) {
+      if (item.track.id != trackId || _given[item] == _urlOf(item)) continue;
+      if (index == local.index) {
+        if (ref.read(onlineProvider)) {
+          await _reopen(index, _position, play: local.playing);
+        } else {
+          await _carryOn(index: index, at: _position, play: local.playing);
+        }
+        return;
+      }
+      if (!identical(_local.queue, local.queue)) return;
+      await _engine.insert(
+        index,
+        _give(item),
+        headers: headers,
+        stored: _storedOnServer(item),
+      );
+      await _engine.remove(index + 1);
+    }
   }
 
   /// What the engine was given for each item in the queue: see [_give].
@@ -1934,6 +1992,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// what the engine has of it first.
   void _serverGone() {
     _lostTouch = true;
+    if (_buffering) _watchStarving();
     final local = _local;
     final current = local.current;
     if (current == null || _heldAt != null || _onDevice(current)) return;
@@ -1941,6 +2000,47 @@ class PlaybackController extends Notifier<PlaybackState> {
         (local.error != null && _errorIndex == local.index)) {
       unawaited(_carryOn(index: local.index, at: _position));
     }
+  }
+
+  /// Whether the engine has stopped to wait for more of what plays.
+  bool _buffering = false;
+
+  /// Goes off once what plays has waited [_starvedAfter] without the
+  /// server: see [_watchStarving].
+  Timer? _starving;
+
+  /// How long a song from the server may wait for more of it, without the
+  /// server, before playback goes on without it.
+  static const _starvedAfter = Duration(seconds: 2);
+
+  void _onBuffering(bool buffering) {
+    _buffering = buffering;
+    _starving?.cancel();
+    _starving = null;
+    if (buffering && !ref.read(onlineProvider)) _watchStarving();
+  }
+
+  /// Without the server, a song from it whose every byte the engine had has
+  /// played waits for more, which does not come: libmpv asks again and
+  /// again, for minutes, rather than end it. A moment on, playback carries
+  /// on without the server from where it stopped.
+  void _watchStarving() {
+    _starving?.cancel();
+    _starving = Timer(_starvedAfter, () {
+      _starving = null;
+      if (!ref.mounted ||
+          !_buffering ||
+          _heldAt != null ||
+          ref.read(onlineProvider)) {
+        return;
+      }
+      final local = _local;
+      final current = local.current;
+      if (current == null || !local.playing) return;
+      final address = _addressOf(current);
+      if (!address.isScheme('http') && !address.isScheme('https')) return;
+      unawaited(_carryOn(index: local.index, at: _position));
+    });
   }
 
   /// The server is back: what waited for it goes on, and so does what could

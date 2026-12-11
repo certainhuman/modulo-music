@@ -294,6 +294,43 @@ void main() {
     await _close(tester);
   });
 
+  testWidgets('a song from the server that has played all the engine had of '
+      'it, and waits for more without the server, waits for the server', (
+    tester,
+  ) async {
+    final server = FakeServer();
+    final album = server.addLongAlbum(title: 'Tapes', count: 3);
+    final app = await pumpApp(
+      tester,
+      desktop,
+      server: server,
+      prepare: (app) => _downloaded(app, album, [3]),
+    );
+    await _play(tester, album);
+    app.engine
+      ..reportDuration(const Duration(minutes: 3))
+      ..reportPosition(const Duration(seconds: 75));
+    await tester.pumpAndSettle();
+
+    // libmpv asks for more again and again, for minutes, rather than end
+    // the song; and a moment's wait is no reason to go on.
+    app.engine.reportBuffering(true);
+    await _serverGoes(tester, app);
+    await tester.pump(const Duration(seconds: 1));
+    app.engine.reportBuffering(false);
+    await tester.pump(const Duration(seconds: 5));
+    expect(_playback(tester).index, 0);
+
+    app.engine.reportBuffering(true);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    // Song 2 needs the server too: song 3, on the device, plays.
+    expect(_playback(tester).index, 2);
+    expect(app.engine.calls, contains('jump 2'));
+    expect(_playback(tester).error, isNull);
+    await _close(tester);
+  });
+
   testWidgets('a song cut off with the server waits where it was cut, not '
       'at the start of the next', (tester) async {
     final server = FakeServer();

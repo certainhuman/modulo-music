@@ -43,6 +43,9 @@ abstract interface class PlaybackEngine {
   /// Messages for failures such as an unreachable or undecodable stream.
   Stream<String> get errors;
 
+  /// Whether what plays has stopped to wait for more of it to arrive.
+  Stream<bool> get buffering;
+
   /// Replaces the queue and starts playing at [startAt], [at] that far
   /// into it, or with [play] false, waits there. Every item is fetched with
   /// [headers], which is how the server learns who is asking.

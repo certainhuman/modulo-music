@@ -203,8 +203,13 @@ class SessionController extends AsyncNotifier<Session?> {
       .preferences
       .setString(_userKey(tools.server), jsonEncode(user.toJson()));
 
-  static User? _rememberedUser(_Tools tools) {
-    final saved = tools.preferences.getString(_userKey(tools.server));
+  static User? _rememberedUser(_Tools tools) =>
+      rememberedUser(tools.preferences, tools.server);
+
+  /// Who was last signed in to [server] on this device, if anyone is
+  /// remembered: known before the app has started, and without the server.
+  static User? rememberedUser(SharedPreferences preferences, Uri server) {
+    final saved = preferences.getString(_userKey(server));
     if (saved == null) return null;
     try {
       return User.fromJson(jsonDecode(saved) as Json);

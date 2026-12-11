@@ -199,6 +199,55 @@ void main() {
     expect(find.textContaining('ended'), findsNothing);
   });
 
+  testWidgets('a party left out of touch is still left when the app was '
+      'closed before it was back in touch', (tester) async {
+    // The server still has this device in the party, and says so as the
+    // app connects.
+    final server = FakeServer()
+      ..devices.clock = (() => tester.binding.clock.now())
+      ..devices.party = FakeDeviceHub.partyView(
+        mode: 'host',
+        state: fakePlayerState(positionMs: 30000),
+      );
+    final app = await pumpApp(
+      tester,
+      desktop,
+      server: server,
+      prepare: (app) => app.preferences.setStringList(
+        PlaybackSync.leaveOwedPreference,
+        ['user-1', 'party-1'],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_sent(app.server, 'party_leave'), hasLength(1));
+    expect(_party(tester).party, isNull);
+    expect(
+      app.preferences.getStringList(PlaybackSync.leaveOwedPreference),
+      isNull,
+    );
+  });
+
+  testWidgets("another account's leaving is not this one's", (tester) async {
+    final server = FakeServer()
+      ..devices.clock = (() => tester.binding.clock.now())
+      ..devices.party = FakeDeviceHub.partyView(
+        mode: 'host',
+        state: fakePlayerState(positionMs: 30000),
+      );
+    final app = await pumpApp(
+      tester,
+      desktop,
+      server: server,
+      prepare: (app) => app.preferences.setStringList(
+        PlaybackSync.leaveOwedPreference,
+        ['someone-else', 'party-1'],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_sent(app.server, 'party_leave'), isEmpty);
+    expect(_party(tester).following, isTrue);
+  });
+
   testWidgets('a party left out of touch that ended meanwhile is not left '
       'again', (tester) async {
     final app = await _listening(tester);

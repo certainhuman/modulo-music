@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_riverpod/misc.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
@@ -25,7 +23,12 @@ Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
   return [
     systemMediaSessionProvider.overrideWithValue(await _startMediaSession()),
     offlineStoreProvider.overrideWithValue(
-      BrowserOfflineStore(owner: () => _signedInHere(preferences)),
+      // Whoever is remembered as signed in here: whose the documents the
+      // browser keeps between visits are.
+      BrowserOfflineStore(
+        owner: () =>
+            SessionController.rememberedUser(preferences, _pageServer())?.id,
+      ),
     ),
     fixedServerUrlProvider.overrideWithValue(_pageServer()),
     cookieSessionProvider.overrideWithValue(true),
@@ -40,22 +43,6 @@ Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
 /// part after `#` that says where in the app it is.
 Uri _pageServer() =>
     ServerApi.parseBaseUrl(Uri.base.resolve('.').toString()) ?? Uri.base;
-
-/// The ID of the account last signed in here, as the session remembers it
-/// under `user:` and the server's address: whose the documents the browser
-/// keeps between visits are.
-String? _signedInHere(SharedPreferences preferences) {
-  final remembered = preferences.getString('user:${_pageServer()}');
-  if (remembered == null) return null;
-  try {
-    return switch (jsonDecode(remembered)) {
-      {'id': final String id} => id,
-      _ => null,
-    };
-  } on FormatException {
-    return null;
-  }
-}
 
 /// The browser's Media Session, which media keys and the system's media
 /// controls go through. Playback works without it.

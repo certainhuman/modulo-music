@@ -215,7 +215,6 @@ class PlaybackSync {
         _endMove();
         _controller.controlThisDevice();
         _party = const PartyState();
-        _leaveOwed = null;
         _partyOutOfTouch?.cancel();
         _restart();
       })
@@ -445,7 +444,33 @@ class PlaybackSync {
 
   /// The party this device left while out of touch, which the server is
   /// told of once it is back in touch, if it still has it in that party.
-  String? _leaveOwed;
+  ///
+  /// Kept in preferences with whose leaving it is, so that the server is
+  /// told even if the app was closed meanwhile: it would otherwise put
+  /// this device back in the party. Another account's is not this one's.
+  String? get _leaveOwed {
+    final account = _ref.read(sessionProvider).value?.user.id;
+    final kept = _ref
+        .read(sharedPreferencesProvider)
+        .getStringList(leaveOwedPreference);
+    return switch (kept) {
+      [final whose, final party] when whose == account => party,
+      _ => null,
+    };
+  }
+
+  set _leaveOwed(String? party) {
+    final preferences = _ref.read(sharedPreferencesProvider);
+    final account = _ref.read(sessionProvider).value?.user.id;
+    unawaited(
+      party == null || account == null
+          ? preferences.remove(leaveOwedPreference)
+          : preferences.setStringList(leaveOwedPreference, [account, party]),
+    );
+  }
+
+  /// Where [_leaveOwed] is kept: the account's ID, then the party's.
+  static const leaveOwedPreference = 'party.leave_owed';
 
   Timer? _steady;
   Timer? _outOfTouch;

@@ -17,14 +17,27 @@ class Shortcut {
     required this.art,
     required this.place,
     this.play,
+    this.picture,
+    this.open,
   });
 
   final String title;
   final CollectionArt art;
+
+  /// The page it opens, or, for one that [open]s something else, the page
+  /// that thing is kept on.
   final Place place;
 
   /// Plays it without opening it, where that can be done from here.
   final VoidCallback? play;
+
+  /// Drawn in [art]'s place, [size] across, for what no kind of art the
+  /// app has stands for: a year's mark.
+  final Widget Function(double size)? picture;
+
+  /// What pressing it does, where that is not to open [place]: a year's
+  /// look back opens over everything.
+  final void Function(BuildContext context)? open;
 }
 
 /// The places most likely wanted next, two to four across as the width
@@ -130,6 +143,10 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () {
+            if (shortcut.open case final open?) {
+              open(context);
+              return;
+            }
             ArtTakeoff.from(context);
             openPlace(ref, shortcut.place);
           },
@@ -137,7 +154,9 @@ class _ShortcutTileState extends ConsumerState<_ShortcutTile> {
             height: height,
             child: Row(
               children: [
-                if (shortcut.art is MosaicArt)
+                if (shortcut.picture case final picture?)
+                  picture(height)
+                else if (shortcut.art is MosaicArt)
                   CollectionArtView(art: shortcut.art, size: height)
                 else
                   ArtTakeoff(

@@ -864,6 +864,27 @@ class FakeServer {
   /// bars, each with the clock's offset it gave.
   final listeningAsked = <Uri>[];
 
+  /// Whether the server looks back at each year once it is over. Older
+  /// ones do not.
+  bool yearsAvailable = true;
+
+  /// The years that can be looked back at, each as its summary is
+  /// answered. None until a test gives one.
+  final years = <int, Map<String, dynamic>>{};
+
+  /// The years whose look back has been opened.
+  final yearsSeen = <int>{};
+
+  /// The tracks of each year's playlist, in order, for when it is made.
+  final yearSongs = <int, List<String>>{};
+
+  /// The playlist made of each year, once it has been.
+  final yearPlaylists = <int, FakePlaylist>{};
+
+  /// What was asked about years, in order, each with the clock's offset
+  /// it gave.
+  final yearsAsked = <(String, Uri)>[];
+
   /// How often the tracks [ids] were played together, and when first and
   /// last, from the [plays] reported.
   Map<String, dynamic> _heard(Iterable<String> ids) {
@@ -3153,7 +3174,52 @@ class FakeServer {
           if (topSongsAvailable) 'top_songs': true,
           if (importsAvailable) 'imports': true,
           if (listeningAvailable) 'listening': true,
+          if (listeningAvailable && yearsAvailable) 'years': true,
         });
+      case ('GET', ['api', 'v1', 'me', 'years']) when yearsAvailable:
+        yearsAsked.add(('GET', request.url));
+        return _json({
+          'items': [
+            for (final year in years.keys.toList()..sort((a, b) => b - a))
+              {'year': year, 'seen': yearsSeen.contains(year)},
+          ],
+        });
+      case ('GET', ['api', 'v1', 'me', 'years', final year])
+          when yearsAvailable:
+        yearsAsked.add(('GET', request.url));
+        final summary = years[int.tryParse(year)];
+        if (summary == null) return _error(404, 'year', 'no such year');
+        return _json({
+          ...summary,
+          'playlist': {
+            ...summary['playlist'] as Map<String, dynamic>,
+            'playlist_id': switch (yearPlaylists[int.parse(year)]) {
+              final made? when playlists.contains(made) => made.id,
+              _ => null,
+            },
+          },
+        });
+      case ('PUT', ['api', 'v1', 'me', 'years', final year, 'seen'])
+          when yearsAvailable:
+        yearsAsked.add(('PUT', request.url));
+        yearsSeen.add(int.parse(year));
+        return http.Response('', 204);
+      case ('POST', ['api', 'v1', 'me', 'years', final year, 'playlist'])
+          when yearsAvailable:
+        yearsAsked.add(('POST', request.url));
+        final of = int.tryParse(year);
+        if (!years.containsKey(of)) return _error(404, 'year', 'no such year');
+        // The one made already, while it still exists.
+        var made = yearPlaylists[of];
+        if (made == null || !playlists.contains(made)) {
+          final taken = playlists.any((one) => one.name == 'Your $of');
+          made = addPlaylist(
+            taken ? 'Your $of (2)' : 'Your $of',
+            yearSongs[of] ?? const [],
+          );
+          yearPlaylists[of!] = made;
+        }
+        return _json({'playlist': _playlistAs('admin', made.id)});
       case ('GET', ['api', 'v1', 'catalog', 'tracks', final id, 'heard'])
           when listeningAvailable:
         return _listed(id) == null

@@ -1475,6 +1475,7 @@ class Capabilities {
     this.topSongs = false,
     this.imports = false,
     this.listening = false,
+    this.years = false,
   });
 
   factory Capabilities.fromJson(Json json) => Capabilities(
@@ -1484,6 +1485,7 @@ class Capabilities {
     topSongs: json['top_songs'] as bool? ?? false,
     imports: json['imports'] as bool? ?? false,
     listening: json['listening'] as bool? ?? false,
+    years: json['years'] as bool? ?? false,
   );
 
   /// Whether tracks without audio play by streaming them from a source.
@@ -1507,6 +1509,10 @@ class Capabilities {
   /// Whether it says how often the signed-in person played a song, an
   /// album or an artist, and what they listened to lately.
   final bool listening;
+
+  /// Whether it looks back at each of the signed-in person's years once it
+  /// is over.
+  final bool years;
 }
 
 /// A moment the server gives in milliseconds.
@@ -1833,6 +1839,413 @@ class RecentPlay {
   final ListedTrack listed;
   final DateTime playedAt;
 }
+
+/// A year of the signed-in person's that is over and can be looked back at.
+class YearOf {
+  const YearOf({required this.year, this.seen = false});
+
+  static YearOf? fromJson(Json json) => switch (json['year']) {
+    final int year => YearOf(year: year, seen: json['seen'] as bool? ?? false),
+    _ => null,
+  };
+
+  final int year;
+
+  /// Whether its summary has been opened.
+  final bool seen;
+}
+
+/// A year's totals.
+class YearTotal {
+  const YearTotal({
+    this.listened = Duration.zero,
+    this.estimated = false,
+    this.plays = 0,
+    this.songs = 0,
+    this.artists = 0,
+    this.days = 0,
+    this.daysInYear = 365,
+  });
+
+  factory YearTotal.fromJson(Json json) => YearTotal(
+    listened: Duration(milliseconds: json['listened_ms'] as int? ?? 0),
+    estimated: json['estimated'] as bool? ?? false,
+    plays: json['plays'] as int? ?? 0,
+    songs: json['songs'] as int? ?? 0,
+    artists: json['artists'] as int? ?? 0,
+    days: json['days'] as int? ?? 0,
+    daysInYear: json['days_in_year'] as int? ?? 365,
+  );
+
+  final Duration listened;
+
+  /// Whether part of [listened] is a guess.
+  final bool estimated;
+  final int plays;
+  final int songs;
+  final int artists;
+
+  /// Days with music, of [daysInYear].
+  final int days;
+  final int daysInYear;
+}
+
+/// The longest run of days with music.
+class YearStreak {
+  const YearStreak({required this.days, required this.from, required this.to});
+
+  static YearStreak? fromJson(Json json) {
+    final from = _day(json['from']);
+    final to = _day(json['to']);
+    if (from == null || to == null) return null;
+    return YearStreak(days: json['days'] as int? ?? 0, from: from, to: to);
+  }
+
+  final int days;
+  final DateTime from;
+  final DateTime to;
+}
+
+/// The year's most played song, with when.
+class YearTopSong {
+  const YearTopSong({
+    required this.song,
+    this.firstPlayed,
+    this.months = const [],
+    this.peakMonth = 1,
+  });
+
+  static YearTopSong? fromJson(Json json) => switch (json['song']) {
+    final Json song => YearTopSong(
+      song: HeardSong.fromJson(song),
+      firstPlayed: _moment(json['first_played']),
+      months: _counts(json['months']),
+      peakMonth: json['peak_month'] as int? ?? 1,
+    ),
+    _ => null,
+  };
+
+  final HeardSong song;
+  final DateTime? firstPlayed;
+
+  /// Its plays in each month, January first.
+  final List<int> months;
+
+  /// The month it was played most, January 1.
+  final int peakMonth;
+}
+
+/// An artist of the year, with how long they were listened to.
+class YearArtist {
+  const YearArtist({required this.artist, this.listened = Duration.zero});
+
+  factory YearArtist.fromJson(Json json) => YearArtist(
+    artist: HeardArtist.fromJson(json),
+    listened: Duration(milliseconds: json['listened_ms'] as int? ?? 0),
+  );
+
+  final HeardArtist artist;
+  final Duration listened;
+}
+
+/// One month of the year: how much was listened, and its album.
+class YearMonth {
+  const YearMonth({this.listened = Duration.zero, this.album});
+
+  factory YearMonth.fromJson(Json json) => YearMonth(
+    listened: Duration(milliseconds: json['listened_ms'] as int? ?? 0),
+    album: switch (json['album']) {
+      final Json album => HeardAlbum.fromJson(album),
+      _ => null,
+    },
+  );
+
+  final Duration listened;
+
+  /// The album most played in it.
+  final HeardAlbum? album;
+}
+
+/// A song at a moment: the first or the last of the biggest day.
+class YearMoment {
+  const YearMoment({required this.title, required this.at});
+
+  static YearMoment? fromJson(Object? json) {
+    if (json is! Json) return null;
+    final at = _moment(json['at']);
+    if (at == null) return null;
+    return YearMoment(title: json['title'] as String? ?? '', at: at);
+  }
+
+  final String title;
+  final DateTime at;
+}
+
+/// A stretch of listening on the biggest day, in minutes of that day.
+class YearBlock {
+  const YearBlock({required this.fromMin, required this.toMin, this.album});
+
+  factory YearBlock.fromJson(Json json) => YearBlock(
+    fromMin: json['from_min'] as int? ?? 0,
+    toMin: json['to_min'] as int? ?? 0,
+    album: switch (json['album']) {
+      final Json album => HeardAlbum.fromJson(album),
+      _ => null,
+    },
+  );
+
+  final int fromMin;
+
+  /// Past 1440 where it ran into the next day.
+  final int toMin;
+  final HeardAlbum? album;
+}
+
+/// The day of the year most was listened on.
+class YearBiggestDay {
+  const YearBiggestDay({
+    required this.day,
+    this.listened = Duration.zero,
+    this.plays = 0,
+    this.first,
+    this.last,
+    this.blocks = const [],
+    this.albums = const [],
+  });
+
+  static YearBiggestDay? fromJson(Json json) {
+    final day = _day(json['day']);
+    if (day == null) return null;
+    return YearBiggestDay(
+      day: day,
+      listened: Duration(milliseconds: json['listened_ms'] as int? ?? 0),
+      plays: json['plays'] as int? ?? 0,
+      first: YearMoment.fromJson(json['first']),
+      last: YearMoment.fromJson(json['last']),
+      blocks: _list(json['blocks'] ?? const <dynamic>[], YearBlock.fromJson),
+      albums: _list(json['albums'] ?? const <dynamic>[], HeardAlbum.fromJson),
+    );
+  }
+
+  final DateTime day;
+  final Duration listened;
+  final int plays;
+  final YearMoment? first;
+  final YearMoment? last;
+  final List<YearBlock> blocks;
+
+  /// The albums most played that day.
+  final List<HeardAlbum> albums;
+}
+
+/// The artist new in the year who was played most.
+class YearStuck {
+  const YearStuck({
+    required this.artist,
+    this.firstPlayed,
+    this.months = const [],
+  });
+
+  static YearStuck? fromJson(Object? json) {
+    if (json is! Json) return null;
+    return switch (json['artist']) {
+      final Json artist => YearStuck(
+        artist: HeardArtist.fromJson(artist),
+        firstPlayed: _moment(json['first_played']),
+        months: _counts(json['months']),
+      ),
+      _ => null,
+    };
+  }
+
+  final HeardArtist artist;
+  final DateTime? firstPlayed;
+  final List<int> months;
+}
+
+/// What was new to the person in the year.
+class YearNew {
+  const YearNew({
+    this.artists = 0,
+    this.songs = 0,
+    this.stuck,
+    this.also = const [],
+  });
+
+  factory YearNew.fromJson(Json json) => YearNew(
+    artists: json['artists'] as int? ?? 0,
+    songs: json['songs'] as int? ?? 0,
+    stuck: YearStuck.fromJson(json['stuck']),
+    also: _list(json['also'] ?? const <dynamic>[], HeardArtist.fromJson),
+  );
+
+  final int artists;
+  final int songs;
+  final YearStuck? stuck;
+  final List<HeardArtist> also;
+}
+
+/// One part of how the year was listened to, as a share of a hundred.
+class YearShare {
+  const YearShare({required this.name, required this.share});
+
+  final String name;
+  final int share;
+}
+
+/// What the year was played from, and on what.
+class YearHow {
+  const YearHow({
+    this.sources = const [],
+    this.platforms = const [],
+    this.party = Duration.zero,
+  });
+
+  factory YearHow.fromJson(Json json) => YearHow(
+    sources: _list(
+      json['sources'] ?? const <dynamic>[],
+      (Json share) => YearShare(
+        name: share['source'] as String? ?? '',
+        share: share['share'] as int? ?? 0,
+      ),
+    ),
+    platforms: _list(
+      json['platforms'] ?? const <dynamic>[],
+      (Json share) => YearShare(
+        name: share['platform'] as String? ?? '',
+        share: share['share'] as int? ?? 0,
+      ),
+    ),
+    party: Duration(milliseconds: json['party_ms'] as int? ?? 0),
+  );
+
+  final List<YearShare> sources;
+  final List<YearShare> platforms;
+
+  /// Time heard in listen parties.
+  final Duration party;
+}
+
+/// The year's playlist: its most played songs that the catalog has.
+class YearPlaylist {
+  const YearPlaylist({
+    this.songs = 0,
+    this.duration = Duration.zero,
+    this.playlistId,
+  });
+
+  factory YearPlaylist.fromJson(Json json) => YearPlaylist(
+    songs: json['songs'] as int? ?? 0,
+    duration: Duration(milliseconds: json['duration_ms'] as int? ?? 0),
+    playlistId: json['playlist_id'] as String?,
+  );
+
+  final int songs;
+  final Duration duration;
+
+  /// The playlist made of it, once it has been and while it exists.
+  final String? playlistId;
+}
+
+/// A look back at one of the signed-in person's years. A part the server
+/// could not tell is `null`, or empty, and is left out where it is shown.
+class YearSummary {
+  const YearSummary({
+    required this.year,
+    this.total = const YearTotal(),
+    this.calendar = '',
+    this.streak,
+    this.topSong,
+    this.songs = const [],
+    this.artists = const [],
+    this.albums = const [],
+    this.topAlbumThrough,
+    this.months = const [],
+    this.clock = const [],
+    this.weekdays = const [],
+    this.biggestDay,
+    this.fresh,
+    this.how,
+    this.playlist = const YearPlaylist(),
+  });
+
+  factory YearSummary.fromJson(Json json) => YearSummary(
+    year: json['year'] as int? ?? 0,
+    total: switch (json['total']) {
+      final Json total => YearTotal.fromJson(total),
+      _ => const YearTotal(),
+    },
+    calendar: json['calendar'] as String? ?? '',
+    streak: switch (json['streak']) {
+      final Json streak => YearStreak.fromJson(streak),
+      _ => null,
+    },
+    topSong: switch (json['top_song']) {
+      final Json song => YearTopSong.fromJson(song),
+      _ => null,
+    },
+    songs: _list(json['songs'] ?? const <dynamic>[], HeardSong.fromJson),
+    artists: _list(json['artists'] ?? const <dynamic>[], YearArtist.fromJson),
+    albums: _list(json['albums'] ?? const <dynamic>[], HeardAlbum.fromJson),
+    topAlbumThrough: json['top_album_through'] as int?,
+    months: _list(json['months'] ?? const <dynamic>[], YearMonth.fromJson),
+    clock: _counts(json['clock']),
+    weekdays: [
+      for (final ms in _counts(json['weekdays'])) Duration(milliseconds: ms),
+    ],
+    biggestDay: switch (json['biggest_day']) {
+      final Json day => YearBiggestDay.fromJson(day),
+      _ => null,
+    },
+    fresh: switch (json['new']) {
+      final Json fresh => YearNew.fromJson(fresh),
+      _ => null,
+    },
+    how: switch (json['how']) {
+      final Json how => YearHow.fromJson(how),
+      _ => null,
+    },
+    playlist: switch (json['playlist']) {
+      final Json playlist => YearPlaylist.fromJson(playlist),
+      _ => const YearPlaylist(),
+    },
+  );
+
+  final int year;
+  final YearTotal total;
+
+  /// A digit for each day of the year: 0 nothing, 1 to 4 by how much.
+  final String calendar;
+  final YearStreak? streak;
+  final YearTopSong? topSong;
+  final List<HeardSong> songs;
+  final List<YearArtist> artists;
+  final List<HeardAlbum> albums;
+
+  /// How often the top album was played start to finish, where known.
+  final int? topAlbumThrough;
+
+  /// Twelve, January first.
+  final List<YearMonth> months;
+
+  /// Plays begun in each hour of the listener's day, midnight first.
+  final List<int> clock;
+
+  /// How long was listened on each day of the week, Monday first.
+  final List<Duration> weekdays;
+  final YearBiggestDay? biggestDay;
+
+  /// What was new in the year: `null` where nothing before it says.
+  final YearNew? fresh;
+  final YearHow? how;
+  final YearPlaylist playlist;
+}
+
+/// Whole numbers the server gives in a list.
+List<int> _counts(Object? value) => [
+  for (final count in value as List<dynamic>? ?? const [])
+    if (count is num) count.toInt(),
+];
 
 /// An export of another service that was brought in, as the server has it.
 class Import {

@@ -9,6 +9,8 @@ import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/listening/heard.dart';
 import 'package:modulo/features/listening/heard_words.dart';
 import 'package:modulo/features/listening/listening.dart';
+import 'package:modulo/features/year/year.dart';
+import 'package:modulo/features/year/year_arrival.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -178,6 +180,8 @@ class _ListeningPageState extends ConsumerState<ListeningPage> {
                               AsyncError(:final error) => [note('$error')],
                               _ => const [_loading],
                             },
+                          if (ref.watch(yearsAvailableProvider))
+                            const YearsSection(),
                           if (ref.watch(canImportProvider)) ...[
                             const SizedBox(height: Space.lg),
                             const _BringIn(),

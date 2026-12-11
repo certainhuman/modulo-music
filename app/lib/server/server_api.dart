@@ -323,6 +323,55 @@ class ServerApi {
     ),
   );
 
+  /// The years the signed-in person can look back at, newest first: each
+  /// that is over, by a clock [utcOffset] from UTC, and has plays enough.
+  Future<List<YearOf>> years({required Duration utcOffset}) async {
+    final answer = await _get(
+      ['api', 'v1', 'me', 'years'],
+      query: {'utc_offset_min': '${utcOffset.inMinutes}'},
+    );
+    return [
+      for (final item in answer['items'] as List<dynamic>? ?? const [])
+        if (item is Json) ?YearOf.fromJson(item),
+    ];
+  }
+
+  /// The look back at one of those years. `null` for a year that is not
+  /// over, or has too little in it.
+  Future<YearSummary?> year(int year, {required Duration utcOffset}) async {
+    try {
+      return YearSummary.fromJson(
+        await _get(
+          ['api', 'v1', 'me', 'years', '$year'],
+          query: {'utc_offset_min': '${utcOffset.inMinutes}'},
+        ),
+      );
+    } on ServerException catch (error) {
+      if (error.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// Notes that the year's look back has been opened.
+  Future<void> markYearSeen(int year, {required Duration utcOffset}) => _send(
+    'PUT',
+    ['api', 'v1', 'me', 'years', '$year', 'seen'],
+    query: {'utc_offset_min': '${utcOffset.inMinutes}'},
+  );
+
+  /// Makes the year's playlist, or answers the one made of it already.
+  Future<Playlist> makeYearPlaylist(
+    int year, {
+    required Duration utcOffset,
+  }) async {
+    final answer = await _send(
+      'POST',
+      ['api', 'v1', 'me', 'years', '$year', 'playlist'],
+      query: {'utc_offset_min': '${utcOffset.inMinutes}'},
+    );
+    return Playlist.fromJson(answer['playlist'] as Json);
+  }
+
   /// What the signed-in person played most lately, newest first.
   Future<List<RecentPlay>> recentPlays({int limit = 50}) async {
     final answer = await _get(

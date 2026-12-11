@@ -2259,6 +2259,53 @@ page.
 
 With a server that does not count plays this way, none of it shows.
 
+### Your year
+
+Where the server looks back at years (see Listening statistics), a year
+that is over can be looked back at as a story: cards over the whole window,
+one at a time.
+
+On Home, the year just over has one wide row at the top until you open it:
+"Your 2027", "A look back at your year", a fan of its covers and an arrow,
+with "Ready today" over it on 1 January. Once opened, it is the first of
+Home's shortcuts for the rest of January, and then it leaves Home. The
+Listening page has every year under **Years**, after Recently played: a
+tile for each, the year over four of its covers, with "612 hours · 50
+songs" under its name. A year brought in from another service is there as
+soon as its plays are; only the year just over is ever on Home.
+
+The story opens as the full player does, and closes by the same arrow, by
+Esc, or by going back. What is playing plays on. It has up to twelve cards,
+each over a color of its own, with a tick for each along the top: the year;
+how long you listened, with every day of the year lit where there was
+music, the longest run of days in white and the fullest day ringed; the
+song you played most, with when you first heard it and its plays month by
+month; your top five songs; your top artist and the next four; your top
+album, with how often you played it start to finish, and the next four; the
+album of each month; the hours of the day round a ring, and the days of the
+week; the day you listened most, from its first song to its last; what was
+new to you, with the new artist you played most; what you played from, and
+on what; and the year's playlist. A card the server could not fill is left
+out, as most are for a year brought in from a service that says little, and
+the ticks count those that are left. Time that is partly a guess says
+"about". An album or an artist the catalog has not got has a plain tile
+with its name where its picture would be.
+
+On a phone, tap the right two thirds of the screen for the next card and
+the left third for the one before, and hold a finger down to stop it. In a
+wide window the cards are in two parts side by side: the arrow keys, a
+click, or the round buttons at the sides move through them, Space stops it
+and sets it going, and Esc leaves. Left alone, a card gives way to the next
+after eight seconds; where the device asks for less motion, it waits for
+you.
+
+The last card is the year's playlist: up to 50 of the songs you played
+most, in the order they arrived. **Save as a playlist** makes it, "Your
+2027", among your playlists, and then says **Saved**, with **Open** beside
+it; **Play it** makes it if need be and plays it.
+
+With a server that does not look back at years, none of it shows.
+
 ### Better audio
 
 The menu at the end of a track's row (held, on a phone) has **Find better

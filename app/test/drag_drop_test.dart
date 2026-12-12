@@ -9,15 +9,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart'
-    show ListTile, Row, Slider, TextField;
+import 'package:material_ui/material_ui.dart' show ListTile, Slider, TextField;
 import 'package:modulo/app.dart';
 import 'package:modulo/devices/drag_drop.dart';
-import 'package:modulo/devices/drop_bar.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
-import 'package:modulo/shell/full_player.dart' show QueueView;
+import 'package:modulo/shell/full_player.dart' show AutoplayToggle, QueueView;
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 
@@ -80,6 +78,25 @@ Future<void> _type(WidgetTester tester, String text) async {
     await tester.sendKeyUpEvent(key);
   }
   await tester.pump();
+}
+
+/// Reaches Up next at the page's edge, which opens beside the page, and
+/// goes over the song [next] there: to go in before it.
+Future<void> _intoUpNext(
+  TestGesture gesture,
+  WidgetTester tester,
+  String next,
+) async {
+  await gesture.moveTo(tester.getCenter(find.text('UP NEXT')));
+  await tester.pumpAndSettle();
+  await gesture.moveTo(
+    tester.getCenter(
+      find
+          .descendant(of: find.byType(QueueView), matching: find.text(next))
+          .first,
+    ),
+  );
+  await tester.pump(const Duration(milliseconds: 50));
 }
 
 String _titleOf(Map<String, dynamic> command) {
@@ -164,29 +181,24 @@ void main() {
       expect(find.text('Started on studio-pc'), findsNothing);
     });
 
-    testWidgets('Up next at the page\'s edge opens as it is reached, to put '
-        'it after what plays', (tester) async {
-      await pumpApp(tester, desktop);
+    testWidgets('Up next at the page\'s edge opens beside the page as it is '
+        'reached, takes it between two songs, and closes once it has '
+        'landed', (tester) async {
+      final server = FakeServer()..streamingAvailable = true;
+      await pumpApp(tester, desktop, server: server);
       await _playOkComputer(tester);
+      RightPanel? panel() => _container(tester).read(rightPanelProvider);
       PlaybackState state() => _container(tester).read(playbackProvider);
       final before = state().queue.length;
       final at = state().index;
+      expect(panel(), isNull);
 
       final gesture = await _pickUp(
         tester,
         find.text('Paranoid Android').first,
       );
-      await gesture.moveTo(tester.getCenter(find.text('UP NEXT')));
-      await tester.pumpAndSettle();
-      expect(find.text('Drop between songs'), findsOneWidget);
-
-      // Just under what plays: between it and the next.
-      final playing = find.descendant(
-        of: find.byType(UpNextRail),
-        matching: find.text('Paranoid Android'),
-      );
-      await gesture.moveTo(tester.getBottomLeft(playing) + const Offset(0, 14));
-      await tester.pump(const Duration(milliseconds: 50));
+      await _intoUpNext(gesture, tester, 'Subterranean Homesick Alien');
+      expect(panel(), RightPanel.queue);
       expect(
         _inBar(find.text('Put "Paranoid Android" after "Paranoid Android"')),
         findsOneWidget,
@@ -195,13 +207,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(state().queue, hasLength(before + 1));
       expect(state().queue[at + 1].track.title, 'Paranoid Android');
+      expect(state().queue[at + 2].track.title, 'Subterranean Homesick Alien');
+      // Shut again once it has landed, as it was.
+      expect(panel(), RightPanel.queue);
+      await tester.pump(Landed.lasts);
+      await tester.pumpAndSettle();
+      expect(panel(), isNull);
       await tester.pump(_noticeGone);
     });
 
     testWidgets('the open Up next panel takes it between its songs, which '
         'part for it', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
-      await pumpApp(tester, const Size(1600, 900), server: server);
+      // Tall enough for the end of the list to show.
+      await pumpApp(tester, const Size(1600, 1400), server: server);
       await _playOkComputer(tester);
       _container(tester)
           .read(rightPanelProvider.notifier)
@@ -216,6 +235,9 @@ void main() {
         matching: find.text('Exit Music (for a Film)'),
       );
       final was = tester.getTopLeft(next).dy;
+      // The line after the last song, which moves down with the songs.
+      final line = find.byType(AutoplayToggle);
+      final lineWas = tester.getTopLeft(line).dy;
 
       final gesture = await _pickUp(
         tester,
@@ -235,6 +257,10 @@ void main() {
         findsOneWidget,
       );
       expect(tester.getTopLeft(next).dy, greaterThan(was));
+      expect(
+        tester.getTopLeft(line).dy - lineWas,
+        tester.getTopLeft(next).dy - was,
+      );
       await gesture.up();
       await tester.pumpAndSettle();
       expect(state().queue, hasLength(before + 1));
@@ -243,73 +269,39 @@ void main() {
       await tester.pump(_noticeGone);
     });
 
-    testWidgets('resting on a device opens its queue, to put it between two '
-        'of its songs', (tester) async {
+    testWidgets('resting on This device opens Up next beside the page, and '
+        'the panel that was there comes back when nothing is dropped in it; '
+        'resting on another opens nothing', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
-      final hub = server.devices..setDevice('pc', state: fakePlayerState());
+      server.devices.setDevice('pc', state: fakePlayerState());
       await pumpApp(tester, desktop, server: server);
       await _playOkComputer(tester);
-
-      final rail = find.byType(UpNextRail);
-      Finder inRail(String text) =>
-          find.descendant(of: rail, matching: find.text(text));
+      final panels = _container(tester).read(rightPanelProvider.notifier);
+      RightPanel? panel() => _container(tester).read(rightPanelProvider);
+      panels.show(RightPanel.lyrics);
+      await tester.pumpAndSettle();
 
       final gesture = await _pickUp(
         tester,
         find.text('Paranoid Android').first,
       );
       await _over(gesture, tester, 'studio-pc');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(panel(), RightPanel.lyrics);
+      await _over(gesture, tester, 'This device');
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
-      expect(inRail('Up next there'), findsOneWidget);
-      expect(inRail('The Tourist'), findsOneWidget);
+      expect(panel(), RightPanel.queue);
 
-      // Just under the song playing there: between it and the next.
+      // Let go over nothing: the lyrics are back at once.
       await gesture.moveTo(
-        tester.getBottomLeft(inRail('Lucky')) + const Offset(0, 14),
+        tester.getCenter(find.byType(NowPlayingBar)) - const Offset(0, 300),
       );
       await tester.pump(const Duration(milliseconds: 50));
-      expect(
-        _inBar(find.text('Put "Paranoid Android" after "Lucky" on studio-pc')),
-        findsOneWidget,
-      );
       await gesture.up();
       await tester.pumpAndSettle();
-      final enqueue = hub.commands.last;
-      expect(enqueue['action'], 'enqueue');
-      expect(enqueue['at'], 1);
-      await tester.pump(_noticeGone);
-
-      // On a song's lower half, after it; on its upper half, before it.
-      for (final (dy, at, after) in const [
-        (0.8, 2, 'The Tourist'),
-        (0.2, 1, 'Lucky'),
-      ]) {
-        final again = await _pickUp(
-          tester,
-          find.text('Paranoid Android').first,
-        );
-        await _over(again, tester, 'studio-pc');
-        await tester.pump(const Duration(milliseconds: 500));
-        await tester.pumpAndSettle();
-        final box = tester.getRect(
-          find
-              .ancestor(of: inRail('The Tourist'), matching: find.byType(Row))
-              .first,
-        );
-        await again.moveTo(Offset(box.left + 40, box.top + box.height * dy));
-        await tester.pump(const Duration(milliseconds: 50));
-        expect(
-          _inBar(
-            find.text('Put "Paranoid Android" after "$after" on studio-pc'),
-          ),
-          findsOneWidget,
-        );
-        await again.up();
-        await tester.pumpAndSettle();
-        expect(hub.commands.last['at'], at);
-        await tester.pump(_noticeGone);
-      }
+      expect(panel(), RightPanel.lyrics);
     });
 
     testWidgets('with Shift held, a device adds it to its queue, as is said '
@@ -617,14 +609,7 @@ void main() {
           matching: find.text('Karma Police'),
         ),
       );
-      await gesture.moveTo(tester.getCenter(find.text('UP NEXT')));
-      await tester.pumpAndSettle();
-      final playing = find.descendant(
-        of: find.byType(UpNextRail),
-        matching: find.text('Paranoid Android'),
-      );
-      await gesture.moveTo(tester.getBottomLeft(playing) + const Offset(0, 14));
-      await tester.pump(const Duration(milliseconds: 50));
+      await _intoUpNext(gesture, tester, 'Subterranean Homesick Alien');
       await gesture.up();
       await tester.pump();
       // In at once: the server has not been asked to make it ready.

@@ -11,7 +11,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ListTile, Opacity, TextField;
 import 'package:modulo/app.dart';
 import 'package:modulo/devices/drag_drop.dart';
-import 'package:modulo/devices/drop_bar.dart';
 import 'package:modulo/features/library/album_page.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -69,6 +68,25 @@ Future<void> _click(
   if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
   if (ctrl) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   await tester.pumpAndSettle();
+}
+
+/// Reaches Up next at the page's edge, which opens beside the page, and
+/// goes over the song [next] there: to go in before it.
+Future<void> _intoUpNext(
+  TestGesture gesture,
+  WidgetTester tester,
+  String next,
+) async {
+  await gesture.moveTo(tester.getCenter(find.text('UP NEXT')));
+  await tester.pumpAndSettle();
+  await gesture.moveTo(
+    tester.getCenter(
+      find
+          .descendant(of: find.byType(QueueView), matching: find.text(next))
+          .first,
+    ),
+  );
+  await tester.pump(const Duration(milliseconds: 50));
 }
 
 Future<void> _openOkComputer(WidgetTester tester) async {
@@ -427,14 +445,7 @@ void main() {
         tester,
         _title('Subterranean Homesick Alien'),
       );
-      await gesture.moveTo(tester.getCenter(find.text('UP NEXT')));
-      await tester.pumpAndSettle();
-      final playing = find.descendant(
-        of: find.byType(UpNextRail),
-        matching: find.text('Paranoid Android'),
-      );
-      await gesture.moveTo(tester.getBottomLeft(playing) + const Offset(0, 14));
-      await tester.pump(const Duration(milliseconds: 50));
+      await _intoUpNext(gesture, tester, 'Subterranean Homesick Alien');
       expect(
         _inBar(find.text('Put 2 songs after "Paranoid Android"')),
         findsOneWidget,
@@ -445,6 +456,7 @@ void main() {
       expect(queue, hasLength(before + 2));
       expect(queue[at + 1].track.title, 'Airbag');
       expect(queue[at + 2].track.title, 'Subterranean Homesick Alien');
+      expect(queue[at + 3].track.title, 'Subterranean Homesick Alien');
       await tester.pump(_noticeGone);
     });
   });
@@ -605,14 +617,7 @@ void main() {
     }
 
     final gesture = await _pickUp(tester, found('Pierce the Veil'));
-    await gesture.moveTo(tester.getCenter(find.text('UP NEXT')));
-    await tester.pumpAndSettle();
-    final playing = find.descendant(
-      of: find.byType(UpNextRail),
-      matching: find.text('Paranoid Android'),
-    );
-    await gesture.moveTo(tester.getBottomLeft(playing) + const Offset(0, 14));
-    await tester.pump(const Duration(milliseconds: 50));
+    await _intoUpNext(gesture, tester, 'Subterranean Homesick Alien');
     expect(
       _inBar(find.text('Put 2 songs after "Paranoid Android"')),
       findsOneWidget,

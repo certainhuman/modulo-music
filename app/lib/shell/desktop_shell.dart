@@ -146,13 +146,15 @@ class DesktopShell extends ConsumerWidget {
                                       child: AccountButton(),
                                     ),
                                   // While something is dragged, Up next at
-                                  // the page's edge, to drop between songs.
+                                  // the page's edge, which opens beside it.
                                   Positioned(
                                     top: Space.sm,
                                     right: Space.sm,
                                     bottom: Space.sm,
-                                    child: UpNextRail(
-                                      panelOpen: panel == RightPanel.queue,
+                                    child: UpNextTab(
+                                      can:
+                                          width >= DesktopPanels.from &&
+                                          panel != RightPanel.queue,
                                     ),
                                   ),
                                 ],

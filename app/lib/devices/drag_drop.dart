@@ -28,6 +28,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
+import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -255,7 +256,10 @@ class Dragging extends Notifier<Playable?> {
 
   @override
   Playable? build() {
-    ref.onDispose(_unhook);
+    ref.onDispose(() {
+      _unhook();
+      _putBack?.cancel();
+    });
     return null;
   }
 
@@ -263,7 +267,9 @@ class Dragging extends Notifier<Playable?> {
     last = playable;
     _reset();
     ref.read(typedProvider.notifier).set('');
-    ref.read(railProvider.notifier).set(null);
+    // Opened by the drag before, it stays for this one.
+    _putBack?.cancel();
+    _putBack = null;
     ref
         .read(shiftHeldProvider.notifier)
         .set(HardwareKeyboard.instance.isShiftPressed);
@@ -279,6 +285,47 @@ class Dragging extends Notifier<Playable?> {
     state = null;
     _unhook();
     _reset();
+    if (!_openedUpNext) return;
+    // Up next goes back to what was there once what went into it has
+    // landed, and at once where nothing did.
+    if (ref.read(landedProvider) == upNextDropId) {
+      _putBack = Timer(Landed.lasts, _putPanelBack);
+    } else {
+      _putPanelBack();
+    }
+  }
+
+  /// What was open at the right before the drag opened Up next there:
+  /// `null` where nothing was.
+  RightPanel? _panelBefore;
+  bool _openedUpNext = false;
+  Timer? _putBack;
+
+  /// Opens Up next at the right for the rest of the drag, to drop between
+  /// its songs; what was there comes back as the drag ends.
+  void openUpNext() {
+    if (state == null || ref.read(rightPanelProvider) == RightPanel.queue) {
+      return;
+    }
+    if (!_openedUpNext) {
+      _panelBefore = ref.read(rightPanelProvider);
+      _openedUpNext = true;
+    }
+    ref.read(rightPanelProvider.notifier).show(RightPanel.queue);
+    lookForDropPlaceAgain();
+  }
+
+  void _putPanelBack() {
+    _putBack?.cancel();
+    _putBack = null;
+    if (!_openedUpNext) return;
+    _openedUpNext = false;
+    final before = _panelBefore;
+    _panelBefore = null;
+    // Not where something else has been opened since.
+    if (ref.read(rightPanelProvider) != RightPanel.queue) return;
+    final panels = ref.read(rightPanelProvider.notifier);
+    before == null ? panels.close() : panels.show(before);
   }
 
   /// What is open goes with the drag; what was typed and whose queue is
@@ -379,9 +426,8 @@ final chooserOpenProvider = NotifierProvider<Held<bool>, bool>(
   () => Held(false),
 );
 
-/// The device whose queue is open at the right of the page, to drop
-/// between its songs: `here` for this one, or another's ID.
-final railProvider = NotifierProvider<Held<String?>, String?>(() => Held(null));
+/// How the open Up next names itself as a place things are dropped.
+const upNextDropId = 'up next';
 
 /// Where the pointer is while something is dragged, in the window.
 final dropPointerProvider = Provider<ValueNotifier<Offset?>>((ref) {
@@ -776,8 +822,16 @@ class _DropPlaceState extends ConsumerState<DropPlace> {
 void landOn(BuildContext context, WidgetRef ref, Object id) {
   final box = context.findRenderObject();
   if (box is RenderBox && box.hasSize) {
-    _trip?.landedAt = box.localToGlobal(Offset.zero) & box.size;
+    landAt(ref, box.localToGlobal(Offset.zero) & box.size, id);
+  } else {
+    ref.read(landedProvider.notifier).land(id);
   }
+}
+
+/// Shows that the place [id] took what was dropped, at [rect] in the
+/// window: the cover lands there.
+void landAt(WidgetRef ref, Rect rect, Object id) {
+  _trip?.landedAt = rect;
   ref.read(landedProvider.notifier).land(id);
 }
 

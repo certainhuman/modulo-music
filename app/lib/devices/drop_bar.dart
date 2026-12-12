@@ -12,10 +12,10 @@ import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_image.dart';
-import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/collection_page.dart';
 
 /// How long resting on a device takes to open its queue, and how long the
@@ -289,8 +289,8 @@ class _Station extends StatelessWidget {
 }
 
 /// A device in the bar: what it has on its disc, with its mark. Dropped
-/// on, it plays there (see [dropOnDevice]); rested on, its queue opens at
-/// the right of the page, to put it between two songs.
+/// on, it plays there (see [dropOnDevice]). The one the player plays on,
+/// rested on, opens Up next beside the page, to put it between two songs.
 class _DeviceStation extends ConsumerStatefulWidget {
   const _DeviceStation({super.key, required this.device});
 
@@ -318,12 +318,14 @@ class _DeviceStationState extends ConsumerState<_DeviceStation> {
         over &&
         playable != null &&
         !playable.current &&
-        ref.read(railProvider) != device.key;
+        device.controlled &&
+        MediaQuery.sizeOf(context).width >= DesktopPanels.from &&
+        ref.read(rightPanelProvider) != RightPanel.queue;
     if (opens) {
       _rest = Timer(dropRest, () {
         if (!mounted) return;
         setState(() => _resting = false);
-        ref.read(railProvider.notifier).set(device.key);
+        ref.read(draggingProvider.notifier).openUpNext();
       });
     }
     if (mounted && _resting != opens) setState(() => _resting = opens);
@@ -962,338 +964,66 @@ class _DragEdgeScrollState extends ConsumerState<DragEdgeScroll>
       );
 }
 
-/// Up next, at the right of the page while something is dragged: a tab,
-/// which opens into this device's queue as the pointer reaches it, to put
-/// it between two songs; or the queue of a device rested on in the bar.
-/// It closes once the pointer has been away from it for a moment. Not
-/// while the panel of what is next is open beside the page, which takes
-/// what is dropped itself.
-class UpNextRail extends ConsumerStatefulWidget {
-  const UpNextRail({super.key, required this.panelOpen});
+/// Up next as a tab at the page's right edge while something is dragged
+/// and Up next is not open beside the page: reached, it opens there (see
+/// [Dragging.openUpNext]), to drop between its songs.
+class UpNextTab extends ConsumerWidget {
+  const UpNextTab({super.key, required this.can});
 
-  /// Whether Up next is open beside the page.
-  final bool panelOpen;
+  /// Whether Up next can open beside the page, and is not open there.
+  final bool can;
 
-  static const tab = 52.0;
-  static const width = 312.0;
+  static const width = 52.0;
 
   @override
-  ConsumerState<UpNextRail> createState() => _UpNextRailState();
-}
-
-class _UpNextRailState extends ConsumerState<UpNextRail> {
-  late final ValueNotifier<Offset?> _pointer;
-  Timer? _closing;
-
-  @override
-  void initState() {
-    super.initState();
-    _pointer = ref.read(dropPointerProvider)..addListener(_moved);
-  }
-
-  @override
-  void dispose() {
-    _pointer.removeListener(_moved);
-    _closing?.cancel();
-    super.dispose();
-  }
-
-  void _moved() {
-    final at = _pointer.value;
-    final open = ref.read(railProvider);
-    final box = context.findRenderObject();
-    final inside =
-        box is RenderBox &&
-        box.hasSize &&
-        at != null &&
-        (box.localToGlobal(Offset.zero) & box.size).contains(at);
-    // On it, or on the device in the bar whose queue it is.
-    if (open == null ||
-        at == null ||
-        inside ||
-        ref.read(dropOverProvider)?.id == 'device $open') {
-      _closing?.cancel();
-      _closing = null;
-      return;
-    }
-    _closing ??= Timer(dropRest, () {
-      _closing = null;
-      if (mounted) ref.read(railProvider.notifier).set(null);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final playable = ref.watch(draggingProvider);
-    final landed = ref.watch(landedProvider);
-    final open = ref.watch(railProvider);
-    final landing = landed is String && landed.startsWith(_RailQueue.ids);
-    final shown = (playable != null && !playable.current) || landing;
-    // Open on its own only where the panel of what is next is not.
-    final tab = shown && !widget.panelOpen;
-    final wide = shown && (open != null || landing);
+    final shown = can && playable != null && !playable.current;
     final colors = ModuloColors.of(context);
     final theme = Theme.of(context);
-    final reduced = Motion.reduced(context);
-    final width = wide
-        ? UpNextRail.width
-        : tab
-        ? UpNextRail.tab
-        : 0.0;
-    final playback = ref.watch(playbackProvider);
-    final all = roomDevicesOf(
-      playback,
-      ref.watch(devicesProvider),
-      hereName: 'This device',
-    );
-    final device = all.where((one) => one.key == (open ?? 'here')).firstOrNull;
     return IgnorePointer(
       ignoring: !shown,
       child: AnimatedContainer(
-        duration: reduced ? Duration.zero : Motion.page,
+        duration: Motion.reduced(context) ? Duration.zero : Motion.page,
         curve: Motion.enter,
-        width: width,
+        width: shown ? width : 0,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: colors.raised,
           borderRadius: BorderRadius.circular(Radii.panel),
-          boxShadow: wide
-              ? const [
-                  BoxShadow(
-                    color: Colors.black54,
-                    blurRadius: 32,
-                    offset: Offset(-8, 0),
-                  ),
-                ]
-              : null,
         ),
         // Nothing in it while it is closed, to be found or read out.
-        child: !tab && !wide
+        child: !shown
             ? null
             : OverflowBox(
                 alignment: AlignmentDirectional.centerStart,
-                minWidth: wide ? UpNextRail.width : UpNextRail.tab,
-                maxWidth: wide ? UpNextRail.width : UpNextRail.tab,
-                child: wide && device != null
-                    ? _RailQueue(device: device)
-                    : DragTarget<Playable>(
-                        // It takes nothing: reached, it opens.
-                        onWillAcceptWithDetails: (details) {
-                          if (!details.data.current) {
-                            ref.read(railProvider.notifier).set('here');
-                            lookForDropPlaceAgain();
-                          }
-                          return false;
-                        },
-                        builder: (context, _, _) => Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.queue_music,
-                              color: colors.textSecondary,
-                            ),
-                            const SizedBox(height: Space.md),
-                            RotatedBox(
-                              quarterTurns: 3,
-                              child: Text(
-                                'UP NEXT',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: colors.textSecondary,
-                                  letterSpacing: 1.2,
-                                ),
-                              ),
-                            ),
-                          ],
+                minWidth: width,
+                maxWidth: width,
+                child: DragTarget<Playable>(
+                  // It takes nothing: reached, Up next opens.
+                  onWillAcceptWithDetails: (details) {
+                    ref.read(draggingProvider.notifier).openUpNext();
+                    return false;
+                  },
+                  builder: (context, _, _) => Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.queue_music, color: colors.textSecondary),
+                      const SizedBox(height: Space.md),
+                      RotatedBox(
+                        quarterTurns: 3,
+                        child: Text(
+                          'UP NEXT',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colors.textSecondary,
+                            letterSpacing: 1.2,
+                          ),
                         ),
                       ),
-              ),
-      ),
-    );
-  }
-}
-
-/// A device's queue at the right of the page: what plays, and what comes
-/// next. Dropped on a song's upper half, it goes in before that song, and
-/// on its lower half after it, as a line between them shows; never before
-/// what plays.
-class _RailQueue extends ConsumerWidget {
-  const _RailQueue({required this.device});
-
-  final RoomDevice device;
-
-  /// How the places in it are named, as [landedProvider] has them.
-  static const ids = 'queue ';
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colors = ModuloColors.of(context);
-    final playback = ref.watch(playbackProvider);
-    final landed = ref.watch(landedProvider);
-    final over = ref.watch(dropOverProvider);
-    final (queue, index) = switch (device.device) {
-      null => (
-        (playback.here ?? playback).queue,
-        (playback.here ?? playback).index,
-      ),
-      final other => (
-        other.state?.queue ?? const <QueueItem>[],
-        other.state?.index ?? 0,
-      ),
-    };
-    final from = index.clamp(0, queue.length);
-    final shown = queue.skip(from).take(40).toList();
-    final whose = device.here ? '' : ' on ${device.name}';
-
-    String id(int at) => '$ids${device.key} $at';
-
-    // A place to drop: it goes in at [at], which is after [after].
-    Widget place(int at, String after, {Widget? child}) => DropPlace(
-      id: id(at),
-      says: (playable, {required shift}) =>
-          'Put ${playable.named} after "$after"$whose',
-      onDrop: (playable, read) => dropIntoQueue(read, playable, device, at),
-      builder: (context, _) => child ?? const SizedBox.expand(),
-    );
-
-    // The line where it would go.
-    Widget line(int at) {
-      final here = over?.id == id(at) || landed == id(at);
-      return AnimatedContainer(
-        duration: Motion.reduced(context) ? Duration.zero : Motion.hover,
-        height: here ? 16 : 4,
-        alignment: Alignment.center,
-        child: here
-            ? Container(
-                height: 3,
-                decoration: BoxDecoration(
-                  color: colors.accent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              )
-            : null,
-      );
-    }
-
-    final rows = <Widget>[];
-    for (final (offset, item) in shown.indexed) {
-      final at = from + offset;
-      // Before the one playing is after it, as nothing goes ahead of it.
-      final before = offset == 0 ? at + 1 : at;
-      final beforeSays = offset == 0
-          ? item.track.title
-          : shown[offset - 1].track.title;
-      rows
-        ..add(
-          SizedBox(
-            height: 48,
-            child: Stack(
-              children: [
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 22,
-                      child: offset == 0
-                          ? PlayingMark(playing: device.playing, size: 14)
-                          : Text(
-                              '$offset',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colors.textMuted,
-                              ),
-                            ),
-                    ),
-                    ArtImage(
-                      source: item.art,
-                      size: 36,
-                      icon: Icons.music_note,
-                    ),
-                    const SizedBox(width: Space.md),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: offset == 0 ? colors.accent : null,
-                            ),
-                          ),
-                          Text(
-                            item.track.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                Positioned.fill(
-                  child: Column(
-                    children: [
-                      Expanded(child: place(before, beforeSays)),
-                      Expanded(child: place(at + 1, item.track.title)),
                     ],
                   ),
                 ),
-              ],
-            ),
-          ),
-        )
-        ..add(place(at + 1, item.track.title, child: line(at + 1)));
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.md, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Flexible(
-                child: Text(
-                  device.here ? 'Up next' : device.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium,
-                ),
               ),
-              const SizedBox(width: Space.sm),
-              Text(
-                device.here ? 'Drop between songs' : 'Up next there',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colors.textMuted,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: Space.sm),
-          Expanded(
-            child: DragEdgeScroll(
-              builder: (context, controller) => ListView(
-                controller: controller,
-                padding: const EdgeInsets.only(bottom: Space.lg),
-                children: shown.isEmpty
-                    ? [
-                        place(
-                          from,
-                          'nothing: it starts',
-                          child: SizedBox(height: 48, child: line(from)),
-                        ),
-                      ]
-                    : rows,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

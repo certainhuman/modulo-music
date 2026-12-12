@@ -2356,7 +2356,7 @@ class AutoplayToggle extends ConsumerWidget {
 /// Before the first song a station added, or after the last where none
 /// has yet.
 class _AutoplayLine extends ConsumerWidget {
-  const _AutoplayLine({super.key});
+  const _AutoplayLine();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2448,8 +2448,6 @@ class _QueueViewState extends ConsumerState<QueueView> {
   /// it is over, never before what plays after [start].
   int? _dropTo;
 
-  static const _dropId = 'up next';
-
   void _dragOver(Offset at, int start) {
     final queue = ref.read(playbackProvider).queue;
     final to = math.max(start, _pull.placeAt(at.dy) ?? queue.length);
@@ -2461,7 +2459,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
         .read(dropOverProvider.notifier)
         .over(
           DropOver(
-            _dropId,
+            upNextDropId,
             (playable, {required shift}) => after == null
                 ? 'Put ${playable.named} in the queue'
                 : 'Put ${playable.named} after "$after"',
@@ -2472,18 +2470,33 @@ class _QueueViewState extends ConsumerState<QueueView> {
   void _dragLeft() {
     _dropTo = null;
     _pull.carrying.value = null;
-    ref.read(dropOverProvider.notifier).left(_dropId);
+    ref.read(dropOverProvider.notifier).left(upNextDropId);
   }
 
   void _dropped(Playable playable) {
     final to = _dropTo;
-    ref.read(dropOverProvider.notifier).left(_dropId);
+    ref.read(dropOverProvider.notifier).left(upNextDropId);
     _dropTo = null;
     if (to == null) {
       _pull.carrying.value = null;
       return;
     }
-    landOn(context, ref, _dropId);
+    // Into the room the rows parted for it.
+    final rest = _pull.restOf(to);
+    final box = context.findRenderObject();
+    if (rest != null && box is RenderBox && box.hasSize) {
+      landAt(
+        ref,
+        Rect.fromCenter(
+          center: rest,
+          width: box.size.width - 2 * Space.lg,
+          height: _pull.rowHeight,
+        ),
+        upNextDropId,
+      );
+    } else {
+      landOn(context, ref, upNextDropId);
+    }
     final read = ProviderScope.containerOf(context, listen: false).read;
     unawaited(
       dropIntoPlayerQueue(read, playable, to).whenComplete(() {
@@ -2633,11 +2646,13 @@ class _QueueViewState extends ConsumerState<QueueView> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // First, so that the line after the rows moves down with them
+              // as they part.
+              UpNextEnd(pull: _pull),
               if (current != null && fromStation < 0) const _AutoplayLine(),
               // The empty line, with Autoplay off, is under it.
               if (upNext.isEmpty && !follows && current != null)
                 const SizedBox(height: Space.sm),
-              UpNextEnd(pull: _pull),
             ],
           ),
           // The line where what a station added begins is a place in the
@@ -2659,7 +2674,12 @@ class _QueueViewState extends ConsumerState<QueueView> {
           },
           itemBuilder: (context, at) {
             if (at == fromStation) {
-              return const _AutoplayLine(key: ValueKey(_AutoplayLine));
+              return _PartsWith(
+                key: const ValueKey(_AutoplayLine),
+                pull: _pull,
+                index: start + fromStation,
+                child: const _AutoplayLine(),
+              );
             }
             // The song this place is, past the line where there is one.
             final index = fromStation >= 0 && at > fromStation ? at - 1 : at;
@@ -2750,8 +2770,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
     // parting for it as they do for a played song carried out of the deck;
     // held near the list's top or foot, the list scrolls.
     return DragTarget<Playable>(
-      onWillAcceptWithDetails: (details) =>
-          !details.data.current && current != null,
+      onWillAcceptWithDetails: (details) => !details.data.current,
       onMove: (details) => _dragOver(details.offset, start),
       onLeave: (_) => _dragLeft(),
       onAcceptWithDetails: (details) => _dropped(details.data),
@@ -2759,6 +2778,41 @@ class _QueueViewState extends ConsumerState<QueueView> {
           DragEdgeScroll(controller: _scroll, builder: (context, _) => stack),
     );
   }
+}
+
+/// The line where what a station added begins, among the rows of what is
+/// next, at [index] in the queue: it moves down with the rows under it as
+/// they part for a song to go in before it.
+class _PartsWith extends StatelessWidget {
+  const _PartsWith({
+    super.key,
+    required this.pull,
+    required this.index,
+    required this.child,
+  });
+
+  final DeckPull pull;
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<DeckCarry?>(
+    valueListenable: pull.carrying,
+    child: child,
+    builder: (context, carry, child) {
+      final to = carry?.to;
+      return TweenAnimationBuilder<double>(
+        tween: Tween(end: to != null && index >= to ? carry!.room : 0),
+        duration: pull.snap || Motion.reduced(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        child: child,
+        builder: (context, by, child) =>
+            Transform.translate(offset: Offset(0, by), child: child),
+      );
+    },
+  );
 }
 
 class _QueueTile extends ConsumerWidget {

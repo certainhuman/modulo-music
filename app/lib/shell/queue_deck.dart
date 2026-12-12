@@ -234,6 +234,10 @@ class DeckPull {
   /// How much room a row of what is next takes, to part for another.
   double get rowHeight => _rowHeight;
 
+  /// The middle of where a row put in at [to] comes to rest, in the window:
+  /// in the room the rows part for it. `null` where that is not on screen.
+  Offset? restOf(int to) => _restOf(to, _rowHeight);
+
   /// The row of what is next that something centered at [y] is over, as
   /// the rows are with none of them parted: carried there, it goes in
   /// before that row. Over none, before the nearest row under it, as over

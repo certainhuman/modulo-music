@@ -155,6 +155,7 @@ class DesktopShell extends ConsumerWidget {
                                       can:
                                           width >= DesktopPanels.from &&
                                           panel != RightPanel.queue,
+                                      openWidth: _Sliding.width,
                                     ),
                                   ),
                                 ],

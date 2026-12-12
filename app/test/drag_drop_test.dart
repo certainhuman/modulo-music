@@ -11,11 +11,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ListTile, Slider, TextField;
 import 'package:modulo/app.dart';
+import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart' show AutoplayToggle, QueueView;
+import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 
@@ -269,15 +271,16 @@ void main() {
       await tester.pump(_noticeGone);
     });
 
-    testWidgets('resting on This device opens Up next beside the page, and '
-        'the panel that was there comes back when nothing is dropped in it; '
-        'resting on another opens nothing', (tester) async {
+    testWidgets('resting on This device opens Up next beside the panel '
+        'that is open, which goes when nothing is dropped in it; resting on '
+        'another opens nothing', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
       server.devices.setDevice('pc', state: fakePlayerState());
       await pumpApp(tester, desktop, server: server);
       await _playOkComputer(tester);
       final panels = _container(tester).read(rightPanelProvider.notifier);
       RightPanel? panel() => _container(tester).read(rightPanelProvider);
+      final queue = find.byType(QueueView);
       panels.show(RightPanel.lyrics);
       await tester.pumpAndSettle();
 
@@ -288,20 +291,73 @@ void main() {
       await _over(gesture, tester, 'studio-pc');
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pumpAndSettle();
-      expect(panel(), RightPanel.lyrics);
+      expect(queue, findsNothing);
       await _over(gesture, tester, 'This device');
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
-      expect(panel(), RightPanel.queue);
+      expect(queue, findsOneWidget);
+      // Beside the lyrics, which stay.
+      expect(panel(), RightPanel.lyrics);
+      expect(find.byType(LyricsView), findsOneWidget);
 
-      // Let go over nothing: the lyrics are back at once.
+      // Let go over nothing, on the page left of it: it goes at once.
       await gesture.moveTo(
-        tester.getCenter(find.byType(NowPlayingBar)) - const Offset(0, 300),
+        Offset(
+          tester.getRect(queue).left - 100,
+          tester.getCenter(find.byType(NowPlayingBar)).dy - 300,
+        ),
       );
       await tester.pump(const Duration(milliseconds: 50));
       await gesture.up();
       await tester.pumpAndSettle();
+      expect(queue, findsNothing);
       expect(panel(), RightPanel.lyrics);
+    });
+
+    testWidgets('with Devices open, Up next at the page\'s edge opens beside '
+        'it over the page, takes it between two songs, and goes once it has '
+        'landed, Devices staying', (tester) async {
+      final server = FakeServer()..streamingAvailable = true;
+      await pumpApp(tester, desktop, server: server);
+      await _playOkComputer(tester);
+      _container(tester)
+          .read(rightPanelProvider.notifier)
+          .show(RightPanel.devices);
+      await tester.pumpAndSettle();
+      RightPanel? panel() => _container(tester).read(rightPanelProvider);
+      PlaybackState state() => _container(tester).read(playbackProvider);
+      final before = state().queue.length;
+      final at = state().index;
+      final devices = find.byType(DevicesList);
+      final devicesAt = tester.getRect(devices);
+
+      final gesture = await _pickUp(
+        tester,
+        find.text('Paranoid Android').first,
+      );
+      await _intoUpNext(gesture, tester, 'Subterranean Homesick Alien');
+      expect(panel(), RightPanel.devices);
+      // Up next left of Devices, which has not moved.
+      expect(tester.getRect(devices), devicesAt);
+      expect(
+        tester.getTopRight(find.byType(QueueView)).dx,
+        lessThanOrEqualTo(devicesAt.left),
+      );
+      expect(
+        _inBar(find.text('Put "Paranoid Android" after "Paranoid Android"')),
+        findsOneWidget,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(state().queue, hasLength(before + 1));
+      expect(state().queue[at + 1].track.title, 'Paranoid Android');
+      expect(state().queue[at + 2].track.title, 'Subterranean Homesick Alien');
+      await tester.pump(Landed.lasts);
+      await tester.pumpAndSettle();
+      expect(find.byType(QueueView), findsNothing);
+      expect(panel(), RightPanel.devices);
+      expect(devices, findsOneWidget);
+      await tester.pump(_noticeGone);
     });
 
     testWidgets('with Shift held, a device adds it to its queue, as is said '

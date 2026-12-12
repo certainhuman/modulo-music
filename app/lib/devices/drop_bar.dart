@@ -12,6 +12,7 @@ import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -320,7 +321,8 @@ class _DeviceStationState extends ConsumerState<_DeviceStation> {
         !playable.current &&
         device.controlled &&
         MediaQuery.sizeOf(context).width >= DesktopPanels.from &&
-        ref.read(rightPanelProvider) != RightPanel.queue;
+        ref.read(rightPanelProvider) != RightPanel.queue &&
+        !ref.read(upNextBesideProvider);
     if (opens) {
       _rest = Timer(dropRest, () {
         if (!mounted) return;
@@ -965,20 +967,26 @@ class _DragEdgeScrollState extends ConsumerState<DragEdgeScroll>
 }
 
 /// Up next as a tab at the page's right edge while something is dragged
-/// and Up next is not open beside the page: reached, it opens there (see
-/// [Dragging.openUpNext]), to drop between its songs.
+/// and Up next is not open beside the page: reached, it opens (see
+/// [Dragging.openUpNext]), to drop between its songs. Where another panel
+/// is open at the right, which stays, the tab itself opens into Up next,
+/// over the page's edge.
 class UpNextTab extends ConsumerWidget {
-  const UpNextTab({super.key, required this.can});
+  const UpNextTab({super.key, required this.can, required this.openWidth});
 
   /// Whether Up next can open beside the page, and is not open there.
   final bool can;
+
+  /// How wide it is opened into Up next: as the panel is.
+  final double openWidth;
 
   static const width = 52.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final playable = ref.watch(draggingProvider);
-    final shown = can && playable != null && !playable.current;
+    final open = ref.watch(upNextBesideProvider);
+    final shown = open || (can && playable != null && !playable.current);
     final colors = ModuloColors.of(context);
     final theme = Theme.of(context);
     return IgnorePointer(
@@ -986,15 +994,65 @@ class UpNextTab extends ConsumerWidget {
       child: AnimatedContainer(
         duration: Motion.reduced(context) ? Duration.zero : Motion.page,
         curve: Motion.enter,
-        width: shown ? width : 0,
+        width: open
+            ? openWidth
+            : shown
+            ? width
+            : 0,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: colors.raised,
           borderRadius: BorderRadius.circular(Radii.panel),
+          boxShadow: [
+            if (open)
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.4),
+                blurRadius: 24,
+                offset: const Offset(-4, 0),
+              ),
+          ],
         ),
         // Nothing in it while it is closed, to be found or read out.
         child: !shown
             ? null
+            : open
+            ? OverflowBox(
+                alignment: AlignmentDirectional.topEnd,
+                minWidth: openWidth,
+                maxWidth: openWidth,
+                // For the ink of its rows, which shows on it.
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // In line with the heading of the panel beside it.
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          Space.lg,
+                          Space.sm,
+                          Space.lg,
+                          0,
+                        ),
+                        child: SizedBox(
+                          height: kMinInteractiveDimension,
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                RightPanel.queue.title,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Expanded(child: QueueView(spread: true)),
+                    ],
+                  ),
+                ),
+              )
             : OverflowBox(
                 alignment: AlignmentDirectional.centerStart,
                 minWidth: width,

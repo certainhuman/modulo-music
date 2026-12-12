@@ -1439,6 +1439,34 @@ void main() {
       expect(hub.commands, hasLength(1));
     });
 
+    testWidgets('the queue playing here can go where its song waits, as '
+        'where it came from, and that one\'s can come here', (tester) async {
+      final server = FakeServer()..streamingAvailable = true;
+      final hub = server.devices
+        ..setDevice(
+          'pc',
+          state: fakePlayerState(
+            queue: [fakeQueueEntry(paranoidAndroidTrackId, 'Paranoid Android')],
+            positionMs: 5000,
+            playing: false,
+          ),
+        );
+      await pumpApp(tester, desktop, server: server);
+      await playHere(tester);
+      await openMenu(tester, 'studio-pc');
+      // Each way, as a move takes the whole queue: not "instead" of a song
+      // that is the same.
+      expect(find.text('Play "Paranoid Android" here'), findsOneWidget);
+      expect(find.text('Play "Paranoid Android" on it instead'), findsNothing);
+      await tester.tap(menuEntry('Play "Paranoid Android" on it'));
+      await tester.pumpAndSettle();
+      final play = hub.commands.single;
+      expect(play['action'], 'play');
+      expect(play['playing'], isTrue);
+      // The album, not the one song.
+      expect(play['queue'], hasLength(greaterThan(1)));
+    });
+
     testWidgets('chosen again on its way, the first is called off', (
       tester,
     ) async {

@@ -1398,17 +1398,18 @@ String _at(Duration position) {
   } else {
     final theirs = other.state?.current;
     if (theirs != null) acts.add(playHere(other));
-    // Also to an empty device the player controls: what waits here.
-    if (mine != null &&
-        (!device.controlled || theirs == null) &&
-        (theirs == null || theirs.track.id != mine.track.id)) {
+    // A move takes the whole queue, where it is and whether it plays, so
+    // it goes whatever is there: the same song too, as where it was moved
+    // from. Also to an empty device the player controls: what waits here.
+    if (mine != null && (!device.controlled || theirs == null)) {
       final title = mine.track.title;
+      final same = theirs?.track.id == mine.track.id;
       acts.add(
         _Act(
-          theirs == null
+          theirs == null || same
               ? 'Play "$title" on it'
               : 'Play "$title" on it instead',
-          theirs == null
+          theirs == null || same
               ? 'Play "$title" on ${other.name}'
               : 'Play "$title" on ${other.name} instead',
           () => sync.moveTo(other),

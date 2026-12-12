@@ -325,7 +325,7 @@ void main() {
     });
 
     testWidgets('on a phone, what is up next is a tab away', (tester) async {
-      await pumpApp(tester, phone);
+      await pumpApp(tester, phone, autoplay: true);
       await _playOkComputer(tester);
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();

@@ -70,6 +70,39 @@ void main() {
   Future<void> moment([int ms = 1500]) =>
       Future<void>.delayed(Duration(milliseconds: ms));
 
+  testWidgets('songs taken out after what plays and others put in their '
+      'place, as autoplay picks again, leave it playing, and then play in '
+      'order', (tester) async {
+    await tester.runAsync(() async {
+      await engine.open(first, startAt: 0);
+      await moment();
+      // Autoplay's first pick, after the songs chosen.
+      for (final (at, url) in second.indexed) {
+        await engine.insert(2 + at, url);
+      }
+      await moment(500);
+      // Picked again: its songs go, from the end, and new ones come.
+      for (var at = 3; at >= 2; at--) {
+        await engine.remove(at);
+      }
+      for (final (at, url) in second.reversed.indexed) {
+        await engine.insert(2 + at, url);
+      }
+      await moment();
+      expect(engine.playingUrl, contains('first-0'));
+
+      await engine.next();
+      await moment();
+      expect(engine.playingUrl, contains('first-1'));
+      await engine.next();
+      await moment();
+      expect(engine.playingUrl, contains('second-1'));
+      await engine.next();
+      await moment();
+      expect(engine.playingUrl, contains('second-0'));
+    });
+  });
+
   testWidgets('a jump as another queue opens does not stop it opening', (
     tester,
   ) async {

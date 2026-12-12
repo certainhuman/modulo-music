@@ -1295,8 +1295,8 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// in case the queue was only that song.
   static const _nearTheEnd = Duration(seconds: 45);
 
-  /// Whether a station is being asked for more just now.
-  bool _refilling = false;
+  /// The station being asked for more just now, if any.
+  RadioStation? _refilling;
 
   /// The song near whose end [_keepGoing] last ran, so it runs once each.
   QueueItem? _keptGoingFor;
@@ -1392,46 +1392,95 @@ class PlaybackController extends Notifier<PlaybackState> {
     if (state.remote == null) _keepGoing();
   }
 
-  /// Makes sure music goes on: a station playing is asked for more as the
-  /// queue runs low, and with none, and nothing up next, songs like what
-  /// just played follow, if autoplay is on.
-  void _keepGoing() {
+  /// Makes sure music goes on: a station playing is asked for more as its
+  /// songs ahead run low; and with none, if autoplay is on, songs like the
+  /// last of those chosen follow them as soon as something plays, under
+  /// the line in Up next. Autoplay's songs are picked again as the songs
+  /// chosen change, and go while everything repeats. [autoplayOnly], as
+  /// the queue changes, a station is not asked for more: that waits for
+  /// its songs to play.
+  void _keepGoing({bool autoplayOnly = false}) {
     if (!ref.mounted) return;
     final local = _local;
     final station = local.radio;
+    final current = local.current;
+    final autoplayOn = ref.read(autoplayProvider);
     if (station != null) {
-      if (local.upNext.length < _refillBelow) unawaited(_refill(station));
+      // Not once its own songs play: they are what was chosen to follow.
+      if (station.autoplay && current != null && !current.fromRadio) {
+        if (local.repeat != Repeat.off || !autoplayOn) {
+          unawaited(stopRadio(here: true, dropSongs: true));
+          return;
+        }
+        final like = _autoplaySeed(local);
+        if (!_seededBy(station, like)) {
+          final again = _autoplayStation(like);
+          _local = local.copyWith(radio: again);
+          unawaited(_refill(again, replacing: true));
+          return;
+        }
+      }
+      if (!autoplayOnly && _radioAhead(local) < _refillBelow) {
+        unawaited(_refill(station));
+      }
       return;
     }
-    if (local.queue.isEmpty ||
-        local.upNext.isNotEmpty ||
+    if (current == null ||
         local.repeat != Repeat.off ||
-        !ref.read(autoplayProvider) ||
+        !autoplayOn ||
         !ref.read(onlineProvider)) {
       return;
     }
-    final recent = local.queue.take(local.index + 1).toList().reversed.take(5);
-    final autoplay = RadioStation(
-      seed: RecentSeed([
-        for (final item in recent.toList().reversed)
-          item.recording ?? item.track.id,
-      ]),
-      title: 'What you just played',
-      autoplay: true,
-    );
+    final autoplay = _autoplayStation(_autoplaySeed(local));
     _local = local.copyWith(radio: autoplay);
-    unawaited(_refill(autoplay));
+    if (_radioAhead(local) < _refillBelow) unawaited(_refill(autoplay));
   }
 
+  /// Autoplay, built around the songs with the IDs [like].
+  static RadioStation _autoplayStation(List<String> like) => RadioStation(
+    seed: RecentSeed(like),
+    title: 'What you just played',
+    autoplay: true,
+  );
+
+  /// The songs autoplay picks songs like: the last five of those chosen,
+  /// wherever they are among its own, so that moving one past its songs
+  /// does not have them picked again.
+  static List<String> _autoplaySeed(PlaybackState local) {
+    final chosen = [
+      for (final item in local.queue)
+        if (!item.fromRadio) item.recording ?? item.track.id,
+    ];
+    return chosen.sublist(math.max(0, chosen.length - 5));
+  }
+
+  static bool _seededBy(RadioStation station, List<String> like) =>
+      switch (station.seed) {
+        RecentSeed(:final ids) =>
+          ids.length == like.length &&
+              [for (var at = 0; at < ids.length; at++) ids[at] == like[at]]
+                  .every((same) => same),
+        _ => false,
+      };
+
+  /// How many songs a station added are still to play.
+  static int _radioAhead(PlaybackState local) =>
+      local.queue.skip(local.index + 1).where((item) => item.fromRadio).length;
+
   /// Adds the next songs of [station] to the end of the queue, unless
-  /// something else is playing by the time they come.
-  Future<void> _refill(RadioStation station) async {
-    if (_refilling || !ref.read(onlineProvider)) return;
-    _refilling = true;
+  /// something else is playing by the time they come. [replacing], they
+  /// take the place of the songs a station added still to play.
+  Future<void> _refill(RadioStation station, {bool replacing = false}) async {
+    if (identical(_refilling, station) || !ref.read(onlineProvider)) return;
+    _refilling = station;
     try {
       final items = await ref
           .read(serverApiProvider)
-          .radio(station.seed.toJson(), exclude: _excluded(), count: _batch);
+          .radio(
+            station.seed.toJson(),
+            exclude: _excluded(butRadioAhead: replacing),
+            count: _batch,
+          );
       await _learnWhetherTheServerStreams();
       if (!ref.mounted ||
           !identical(_local.radio, station) ||
@@ -1442,6 +1491,7 @@ class PlaybackController extends Notifier<PlaybackState> {
           .where(_canPlay())
           .toList();
       if (queued.isEmpty) return;
+      if (replacing) await _dropRadioAhead();
       await _trimPlayed();
       await append(queued, here: true);
     } on ServerException catch (error) {
@@ -1451,7 +1501,19 @@ class PlaybackController extends Notifier<PlaybackState> {
         error: error,
       );
     } finally {
-      _refilling = false;
+      if (identical(_refilling, station)) _refilling = null;
+    }
+  }
+
+  /// Takes the songs a station added that are still to play out of the
+  /// queue, from the end, so that each place is still where it was.
+  Future<void> _dropRadioAhead() async {
+    for (var at = _local.queue.length - 1; at > _local.index; at--) {
+      final item = _local.queue[at];
+      if (!item.fromRadio) continue;
+      _local = _local.copyWith(queue: [..._local.queue]..removeAt(at));
+      _unshuffled?.removeWhere((other) => identical(other, item));
+      await _engine.remove(at);
     }
   }
 
@@ -1479,9 +1541,12 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// What a station should not play again: the queue's songs, the latest
   /// first.
-  List<String> _excluded() {
+  List<String> _excluded({bool butRadioAhead = false}) {
     final ids = <String>{};
-    for (final item in _local.queue.reversed) {
+    final queue = _local.queue;
+    for (var at = queue.length - 1; at >= 0; at--) {
+      final item = queue[at];
+      if (butRadioAhead && at > _local.index && item.fromRadio) continue;
       ids.addAll(_idsOf(item));
       if (ids.length >= _excludedAtMost) break;
     }
@@ -1616,6 +1681,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   PlaybackState get _local => state.here ?? state;
 
   set _local(PlaybackState local) {
+    final before = _local;
     final now = local.current;
     // When each song began to play here, for what played to say how long
     // ago: kept on the song itself, so a song gone from the queue takes it
@@ -1624,6 +1690,23 @@ class PlaybackController extends Notifier<PlaybackState> {
       _beganAt[now] = ref.read(clockProvider)();
     }
     state = state.remote == null ? local : state._beside(local);
+    if (!identical(before.queue, local.queue) ||
+        before.repeat != local.repeat) {
+      _keepGoingSoon();
+    }
+  }
+
+  /// Whether [_keepGoing] is to run once what is changing the queue now is
+  /// done.
+  bool _keepGoingQueued = false;
+
+  void _keepGoingSoon() {
+    if (_keepGoingQueued) return;
+    _keepGoingQueued = true;
+    scheduleMicrotask(() {
+      _keepGoingQueued = false;
+      _keepGoing(autoplayOnly: true);
+    });
   }
 
   final _beganAt = Expando<DateTime>('began at');

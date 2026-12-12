@@ -193,6 +193,7 @@ void main() {
         tester,
         const Size(1280, 1000),
         server: FakeServer()..streamingAvailable = true,
+        autoplay: true,
       );
       await _openOkComputer(tester);
       await scrollTo(tester, find.text('No Surprises'));
@@ -343,6 +344,7 @@ void main() {
       tester,
       desktop,
       server: FakeServer()..streamingAvailable = true,
+      autoplay: true,
     );
     await _openOkComputer(tester);
     await scrollTo(tester, find.text('Lucky'));
@@ -384,7 +386,7 @@ void main() {
   });
 
   testWidgets('autoplay is a setting, on until turned off', (tester) async {
-    final app = await pumpApp(tester, desktop);
+    final app = await pumpApp(tester, desktop, autoplay: true);
     await openSettings(tester);
     final setting = find.widgetWithText(SwitchListTile, 'Autoplay');
     await scrollTo(tester, setting);

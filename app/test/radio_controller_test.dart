@@ -1,7 +1,7 @@
 // Radio in the play queue: a station built around something plays it and
 // songs like it, asks for more as the queue runs low, and stops when
-// something else plays. And autoplay: songs like what just played follow
-// once the queue is done.
+// something else plays. And autoplay: songs like the last of those chosen
+// follow them as soon as something plays.
 
 import 'dart:async';
 
@@ -196,6 +196,8 @@ void main() {
     test(
       'an answer that comes after something else plays is dropped',
       () async {
+        // Autoplay would follow it at once.
+        await container.read(autoplayProvider.notifier).set(false);
         server.radioItems = [for (var i = 0; i < 4; i++) _upcoming('r$i')];
         await controller().startRadio(
           const ArtistSeed(catalogId: 'x'),
@@ -216,7 +218,9 @@ void main() {
     );
 
     test('stopped, it adds no more', () async {
-      server.radioItems = [for (var i = 0; i < 4; i++) _upcoming('r$i')];
+      // Autoplay would follow it at once.
+      await container.read(autoplayProvider.notifier).set(false);
+      server.radioItems = [for (var i = 0; i < 6; i++) _upcoming('r$i')];
       await controller().startRadio(
         const ArtistSeed(catalogId: 'x'),
         title: 'X',
@@ -225,7 +229,7 @@ void main() {
       engine.jump(2);
       await settle();
       expect(server.radioRequests, hasLength(1));
-      expect(queued(), hasLength(4));
+      expect(queued(), hasLength(6));
     });
 
     test('what the person adds goes before radio\'s songs', () async {
@@ -252,11 +256,9 @@ void main() {
   });
 
   group('autoplay', () {
-    test('when the last song starts, songs like it follow', () async {
+    test('as soon as something plays, songs like the last of those chosen '
+        'follow them', () async {
       await controller().playAlbum(_album, startTrackId: 'b');
-      expect(server.radioRequests, isEmpty);
-
-      engine.jump(2);
       await settle();
 
       final request = server.radioRequests.single;
@@ -268,19 +270,58 @@ void main() {
       expect(queued().length, greaterThan(3));
     });
 
-    test('near the end of a queue of one song, too', () async {
+    test('after a queue of one song, too', () async {
+      server.radioItems = [for (var i = 0; i < 6; i++) _upcoming('r$i')];
       await controller().playAlbum(
         AlbumDetail(album: _album.album, tracks: [_album.tracks.first]),
         startTrackId: 'a',
       );
-      engine.reportDuration(const Duration(minutes: 3));
-      engine.reportPosition(const Duration(minutes: 1));
       await settle();
-      expect(server.radioRequests, isEmpty);
-
+      final asked = server.radioRequests.length;
+      expect(asked, greaterThan(0));
+      expect(state().radio?.autoplay, isTrue);
+      // Not again as it ends: they are there.
+      engine.reportDuration(const Duration(minutes: 3));
       engine.reportPosition(const Duration(minutes: 2, seconds: 30));
       await settle();
-      expect(server.radioRequests, hasLength(1));
+      expect(server.radioRequests, hasLength(asked));
+    });
+
+    test('songs queued by hand go before its songs, which are picked again '
+        'to follow them; once its own play, they stay', () async {
+      server.radioItems = [for (var i = 0; i < 6; i++) _upcoming('r$i')];
+      final radio = [for (var i = 0; i < 6; i++) 'r$i'];
+      await controller().playAlbum(_album, startTrackId: 'b');
+      await settle();
+      expect(queued(), ['a', 'b', 'c', ...radio]);
+
+      await controller().enqueue([
+        QueueItem(track: _track('z'), albumTitle: 'Album'),
+      ], next: false);
+      await settle();
+      expect(queued(), ['a', 'b', 'c', 'z', ...radio]);
+      expect(server.radioRequests, hasLength(2));
+      expect(server.radioRequests.last['seed'], {
+        'kind': 'recent',
+        'ids': ['a', 'b', 'c', 'z'],
+      });
+
+      // Into its songs: what plays on is not picked again.
+      engine.jump(4);
+      await settle();
+      expect(server.radioRequests, hasLength(2));
+    });
+
+    test('repeating everything, its songs go', () async {
+      server.radioItems = [for (var i = 0; i < 4; i++) _upcoming('r$i')];
+      await controller().playAlbum(_album, startTrackId: 'b');
+      await settle();
+      expect(state().radio?.autoplay, isTrue);
+
+      await controller().cycleRepeat();
+      await settle();
+      expect(state().radio, isNull);
+      expect(queued(), ['a', 'b', 'c']);
     });
 
     test('not when repeating everything', () async {
@@ -309,6 +350,7 @@ void main() {
       await controller().enqueue([
         QueueItem(track: _track('z'), albumTitle: 'Album'),
       ], next: false);
+      await settle();
       expect(queued(), ['a', 'b', 'c', 'z', 'r0', 'r1', 'r2', 'r3']);
 
       await controller().setAutoplay(false);
@@ -353,7 +395,9 @@ void main() {
     });
 
     test('a station started by hand, cleared, stops too', () async {
-      server.radioItems = [for (var i = 0; i < 4; i++) _upcoming('r$i')];
+      // Autoplay would follow it at once.
+      await container.read(autoplayProvider.notifier).set(false);
+      server.radioItems = [for (var i = 0; i < 6; i++) _upcoming('r$i')];
       await controller().startRadio(
         const ArtistSeed(catalogId: 'x'),
         title: 'X',
@@ -366,11 +410,17 @@ void main() {
     });
 
     test('not offline', () async {
+      server.radioItems = [for (var i = 0; i < 6; i++) _upcoming('r$i')];
       await controller().playAlbum(_album, startTrackId: 'b');
-      container.read(onlineProvider.notifier).set(online: false);
-      engine.jump(2);
       await settle();
-      expect(server.radioRequests, isEmpty);
+      final asked = server.radioRequests.length;
+      container.read(onlineProvider.notifier).set(online: false);
+      // What would have it pick again.
+      await controller().enqueue([
+        QueueItem(track: _track('z'), albumTitle: 'Album'),
+      ], next: false);
+      await settle();
+      expect(server.radioRequests, hasLength(asked));
     });
   });
 }

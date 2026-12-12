@@ -12,6 +12,7 @@ import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
@@ -78,6 +79,7 @@ Future<TestApp> pumpApp(
   String deviceName = 'test device',
   List<Override> overrides = const [],
   LibraryView? libraryView = LibraryView.albums,
+  bool autoplay = false,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -140,6 +142,10 @@ Future<TestApp> pumpApp(
         // page's titles; the sidebar's own tests unfold it.
         if (sidebarFolded)
           sidebarLayoutProvider.overrideWith(_FoldedSidebar.new),
+        // Autoplay off unless a test is of it: on, its songs follow whatever
+        // plays at once, in every queue. Not as a setting kept, which tests
+        // of what is kept would see.
+        if (!autoplay) autoplayProvider.overrideWith(_AutoplayOff.new),
         // As on Windows, where the app draws the window's title bar.
         if (window != null) windowChromeProvider.overrideWithValue(window),
         // As in a web browser, loaded from the server.
@@ -382,6 +388,11 @@ Finder get pageList => find
       ),
     )
     .first;
+
+class _AutoplayOff extends AutoplaySetting {
+  @override
+  bool build() => false;
+}
 
 class _FoldedSidebar extends SidebarLayoutNotifier {
   @override

@@ -669,6 +669,18 @@ void main() {
     );
     expect(find.byTooltip('Playing on studio-pc. Devices'), findsOneWidget);
 
+    // Where it is moves on as often as when it plays here, where the engine
+    // says so about every 50 ms: not in quarter-second steps.
+    Duration at() =>
+        _container(tester).read(playbackPositionProvider).value ??
+        Duration.zero;
+    var was = at();
+    for (var step = 0; step < 10; step++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(at(), greaterThan(was), reason: 'step $step');
+      was = at();
+    }
+
     await tester.tap(_inBarTooltip('Pause'));
     await tester.pump();
     expect(hub.commands.last, containsPair('action', 'pause'));

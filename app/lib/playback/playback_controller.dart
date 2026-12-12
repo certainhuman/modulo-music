@@ -344,8 +344,10 @@ Stream<Duration> _positionOf(
 ) async* {
   yield remote.positionAt(clock());
   if (!remote.playing) return;
+  // As often as the engine here says where it is, so that what moves with
+  // it moves as smoothly: every quarter second, the seek bar stepped.
   yield* Stream.periodic(
-    const Duration(milliseconds: 250),
+    const Duration(milliseconds: 50),
     (_) => remote.positionAt(clock()),
   );
 }

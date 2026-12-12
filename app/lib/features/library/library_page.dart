@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/song_pick.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/features/collections/collection_shelves.dart';
@@ -887,7 +889,11 @@ class _EverythingState extends ConsumerState<_Everything> {
               : null,
         ),
         for (final (index, listed) in songs.first.indexed)
-          ListedTrackTile(listed: listed, onPlay: () => songs.play(index)),
+          ListedTrackTile(
+            listed: listed,
+            pick: listed.track.id,
+            onPlay: () => songs.play(index),
+          ),
       ],
     ];
 
@@ -903,19 +909,27 @@ class _EverythingState extends ConsumerState<_Everything> {
         empty: _noAlbums(ref),
       );
     }
-    return PullToRefresh(
-      onRefresh: () {
-        ref
-          ..invalidate(libraryArtistsProvider)
-          ..invalidate(playlistsProvider)
-          ..invalidate(collectionsProvider)
-          ..invalidate(songsProvider)
-          ..invalidate(songPagesProvider);
-        return ref.refresh(albumsProvider.future);
-      },
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: Space.xl),
-        children: parts,
+    final picking = songs?.first ?? const <ListedTrack>[];
+    // Several of its songs can be picked, to be carried together.
+    return SongPicking(
+      count: picking.length,
+      keyAt: (index) => picking[index].track.id,
+      playableAt: (index) => Playable.song(picking[index]),
+      trackIdAt: (index) => picking[index].track.id,
+      child: PullToRefresh(
+        onRefresh: () {
+          ref
+            ..invalidate(libraryArtistsProvider)
+            ..invalidate(playlistsProvider)
+            ..invalidate(collectionsProvider)
+            ..invalidate(songsProvider)
+            ..invalidate(songPagesProvider);
+          return ref.refresh(albumsProvider.future);
+        },
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: Space.xl),
+          children: parts,
+        ),
       ),
     );
   }
@@ -1045,6 +1059,12 @@ Widget _collectionCover(
 }) => CoverTile(
   key: ValueKey(place),
   art: null,
+  drag: Playable.playlist(
+    ProviderScope.containerOf(context),
+    place,
+    title: title,
+    art: art,
+  ),
   picture: (size, standIn) =>
       CollectionArtView(art: art, size: size, standIn: standIn),
   title: title,
@@ -1303,7 +1323,24 @@ class _PlaylistRow extends ConsumerWidget {
       detail: Text(detail),
       art: CollectionArtView(art: playlist.art, size: 44),
     );
-    return ContextMenuArea(
+    final playable = Playable.playlist(
+      ProviderScope.containerOf(context),
+      PlaylistPlace(playlist.id),
+      title: playlist.name,
+      art: playlist.art,
+      count: playlist.trackCount,
+    );
+    // On a phone the row opens the same menu when held, with the devices at
+    // its top.
+    final phone = isPhone(context);
+    void open() => showMenuAt(
+      context,
+      centerOf(context),
+      menu,
+      subject: subject,
+      top: phone ? PlayOnRow(playable: playable) : null,
+    );
+    final row = ContextMenuArea(
       entries: menu,
       subject: subject,
       longPress: false,
@@ -1328,10 +1365,11 @@ class _PlaylistRow extends ConsumerWidget {
               : MoreButton(tooltip: 'Playlist options', entries: menu),
         ),
         onTap: () => openPlace(ref, PlaylistPlace(playlist.id)),
-        onLongPress: () =>
-            showMenuAt(context, centerOf(context), menu, subject: subject),
+        onLongPress: open,
       ),
     );
+    // Picked up with a pointer; a finger scrolls, and holds for the menu.
+    return phone ? row : PlayableDrag(playable: playable, child: row);
   }
 }
 
@@ -1440,6 +1478,7 @@ Widget _albumCover(
 ) => CoverTile(
   key: ValueKey(album.id),
   art: ArtSource.album(album.id),
+  drag: Playable.album(ProviderScope.containerOf(context), album),
   title: album.title,
   detail: album.artist,
   // Without the server, what is not on this device is grayed out; one
@@ -1540,21 +1579,34 @@ class _AlbumRow extends ConsumerWidget {
       detail: Text(album.artist),
       art: ArtImage(source: ArtSource.album(album.id), size: 44),
     );
-    return ContextMenuArea(
+    final playable = Playable.album(ProviderScope.containerOf(context), album);
+    // On a phone the row opens the same menu when held, with the devices at
+    // its top.
+    final phone = isPhone(context);
+    void open() => showMenuAt(
+      context,
+      centerOf(context),
+      menu,
+      subject: subject,
+      top: phone ? PlayOnRow(playable: playable) : null,
+    );
+    final row = ContextMenuArea(
       entries: menu,
       subject: subject,
       longPress: false,
-      child: _tile(context, ref, theme, menu, subject),
+      child: _tile(context, ref, theme, menu, open: open),
     );
+    // Picked up with a pointer; a finger scrolls, and holds for the menu.
+    return phone ? row : PlayableDrag(playable: playable, child: row);
   }
 
   Widget _tile(
     BuildContext context,
     WidgetRef ref,
     ThemeData theme,
-    MenuEntries menu,
-    MenuSubject subject,
-  ) {
+    MenuEntries menu, {
+    required VoidCallback open,
+  }) {
     // Without the server, what is not on this device is grayed out; one
     // added where the server could not be told is marked until it is.
     final here = ref.watch(playableNowProvider).album(album.id);
@@ -1627,10 +1679,7 @@ class _AlbumRow extends ConsumerWidget {
         ArtTakeoff.from(context);
         onTap();
       },
-      // Held, as a phone opens a menu: with the row, for assistive
-      // technology.
-      onLongPress: () =>
-          showMenuAt(context, centerOf(context), menu, subject: subject),
+      onLongPress: open,
     );
   }
 }
@@ -1902,25 +1951,38 @@ class _PagedSongs extends ConsumerWidget {
       ], startAt: startAt);
     }
 
-    return PullToRefresh(
-      onRefresh: () => ref.refresh(songPagesProvider(query).future),
-      child: ListView.builder(
-        // The heads of the columns first, on a wide screen.
-        itemCount: pages.total + 1,
-        itemBuilder: (context, row) {
-          if (row == 0) return const TrackListHeader(album: true);
-          final index = row - 1;
-          final song = pages[index];
-          if (song == null) {
-            songs.need(index);
-            return const TrackRowStandIn();
-          }
-          songs.need(index + _ahead);
-          return ListedTrackTile(
-            listed: song.listed,
-            onPlay: () => playFrom(index),
-          );
-        },
+    // Several of them can be picked, to be carried together: those fetched.
+    return SongPicking(
+      // A new search starts with none picked.
+      key: ValueKey(query),
+      count: pages.total,
+      keyAt: (index) => pages[index]?.listed.track.id,
+      playableAt: (index) => switch (pages[index]) {
+        final song? => Playable.song(song.listed),
+        null => null,
+      },
+      trackIdAt: (index) => pages[index]?.listed.track.id,
+      child: PullToRefresh(
+        onRefresh: () => ref.refresh(songPagesProvider(query).future),
+        child: ListView.builder(
+          // The heads of the columns first, on a wide screen.
+          itemCount: pages.total + 1,
+          itemBuilder: (context, row) {
+            if (row == 0) return const TrackListHeader(album: true);
+            final index = row - 1;
+            final song = pages[index];
+            if (song == null) {
+              songs.need(index);
+              return const TrackRowStandIn();
+            }
+            songs.need(index + _ahead);
+            return ListedTrackTile(
+              listed: song.listed,
+              pick: song.listed.track.id,
+              onPlay: () => playFrom(index),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1980,19 +2042,27 @@ class _Songs extends ConsumerWidget {
     if (shown.isEmpty) {
       return _nothingShown(ref, total: songs.length, empty: const _NoSongs());
     }
-    return PullToRefresh(
-      onRefresh: () => ref.refresh(songsProvider.future),
-      child: ListView.builder(
-        // The heads of the columns first, on a wide screen.
-        itemCount: shown.length + 1,
-        itemBuilder: (context, index) => index == 0
-            ? const TrackListHeader(album: true)
-            : ListedTrackTile(
-                listed: shown[index - 1],
-                onPlay: () => ref.read(playbackProvider.notifier).playList([
-                  for (final listed in shown) QueueItem.listed(listed),
-                ], startAt: index - 1),
-              ),
+    // Several of them can be picked, to be carried together.
+    return SongPicking(
+      count: shown.length,
+      keyAt: (index) => shown[index].track.id,
+      playableAt: (index) => Playable.song(shown[index]),
+      trackIdAt: (index) => shown[index].track.id,
+      child: PullToRefresh(
+        onRefresh: () => ref.refresh(songsProvider.future),
+        child: ListView.builder(
+          // The heads of the columns first, on a wide screen.
+          itemCount: shown.length + 1,
+          itemBuilder: (context, index) => index == 0
+              ? const TrackListHeader(album: true)
+              : ListedTrackTile(
+                  listed: shown[index - 1],
+                  pick: shown[index - 1].track.id,
+                  onPlay: () => ref.read(playbackProvider.notifier).playList([
+                    for (final listed in shown) QueueItem.listed(listed),
+                  ], startAt: index - 1),
+                ),
+        ),
       ),
     );
   }

@@ -176,7 +176,8 @@ void main() {
     setUp(() async {
       engine = FakeEngine();
       system = FakeSystemMediaSession();
-      SharedPreferences.setMockInitialValues({});
+      // Autoplay off: on, its songs follow whatever plays.
+    SharedPreferences.setMockInitialValues({'autoplay': false});
       final preferences = await SharedPreferences.getInstance();
       final server = FakeServer()..sessions['abc123'] = 'admin';
       container = ProviderContainer(

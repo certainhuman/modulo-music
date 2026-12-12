@@ -139,10 +139,24 @@ void main() {
       find.descendant(of: player, matching: find.byTooltip('Up next')),
     );
     await tester.pumpAndSettle();
+    // Beside the heading, said as radio, and what it is built around said
+    // when it is pointed at.
+    final toggle = find.descendant(
+      of: player,
+      matching: find.byType(AutoplayToggle),
+    );
+    expect(
+      find.descendant(of: toggle, matching: find.text('Radio')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(
-        of: player,
-        matching: find.text('Radio · based on Paranoid Android'),
+        of: toggle,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Tooltip &&
+              widget.message == 'Radio based on Paranoid Android. Stop it',
+        ),
       ),
       findsOneWidget,
     );
@@ -160,17 +174,219 @@ void main() {
     await mouse.moveTo(const Offset(5, 400));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.descendant(of: player, matching: find.text('Stop')));
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(_playback(tester).radio, isNull);
+    // Its songs went with it, and what is beside the heading is autoplay.
+    expect(_playback(tester).upNext.where((item) => item.fromRadio), isEmpty);
     expect(
-      find.descendant(of: player, matching: find.textContaining('Radio ·')),
-      findsNothing,
+      find.descendant(of: toggle, matching: find.text('Autoplay')),
+      findsOneWidget,
     );
   });
 
+  group('the line where what was queued ends', () {
+    /// Plays OK Computer from No Surprises in a window, with Up next open
+    /// beside the page: Lucky and The Tourist next, and autoplay after them.
+    Future<ProviderContainer> playToward(WidgetTester tester) async {
+      await pumpApp(
+        tester,
+        const Size(1280, 1000),
+        server: FakeServer()..streamingAvailable = true,
+        autoplay: true,
+      );
+      await _openOkComputer(tester);
+      await scrollTo(tester, find.text('No Surprises'));
+      await tester.tap(find.text('No Surprises'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Up next').first);
+      await tester.pumpAndSettle();
+      return ProviderScope.containerOf(
+        tester.element(find.byType(AdaptiveShell)),
+      );
+    }
+
+    Finder row(String title) => find.ancestor(
+      of: find.descendant(
+        of: find.byType(QueueView),
+        matching: find.text(title),
+      ),
+      matching: find.byType(TrackRow),
+    );
+
+    testWidgets('it follows the last song, and once autoplay adds songs it '
+        'is between those queued and those it added', (tester) async {
+      final container = await playToward(tester);
+      final line = find.byType(AutoplayToggle);
+      expect(
+        tester.getRect(line).top,
+        greaterThan(tester.getRect(row('The Tourist')).bottom),
+      );
+
+      // On to the last, and two more queued by hand: they go before what
+      // autoplay added, and the line with them.
+      final controller = container.read(playbackProvider.notifier);
+      controller.next();
+      await tester.pumpAndSettle();
+      controller.next();
+      await tester.pumpAndSettle();
+      expect(_playback(tester).radio?.autoplay, isTrue);
+      final played = _playback(tester).queue;
+      await controller.enqueue([
+        for (final at in const [2, 4])
+          QueueItem(
+            track: played[at].track,
+            albumTitle: played[at].albumTitle,
+            albumId: played[at].albumId,
+          ),
+      ], next: false);
+      await tester.pumpAndSettle();
+      final next = _playback(tester).upNext;
+      expect(next.take(2).map((item) => item.track.title), [
+        'Subterranean Homesick Alien',
+        'Let Down',
+      ]);
+      final first = next.firstWhere((item) => item.fromRadio).track.title;
+      expect(
+        tester.getRect(line).top,
+        greaterThan(tester.getRect(row('Let Down')).bottom),
+      );
+      expect(
+        tester.getRect(line).bottom,
+        lessThanOrEqualTo(tester.getRect(row(first)).top),
+      );
+      // It is not one of the songs.
+      expect(find.byTooltip('Drag to reorder'), findsNWidgets(next.length));
+    });
+
+    /// Drags [handle] down until the row of [past] has moved up out of its
+    /// way, and lets go there.
+    Future<void> dragPast(
+      WidgetTester tester,
+      Finder handle,
+      String past,
+    ) async {
+      final was = tester.getRect(row(past)).top;
+      final drag = await tester.startGesture(tester.getCenter(handle));
+      for (var step = 0; step < 60; step++) {
+        await drag.moveBy(const Offset(0, 8));
+        await tester.pump(const Duration(milliseconds: 50));
+        if (tester.getRect(row(past)).top < was - 20) break;
+      }
+      await tester.pumpAndSettle();
+      await drag.up();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a song dragged past it goes where it was let go, and it '
+        'stays where what was added begins', (tester) async {
+      final container = await playToward(tester);
+      final controller = container.read(playbackProvider.notifier);
+      controller.next();
+      await tester.pumpAndSettle();
+      controller.next();
+      await tester.pumpAndSettle();
+      final played = _playback(tester).queue;
+      await controller.enqueue([
+        QueueItem(
+          track: played[2].track,
+          albumTitle: played[2].albumTitle,
+          albumId: played[2].albumId,
+        ),
+      ], next: false);
+      await tester.pumpAndSettle();
+      final added = [
+        for (final item in _playback(tester).upNext)
+          if (item.fromRadio) item.track.title,
+      ];
+      expect(added.length, greaterThanOrEqualTo(2));
+
+      // The song queued by hand, dragged down past the first of autoplay's.
+      final handle = find.descendant(
+        of: row('Subterranean Homesick Alien'),
+        matching: find.byTooltip('Drag to reorder'),
+      );
+      await dragPast(tester, handle, added.first);
+      await tester.pumpAndSettle();
+      expect(_playback(tester).upNext.take(2).map((item) => item.track.title), [
+        added.first,
+        'Subterranean Homesick Alien',
+      ]);
+      // Now over the first of autoplay's songs, which is first.
+      expect(
+        tester.getRect(find.byType(AutoplayToggle)).bottom,
+        lessThanOrEqualTo(tester.getRect(row(added.first)).top),
+      );
+
+      // And the first of autoplay's dragged down a place: the line stays
+      // over whatever of autoplay's is first.
+      final second = find.descendant(
+        of: row(added.first),
+        matching: find.byTooltip('Drag to reorder'),
+      );
+      await dragPast(tester, second, 'Subterranean Homesick Alien');
+      await tester.pumpAndSettle();
+      expect(_playback(tester).upNext.take(2).map((item) => item.track.title), [
+        'Subterranean Homesick Alien',
+        added.first,
+      ]);
+      expect(
+        tester.getRect(find.byType(AutoplayToggle)).top,
+        greaterThan(tester.getRect(row('Subterranean Homesick Alien')).bottom),
+      );
+    });
+  });
+
+  testWidgets('Clear in Up next turns autoplay off with what is next, and '
+      'Autoplay beside it turns it on again', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final app = await pumpApp(
+      tester,
+      desktop,
+      server: FakeServer()..streamingAvailable = true,
+      autoplay: true,
+    );
+    await _openOkComputer(tester);
+    await scrollTo(tester, find.text('Lucky'));
+    await tester.tap(find.text('Lucky'));
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AdaptiveShell)),
+    );
+    // On to the last: as it starts, autoplay follows.
+    container.read(playbackProvider.notifier).next();
+    await tester.pumpAndSettle();
+    expect(_playback(tester).radio?.autoplay, isTrue);
+    await tester.tap(find.byTooltip('Up next').first);
+    await tester.pumpAndSettle();
+    final toggle = find.byType(AutoplayToggle);
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Autoplay')),
+      isSemantics(label: 'Autoplay', isButton: true, isToggled: true),
+    );
+
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(_playback(tester).upNext, isEmpty);
+    expect(_playback(tester).radio, isNull);
+    expect(container.read(autoplayProvider), isFalse);
+    expect(app.preferences.getBool('autoplay'), isFalse);
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Autoplay')),
+      isSemantics(label: 'Autoplay', isButton: true, isToggled: false),
+    );
+    expect(find.textContaining('Empty. Add songs'), findsOneWidget);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(container.read(autoplayProvider), isTrue);
+    expect(_playback(tester).radio?.autoplay, isTrue);
+    expect(_playback(tester).upNext, isNotEmpty);
+    semantics.dispose();
+  });
+
   testWidgets('autoplay is a setting, on until turned off', (tester) async {
-    final app = await pumpApp(tester, desktop);
+    final app = await pumpApp(tester, desktop, autoplay: true);
     await openSettings(tester);
     final setting = find.widgetWithText(SwitchListTile, 'Autoplay');
     await scrollTo(tester, setting);

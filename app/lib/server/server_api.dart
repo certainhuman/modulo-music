@@ -1024,7 +1024,13 @@ class ServerApi {
   /// The catalog track for a MusicBrainz recording, which the server adds as
   /// a song on its own if it has not got it.
   Future<Track> listen(String musicbrainzId) async => Track.fromJson(
-    await _post(['api', 'v1', 'listen'], {'musicbrainz_id': musicbrainzId}),
+    // As long as the rest that waits on MusicBrainz: the server asks it of
+    // the recording, which can take a while when it is busy.
+    await _post(
+      ['api', 'v1', 'listen'],
+      {'musicbrainz_id': musicbrainzId},
+      timeout: _musicBrainzTimeout,
+    ),
   );
 
   /// The catalog track for a song of a page at a link (a YouTube Music album,

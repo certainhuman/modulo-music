@@ -909,6 +909,8 @@ class _Backdrop extends StatelessWidget {
                     size: 500,
                     radius: 0,
                     icon: Icons.music_note,
+                    // The bar's, until this one is ready.
+                    standIn: NowPlayingBar.coverSize,
                   ),
                 ),
               ),
@@ -988,6 +990,8 @@ class _Cover extends ConsumerWidget {
           source: current.art,
           size: size,
           icon: Icons.music_note,
+          // The bar's, which it comes out of, until this one is ready.
+          standIn: NowPlayingBar.coverSize,
         ),
       ),
     );
@@ -1192,6 +1196,11 @@ class _SideColumn extends ConsumerWidget {
     final next = side == StageSide.queue
         ? ref.watch(playbackProvider.select((state) => state.upNext))
         : const <QueueItem>[];
+    // A station fills what is next as it goes: how much there is says
+    // little while one plays.
+    final endless =
+        side == StageSide.queue &&
+        ref.watch(playbackProvider.select((state) => state.radio)) != null;
     final title = switch (side) {
       StageSide.queue => 'Up next',
       StageSide.devices => 'Devices',
@@ -1204,7 +1213,7 @@ class _SideColumn extends ConsumerWidget {
           (sum, item) => sum + (item.track.duration ?? Duration.zero),
         )
         .inMinutes;
-    final note = next.isEmpty
+    final note = next.isEmpty || endless
         ? null
         : [
             next.length == 1 ? '1 song' : '${next.length} songs',
@@ -1214,74 +1223,81 @@ class _SideColumn extends ConsumerWidget {
       fontSize: 11 * large,
       color: colors.textSecondary,
     );
+    final heading = Padding(
+      padding: const EdgeInsetsDirectional.only(
+        start: Space.lg,
+        end: Space.sm,
+        bottom: Space.sm,
+      ),
+      // As high whichever it is, with a button in it or not, so that
+      // what is under it starts on one line.
+      child: SizedBox(
+        height: math.max(40, 32 * large),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // All the room but the button's, which is so at its end.
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontSize: 18.5 * large,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  if (note != null) ...[
+                    SizedBox(width: Space.sm * large),
+                    // On the heading's line, a little under its middle; the
+                    // first thing to give way where there is little room.
+                    Flexible(
+                      child: Padding(
+                        padding: EdgeInsets.only(top: 4 * large),
+                        child: Text(
+                          note,
+                          style: quiet,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (next.isNotEmpty)
+              TextButton(
+                onPressed: ref.read(playbackProvider.notifier).clear,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: Space.md),
+                  foregroundColor: colors.textSecondary,
+                  textStyle: quiet?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                child: const Text('Clear'),
+              ),
+          ],
+        ),
+      ),
+    );
     // Material, for the rows' ink; with no color of its own.
     return Material(
       type: MaterialType.transparency,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.only(
-              start: Space.lg,
-              end: Space.sm,
-              bottom: Space.sm,
-            ),
-            // As high whichever it is, with a button in it or not, so that
-            // what is under it starts on one line.
-            child: SizedBox(
-              height: math.max(40, 32 * large),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  // All the room but the button's, which is so at its end.
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Semantics(
-                            header: true,
-                            child: Text(
-                              title,
-                              style: theme.textTheme.headlineSmall?.copyWith(
-                                fontSize: 18.5 * large,
-                                fontWeight: FontWeight.w800,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        if (note != null) ...[
-                          SizedBox(width: Space.sm * large),
-                          // On the heading's line, a little under its middle.
-                          Padding(
-                            padding: EdgeInsets.only(top: 4 * large),
-                            child: Text(note, style: quiet, maxLines: 1),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (next.isNotEmpty)
-                    TextButton(
-                      onPressed: ref
-                          .read(playbackProvider.notifier)
-                          .clearUpNext,
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(0, 32),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Space.md,
-                        ),
-                        foregroundColor: colors.textSecondary,
-                        textStyle: quiet?.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                      child: const Text('Clear'),
-                    ),
-                ],
-              ),
-            ),
-          ),
+          // What is up next has its heading in its list, under the songs
+          // that played: those are over it, and all of it scrolls together.
+          if (side != StageSide.queue) heading,
           Expanded(
             child: _FadedEnds(
               foot: 110,
@@ -1290,7 +1306,15 @@ class _SideColumn extends ConsumerWidget {
                 child: KeyedSubtree(
                   key: ValueKey(side),
                   child: switch (side) {
-                    StageSide.queue => const QueueView(bare: true),
+                    StageSide.queue => QueueView(
+                      bare: true,
+                      spread: true,
+                      // Sized already: not set large a second time.
+                      heading: MediaQuery(
+                        data: MediaQuery.of(context),
+                        child: heading,
+                      ),
+                    ),
                     StageSide.devices => const DevicesList(),
                     StageSide.party => const PartyList(headed: true),
                   },

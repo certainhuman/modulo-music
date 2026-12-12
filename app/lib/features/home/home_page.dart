@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/list_actions.dart';
@@ -71,6 +72,7 @@ class HomePage extends ConsumerWidget {
             final here = playable.album(album.id);
             return CoverTile(
               art: ArtSource.album(album.id),
+              drag: Playable.album(ProviderScope.containerOf(context), album),
               title: album.title,
               detail: album.artist,
               titleLines: 1,
@@ -184,6 +186,11 @@ List<Shortcut> _shortcuts(
     place: AlbumPlace(catalogId: id, musicbrainzId: musicbrainzId),
     play: () => playCatalogAlbum(actingOf(context), id, title: title),
     notHere: playable.album(id) ? null : notHere,
+    drag: Playable.catalogAlbum(
+      ProviderScope.containerOf(context),
+      id,
+      title: title,
+    ),
   );
 
   if (favorites.isNotEmpty) {

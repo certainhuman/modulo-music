@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/song_pick.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/artist/more_by.dart';
 import 'package:modulo/features/collections/add_to_collection.dart';
@@ -64,7 +66,6 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
   Widget build(BuildContext context) {
     final albumId = widget.albumId;
     final album = ref.watch(albumProvider(albumId));
-    final playable = ref.watch(playableNowProvider);
     // Each time an upgrade of one of its tracks ends, that track may have
     // better audio: look again. Upgrades are the server's doing, so there
     // is nothing to follow offline.
@@ -77,6 +78,20 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         }
       });
     }
+    final detail = album.value;
+    final tracks = detail?.tracks ?? const <AlbumTrack>[];
+    // Several of its songs can be picked, to be carried together.
+    return SongPicking(
+      count: tracks.length,
+      keyAt: (index) => tracks[index].track.id,
+      playableAt: (index) => Playable.song(_listed(detail!, tracks[index])),
+      trackIdAt: (index) => tracks[index].track.id,
+      child: _page(albumId, album),
+    );
+  }
+
+  Widget _page(String albumId, AsyncValue<AlbumDetail> album) {
+    final playable = ref.watch(playableNowProvider);
     return CollectionPage(
       art: CoverArt(ArtSource.album(albumId)),
       title: album.value?.album.title,
@@ -508,13 +523,11 @@ class _TrackTile extends ConsumerWidget {
             now: ref.read(clockProvider)(),
             audio: mine?.audio ?? best?.description,
           );
-    // The track as favorites and playlists hold one: with its album.
-    final listed = ListedTrack(
-      track: track,
-      album: AlbumRef(id: album.album.id, title: album.album.title),
-    );
+    final listed = _listed(album, entry);
 
     return TrackRow(
+      drag: Playable.song(listed),
+      pick: track.id,
       enabled: saved || (online && (track.isPlayable || streaming)),
       current: isCurrent,
       playing: isCurrent && playing,
@@ -550,6 +563,12 @@ class _TrackTile extends ConsumerWidget {
     );
   }
 }
+
+/// [entry] as favorites and playlists hold a track: with its album.
+ListedTrack _listed(AlbumDetail album, AlbumTrack entry) => ListedTrack(
+  track: entry.track,
+  album: AlbumRef(id: album.album.id, title: album.album.title),
+);
 
 /// Why the server has no audio for a track, from the latest of its tries:
 /// a fetch, or an upgrade, which gets audio too. Nothing while either is

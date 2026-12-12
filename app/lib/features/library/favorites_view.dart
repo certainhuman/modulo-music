@@ -1,5 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/song_pick.dart';
+import 'package:modulo/server/models.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/list_actions.dart';
@@ -44,90 +47,99 @@ class FavoritesPage extends ConsumerWidget {
     final favoritesSetting = ref.read(downloadFavoritesProvider.notifier);
     Widget filling(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
-    return CollectionPage(
-      art: const FavoritesArt(),
-      title: 'Favorite songs',
-      onRefresh: () => ref.refresh(favoritesProvider.future),
-      slivers: [
-        SliverToBoxAdapter(
-          child: CollectionHeader(
-            art: const FavoritesArt(),
-            eyebrow: 'Playlist',
-            title: 'Favorite songs',
-            details: [?tracks == null ? null : trackCount(tracks.length)],
-            actions: [
-              if (items != null)
-                ...listActions(
-                  play: ListPlayButton(
-                    name: 'favorite songs',
-                    isOurs: (item) =>
-                        isPlayedFrom(item, const FavoritesPlace()),
-                    onPlay: items.isEmpty ? null : () => playFrom(0),
-                  ),
-                  onShuffle: items.isEmpty
-                      ? null
-                      : () => player.playShuffled(items),
-                  // As the setting does: every favorite, as they come and
-                  // go.
-                  download: DownloadButton(
-                    status: ref.watch(
-                      downloadsProvider.select(
-                        (downloads) => downloads.favoritesDownload,
+    final shown = tracks ?? const <ListedTrack>[];
+    // Several of them can be picked, to be carried together.
+    return SongPicking(
+      count: shown.length,
+      keyAt: (index) => shown[index].track.id,
+      playableAt: (index) => Playable.song(shown[index]),
+      trackIdAt: (index) => shown[index].track.id,
+      child: CollectionPage(
+        art: const FavoritesArt(),
+        title: 'Favorite songs',
+        onRefresh: () => ref.refresh(favoritesProvider.future),
+        slivers: [
+          SliverToBoxAdapter(
+            child: CollectionHeader(
+              art: const FavoritesArt(),
+              eyebrow: 'Playlist',
+              title: 'Favorite songs',
+              details: [?tracks == null ? null : trackCount(tracks.length)],
+              actions: [
+                if (items != null)
+                  ...listActions(
+                    play: ListPlayButton(
+                      name: 'favorite songs',
+                      isOurs: (item) =>
+                          isPlayedFrom(item, const FavoritesPlace()),
+                      onPlay: items.isEmpty ? null : () => playFrom(0),
+                    ),
+                    onShuffle: items.isEmpty
+                        ? null
+                        : () => player.playShuffled(items),
+                    // As the setting does: every favorite, as they come and
+                    // go.
+                    download: DownloadButton(
+                      status: ref.watch(
+                        downloadsProvider.select(
+                          (downloads) => downloads.favoritesDownload,
+                        ),
+                      ),
+                      noun: 'favorites',
+                      onDownload: online
+                          ? () => favoritesSetting.set(true)
+                          : null,
+                      onRemove: () => favoritesSetting.set(false),
+                    ),
+                    menu: ListMenuButton(
+                      tooltip: 'Playlist options',
+                      items: (context) => queueEntries(
+                        context,
+                        ref,
+                        what: 'favorite songs',
+                        items: () => items,
                       ),
                     ),
-                    noun: 'favorites',
-                    onDownload: online
-                        ? () => favoritesSetting.set(true)
-                        : null,
-                    onRemove: () => favoritesSetting.set(false),
                   ),
-                  menu: ListMenuButton(
-                    tooltip: 'Playlist options',
-                    items: (context) => queueEntries(
-                      context,
-                      ref,
-                      what: 'favorite songs',
-                      items: () => items,
+              ],
+            ),
+          ),
+          // Why some are grayed out, said once.
+          if (!playable.server &&
+              (tracks ?? const []).any(
+                (listed) => !playable.onDevice(listed.track.id),
+              ))
+            SliverToBoxAdapter(
+              child: OfflineNote(
+                notHereWords(downloads: ref.watch(downloadsAvailableProvider)),
+              ),
+            ),
+          switch (tracks) {
+            // Offline with no saved copy, which favorites there are is not
+            // known here.
+            null when favorites.hasError => filling(
+              LoadFailure(
+                error: favorites.error,
+                onRetry: () => ref.invalidate(favoritesProvider),
+              ),
+            ),
+            null => const SliverToBoxAdapter(child: SkeletonRows()),
+            [] => filling(const _NoFavorites()),
+            final tracks => SliverList.builder(
+              // The heads of the columns first, on a wide screen.
+              itemCount: tracks.length + 1,
+              itemBuilder: (context, index) => index == 0
+                  ? const TrackListHeader(album: true)
+                  : ListedTrackTile(
+                      listed: tracks[index - 1],
+                      pick: tracks[index - 1].track.id,
+                      onPlay: () => playFrom(index - 1),
                     ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        // Why some are grayed out, said once.
-        if (!playable.server &&
-            (tracks ?? const []).any(
-              (listed) => !playable.onDevice(listed.track.id),
-            ))
-          SliverToBoxAdapter(
-            child: OfflineNote(
-              notHereWords(downloads: ref.watch(downloadsAvailableProvider)),
             ),
-          ),
-        switch (tracks) {
-          // Offline with no saved copy, which favorites there are is not
-          // known here.
-          null when favorites.hasError => filling(
-            LoadFailure(
-              error: favorites.error,
-              onRetry: () => ref.invalidate(favoritesProvider),
-            ),
-          ),
-          null => const SliverToBoxAdapter(child: SkeletonRows()),
-          [] => filling(const _NoFavorites()),
-          final tracks => SliverList.builder(
-            // The heads of the columns first, on a wide screen.
-            itemCount: tracks.length + 1,
-            itemBuilder: (context, index) => index == 0
-                ? const TrackListHeader(album: true)
-                : ListedTrackTile(
-                    listed: tracks[index - 1],
-                    onPlay: () => playFrom(index - 1),
-                  ),
-          ),
-        },
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
-      ],
+          },
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
+        ],
+      ),
     );
   }
 }

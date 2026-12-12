@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
@@ -235,7 +236,7 @@ class YoutubeMusicAlbumTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final picture = album.picture;
-    return ListTile(
+    final row = ListTile(
       leading: ArtTakeoff(
         size: 52,
         picture: (size, standIn) => ArtImage(
@@ -256,6 +257,10 @@ class YoutubeMusicAlbumTile extends ConsumerWidget {
         openPlace(ref, albumPlace(album));
       },
     );
+    return switch (youtubeMusicAlbumPlayable(context, ref, album)) {
+      final playable? => PlayableDrag(playable: playable, child: row),
+      null => row,
+    };
   }
 }
 
@@ -288,6 +293,39 @@ Future<void> playYoutubeMusicAlbum(
   } on ServerException catch (error) {
     say('Could not play "${album.title}". ${error.message}');
   }
+}
+
+/// An album from YouTube Music, to pick up, its songs fetched when it is
+/// dropped as [playYoutubeMusicAlbum] plays them: as the catalog has it, if
+/// it has it by now, or else as its page does, which streams, so only while
+/// the server can.
+Playable? youtubeMusicAlbumPlayable(
+  BuildContext context,
+  WidgetRef ref,
+  YoutubeMusicAlbum album,
+) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final added = ref.watch(
+    linkAddsProvider.select(
+      (adds) => switch (adds[album.link]) {
+        AlbumAdded(:final albumId) => albumId,
+        _ => null,
+      },
+    ),
+  );
+  if (added ?? album.catalogId case final albumId?) {
+    return Playable.catalogAlbum(container, albumId, title: album.title);
+  }
+  if (!ref.watch(onlineProvider) || !ref.watch(canStreamProvider)) return null;
+  final picture = album.picture;
+  return Playable(
+    title: album.title,
+    items: () async => linkItems(
+      albumPlace(album),
+      await container.read(serverApiProvider).previewLink(album.link),
+    ),
+    art: picture == null ? null : ArtSource.remote(picture),
+  );
 }
 
 /// An album from YouTube Music, as a cover on a shelf. One the catalog has
@@ -329,6 +367,7 @@ class YoutubeMusicAlbumCover extends ConsumerWidget {
             (ref.watch(onlineProvider) && ref.watch(canStreamProvider)));
     return CoverTile(
       art: picture == null ? null : ArtSource.remote(picture),
+      drag: youtubeMusicAlbumPlayable(context, ref, album),
       title: album.title,
       titleLines: titleLines,
       detail: [
@@ -897,6 +936,7 @@ class _LinkTrackTileState extends ConsumerState<_LinkTrackTile> {
     List<MenuEntry> menu(BuildContext context) =>
         songMenu(context, ref, item, trackId: trackId);
     return TrackRow(
+      drag: songPlayable(item, trackId: trackId),
       enabled: online && streaming,
       current: isCurrent,
       playing: isCurrent && playing,

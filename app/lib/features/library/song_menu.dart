@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
@@ -40,9 +42,17 @@ String? knownTrackId(Map<String, FoundTrack> found, QueueItem item) {
 
 /// Brings [item] into the catalog as a song on its own, as playing it
 /// would, and remembers what it became.
-Future<Track> bringInSong(WidgetRef ref, QueueItem item) async {
-  final api = ref.read(serverApiProvider);
-  final found = ref.read(foundTracksProvider.notifier);
+Future<Track> bringInSong(WidgetRef ref, QueueItem item) =>
+    bringInSongBy(ref.read, item);
+
+/// Reads a provider: a widget's `ref.read`, or a container's, which
+/// outlives the widget, for what goes on after it may be gone.
+typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
+
+/// [bringInSong], reading through [read].
+Future<Track> bringInSongBy(ProviderReader read, QueueItem item) async {
+  final api = read(serverApiProvider);
+  final found = read(foundTracksProvider.notifier);
   if (item.recording case final recording?) {
     final added = await api.listen(recording);
     found.learn(recordingKey(recording), (trackId: added.id, albumId: null));
@@ -53,6 +63,48 @@ Future<Track> bringInSong(WidgetRef ref, QueueItem item) async {
   final added = await api.listenLink(page, source);
   found.learn(linkKey(source), (trackId: added.id, albumId: null));
   return added;
+}
+
+/// The catalog's tracks for [items], as a playlist holds them: those it
+/// has not got yet brought in first, as playing them would.
+Future<List<String>> catalogTrackIds(WidgetRef ref, List<QueueItem> items) =>
+    catalogTrackIdsBy(ref.read, items);
+
+/// [catalogTrackIds], reading through [read].
+Future<List<String>> catalogTrackIdsBy(
+  ProviderReader read,
+  List<QueueItem> items,
+) async {
+  final found = read(foundTracksProvider);
+  return [
+    for (final item in items)
+      knownTrackId(found, item) ?? (await bringInSongBy(read, item)).id,
+  ];
+}
+
+/// A song the catalog may not have yet, to pick up: as [item], or as
+/// [items] gives it where its row plays it so. [trackId] is its track
+/// where the catalog is known to have it, as for [songMenu].
+Playable songPlayable(
+  QueueItem item, {
+  String? trackId,
+  FutureOr<List<QueueItem>> Function()? items,
+  FutureOr<List<QueueItem>> Function()? queued,
+}) {
+  final known = trackId ?? (item.isUpcoming ? null : item.track.id);
+  return Playable(
+    title: item.track.title,
+    items: items ?? () => [item],
+    art: item.art,
+    share: known == null ? null : (ShareKind.song, known),
+    radio: switch ((item.recording, known)) {
+      (final recording?, _) => RecordingSeed(recording),
+      (null, final id?) => TrackSeed(id),
+      _ => null,
+    },
+    radioFirst: item,
+    queued: queued,
+  );
 }
 
 /// The page of [item]'s album, where it has one to open.

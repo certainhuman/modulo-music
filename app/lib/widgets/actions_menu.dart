@@ -555,15 +555,18 @@ class _MoreButtonState extends State<MoreButton> {
 /// Shows a menu where the pointer is, or at the middle of what was long
 /// pressed: the same entries a row's or a cover's "…" offers. On a phone it
 /// comes up from the foot of the screen, saying what it is of: [subject].
+///
+/// On a phone, [top] goes over its rows: see [showPhoneMenu].
 Future<void> showMenuAt(
   BuildContext context,
   Offset at,
   MenuEntries entries, {
   MenuSubject? subject,
+  Widget? top,
 }) async {
   // On a phone, a sheet from the foot of the screen, under the thumb.
   if (isPhone(context)) {
-    return showPhoneMenu(context, entries, subject: subject);
+    return showPhoneMenu(context, entries, subject: subject, top: top);
   }
   final overlay = Overlay.of(context, rootOverlay: true);
   final box = overlay.context.findRenderObject()! as RenderBox;
@@ -658,10 +661,14 @@ class ContextMenuArea extends StatelessWidget {
 
 /// Shows [entries] as a phone does: a sheet from the foot of the screen,
 /// under the thumb, saying what it is of, with a row for each.
+///
+/// [top] goes over the rows, under what it is of: the devices a song can
+/// play on, say.
 Future<void> showPhoneMenu(
   BuildContext context,
   MenuEntries entries, {
   MenuSubject? subject,
+  Widget? top,
 }) async {
   final items = entries(context);
   final media = MediaQuery.of(context);
@@ -683,16 +690,22 @@ Future<void> showPhoneMenu(
           : media.size.height - media.padding.top - kToolbarHeight,
     ),
     builder: (context) =>
-        _PhoneMenu(items: items, subject: subject, short: short),
+        _PhoneMenu(items: items, subject: subject, short: short, top: top),
   );
   run?.call();
 }
 
 class _PhoneMenu extends StatelessWidget {
-  const _PhoneMenu({required this.items, this.subject, this.short = false});
+  const _PhoneMenu({
+    required this.items,
+    this.subject,
+    this.short = false,
+    this.top,
+  });
 
   final List<MenuEntry> items;
   final MenuSubject? subject;
+  final Widget? top;
 
   /// On a short screen: shorter rows, thinner lines, and no handle.
   final bool short;
@@ -842,6 +855,7 @@ class _PhoneMenu extends StatelessWidget {
             ),
             const Divider(height: 1),
           ],
+          if (top case final top?) ...[top, const Divider(height: 1)],
           Flexible(
             child: ListView(
               shrinkWrap: true,

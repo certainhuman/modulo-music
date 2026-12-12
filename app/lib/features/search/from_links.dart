@@ -265,6 +265,7 @@ class _YoutubeMusicTileState extends ConsumerState<YoutubeMusicTile> {
     );
     final albumLink = song.albumLink;
     return TrackRow(
+      drag: songPlayable(item, trackId: trackId),
       contextMenu: (context) => songMenu(
         context,
         ref,

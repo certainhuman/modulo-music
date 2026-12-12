@@ -300,8 +300,32 @@ void main() {
       expect(app.server.artistPages, [radioheadMusicbrainzId]);
     });
 
+    testWidgets('on a phone, Clear is at the end of the Up next heading, as '
+        'far right as the buttons on its rows', (tester) async {
+      // Every song of it streams, so that what follows is up next.
+      await pumpApp(
+        tester,
+        phone,
+        server: FakeServer()..streamingAvailable = true,
+      );
+      await _playOkComputer(tester);
+      await tester.tap(find.byType(NowPlayingBar));
+      await tester.pumpAndSettle();
+      await tester.tap(orPlayerIcon('Up next', find.text('Up next')));
+      await tester.pumpAndSettle();
+      final clear = find.ancestor(
+        of: find.text('Clear'),
+        matching: find.byType(OutlinedButton),
+      );
+      final handle = find.byTooltip('Drag to reorder').first;
+      expect(
+        tester.getRect(clear).right,
+        greaterThanOrEqualTo(tester.getRect(handle).right),
+      );
+    });
+
     testWidgets('on a phone, what is up next is a tab away', (tester) async {
-      await pumpApp(tester, phone);
+      await pumpApp(tester, phone, autoplay: true);
       await _playOkComputer(tester);
       await tester.tap(find.byType(NowPlayingBar));
       await tester.pumpAndSettle();
@@ -312,7 +336,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Empty. Add songs'), findsOneWidget);
+      // Nothing is queued after it, and autoplay is on: Autoplay says so,
+      // where what was queued ends, and nothing calls it empty.
+      expect(find.byType(AutoplayToggle), findsOneWidget);
+      expect(find.textContaining('Empty. Add songs'), findsNothing);
     });
   });
 }

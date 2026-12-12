@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridGeometry, SliverGridLayout;
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
@@ -204,7 +205,11 @@ class CoverTile extends StatefulWidget {
     this.onPlay,
     this.picture,
     this.dimmed = false,
+    this.drag,
   });
+
+  /// What it is picked up as, with a pointer in a window.
+  final Playable? drag;
 
   final ArtSource? art;
 
@@ -260,8 +265,10 @@ class _CoverTileState extends State<CoverTile> {
     final menu = widget.menu;
     // A round one's name is under the middle of the photo.
     final centered = widget.circle;
-    // On a phone the cover opens the same menu when held.
+    // On a phone the cover opens the same menu when held; with something
+    // to play, the menu has the devices it can play on at its top.
     final button = menu != null && !isPhone(context);
+    final playOn = menu != null && isPhone(context) ? widget.drag : null;
     final onPlay = widget.onPlay;
     final quick = Motion.reduced(context) ? Duration.zero : Motion.hover;
     // Made as a menu opens.
@@ -277,7 +284,7 @@ class _CoverTileState extends State<CoverTile> {
             circle: widget.circle,
           ),
     );
-    return MouseRegion(
+    final Widget tile = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       // Its menu from the keyboard too, as on Windows, once it has the
@@ -315,6 +322,7 @@ class _CoverTileState extends State<CoverTile> {
                     centerOf(context),
                     menu,
                     subject: subject(),
+                    top: playOn == null ? null : PlayOnRow(playable: playOn),
                   ),
             onSecondaryTapUp: menu == null
                 ? null
@@ -453,5 +461,10 @@ class _CoverTileState extends State<CoverTile> {
         ),
       ),
     );
+    // Picked up with a pointer; a finger scrolls, and holds for the menu.
+    return switch (widget.drag) {
+      final drag? => PlayableDrag(playable: drag, child: tile),
+      null => tile,
+    };
   }
 }

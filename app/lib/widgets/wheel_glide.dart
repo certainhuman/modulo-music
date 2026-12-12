@@ -108,6 +108,28 @@ class GlidingScrollBehavior implements ScrollBehavior {
       inner.shouldNotify(oldDelegate.inner);
 }
 
+/// A list of its own kind that a wheel still glides, and that says where a
+/// turn sends it: [delta] on from [from], as any list goes, or wherever it
+/// is to come to rest instead.
+abstract interface class WheelGlided {
+  double wheelTo(double from, double delta);
+}
+
+/// Glides [position] to [pixels] as a wheel's turn does, for a list that
+/// something pressed sends somewhere: what is under the pointer keeps
+/// answering it on the way, where a list sent there any other way would
+/// stop answering until it arrived.
+void glideTo(ScrollPosition position, double pixels) {
+  if (position is! ScrollPositionWithSingleContext || !position.hasPixels) {
+    return;
+  }
+  if (_Glide.of(position) case final gliding?) {
+    gliding.head(pixels);
+  } else {
+    position.beginActivity(_Glide.to(position, pixels));
+  }
+}
+
 /// Lets a wheel's turns over [scrollable] glide it.
 class _WheelGlide extends SingleChildRenderObjectWidget {
   const _WheelGlide({
@@ -212,9 +234,11 @@ class _RenderWheelGlide extends RenderProxyBox {
       if (delta != 0) gliding.add(delta);
     } else if (event.kind == PointerDeviceKind.mouse &&
         delta.abs() >= _notch &&
-        // A plain list. Pages that snap, and a list that also moves what
-        // holds it, take a wheel as they always have.
-        position.runtimeType == ScrollPositionWithSingleContext) {
+        // A plain list, or one that says it glides. Pages that snap, and a
+        // list that also moves what holds it, take a wheel as they always
+        // have.
+        (position.runtimeType == ScrollPositionWithSingleContext ||
+            position is WheelGlided)) {
       position.beginActivity(
         _Glide(position as ScrollPositionWithSingleContext, delta),
       );
@@ -277,6 +301,16 @@ class _Glide extends ScrollActivity {
     add(delta);
   }
 
+  /// One heading straight for [pixels].
+  _Glide.to(ScrollPositionWithSingleContext position, double pixels)
+    : _target = position.pixels,
+      _firstFrame = _frameOf(position),
+      super(position) {
+    _gliding[position] = this;
+    _ticker = position.context.vsync.createTicker(_tick)..start();
+    head(pixels);
+  }
+
   static final _gliding = Expando<_Glide>();
 
   /// The glide [position] is on, if any.
@@ -314,10 +348,21 @@ class _Glide extends ScrollActivity {
 
   ScrollPosition get _position => delegate as ScrollPosition;
 
-  /// Heads [delta] pixels further.
+  /// Heads [delta] pixels further, or wherever a list of its own kind says
+  /// that much of a turn sends it.
   void add(double delta) {
     final position = _position;
-    _target = clamp(position, _target + delta);
+    head(
+      position is WheelGlided
+          ? (position as WheelGlided).wheelTo(_target, delta)
+          : _target + delta,
+    );
+  }
+
+  /// Heads for [pixels], no further than the list goes.
+  void head(double pixels) {
+    final position = _position;
+    _target = clamp(position, pixels);
     final ahead = _target - position.pixels;
     final kick = _kick * _rate * ahead;
     // Off at once, at once the other way for a turn back, and never slower

@@ -863,6 +863,10 @@ class FakeServer {
   /// turns the server away.
   bool musicBrainzBusy = false;
 
+  /// When set, adding a recording as a song as it plays fails as it would
+  /// with MusicBrainz busy, and nothing else does.
+  bool listenBusy = false;
+
   /// When set, searches find nothing.
   bool nothingFound = false;
 
@@ -1028,7 +1032,9 @@ class FakeServer {
   final previews = <String>[];
 
   /// Pictures the server has, by what they are of: `album:<catalog ID>`,
-  /// `release-group:<MBID>` or `artist:<MBID>`. Nothing else has one.
+  /// `release-group:<MBID>` or `artist:<MBID>`. Nothing else has one. With
+  /// `@<size>` after it, the picture given when it is asked for that wide,
+  /// where the server's copies differ.
   final pictures = <String, Uint8List>{};
 
   /// Whom to credit for pictures in [pictures], by the same key.
@@ -1037,9 +1043,18 @@ class FakeServer {
   /// The pictures asked for, in order, as `<what>@<size>`.
   final pictureRequests = <String>[];
 
-  http.Response _picture(String what, Uri url) {
+  /// Until it completes, a picture asked for wider than a list's cover is
+  /// not answered: the app has only the small copy meanwhile, as while the
+  /// full player's cover is fetched.
+  Completer<void>? holdLargePictures;
+
+  Future<http.Response> _picture(String what, Uri url) async {
     pictureRequests.add('$what@${url.queryParameters['size']}');
-    final bytes = pictures[what];
+    if ((int.tryParse(url.queryParameters['size'] ?? '') ?? 0) > 250) {
+      await holdLargePictures?.future;
+    }
+    final bytes =
+        pictures['$what@${url.queryParameters['size']}'] ?? pictures[what];
     return bytes == null
         ? _error(404, 'no_art', 'no picture of this was found')
         : http.Response.bytes(
@@ -3015,7 +3030,7 @@ class FakeServer {
       case ('POST', ['api', 'v1', 'listen']):
         final musicbrainzId = body['musicbrainz_id'] as String;
         listens.add(musicbrainzId);
-        if (musicBrainzBusy) return _busy;
+        if (musicBrainzBusy || listenBusy) return _busy;
         final track = _listen(musicbrainzId);
         return track == null
             ? _error(404, 'not_found', 'MusicBrainz has no such recording')

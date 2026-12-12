@@ -14,6 +14,7 @@ import 'package:modulo/offline/network_changes.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
@@ -87,6 +88,7 @@ Future<TestApp> pumpApp(
   List<Override> overrides = const [],
   LibraryView? libraryView = LibraryView.albums,
   bool keepUpcomingSongs = false,
+  bool autoplay = false,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -150,6 +152,10 @@ Future<TestApp> pumpApp(
         // page's titles; the sidebar's own tests unfold it.
         if (sidebarFolded)
           sidebarLayoutProvider.overrideWith(_FoldedSidebar.new),
+        // Autoplay off unless a test is of it: on, its songs follow whatever
+        // plays at once, in every queue. Not as a setting kept, which tests
+        // of what is kept would see.
+        if (!autoplay) autoplayProvider.overrideWith(_AutoplayOff.new),
         // As on Windows, where the app draws the window's title bar.
         if (window != null) windowChromeProvider.overrideWithValue(window),
         // As in a web browser, loaded from the server.
@@ -238,10 +244,24 @@ Finder orPlayerIcon(String label, Finder words) {
 }
 
 /// A devices button saying [words] when pointed at: where the music is,
-/// when that is not here, which the player says nowhere else.
+/// when that is not here, which the player says nowhere else. In a window,
+/// where the button is then the name of the device, it says "Devices" after
+/// that; at rest there, the devices playing come after "Devices", a line
+/// each.
 Finder devicesSaying(String words) => find.descendant(
   of: find.byType(DevicesButton),
-  matching: find.byTooltip(words),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is Tooltip &&
+        switch (widget.message) {
+          final message? =>
+            message == words ||
+                message == '$words. Devices' ||
+                message.startsWith('$words\n'),
+          null => false,
+        },
+    description: 'tooltip saying "$words"',
+  ),
 );
 
 /// One of the chips that choose what a page shows: the library's lists,
@@ -385,6 +405,11 @@ Finder get pageList => find
 class _NoSongsKept extends SongCacheLimit {
   @override
   int build() => 0;
+}
+
+class _AutoplayOff extends AutoplaySetting {
+  @override
+  bool build() => false;
 }
 
 class _FoldedSidebar extends SidebarLayoutNotifier {

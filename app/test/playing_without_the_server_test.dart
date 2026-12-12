@@ -159,8 +159,8 @@ void main() {
     // page offline; those on the device are not.
     _container(tester).read(rightPanelProvider.notifier).show(RightPanel.queue);
     await tester.pumpAndSettle();
+    // Not what plays, which heads the list as a card.
     for (final (title, here) in [
-      ('Song 001', false),
       ('Song 002', true),
       ('Song 003', false),
       ('Song 004', true),
@@ -459,16 +459,20 @@ void main() {
       'once it is back, and plays on from where the queue ran out', (
     tester,
   ) async {
-    final server = FakeServer();
+    // Autoplay asks for its songs as soon as something plays, and does not
+    // have them: the server fails it, and then goes.
+    final server = FakeServer()..radioBroken = true;
     final album = server.addLongAlbum(title: 'Tapes', count: 2);
     final app = await pumpApp(
       tester,
       desktop,
       server: server,
+      autoplay: true,
       prepare: (app) => _downloaded(app, album, [1, 2]),
     );
     await _play(tester, album, from: 2);
     await _serverGoes(tester, app);
+    final asked = server.radioRequests.length;
 
     // Near the end of the last song, and then at its end.
     app.engine
@@ -479,10 +483,11 @@ void main() {
     await app.engine.pause();
     await tester.pumpAndSettle();
     expect(_playback(tester).queue, hasLength(2));
-    expect(server.radioRequests, isEmpty);
+    expect(server.radioRequests, hasLength(asked));
 
+    server.radioBroken = false;
     await _serverComesBack(tester, app);
-    expect(server.radioRequests, hasLength(1));
+    expect(server.radioRequests, hasLength(asked + 1));
     expect(_playback(tester).radio?.autoplay, isTrue);
     expect(_playback(tester).queue.length, greaterThan(2));
     expect(app.engine.calls, contains('jump 2'));

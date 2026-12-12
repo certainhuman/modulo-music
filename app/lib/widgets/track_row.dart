@@ -1,4 +1,9 @@
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/song_pick.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/typography.dart';
@@ -149,10 +154,20 @@ class TrackRow extends StatefulWidget {
     this.busyLabel,
     this.album,
     this.wideSubtitle,
+    this.drag,
+    this.pick,
   });
 
   final String title;
   final TrackLeading leading;
+
+  /// What the row is picked up as, with a pointer in a window, to drop on a
+  /// device or on what to do with it.
+  final Playable? drag;
+
+  /// What names the row among the others of its list, where several can
+  /// be picked there to be carried together (see [SongPicking]).
+  final Object? pick;
 
   /// Who made it, its album, or why it cannot be played.
   final Widget? subtitle;
@@ -259,26 +274,84 @@ class _TrackRowState extends State<TrackRow> {
                 ),
         ),
       ),
-      TrackCover(:final art) => ArtImage(
-        source: art,
-        // Larger where the row's text is, as in a wide window's player.
-        size: TrackCover.size * SetLarge.of(context),
-        icon: Icons.music_note,
-        shaded: widget.busy || current,
-        overlay: widget.busy
-            ? CoverMark(child: SmallSpinner(size: 18, label: widget.busyLabel))
-            : current
-            ? CoverMark(
-                child: PlayingMark(
-                  playing: widget.playing,
-                  size: CoverMark.playing(
-                    TrackCover.size * SetLarge.of(context),
+      TrackCover(:final art) => _whole(
+        TrackCover.size * SetLarge.of(context),
+        ArtImage(
+          source: art,
+          // Larger where the row's text is, as in a wide window's player.
+          size: TrackCover.size * SetLarge.of(context),
+          icon: Icons.music_note,
+          shaded: widget.busy || current,
+          overlay: widget.busy
+              ? CoverMark(
+                  child: SmallSpinner(size: 18, label: widget.busyLabel),
+                )
+              : current
+              ? CoverMark(
+                  child: PlayingMark(
+                    playing: widget.playing,
+                    size: CoverMark.playing(
+                      TrackCover.size * SetLarge.of(context),
+                    ),
                   ),
-                ),
-              )
-            : null,
+                )
+              : null,
+        ),
       ),
     };
+  }
+
+  /// How tall a list tile lets what leads it be, as close together as
+  /// these are: anything taller it squeezes.
+  static const _leadingLimit = 48.0;
+
+  /// A [cover] that is [size] across, all of it: set large it is taller
+  /// than a tile allows, so it is given the tile's limit to lay out in and
+  /// drawn past it, the tile being made tall enough for it (see
+  /// [_tileHeight]).
+  static Widget _whole(double size, Widget cover) => size <= _leadingLimit
+      ? cover
+      : SizedBox(
+          width: size,
+          height: _leadingLimit,
+          child: OverflowBox(minHeight: size, maxHeight: size, child: cover),
+        );
+
+  /// How tall the row is at least, where its cover is set larger than a
+  /// tile allows: the cover, with as much over and under it as the rest
+  /// of the row is larger by. `null` where the tile's own height does.
+  double? _tileHeight(BuildContext context) {
+    if (widget.leading is! TrackCover) return null;
+    final large = SetLarge.of(context);
+    final size = TrackCover.size * large;
+    return size <= _leadingLimit ? null : size + 10 * large;
+  }
+
+  /// What the tile keeps over and under its words for the row to be as
+  /// tall as [_tileHeight] says: with words this large a tile is as tall
+  /// as they are and what it keeps around them, whatever height it is
+  /// asked for. `null` where the tile's own does.
+  double? _tileRoom(BuildContext context) {
+    final height = _tileHeight(context);
+    if (height == null) return null;
+    final tile = ListTileTheme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? style) {
+      final painter = TextPainter(
+        text: TextSpan(text: ' ', style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    final words =
+        line(tile.titleTextStyle) +
+        (widget.subtitle == null ? 0 : line(tile.subtitleTextStyle));
+    return math.max(tile.minVerticalPadding ?? 4, (height - words) / 2);
   }
 
   @override
@@ -299,6 +372,9 @@ class _TrackRowState extends State<TrackRow> {
         TrackNumber() => null,
       },
     );
+    // On a phone, holding a row opens its menu, which then has the devices
+    // it can play on at its top.
+    final playOn = widget.enabled && isPhone(context) ? widget.drag : null;
     final openMenu = contextMenu == null
         ? null
         : () => showMenuAt(
@@ -306,12 +382,36 @@ class _TrackRowState extends State<TrackRow> {
             centerOf(context),
             contextMenu,
             subject: subject(),
+            top: playOn == null ? null : PlayOnRow(playable: playOn),
           );
     final meta = theme.textTheme.bodySmall?.copyWith(
       color: widget.enabled ? colors.textSecondary : colors.textMuted,
       fontFeatures: tabularFigures,
     );
-    return MouseRegion(
+    // Picked with others of its list, in a window: Ctrl-click picks it or
+    // lets it go, and Shift-click picks those up to it too. A click alone
+    // plays from it, as ever, and lets them go.
+    final key = widget.pick;
+    final pick = key == null || isPhone(context)
+        ? null
+        : SongPick.maybeOf(context);
+    final picked = pick != null && pick.isPicked(key!);
+    final onTap = pick == null
+        ? widget.onTap
+        : () {
+            final keyboard = HardwareKeyboard.instance;
+            final adding = keyboard.isControlPressed || keyboard.isMetaPressed;
+            if (keyboard.isShiftPressed) {
+              pick.pickTo(key!);
+            } else if (adding) {
+              pick.toggle(key!);
+            } else {
+              pick.clear();
+              widget.onTap?.call();
+            }
+          };
+    final pickedColor = picked ? colors.accent.withValues(alpha: 0.18) : null;
+    Widget row = MouseRegion(
       onEnter: (_) => _hovered.value = true,
       onExit: (_) => _hovered.value = false,
       child: RowHover(
@@ -363,8 +463,12 @@ class _TrackRowState extends State<TrackRow> {
                 return ListTile(
                   enabled: widget.enabled,
                   selected: widget.current,
+                  tileColor: pickedColor,
+                  selectedTileColor: pickedColor,
                   // Close together, as a track list is read down.
                   visualDensity: const VisualDensity(vertical: -2),
+                  minTileHeight: _tileHeight(context),
+                  minVerticalPadding: _tileRoom(context),
                   leading: _leading(context),
                   title: Text(
                     widget.title,
@@ -427,7 +531,7 @@ class _TrackRowState extends State<TrackRow> {
                         RevealOnRowHover(child: handle),
                     ],
                   ),
-                  onTap: widget.onTap,
+                  onTap: onTap,
                   onLongPress: openMenu,
                 );
               },
@@ -436,6 +540,20 @@ class _TrackRowState extends State<TrackRow> {
         ),
       ),
     );
+    if (pick != null) {
+      row = Semantics(selected: picked ? true : null, child: row);
+      // Carried with the others picked, it stays dimmed where it is.
+      if (picked && pick.carried) row = Opacity(opacity: 0.4, child: row);
+    }
+    // Picked up with a pointer; a finger scrolls, and holds for the menu.
+    // Picked with others, it carries them all.
+    return switch (widget.drag) {
+      final drag? when widget.enabled => PlayableDrag(
+        playable: (picked ? pick.several : null) ?? drag,
+        child: row,
+      ),
+      _ => row,
+    };
   }
 }
 

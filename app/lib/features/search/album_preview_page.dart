@@ -67,6 +67,23 @@ Future<void> playReleaseGroup(
   }
 }
 
+/// The songs of the album with the MusicBrainz release group
+/// [musicbrainzId], as the queue holds them and [playReleaseGroup] plays
+/// them: as the catalog has it, if it has it by now, or else as adding it
+/// would bring it in.
+Future<List<QueueItem>> releaseGroupItems(
+  ProviderContainer container,
+  String musicbrainzId,
+) async {
+  final album = await container.read(
+    albumPreviewProvider(musicbrainzId).future,
+  );
+  if (album.catalogId case final id?) {
+    return albumItems(await container.read(albumProvider(id).future));
+  }
+  return PlaybackController.previewItems(album);
+}
+
 /// An album not in the library: its tracks, which play by streaming where
 /// the server can, and a button to add it.
 class AlbumPreviewPage extends ConsumerWidget {
@@ -354,6 +371,7 @@ class _TrackTile extends ConsumerWidget {
     // On its album's page, so not going there.
     List<MenuEntry> menu(BuildContext context) => songMenu(context, ref, item);
     return TrackRow(
+      drag: songPlayable(item, trackId: trackId),
       enabled: online && streaming,
       current: isCurrent,
       playing: isCurrent && playing,

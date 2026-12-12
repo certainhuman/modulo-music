@@ -217,6 +217,14 @@ class _ArtImageState extends ConsumerState<ArtImage> {
     }
   }
 
+  /// Whether [child], what an [Image] draws, has a picture to draw while
+  /// the one it was last given is made ready: the one it drew before, which
+  /// it keeps until then (`gaplessPlayback`). It says nothing of that to
+  /// its `frameBuilder`, which is told only that the new one has no frame
+  /// yet, the same as the first time, when there is nothing to draw.
+  static bool _drawsOne(Widget child) =>
+      child is RawImage && child.image != null;
+
   /// What shows until the picture is ready: the same picture as it is on
   /// screen elsewhere, if it is, and [placeholder] if not.
   Widget _waiting(Widget placeholder) {
@@ -296,9 +304,14 @@ class _ArtImageState extends ConsumerState<ArtImage> {
             gaplessPlayback: true,
             excludeFromSemantics: true,
             // Decoding takes a moment, in which there would otherwise be
-            // nothing where the picture goes.
+            // nothing where the picture goes. Not when it takes the place
+            // of one drawn already, as a sharper copy of the same does on
+            // arriving, or the same at another size: that one is drawn
+            // until this is ready.
             frameBuilder: (context, child, frame, synchronous) =>
-                frame == null && !synchronous ? waiting : child,
+                frame == null && !synchronous && !_drawsOne(child)
+                ? waiting
+                : child,
             errorBuilder: (context, error, stackTrace) => placeholder,
           );
     return ClipRRect(

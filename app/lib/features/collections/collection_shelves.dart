@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/features/collections/collection_view.dart';
 import 'package:modulo/features/collections/collections_state.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
@@ -301,6 +302,13 @@ class _CollectionShelf extends ConsumerWidget {
             dimension: size,
             child: itemArt(items[index], size),
           ),
+          drag: switch (items[index].album) {
+            final album? => Playable.album(
+              ProviderScope.containerOf(context),
+              album,
+            ),
+            null => null,
+          },
           title: items[index].title,
           dimmed: !itemHere(playable, items[index]),
           badge: itemHere(playable, items[index]) ? null : notHere,

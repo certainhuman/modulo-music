@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/devices/drag_drop.dart';
+import 'package:modulo/devices/song_pick.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/features/search/album_cover.dart';
@@ -295,17 +297,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     ),
                     hasMore: (results) => results.youtubeMusicAlbums.isNotEmpty,
                   ),
-                  SearchKind.tracks => _Results(
-                    results: ref.watch(trackSearchProvider(request.text)),
-                    onRetry: () =>
-                        ref.invalidate(trackSearchProvider(request.text)),
-                    tile: (track) => _TrackTile(track: track),
-                    // Below MusicBrainz's: what YouTube Music has and it
-                    // lacks.
-                    more: (results) =>
-                        YoutubeMusicSection(songs: results.youtubeMusic),
-                    hasMore: (results) => results.youtubeMusic.isNotEmpty,
-                  ),
+                  SearchKind.tracks => _FoundTracks(text: request.text),
                   SearchKind.artists => _Results(
                     results: ref.watch(artistSearchProvider(request.text)),
                     onRetry: () =>
@@ -446,7 +438,7 @@ class _AlbumTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
-    return ListTile(
+    final row = ListTile(
       leading: ArtTakeoff(
         size: 52,
         picture: (size, standIn) => ArtImage(
@@ -478,13 +470,105 @@ class _AlbumTile extends ConsumerWidget {
         );
       },
     );
+    return switch (releasePlayable(
+      context,
+      ref,
+      title: album.title,
+      catalogId: catalogId,
+      musicbrainzId: album.musicbrainzId,
+    )) {
+      final playable? => PlayableDrag(playable: playable, child: row),
+      null => row,
+    };
   }
 }
 
+/// The songs a search found, several of which can be picked to be carried
+/// together, where the server can stream them.
+class _FoundTracks extends ConsumerWidget {
+  const _FoundTracks({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final results = ref.watch(trackSearchProvider(text));
+    final found = results.value?.items ?? const <TrackSearchResult>[];
+    final streaming = ref.watch(canStreamProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
+    return SongPicking(
+      // A new search starts with none picked.
+      key: ValueKey(text),
+      count: found.length,
+      keyAt: (index) => found[index],
+      playableAt: (index) => streaming
+          ? _foundPlayable(
+              container,
+              found[index],
+              trackId: _foundTrackId(container.read, found[index]),
+            )
+          : null,
+      trackIdAt: (index) => _foundTrackId(container.read, found[index]),
+      child: _Results(
+        results: results,
+        onRetry: () => ref.invalidate(trackSearchProvider(text)),
+        tile: (track) => _TrackTile(track: track, pick: track),
+        // Below MusicBrainz's: what YouTube Music has and it lacks.
+        more: (results) => YoutubeMusicSection(songs: results.youtubeMusic),
+        hasMore: (results) => results.youtubeMusic.isNotEmpty,
+      ),
+    );
+  }
+}
+
+/// The catalog's track for the song [track], where it has one.
+String? _foundTrackId(ProviderReader read, TrackSearchResult track) =>
+    read(foundTracksProvider)[recordingKey(track.musicbrainzId)]?.trackId ??
+    track.trackId;
+
+/// The song [track] as the queue would hold it.
+QueueItem _foundItem(TrackSearchResult track) {
+  final album = track.album;
+  return QueueItem.upcoming(
+    Upcoming(
+      musicbrainzId: track.musicbrainzId,
+      title: track.title,
+      artist: track.artist,
+      artists: track.artists,
+      duration: track.duration,
+    ),
+    albumTitle: album?.title ?? '',
+    albumMusicbrainzId: album?.musicbrainzId,
+  );
+}
+
+/// What the song [track] is picked up as: the song as tapping it starts
+/// it. [trackId] is its track, where the catalog has it.
+Playable _foundPlayable(
+  ProviderContainer container,
+  TrackSearchResult track, {
+  String? trackId,
+}) {
+  final item = _foundItem(track);
+  return songPlayable(
+    item,
+    trackId: trackId,
+    items: () async => [
+      await container.read(playbackProvider.notifier).readyFound(track),
+    ],
+    // Into a queue at once, made ready as it comes up there, as the rest
+    // of an album played from a search is.
+    queued: () => [item],
+  );
+}
+
 class _TrackTile extends ConsumerWidget {
-  const _TrackTile({required this.track});
+  const _TrackTile({required this.track, this.pick});
 
   final TrackSearchResult track;
+
+  /// What names it among the songs found, where several can be picked.
+  final Object? pick;
 
   /// Plays the song at once: the server adds it as a song on its own and
   /// streams it, and the rest of its album follows.
@@ -527,7 +611,15 @@ class _TrackTile extends ConsumerWidget {
     final trackId =
         ref.watch(foundTracksProvider.select((found) => found[key]?.trackId)) ??
         track.trackId;
+    // As the queue would hold it.
+    final item = _foundItem(track);
+    final container = ProviderScope.containerOf(context, listen: false);
     return TrackRow(
+      // Picked up, it is the song as tapping it starts it.
+      drag: streaming
+          ? _foundPlayable(container, track, trackId: trackId)
+          : null,
+      pick: pick,
       current: isCurrent,
       playing: isCurrent && playing,
       busy: starting,
@@ -578,21 +670,10 @@ class _TrackTile extends ConsumerWidget {
               title: album.title,
               catalogId: albumId,
             ),
-      // As the queue would hold it.
       contextMenu: (context) => songMenu(
         context,
         ref,
-        QueueItem.upcoming(
-          Upcoming(
-            musicbrainzId: track.musicbrainzId,
-            title: track.title,
-            artist: track.artist,
-            artists: track.artists,
-            duration: track.duration,
-          ),
-          albumTitle: album?.title ?? '',
-          albumMusicbrainzId: album?.musicbrainzId,
-        ),
+        item,
         album: album == null
             ? null
             : AlbumPlace(
@@ -991,7 +1072,7 @@ class _TopAlbum extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final catalogId = catalogIdOf(ref, album.musicbrainzId, album.catalogId);
-    return _TopCard(
+    final card = _TopCard(
       art: ArtTakeoff(
         size: 96,
         picture: (size, standIn) => ArtImage(
@@ -1015,6 +1096,16 @@ class _TopAlbum extends ConsumerWidget {
         );
       },
     );
+    return switch (releasePlayable(
+      context,
+      ref,
+      title: album.title,
+      catalogId: catalogId,
+      musicbrainzId: album.musicbrainzId,
+    )) {
+      final playable? => PlayableDrag(playable: playable, child: card),
+      null => card,
+    };
   }
 }
 

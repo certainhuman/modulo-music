@@ -133,6 +133,7 @@ async fn played(db: &SqlitePool, account: Uuid, track: Uuid) {
             track_id: track,
             played_at: now - 3_600_000,
             listened_ms: 120_000,
+            ..Default::default()
         }],
     )
     .await
@@ -412,6 +413,7 @@ async fn albums_played_lately_are_there_to_jump_back_into() {
                 .as_millis() as i64
                 - 60_000,
             listened_ms: 120_000,
+            ..Default::default()
         }],
     )
     .await

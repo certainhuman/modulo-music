@@ -59,6 +59,11 @@ dependencies:
   # SHA-256 of an account's id, which its picture is drawn from. Already in
   # the build through other packages.
   crypto: ^3.0.6
+  # Choosing the export of another service to bring in: its zip, or the
+  # files in it.
+  file_selector: ^1.0.3
+  # Reading that zip. Already in the build through other packages.
+  archive: ^4.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -68,7 +68,10 @@ const rememberedAdmin = '{"id":"user-1","username":"admin","is_admin":true}';
 ///
 /// With [browser] it runs as the web app does, with the token in the
 /// browser's cookie rather than in the app's token store. [overrides] go
-/// last, for what else a test needs of the device it runs on.
+/// last, for what else a test needs of the device it runs on. [now] is the
+/// day and time the app takes it to be throughout, for a test of how dates
+/// are worded; without it, time starts where the test's own does and passes
+/// as the test lets it.
 ///
 /// Songs are kept ahead of playing (see `SongCache`) only with
 /// [keepUpcomingSongs], so that what other tests play streams as it did.
@@ -89,6 +92,7 @@ Future<TestApp> pumpApp(
   LibraryView? libraryView = LibraryView.albums,
   bool keepUpcomingSongs = false,
   bool autoplay = false,
+  DateTime? now,
 }) async {
   resize(tester, size);
   addTearDown(tester.view.reset);
@@ -137,7 +141,9 @@ Future<TestApp> pumpApp(
         ),
         // And the time of day, so that what is dated ages as the test lets
         // time pass.
-        clockProvider.overrideWithValue(() => tester.binding.clock.now()),
+        clockProvider.overrideWithValue(
+          now == null ? () => tester.binding.clock.now() : () => now,
+        ),
         syncConnectorProvider.overrideWithValue(app.server.devices.connect),
         backgroundPresenceProvider.overrideWithValue(app.presence),
         tokenStoreProvider.overrideWithValue(app.tokens),

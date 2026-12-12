@@ -6,6 +6,9 @@ import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/features/search/album_cover.dart';
+import 'package:modulo/features/year/year.dart';
+import 'package:modulo/features/year/year_arrival.dart';
+import 'package:modulo/features/year/year_story.dart';
 import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/features/library/collections.dart';
@@ -58,7 +61,12 @@ class HomePage extends ConsumerWidget {
     final notHere = notHereBadge(
       downloads: ref.watch(downloadsAvailableProvider),
     );
+    // The year just over, where the server looks back at years: a row
+    // until it has been opened, then, through its December, a shortcut.
+    final year = ref.watch(yearOnHomeProvider);
     final rows = <Widget>[
+      if (year case (:final year, as: YearArrival.row, :final today))
+        YearReady(year: year, today: today),
       if (shortcuts.isNotEmpty) ShortcutGrid(shortcuts: shortcuts),
       // What is new first: it changes most.
       for (final section in sections.where((s) => s.kind == 'new_releases'))
@@ -115,6 +123,7 @@ class HomePage extends ConsumerWidget {
     final content = PullToRefresh(
       onRefresh: () {
         ref.invalidate(albumsProvider);
+        ref.invalidate(yearsProvider);
         return ref.refresh(recommendationsProvider.future);
       },
       child: switch (recommendations) {
@@ -155,8 +164,9 @@ class HomePage extends ConsumerWidget {
   }
 }
 
-/// The places at the top of Home, up to eight: favorite songs, the albums
-/// played lately, playlists, then the albums added lately; each once.
+/// The places at the top of Home, up to eight: the year just over, while
+/// it is the December it arrived in and it has been opened; favorite songs, the albums played
+/// lately, playlists, then the albums added lately; each once.
 List<Shortcut> _shortcuts(
   BuildContext context,
   WidgetRef ref,
@@ -193,6 +203,22 @@ List<Shortcut> _shortcuts(
     ),
   );
 
+  if (ref.watch(yearOnHomeProvider) case (
+    :final year,
+    as: YearArrival.shortcut,
+    today: _,
+  )) {
+    add(
+      Shortcut(
+        title: yearName(year),
+        art: const MosaicArt([]),
+        // Where it is kept, once December is over.
+        place: const ListeningPlace(),
+        picture: (size) => YearMark(year: year, size: size, radius: 0),
+        open: (context) => showYearStory(context, year),
+      ),
+    );
+  }
   if (favorites.isNotEmpty) {
     add(
       Shortcut(

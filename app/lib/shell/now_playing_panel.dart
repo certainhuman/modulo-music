@@ -6,6 +6,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/features/library/favorite_button.dart';
+import 'package:modulo/features/listening/heard.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
 import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/offline/library_repository.dart';
@@ -288,6 +289,12 @@ class _NowPlaying extends ConsumerWidget {
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: ModuloColors.of(context).textSecondary,
                       ),
+                    ),
+                    // How often it was played, once it has been.
+                    SongHeardLine(
+                      trackId: current.track.id,
+                      first: true,
+                      padding: const EdgeInsets.only(top: Space.xs),
                     ),
                   ],
                 ),

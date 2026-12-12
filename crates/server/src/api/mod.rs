@@ -10,10 +10,12 @@ mod devices;
 mod error;
 mod fetch;
 mod groups;
+mod imports;
 mod library;
 mod limits;
 mod links;
 mod listen;
+mod listening;
 mod me;
 mod metadata;
 mod metadata_sources;
@@ -141,6 +143,9 @@ pub fn router(state: AppState) -> Router {
         .route("/upgrades", get(upgrade::mine))
         .route("/catalog/tracks/{id}", get(catalog::get_track))
         .route("/catalog/tracks/{id}/lyrics", get(catalog::lyrics))
+        .route("/catalog/tracks/{id}/heard", get(listening::track_heard))
+        .route("/catalog/albums/{id}/heard", get(listening::album_heard))
+        .route("/catalog/artists/{id}/heard", get(listening::artist_heard))
         .route("/catalog/tracks/{id}/levels", get(library::track_levels))
         .route("/catalog/tracks/{id}/stream", get(library::stream_track))
         .route(
@@ -187,6 +192,18 @@ pub fn router(state: AppState) -> Router {
         .route("/me/artists", get(me::artists).post(me::follow_musicbrainz))
         .route("/me/artists/{id}", put(me::follow).delete(me::unfollow))
         .route("/me/pins", get(pins::list).put(pins::replace))
+        .route("/me/listening", get(listening::listening))
+        .route("/me/listening/days/{day}", get(listening::days))
+        .route("/me/years", get(listening::years))
+        .route("/me/years/{year}", get(listening::year))
+        .route("/me/years/{year}/seen", put(listening::seen))
+        .route("/me/years/{year}/playlist", post(listening::playlist))
+        .route("/me/imports", get(imports::list).post(imports::create))
+        .route("/me/imports/{id}", delete(imports::remove))
+        .route("/me/imports/{id}/plays", post(imports::plays))
+        .route("/me/imports/{id}/lists", post(imports::lists))
+        .route("/me/imports/{id}/finish", post(imports::finish))
+        .route("/me/imports/{id}/missing", get(imports::missing))
         .route("/accounts", get(collections::people))
         .route("/playlists/{id}/copy", post(collections::copy_playlist))
         .route(

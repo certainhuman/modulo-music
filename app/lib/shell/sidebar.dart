@@ -13,6 +13,8 @@ import 'package:modulo/features/search/from_links.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/features/collections/collection_shelves.dart';
 import 'package:modulo/features/collections/collections_state.dart';
+import 'package:modulo/features/imports/imports.dart';
+import 'package:modulo/features/imports/imports_page.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/offline/connection.dart';
@@ -884,6 +886,7 @@ class _Library extends ConsumerWidget {
     final (current, playing) = ref.watch(
       playbackProvider.select((state) => (state.current, state.playing)),
     );
+    final canImport = ref.watch(canImportProvider);
     // Whether what is playing is from [item], and if so, whether it plays
     // or is paused.
     bool? markOf(_Item item) =>
@@ -980,6 +983,13 @@ class _Library extends ConsumerWidget {
                     () => showAddFromLink(context),
                     icon: Icons.add_link,
                   ),
+                  // Where the server can: an older one cannot.
+                  if (canImport)
+                    MenuAction(
+                      'Bring in from elsewhere',
+                      () => openImports(ref),
+                      icon: Icons.move_to_inbox_outlined,
+                    ),
                 ],
               ),
             ),

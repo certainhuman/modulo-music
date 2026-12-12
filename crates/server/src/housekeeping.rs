@@ -197,7 +197,13 @@ impl Housekeeping {
                 OR EXISTS (SELECT 1 FROM fetch_job j
                            WHERE j.track_id = t.id AND j.state IN ('queued', 'running'))
                 OR EXISTS (SELECT 1 FROM rendition r
-                           WHERE r.track_id = t.id AND r.provider = ?)",
+                           WHERE r.track_id = t.id AND r.provider = ?)
+                -- Brought in for a list of an import that is not made yet:
+                -- its playlist or favorite will hold it once it is.
+                OR EXISTS (SELECT 1 FROM imported_song s
+                           JOIN imported_list_item i ON i.song_id = s.id
+                           JOIN imported_list w ON w.id = i.list_id
+                           WHERE s.track_id = t.id AND w.made_at IS NULL)",
         )
         .bind(crate::local::PROVIDER)
         .fetch_all(&self.db)

@@ -100,6 +100,34 @@ account.
   streamed or favorited (see below). They go when the account is
   deleted. A playlist's name is unique within its
   account, whatever its case.
+- **What is kept of what you play.** For each song you play: which, when,
+  for how long, and whether it ran to its end, was skipped or was stopped;
+  how far your clock was from UTC, so the hour is yours; what you played
+  it from (an album, a playlist, radio and so on) and as part of which
+  album; whether it played in a listen party; and the name and kind of
+  the device that played it. A song left before it counts as played is
+  kept as a skip, with when, for how long and from what. All of it is
+  yours alone, as your plays are, and goes with the account.
+- **What is kept of what you bring in.** From another service's export
+  (see Bringing in from another service) the app sends the server only
+  the plays and the lists in it: for a play, the song's title, artist
+  and album as the export names them, the service's own ID for the song,
+  when it was played, for how long, how it ended, the offset from UTC
+  and the kind of device, as far as the export says; for a list, its
+  name and the songs, albums or artists in it. The file itself never
+  reaches the server, and nothing else in it does: not the addresses it
+  was listened from, not the account's name there. Imported plays are
+  yours alone, as plays here are, shown to no administrator, and go with
+  the import when you remove it, or with the account.
+- **What is told of what you play.** How often you have played a song, an
+  album or an artist, what your last weeks held, and the look back at a
+  year (see Listening statistics) are worked out from your plays, here
+  and brought in, and answered only to you: no other account can ask for
+  them, and no administrator is shown them. Of all that only a year's
+  summary is kept, once the year has been over two weeks, with whether
+  you have opened it and which playlist you made of it. It goes with the
+  account. The playlist is yours like any other, seen by nobody unless
+  you share it.
 - **What administrators see of people:** each account's name, role, when it
   was made, how many devices are signed in to it and when one was last
   heard from. **They also see which songs failed to fetch or upgrade, by
@@ -286,7 +314,7 @@ under `/api/v1`:
 | `GET /me/albums` | The albums in your library, most recently added first, each with when it was (`added_at`, Unix seconds). |
 | `PUT /me/albums/{id}`, `DELETE /me/albums/{id}` | Put a catalog album in your library, or take it out. The catalog keeps it, and its audio. |
 | `GET /me/songs` | The tracks of the albums in your library, albums most recently added first and each in its order, as favorites list them, with `added_at`. All of them at once, for keeping to list them without the server, with the library's `version` as pages give it. |
-| `GET /me/songs/page?q=&order=&offset=&limit=` | A page of those songs, found and ordered on the server: those with every word of `q` in their title, artist or album, in any case, ordered by `added` (the default, as `GET /me/songs` lists them), `title`, `artist` or `album`, any "The " in front left out, or `plays`: the account's most played first, then the one played last, then those never played, as added. `limit` is 100 unless said, at most 500. Answers `{"items", "offset", "total", "library_total", "version"}`: how many songs match and how many the library has, and a `version` that changes when songs come into the library or leave it, after which a page may have its songs elsewhere. |
+| `GET /me/songs/page?q=&order=&offset=&limit=` | A page of those songs, found and ordered on the server: those with every word of `q` in their title, artist or album, in any case, ordered by `added` (the default, as `GET /me/songs` lists them), `title`, `artist` or `album`, any "The " in front left out, or `plays`: the account's most played first, then the one played last, then those never played, as added; each item then also has its `plays`, which count plays brought in from another service too (see Listening statistics). `limit` is 100 unless said, at most 500. Answers `{"items", "offset", "total", "library_total", "version"}`: how many songs match and how many the library has, and a `version` that changes when songs come into the library or leave it, after which a page may have its songs elsewhere. |
 | `GET /me/artists` | The artists credited on your albums and those you follow, by name, each with how many of your `albums` are theirs and whether you are `following` them. |
 | `PUT /me/artists/{id}`, `DELETE /me/artists/{id}` | Follow a catalog artist, or stop. |
 | `POST /me/artists` | Follow an artist by their MusicBrainz ID, adding them to the catalog from MusicBrainz if it has not got them. Body: `{"musicbrainz_id"}`; answers with their catalog `id`. |
@@ -308,7 +336,7 @@ under `/api/v1`:
 | `GET /catalog/albums/{id}/upgrade`, `POST /catalog/albums/{id}/upgrade` | Which of the album's tracks are waiting for, getting, failed to get or stopped getting better audio, each with its `state`, `error`, `stage` and `finished_at`; ask for every track of it. |
 | `GET /upgrades` | The upgrades the one asking asked for that wait or are under way, and those that ended in the last week: the latest for each track, newest first, at most 100. Each item is the track as favorites list it, with `upgrade`: its `state`, `error`, `stage`, `tried`, `replaced`, `requested_at`, `finished_at` and `can_stop`, as above. Also `available`, as in `GET /capabilities`. |
 | `GET /catalog/tracks/{id}/stream` | The audio of the track's best rendition, or with `?rendition=<id>` of that one (404 if it has gone). Supports `Range`. The `X-Modulo-Rendition` header names the rendition sent. A track with no audio is streamed from a source where the server can, with `X-Modulo-Streamed: true` (see Streaming); 503 `stream_failed` if that fails. `?max_kbps=<n>` sends a rendition well over `n` kbps converted to Opus in WebM (`audio/webm`), at 192 kbps, or 96 where `n` is under 192, saying so in `X-Modulo-Kbps`; see Lower bitrates. The listen streams below take it too. |
-| `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages", "top_songs"}`, the last two for `GET /me/songs/page` and its `order=plays`. |
+| `GET /capabilities` | What the server can do: `{"streaming", "upgrades", "song_pages", "top_songs", "play_details", "imports", "listening", "years"}`, `song_pages` and `top_songs` for `GET /me/songs/page` and its `order=plays`, `play_details` for what `POST /plays` keeps beyond a play's time and length, and its `skips`, `imports` for `/me/imports`, `listening` for the `heard` of a track, an album or an artist and for `/me/listening`, `years` for `/me/years`. |
 | `POST /listen` | The catalog track for a recording, added as a song on its own if the catalog has not got it. Body: `{"musicbrainz_id": "<recording>"}`. Needs no MusicBrainz request for a recording a search just found. |
 | `GET /listen/{recording}/stream` | As `POST /listen`, then the track's audio as `GET /catalog/tracks/{id}/stream` sends it. |
 | `POST /listen/link` | The catalog track for a song of a page at a link (a YouTube Music album, a playlist), added as a song on its own, with its album's cover, if the catalog has none from where it streams; none of the page's other songs. Body: `{"page", "source"}`, as `POST /links/preview` gives them. 400 for a song not on the page. |
@@ -331,8 +359,24 @@ from the music folder has no `musicbrainz_id`.
 | `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`); `levels` counts the same for their levels. |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
 | `GET /recommendations` | What the app's Home shows, in `sections`, each with a `kind` (`jump_back_in`, `new_releases`, `your_artists`, `others_playing`, `similar_artists`, `artists_to_try`), a `title`, `albums`, and for `artists_to_try`, `artists` (`{"musicbrainz_id", "name", "catalog_id"}`). An album has a `catalog_id` if the catalog has it, a `musicbrainz_id` to add it by, and for a new release the day it came out (`released`). Sections with nothing in them are left out. |
-| `POST /plays` | Record plays. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}]}`, with `played_at` in Unix milliseconds, at most 500 at a time. Plays of tracks that are gone are left out, and sending the same play twice records it once. Answers `{"recorded"}`. |
+| `POST /plays` | Record plays, and songs left before they counted as played. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}], "skips": [{"track_id", "started_at", "listened_ms"}]}`, with the times in Unix milliseconds, at most 500 of each at a time; either list may be left out. A play may also say its `utc_offset_min` (the device's offset from UTC then, in minutes, east positive), how it `ended` (`finished`, `skipped` or `stopped`), its `source` (`album`, `playlist`, `collection`, `favorites`, `artist`, `link` or `radio`) and `source_id` (which playlist, artist or link), the `album_id` it was played as part of, and its `party` (`host` or `member`, in a listen party); a skip, its `utc_offset_min`, `source` and `source_id`. Each new play is also marked with the name and kind of the device that sent it. A play sent again, with the same `track_id` and `played_at`, is recorded once, and adds what it says that the first did not: a longer `listened_ms`, how it `ended`, and anything else not said before. So an app reports a play when it counts and again when the song is over. Left out, without refusing the rest: plays and skips of tracks that are gone, and ones dated more than a day ahead or lasting less than nothing. What the server does not know, such as another way to end, is dropped from the play. Answers `{"recorded", "updated", "skips"}`: plays newly recorded, plays already recorded that it said more of, and skips newly recorded. |
 | `GET /plays/recent` | Your most recent plays, newest first, each with the album it is from. Takes `limit` (default 50, at most 500). |
+| `GET /catalog/tracks/{id}/heard` | How often you have played the track: `{"plays", "first_played", "last_played"}`, the times in Unix milliseconds, null for one never played. Plays brought in from another service count with those made here (see Listening statistics). 404 for a track the catalog does not have. |
+| `GET /catalog/albums/{id}/heard` | The same three for the album's tracks together, and `tracks`: `[{"track_id", "plays"}]`, those of them you have played, in the album's order. |
+| `GET /catalog/artists/{id}/heard` | The same three for the songs that credit the artist, and `top`: your five most played of them, most played first, each as favorites list a track, with its `plays`. `top` is empty until you have played five different songs of theirs. |
+| `GET /me/listening?window=&utc_offset_min=` | What you listened to in the last four weeks (`window=4w`, the default) or the last six months (`6m`); 400 for any other. `utc_offset_min` is how far your clock is from UTC now, in minutes, east positive, 0 unless said: it says which day today is, and which day a play that carries no offset of its own was made on. Answers `{"window", "from", "to", "listened_ms", "estimated", "songs", "artists", "bars", "songs_top", "artists_top", "albums_top"}`. `from` and `to` are the first and last of your days it covers, as `YYYY-MM-DD`, `to` being today; `listened_ms` is everything heard, and `estimated` whether some of it is a guess; `songs` and `artists` are how many different ones you played. `bars` has 28, one a day, for `4w`, and 26, one a week, the last ending today, for `6m`: each `{"from", "days", "listened_ms", "plays", "album"}`, with the album most played in it, or null. The three `_top` lists have up to ten each, most played first: a song as `{"plays", "title", "artist", "track", "recording"}` (`track` as favorites list one where the catalog has the song, else null; `recording` its MusicBrainz ID where that is known), an artist as `{"plays", "name", "artist_id", "musicbrainz_id"}`, an album as `{"plays", "title", "artist", "album_id", "release_group"}`. An ID is null where the catalog or MusicBrainz has none; an album with neither of its two has no cover. |
+| `GET /me/listening/days/{day}?days=&utc_offset_min=` | What one of your days held (`days=1`, the default), or the week from it (`days=7`): `{"from", "days", "listened_ms", "estimated", "plays", "albums"}`, with up to six albums, most played first. 400 for a `day` that is not a date written `YYYY-MM-DD`, and for any other `days`. |
+| `GET /me/years?utc_offset_min=` | The years you can look back at, newest first: `{"items": [{"year", "seen"}]}`. A year runs from 1 December to 30 November by your own days, 2027 from 1 December 2026, and a play in December belongs to the next year. Each listed is over by your clock, which it is from its 1 December, and has at least 20 plays; `seen` says whether you have opened it. |
+| `GET /me/years/{year}?utc_offset_min=` | A look back at one of them (see Listening statistics). 404 until the year is over, on its 1 December by your clock, or where it has fewer than 20 plays. Answers `{"year", "total", "calendar", "streak", "top_song", "songs", "artists", "albums", "top_album_through", "months", "clock", "weekdays", "biggest_day", "new", "how", "playlist"}`, with songs, artists and albums as `GET /me/listening` gives them. `total` is `{"listened_ms", "estimated", "plays", "songs", "artists", "days", "days_in_year"}`, `days` being the days with music and `days_in_year` 365, or 366 for a year with a 29 February in it. `calendar` is a digit for each day of the year, from its 1 December: 0 for a day with nothing, 1 to 4 by how much was heard, the fullest day 4. `streak` is the longest run of days with music, `{"days", "from", "to"}`, if it is three or more. `top_song` is `{"song", "first_played", "months", "peak_month"}`: the song most played, when you first played it, its plays in each of the year's twelve months, and the month with the most by the calendar's number, January being 1 and December 12. Every twelve months here begin with the December before, then January to November. `songs`, `artists` (each also with its `listened_ms`) and `albums` have up to five each. `top_album_through` is how many times the most played album was played from its first track to its last. `months` has those twelve as `{"listened_ms", "album"}`; `clock`, the plays begun in each of the 24 hours of your day; `weekdays`, the time listened on each, Monday first. `biggest_day` is `{"day", "listened_ms", "plays", "first", "last", "blocks", "albums"}`: `first` and `last` are `{"title", "at"}`, `blocks` the stretches of listening as `{"from_min", "to_min", "album"}` in minutes of that day, past 1440 where one ran on after midnight, and `albums` up to three. `new` is `{"artists", "songs", "stuck", "also"}`: how many artists and songs you first played that year, having played neither before its 1 December, the new artist you played most as `{"artist", "first_played", "months"}`, and up to four more. `how` is `{"sources", "platforms", "party_ms"}`: what the plays were played from, `[{"source", "share"}]`, and on, `[{"platform", "share"}]` with `phone`, `computer`, `tablet`, `web` or `other`, each share in hundredths of the plays that say, summing to 100, largest first; and the time heard in listen parties. `playlist` is `{"songs", "duration_ms", "playlist_id"}`: what the year's playlist holds, and the one made of it while that exists. Null where the plays cannot tell: `streak`, `top_song`, `top_album_through`, `biggest_day`, `new` (nothing was played before the year), `how` (no play of the year says) and `new`'s `stuck`. |
+| `PUT /me/years/{year}/seen` | Say you have opened it: 204. 404 for a year that is not over. |
+| `POST /me/years/{year}/playlist` | Make the year's playlist, "Your 2027", or "Your 2027 (2)" where you have one of that name: up to 50 of the songs you played most that year that the catalog has, in the order you first played each in it. Answers `{"playlist"}`, as `GET /playlists` lists one. Asked again, it answers the one already made, while you still have it. 404 as the year's summary is. |
+| `POST /me/imports` | Begin bringing in an export of another service's (see Bringing in from another service). Body: `{"service"}`, one of `spotify`, `apple_music` and `youtube_music`; 400 for any other. Answers `{"id"}`. What follows is sent to it in pieces, each body under 2 MB. |
+| `POST /me/imports/{id}/plays` | Plays made there. Body: `{"plays": [...]}`, at most 1,000 at a time, each `{"at", "listened_ms", "ended", "utc_offset_min", "platform", "title", "artist", "album", "ext_id", "duration_ms"}`: `at` is when it began, in Unix milliseconds; `ext_id` the service's own ID for the song, a Spotify URI or a YouTube video's ID; `duration_ms` the song's own length; `ended` is `finished`, `skipped` or `stopped`; each of them `null` where the export does not say. Answers `{"taken"}`, the plays newly kept: a play sent twice (the same song at the same `at`) is kept once, across imports of the same service too, and one that names no song is left out. 409 `import_finished` once `finish` was sent. |
+| `POST /me/imports/{id}/lists` | Pieces of the lists in it. Body: `{"lists": [{"key", "kind", "name", "from", "items"}]}`, at most 2,000 items a request over all its pieces. `kind` is `playlist`, `liked`, `albums` or `artists` (400 for any other); `key` names the list within its import, and a later piece with the same key goes on with it from the place `from`; `name` is a playlist's. Each item is `{"title", "artist", "album", "ext_id", "duration_ms", "added_at"}`: a song, or an album by its `title` and `artist`, or an artist by `artist` alone; `added_at` when it was added there, in Unix milliseconds. A song of YouTube Music's may have its `ext_id` alone. Answers `{"taken"}`, the items newly kept: a piece sent twice changes nothing. 409 `import_finished` as above. |
+| `POST /me/imports/{id}/finish` | Say it is all here: 204. Its lists are made once their songs are found. Doing it twice changes nothing. |
+| `GET /me/imports` | Your imports, newest first, each `{"id", "service", "created_at", "state", "plays", "first_play", "last_play", "songs", "lists"}`. `state` is `receiving` until `finish`, `matching` while songs are looked for or lists are still to be made, then `done`. `songs` is `{"found", "waiting", "missing"}`, counting the distinct songs its plays and lists name. Each of `lists` is `{"id", "kind", "name", "items", "found", "waiting", "missing", "playlist_id", "made"}`: for a list of songs, `found` are those the catalog now has; `playlist_id` is the playlist it made, while that exists; `made` says whether what it makes has been made. There is nothing pushed: ask again to see it go on. |
+| `GET /me/imports/{id}/missing` | What was not found, as `{"items": [{"title", "artist", "album"}]}`: of one list with `?list=<its id>`, in its order, or of all the songs the import names. Takes `limit` (default 200, at most 1,000). A song known only by its ID has that as its `title`. |
+| `DELETE /me/imports/{id}` | Remove an import: its plays and its record of its lists. 204. What it made, playlists, favorites, library albums and follows, stays. |
 | `GET /favorites` | Your favorite tracks, newest first, each with the album it is from. |
 | `PUT /favorites/{track_id}`, `DELETE /favorites/{track_id}` | Make a track a favorite, or no longer one. Doing either twice changes nothing more. |
 | `GET /playlists`, `POST /playlists` | Your playlists by name, then those shared with you; make one. Body: `{"name"}`. Each says its `owner`, whether it `is_owner` and whether you `can_edit` it, and has the `covers` it is pictured by: those of its first four albums, each once, in playing order, as `{"album"}` (a catalog album's ID) or, for a song on no album of the catalog, `{"release_group"}` (MusicBrainz's). Every answer that gives a playlist gives its covers. |
@@ -790,6 +834,169 @@ read nowhere:
 A link works at the public address or at any address of this server's. One
 that has ended says so; one that works on no server here and is not at
 this server's address is taken for another server's, and said to be.
+
+### Bringing in from another service
+
+What a person played and kept on Spotify, Apple Music or YouTube Music can
+be brought in from the export that service gives them (`/me/imports`
+above). The app reads the export on the device and sends the server only
+its plays and its lists, in pieces. The file itself never reaches the
+server.
+
+- **Google's Takeout writes the history as a web page** unless it is asked
+  for JSON. The app reads either. The page says when in words ("Dec 10,
+  2026, 8:35:47 PM EST"), which it reads in English and for zones named
+  unambiguously or as `GMT+10:30`; a page in another form is refused, with
+  word to export the history as JSON. Only records headed "YouTube Music"
+  are plays. Ordinary YouTube's are not, though they name a video that a
+  playlist holds by its ID alone.
+- **Takeout's playlists are every YouTube playlist, not only those of
+  music.** A video is YouTube Music's if it was played there, is among the
+  library's songs, or comes from one of YouTube's own channels for an
+  artist's songs ("Artist - Topic"). A playlist with no such video is left
+  out, and the app says which; one with any is brought in whole. "Liked
+  videos", which is everything liked on YouTube, keeps only its songs.
+  "Watch later" is never brought in. An export with no history and no
+  library songs has nothing to tell by, and its playlists are all kept.
+- **Plays there are kept apart from plays here**, each on the song as the
+  export names it, never among the plays `POST /plays` records. Nothing
+  that goes by plays reads them: not what is popular here, not
+  recommendations, not radio, not which audio is kept, not what holds a
+  song in the catalog. Only the person's own listening statistics count
+  them (see Listening statistics). A play of a song nobody can find is
+  kept all the same, so the hours and days of an import are whole. The
+  same play brought in twice is kept once.
+- **The songs named are found in the background**, one at a time, and what
+  was left undone when the server stopped is gone on with when it starts.
+  MusicBrainz is asked at half the pace it may be, so that searches stay
+  quick: from musicbrainz.org, a song every two seconds, which for ten
+  thousand songs is about five and a half hours. For each song the catalog
+  comes first (a YouTube video it already has as that very video, then a
+  song of that title by that artist), then MusicBrainz, asked for the
+  title and the artist each in its own field.
+- **A song is taken for the one named only when it surely is.** Its title
+  is the same once notes of its pressing ("Remastered 2011", "Explicit")
+  are left out; it is credited to the artist named; it is the same take, a
+  live version never the studio one; and it is as long, where both
+  lengths are known. Nothing is guessed: a song that fails any of these
+  is left unfound.
+- **A song only plays name** is given its MusicBrainz recording and no
+  more. The catalog gains nothing by it; it is the catalog's song whenever
+  the catalog has that recording.
+- **A song a list names** is to go on a playlist or among the favorites,
+  where a wrong song is heard, so more must agree: where the export names
+  its album, the recording must be on a release of that name, or be as
+  long as the export says the song is. One found is brought into the
+  catalog as a song on its own. One MusicBrainz lacks is looked for on
+  YouTube Music, where the server asks it directly (see Asking YouTube
+  Music directly), and taken only with the same title by the same artist.
+- **YouTube Music's own lists need no finding**: each song there is a
+  video, and is brought in as that video, as a song from a link is. One
+  the export gives only the ID of takes its names from elsewhere in the
+  export, or failing that from its page, which needs yt-dlp.
+- **A list is made once the import is all here and every song of it is
+  settled**, whole and in order, never half-made. A playlist gets each
+  song found, added when the export says it was, and is named "Name (2)"
+  where the name is taken. Liked songs become favorites, each from when
+  it was liked. Saved albums go into the library as they are found.
+  Artists are followed only where a song or an album found for the same
+  import credits an artist of that name: a name alone is many artists'.
+  What was not found is left out, and `GET /me/imports/{id}/missing`
+  lists it.
+- **A favorite made this way has no audio fetched for it**, as hearting a
+  song does: thousands at once would hold up everything else asked for.
+  It gets its copy when it is first played.
+- **Bringing the same export in again makes nothing twice.** Its plays
+  are kept once; a playlist an earlier import of the same service made
+  from a list of that name gets only the songs it lacks, at its end.
+- **Removing an import** removes its plays and its record. What it made
+  is the person's own, and stays.
+- An import the app began and never finished sending is taken as it is
+  after a day.
+
+### Listening statistics
+
+The server tells each person what they have listened to: how often a
+song, an album or an artist (`.../heard` above), what the last four weeks
+or the last six months held (`GET /me/listening`), and, once a year is
+over, a look back at it (`/me/years`). All of it is worked out from that
+person's own plays, for them alone.
+
+- **Day to day, only stretches ending today are counted.** A year is
+  counted up nowhere but in its summary, so nothing seen through the year
+  tells what the look back at it will say.
+- **Plays brought in from another service count with plays here** (see
+  Bringing in from another service). A play here is one the app recorded
+  with `POST /plays`, which it does once half the song or four minutes of
+  it has been heard. A play from elsewhere counts when as much of it was
+  heard: half the song, by the length its export gives or else the
+  catalog's, or four minutes if that is less; thirty seconds where nobody
+  knows the song's length. One from an export that does not say how long
+  it was heard, as YouTube Music's does not, counts.
+- **One song is one song wherever it was played.** A play elsewhere is a
+  play of the catalog's song when its song was brought into the catalog,
+  or is the same MusicBrainz recording as one there. A song the catalog
+  does not have is told by its recording, and one nobody found, by its
+  title and artist as the export names them. It is counted and listed all
+  the same, without a cover.
+- **Time listened is everything heard**: plays, songs left before they
+  counted, and plays elsewhere too short to count. A play from an export
+  that does not say how long it lasted is taken to have lasted until the
+  next play of that export began: at most the song's length, and where
+  that is not known, four minutes. Whatever such a guess went into says
+  `estimated`.
+- **Days and hours are the listener's own.** Each play is put on the day
+  and hour it was by the clock it was made on, from the offset from UTC
+  kept with it. A play that has none, an older one or one from an export
+  that gives none, goes by the offset the request gives
+  (`utc_offset_min`). There are no time zones in it, only offsets: a play
+  made on a trip is on the day it was there.
+- **An album for each play.** The album the app said it was played as part
+  of; else the album the song is on, or the album MusicBrainz says a song
+  on its own comes from. For a play elsewhere of a song the catalog does
+  not have, the album the export names, which has no cover.
+- **A song counts toward the first artist it credits** in the lists of the
+  Listening page and the year. `GET /catalog/artists/{id}/heard` counts
+  every song that credits the artist anywhere.
+- **A year runs from 1 December to 30 November**, by the listener's own
+  days: 2027 is 1 December 2026 to 30 November 2027, and a play in December
+  belongs to the next year. A year is over, and its look back ready, on its
+  1 December. So the look back arrives in December and nothing is left out
+  of it: a calendar year looked back at in December would be told without
+  its last month. Its months are told in its own order, the December before
+  first, and it has 365 days, or 366 with a 29 February in it.
+- **A year can be looked back at** once it is over by the listener's clock,
+  from its 1 December, and has at least 20 plays. Its summary tells the
+  time listened and on how many days, with every day of the year by how
+  much was heard; the longest run of days; the song played most, month by
+  month; the top songs, artists and albums, and how often the top album was
+  played right through; each month's time and album; the hours of the day
+  and days of the week; the biggest day, stretch by stretch; what was new
+  that year, and the new artist that stuck; and what the music was played
+  from and on. A part the plays cannot tell is left out: what was new needs
+  something played before the year's 1 December, and how it was played
+  needs plays that say.
+- **A year's summary is kept as made.** Until the year has been over 14
+  days, through 14 December, it is worked out afresh each time, so plays
+  made offline at the year's end and sent late still land in it. From 15
+  December it is kept: a play sent later, or a song renamed or gone from
+  the catalog, does not change what the year was. The songs in it are still
+  given as the catalog has them now, so they can be played. It is made
+  again only when what was brought in from another service for that year
+  changes: an import with plays in the year arrives or is removed, or more
+  of its songs are found. Having opened it, and the playlist made of it,
+  stay through that.
+- **The year's playlist** is made when asked for and once: up to 50 of the
+  year's most played songs that the catalog has, in the order each was
+  first played in the year. It is a playlist of the person's like any
+  other, to rename, change, share or delete; after it is deleted, another
+  can be made.
+- **What a play was played on** is told as `phone`, `computer`, `tablet`,
+  `web` or `other`, from the kind of device the app wrote on the play
+  (`windows/laptop`, `web/android/phone`) or the export's name for it
+  (`Android OS`, `web_player`).
+- **Nothing else goes by any of this.** What is popular here,
+  recommendations and radio read the plays made here alone, as before.
 
 ### Refreshing an album
 
@@ -1933,6 +2140,29 @@ into Search is read rather than searched for, and what the page has is
 shown, its cover, name, artist and songs, with "Add to your library". The
 library's "+" has "Add from a link" too.
 
+What you had on Spotify, Apple Music or YouTube Music comes in from the
+export that service gives you (see Bringing in from another service), on
+the page "Bring in from elsewhere": in the account menu, and under the
+library's "+" on a desktop with the sidebar unfolded, where the server can
+do it. "How to get one" says, for each service, what to ask it
+for and where; the address is copied when pressed, since the app opens
+nothing outside itself.
+
+- "Choose an export" takes the zip the service sent, or files from it.
+  The app reads them on the device and says whose export it is and what is
+  in it: playlists, liked songs, albums, artists and plays, each with how
+  many and a tick. Only what is ticked is sent, in pieces; the file itself
+  never leaves the device. Sending that stops part way goes on from there
+  with "Try again".
+- Everything brought in is listed under "Brought in", newest first. While
+  the server finds its songs, each list says how far along it is; the page
+  asks again every five seconds. Once done, an import is one line: when,
+  what it brought, and how much was not found. It opens to its lists, each
+  with how many were found; a list with some not found opens to them by
+  name, each with "Find", which searches for it.
+- "Remove" takes away an import's plays and its record. The playlists,
+  favorites, albums and follows it made stay.
+
 Before a song tapped in Search, or on an album looked at, starts, the
 server makes sure it can be played (`GET /listen/{recording}/ready`). A
 song nothing on YouTube Music matches says so, and whatever is playing
@@ -1989,6 +2219,105 @@ with a tick if it is in your library, or else as adding it would bring it
 in, as in Search. An artist opens their page. Recently added comes from the
 copy of your library on the device, and the rest is what the server last
 said, so Home shows offline too. Pull down to refresh it.
+
+### What you listened to
+
+Where the server counts what you played (see Listening statistics, under
+the server), the app says how often, where a thing is already named:
+
+- **An album's page** has a line under its details: "318 plays · last
+  played yesterday". In a window, from 900 wide, its songs have a **Plays**
+  column, each song's own count in gray, empty for one never played. On a
+  phone the rows are as they were.
+- **A song** says "92 plays · first heard 14 Nov" under its credits where
+  it plays: in the Now playing panel, and in the full player on a desktop.
+  On a phone, a song's menu is headed with its cover and "92 plays · last
+  played yesterday".
+- **Songs**, in the Library, ordered **Most played**: a Plays column in a
+  wide window, and on a phone "· 92 plays" on each song's second line.
+- **An artist's page** says "652 plays · since Nov 2026", and once you
+  have played five of their songs it has **Your most played**: five of
+  them, each with how often, beside Popular here in a wide window. On a
+  phone the two lists share one place, under chips **Popular here** and
+  **Yours**.
+
+Nothing is said of what was never played. A day is "today", "yesterday",
+then "3 Dec", with the year once it is another.
+
+**Listening**, a page like Upgrades, is in the account menu: what you
+listened to over the last **4 weeks** or the last **6 months**, by the
+switch at its top. Under how much that was ("48 h · 412 songs · 58
+artists") is a bar for each day, as tall as you listened on it and in the
+color of the album you played most, with the day's letter under it and the
+date under each Monday. One bar is opened, today's at first; pressing
+another opens that one instead, under the bars: the day, how long and how
+many songs ("Friday 13 August", "3 h 6 min · 44 songs"), and its albums
+with how often each was played. Over six months the bars are weeks, and a
+week opens the same way. Beside the days in a wide window, and under them
+on a phone, chips **Songs**, **Artists** and **Albums** choose one list of
+the most played, eight of them on a desktop and five on a phone. Then
+**Recently played**, each song with how long ago. A song the catalog has
+plays when pressed, with its menu as elsewhere, and an album or an artist
+opens; what the catalog has not got is only named. Time the server partly
+guessed, as for plays brought in from a service that does not say how long
+each lasted, is said with "about". A stretch with nothing in it says
+"Nothing played in the last 4 weeks." Where the server can bring things
+in, **Bring in history from elsewhere** at the foot of the page opens that
+page.
+
+With a server that does not count plays this way, none of it shows.
+
+### Your year
+
+Where the server looks back at years (see Listening statistics), a year
+that is over can be looked back at as a story: cards over the whole window,
+one at a time. A year runs from 1 December to 30 November and its story is
+ready on its 1 December, so "Your 2027" arrives on 1 December 2027 and
+tells everything from December 2026 to November 2027: nothing is left out
+of it, and it comes in December.
+
+On Home, the year just over has one wide row at the top until you open it:
+"Your 2027", "A look back at your year", a fan of its covers and an arrow,
+with "Ready today" over it on 1 December. Once opened, it is the first of
+Home's shortcuts for the rest of that December, and from January it has left
+Home. The Listening page has every year under **Years**, after Recently
+played: a tile for each, the year over four of its covers, with "612 hours ·
+50 songs" under its name. A year brought in from another service is there as
+soon as its plays are; only the year just over is ever on Home.
+
+The story opens as the full player does, and closes by the same arrow, by
+Esc, or by going back. What is playing plays on. It has up to twelve cards,
+each over a color of its own, with a tick for each along the top: the year,
+with the months it runs over ("December 2026 to November 2027, everything
+you played."); how long you listened, with every day of the year lit where
+there was music, the longest run of days in white and the fullest day
+ringed; the song you played most, with when you first heard it and its plays
+month by month; your top five songs; your top artist and the next four; your
+top album, with how often you played it start to finish, and the next four;
+the album of each month; the hours of the day round a ring, and the days of
+the week; the day you listened most, from its first song to its last; what
+was new to you, with the new artist you played most; what you played from,
+and on what; and the year's playlist. A card the server could not fill is
+left out, as most are for a year brought in from a service that says little,
+and the ticks count those that are left. Months are in the year's own order
+wherever they are shown, December first. Time that is partly a guess says
+"about". An album or an artist the catalog has not got has a plain tile with
+its name where its picture would be.
+
+On a phone, tap the right two thirds of the screen for the next card and
+the left third for the one before, and hold a finger down to stop it. In a
+wide window the cards are in two parts side by side: the arrow keys, a
+click, or the round buttons at the sides move through them, Space stops it
+and sets it going, and Esc leaves. Left alone, a card gives way to the next
+after eight seconds; where the device asks for less motion, it waits for
+you.
+
+The last card is the year's playlist: up to 50 of the songs you played
+most, in the order they arrived. **Save as a playlist** makes it, "Your
+2027", among your playlists, and then says **Saved**, with **Open** beside
+it; **Play it** makes it if need be and plays it.
+
+With a server that does not look back at years, none of it shows.
 
 ### Better audio
 
@@ -2171,8 +2500,19 @@ library instead.
   elsewhere, the app signs out.
 - A track counts as played once half of it, or four minutes, has been
   heard, not counting what was skipped by seeking; tracks under 30 seconds
-  never count. Plays are sent to the server for recommendations, and wait
-  on the device while it is out of reach.
+  never count. A play is dated from when the song is first heard, not
+  from when it was queued, and a song on repeat counts each time it comes
+  round. Plays are sent to the server for recommendations, and wait on
+  the device while it is out of reach.
+- The server hears of a play when it counts, and again when the song ends
+  or is left, or playing pauses after ten more seconds of it: with how
+  much was heard in all, and whether it ran to its end, was left for
+  another song, or stopped. A song left after two seconds or more, before
+  it counted, is sent as a skip. If the app is closed while a song plays,
+  the server keeps what it was last told. A server too old to keep these
+  is told of each play once, as before.
+- One play the server refuses no longer costs the others sent with it:
+  the app sends them again one by one.
 - Plays and favorite changes still waiting belong to the account that made
   them. Signing out gives them a last try of up to three seconds; whatever
   is left stays on the device and is sent when the same account signs in

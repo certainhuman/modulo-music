@@ -466,8 +466,147 @@ void main() {
           'track_id': 'a',
           'played_at': now.millisecondsSinceEpoch,
           'listened_ms': 90000,
+          'utc_offset_min': 0,
+          'source': 'album',
+          'album_id': 'album',
         },
       ]);
+    });
+
+    test('a play is dated from when the song is first heard', () async {
+      await startThreeMinuteTrack();
+      // Left waiting a night before it plays.
+      now = now.add(const Duration(hours: 9));
+
+      await listen(90);
+      await settle();
+
+      expect(server.plays.single['played_at'], now.millisecondsSinceEpoch);
+    });
+
+    test('a play is told again when the song is left, with how much was '
+        'heard', () async {
+      await startThreeMinuteTrack();
+      await listen(100);
+      await controller().next();
+      await settle();
+
+      expect(server.plays, hasLength(2));
+      expect(server.plays.last, {
+        'track_id': 'a',
+        'played_at': now.millisecondsSinceEpoch,
+        'listened_ms': 100000,
+        'utc_offset_min': 0,
+        'source': 'album',
+        'album_id': 'album',
+        'ended': 'skipped',
+      });
+    });
+
+    test('a song heard to its end is said to have finished', () async {
+      await startThreeMinuteTrack();
+      await listen(179);
+      await controller().next();
+      await settle();
+
+      expect(server.plays.last['ended'], 'finished');
+      expect(server.plays.last['listened_ms'], 179000);
+    });
+
+    test('pausing tells how much more was heard, in case it never plays '
+        'on', () async {
+      await startThreeMinuteTrack();
+      await listen(120);
+      await controller().pause();
+      await settle();
+
+      expect(server.plays, hasLength(2));
+      expect(server.plays.last['listened_ms'], 120000);
+      expect(server.plays.last.containsKey('ended'), isFalse);
+
+      // Nothing more was heard: nothing more is told.
+      await controller().resume();
+      await controller().pause();
+      await settle();
+      expect(server.plays, hasLength(2));
+    });
+
+    test('a song left early is told of as left, not as a play', () async {
+      await startThreeMinuteTrack();
+      await listen(20);
+      await controller().next();
+      await settle();
+
+      expect(server.plays, isEmpty);
+      expect(server.skips, [
+        {
+          'track_id': 'a',
+          'started_at': now.millisecondsSinceEpoch,
+          'listened_ms': 20000,
+          'utc_offset_min': 0,
+          'source': 'album',
+        },
+      ]);
+    });
+
+    test('a song passed over is not told of at all', () async {
+      await startThreeMinuteTrack();
+      await listen(1);
+      await controller().next();
+      await settle();
+
+      expect(server.plays, isEmpty);
+      expect(server.skips, isEmpty);
+    });
+
+    test('a song on repeat counts each time it comes round', () async {
+      await startThreeMinuteTrack();
+      await listen(179);
+      final first = now;
+      now = now.add(const Duration(minutes: 3));
+      // The engine starts the same song over, at the same place in the
+      // queue.
+      engine.reportPosition(Duration.zero);
+      await settle();
+      await listen(90);
+      await settle();
+
+      expect(
+        [
+          for (final play in server.plays)
+            (play['played_at'], play['listened_ms'], play['ended']),
+        ],
+        [
+          (first.millisecondsSinceEpoch, 90000, null),
+          (first.millisecondsSinceEpoch, 179000, 'finished'),
+          (now.millisecondsSinceEpoch, 90000, null),
+        ],
+      );
+    });
+
+    test('seeking back to the start is not the song coming round', () async {
+      await startThreeMinuteTrack();
+      await listen(179);
+      await controller().seek(Duration.zero);
+      await listen(30);
+      await settle();
+
+      expect(server.plays, hasLength(1));
+    });
+
+    test('a server that keeps only the play is told nothing more', () async {
+      server.playDetailsAvailable = false;
+      await startThreeMinuteTrack();
+      await listen(100);
+      await controller().next();
+      await settle();
+      await listen(20);
+      await controller().next();
+      await settle();
+
+      expect(server.plays, hasLength(1));
+      expect(server.skips, isEmpty);
+      expect(await container.read(outboxProvider.future), isEmpty);
     });
 
     test('seeking ahead is not listening', () async {
@@ -501,7 +640,11 @@ void main() {
       await listen(90);
       await settle();
 
-      expect([for (final play in server.plays) play['track_id']], ['a', 'b']);
+      // The first is told twice: as it counted, and as it was left.
+      expect(
+        [for (final play in server.plays) play['track_id']],
+        ['a', 'a', 'b'],
+      );
       expect(server.plays.last['played_at'], now.millisecondsSinceEpoch);
     });
 

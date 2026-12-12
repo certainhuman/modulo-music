@@ -245,6 +245,19 @@ pub struct Capabilities {
     /// Whether those pages can be ordered by how often the account played
     /// each song, `order=plays`.
     top_songs: bool,
+    /// Whether `POST /plays` keeps more of a play than when it was and how
+    /// long: how it ended, what it was played from and the rest, a play
+    /// sent again to say more of it, and `skips`.
+    play_details: bool,
+    /// Whether what a person played and kept on another service can be
+    /// brought in, under `/me/imports`.
+    imports: bool,
+    /// Whether the server says how often the asker has played a song, an
+    /// album or an artist (`.../heard`), and what the last weeks held
+    /// (`GET /me/listening`).
+    listening: bool,
+    /// Whether a year can be looked back at, under `/me/years`.
+    years: bool,
 }
 
 pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
@@ -256,5 +269,9 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
             .is_some_and(|fetcher| fetcher.can_upgrade()),
         song_pages: true,
         top_songs: true,
+        play_details: true,
+        imports: true,
+        listening: true,
+        years: true,
     })
 }

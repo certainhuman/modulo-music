@@ -25,6 +25,7 @@ export 'package:modulo/playback/playback_engine.dart' show Repeat;
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/social/party.dart';
 import 'package:modulo/system/system_media_session.dart';
 
 /// What [QueueItem.playedFrom] says of a song played from its own album,
@@ -526,11 +527,28 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// that played through, not jumps made by seeking.
   Duration _listened = Duration.zero;
 
-  /// When the current track began playing.
+  /// When the current track was first heard: `null` until it sounds, so
+  /// one waiting paused is not dated from when it was queued.
   DateTime? _startedAt;
 
   /// Whether the current track's play has been recorded.
   bool _counted = false;
+
+  /// The song being listened to, its length as last known, and how far
+  /// into it was last heard: what is told of it once it is left, when the
+  /// queue has already moved on.
+  QueueItem? _heardItem;
+  Duration? _heardLength;
+  Duration _reached = Duration.zero;
+
+  /// How much of the play the server has been told of, and whether it has
+  /// been told how it ended.
+  Duration _told = Duration.zero;
+  bool _toldEnded = false;
+
+  /// Whether the engine is being asked to seek: where it says it is may
+  /// already be where it was sent.
+  bool _seeking = false;
 
   /// The failures that are over as soon as it plays.
   static const _heldBackBy = {PlaybackBlocked.message, Refused.message};
@@ -558,6 +576,8 @@ class PlaybackController extends Notifier<PlaybackState> {
           playing: playing,
           clearError: playing && _heldBackBy.contains(_local.error),
         );
+        // In case it never plays on.
+        if (!playing) _tellMore();
       }),
       _engine.duration.listen((duration) {
         _local = _local.copyWith(duration: duration);
@@ -1839,6 +1859,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Stops playing and empties the queue, as when signing out.
   Future<void> stop() async {
     controlThisDevice();
+    _endListening(stopped: true);
     _stopWaiting();
     await _engine.stop();
     _position = Duration.zero;
@@ -1989,7 +2010,12 @@ class PlaybackController extends Notifier<PlaybackState> {
       ref.invalidate(playbackPositionProvider);
       return;
     }
-    await _engine.seek(position);
+    _seeking = true;
+    try {
+      await _engine.seek(position);
+    } finally {
+      _seeking = false;
+    }
     _position = position;
     _publish(positionJumped: true);
     // A song that could not be added as it started is tried again.
@@ -2551,12 +2577,145 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// heard, whichever comes first.
   static const enoughToCount = Duration(minutes: 4);
 
+  /// A song left after less than this of it was heard is not told of: it
+  /// was passed over, not listened to.
+  static const leastSkipped = Duration(seconds: 2);
+
+  /// How much more of a play must have been heard for the server to be
+  /// told again while it may yet play on.
+  static const _worthTelling = Duration(seconds: 10);
+
+  /// A song heard to within this of its end ran to its end.
+  static const _nearlyAll = Duration(seconds: 3);
+
+  /// Begins a listen to the current song, telling what became of the one
+  /// before.
   void _startListening() {
+    _endListening();
     _listened = Duration.zero;
-    _startedAt = ref.read(clockProvider)();
+    _startedAt = null;
     _counted = false;
     _reachedEnd = false;
     _lostTouch = false;
+    _reached = Duration.zero;
+    _told = Duration.zero;
+    _toldEnded = false;
+  }
+
+  /// Whether what was heard reached the song's end.
+  bool get _ranOut {
+    final length = _heardLength;
+    return length != null && _reached >= length - _nearlyAll;
+  }
+
+  /// Whether going from [from] to [to] was the song starting over from its
+  /// end, as one on repeat does, and not a seek back to its start.
+  bool _startedOver({required Duration from, required Duration to}) {
+    final length = _heardLength;
+    return !_seeking &&
+        length != null &&
+        length > _nearlyAll * 2 &&
+        to < _nearlyAll &&
+        from >= length - _nearlyAll;
+  }
+
+  /// Tells the server what became of the song that was being listened to:
+  /// of its play, how it ended and how much was heard in all, or, of one
+  /// left before it counted, that it was.
+  void _endListening({bool stopped = false}) {
+    final item = _heardItem;
+    final startedAt = _startedAt;
+    _heardItem = null;
+    // Never heard, or not in the catalog yet to count it against.
+    if (item == null || startedAt == null || item.isUpcoming) return;
+    final finished = _ranOut;
+    if (_counted) {
+      if (_toldEnded) return;
+      _tell(
+        item,
+        startedAt,
+        again: true,
+        ended: finished
+            ? PlayReport.finished
+            : stopped
+            ? PlayReport.stopped
+            : PlayReport.skipped,
+      );
+      return;
+    }
+    final length = _heardLength;
+    if (finished || _listened < leastSkipped) return;
+    if (length != null && length < shortestCounted) return;
+    unawaited(
+      ref
+          .read(outboxProvider.notifier)
+          .add(
+            SkipReport(
+              trackId: item.track.id,
+              startedAt: startedAt.toUtc(),
+              listened: _listened,
+              heard: _heardOf(item, startedAt),
+            ),
+          ),
+    );
+  }
+
+  /// Tells the server more of a play it knows of, when enough more has
+  /// been heard: as playing pauses, since it may never go on.
+  void _tellMore() {
+    final item = _heardItem;
+    final startedAt = _startedAt;
+    if (item == null || startedAt == null || !_counted || _toldEnded) return;
+    if (_listened - _told < _worthTelling) return;
+    _tell(
+      item,
+      startedAt,
+      again: true,
+      ended: _ranOut ? PlayReport.finished : null,
+    );
+  }
+
+  /// Puts the play of [item] as it stands in the outbox.
+  void _tell(
+    QueueItem item,
+    DateTime startedAt, {
+    required bool again,
+    String? ended,
+  }) {
+    _told = _listened;
+    _toldEnded = ended != null;
+    final party = ref.read(partyProvider);
+    unawaited(
+      ref
+          .read(outboxProvider.notifier)
+          .add(
+            PlayReport(
+              trackId: item.track.id,
+              playedAt: startedAt.toUtc(),
+              listened: _listened,
+              heard: _heardOf(item, startedAt),
+              ended: ended,
+              albumId: item.albumId,
+              party: party.party == null
+                  ? null
+                  : party.hosting
+                  ? 'host'
+                  : 'member',
+              again: again,
+            ),
+          ),
+    );
+  }
+
+  /// Where and from what [item] was heard, begun at [startedAt].
+  static Heard _heardOf(QueueItem item, DateTime startedAt) {
+    final from = item.fromRadio ? 'radio' : item.playedFrom;
+    final cut = from?.indexOf(':') ?? -1;
+    return Heard(
+      utcOffset: startedAt.timeZoneOffset,
+      source: cut < 0 ? from : from!.substring(0, cut),
+      sourceId: cut < 0 ? null : from!.substring(cut + 1),
+    );
   }
 
   /// Notes a new position. Time that passed while playing counts as heard;
@@ -2582,12 +2741,24 @@ class PlaybackController extends Notifier<PlaybackState> {
       _local = local.copyWith(clearError: true);
     }
     final step = position - _position;
+    // The same song again from its start is another listen.
+    if (local.playing && _startedOver(from: _position, to: position)) {
+      _startListening();
+    }
     _position = position;
     _keepGoingNearTheEnd(position);
     _skipSilence(position);
     if (!local.playing || step <= Duration.zero) return;
     if (step > const Duration(seconds: 2)) return;
+    final current = local.current;
+    if (current == null) return;
+    _startedAt ??= ref.read(clockProvider)();
     _listened += step;
+    _reached = position;
+    _heardItem = current;
+    _heardLength = local.duration > Duration.zero
+        ? local.duration
+        : current.track.duration;
     _countIfHeardEnough();
   }
 
@@ -2673,17 +2844,7 @@ class PlaybackController extends Notifier<PlaybackState> {
         : length ~/ 2;
     if (_listened < enough) return;
     _counted = true;
-    unawaited(
-      ref
-          .read(outboxProvider.notifier)
-          .add(
-            PlayReport(
-              trackId: current.track.id,
-              playedAt: startedAt.toUtc(),
-              listened: _listened,
-            ),
-          ),
-    );
+    _tell(current, startedAt, again: false);
   }
 
   /// The rendition that plays for [track]: the one saved or kept on this

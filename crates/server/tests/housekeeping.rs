@@ -225,6 +225,109 @@ async fn a_song_played_keeps_its_whole_album() {
 }
 
 #[tokio::test]
+async fn a_song_only_skipped_goes_and_its_skips_with_it() {
+    let s = setup().await;
+    let (album, songs) = s.album("Skipped Past", 2, s.long_ago()).await;
+    sqlx::query(
+        "INSERT INTO skip (id, account_id, track_id, started_at, listened_ms)
+         VALUES (?, ?, ?, 1000, 4000)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(s.admin().await)
+    .bind(songs[0])
+    .execute(s.db())
+    .await
+    .unwrap();
+
+    s.run().await;
+
+    assert!(!s.exists("album", album).await);
+    assert!(!s.exists("track", songs[0]).await);
+    assert_eq!(s.count("SELECT COUNT(*) FROM skip").await, 0);
+}
+
+#[tokio::test]
+async fn a_song_an_imported_list_waits_on_stays_until_the_list_is_made() {
+    let s = setup().await;
+    let (_, songs) = s.album("Brought In", 1, s.long_ago()).await;
+    let (_, played_elsewhere) = s.album("Played Elsewhere", 1, s.long_ago()).await;
+    let admin = s.admin().await;
+    let import = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO account_import (id, account_id, service, state, created_at)
+         VALUES (?, ?, 'spotify', 'matching', 1)",
+    )
+    .bind(import)
+    .bind(admin)
+    .execute(s.db())
+    .await
+    .unwrap();
+    let mut imported = Vec::new();
+    for (key, track) in [("a", songs[0]), ("b", played_elsewhere[0])] {
+        let song = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO imported_song (id, account_id, service, key, title, track_id, matched)
+             VALUES (?, ?, 'spotify', ?, 'Song', ?, 'yes')",
+        )
+        .bind(song)
+        .bind(admin)
+        .bind(key)
+        .bind(track)
+        .execute(s.db())
+        .await
+        .unwrap();
+        imported.push(song);
+    }
+    // One is on a playlist that is still to be made; the other was only
+    // played, somewhere else.
+    let list = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO imported_list (id, import_id, account_id, key, kind, name)
+         VALUES (?, ?, ?, 'playlist:0', 'playlist', 'Mornings')",
+    )
+    .bind(list)
+    .bind(import)
+    .bind(admin)
+    .execute(s.db())
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO imported_list_item (list_id, position, song_id) VALUES (?, 0, ?)")
+        .bind(list)
+        .bind(imported[0])
+        .execute(s.db())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO imported_play (id, import_id, account_id, song_id, played_at)
+         VALUES (?, ?, ?, ?, 1000)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(import)
+    .bind(admin)
+    .bind(imported[1])
+    .execute(s.db())
+    .await
+    .unwrap();
+
+    s.run().await;
+
+    assert!(s.exists("track", songs[0]).await);
+    // A play somewhere else holds nothing here, and its record outlasts
+    // the song.
+    assert!(!s.exists("track", played_elsewhere[0]).await);
+    assert_eq!(s.count("SELECT COUNT(*) FROM imported_play").await, 1);
+
+    // Made, with nothing of the person's holding the song, it goes.
+    sqlx::query("UPDATE imported_list SET made_at = 2 WHERE id = ?")
+        .bind(list)
+        .execute(s.db())
+        .await
+        .unwrap();
+    s.run().await;
+    assert!(!s.exists("track", songs[0]).await);
+}
+
+#[tokio::test]
 async fn songs_favorited_or_in_a_playlist_keep_their_albums() {
     let s = setup().await;
     let (with_favorite, songs) = s.album("Favorite", 2, s.long_ago()).await;

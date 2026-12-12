@@ -125,6 +125,7 @@ pub async fn resolve_retagged(
         "UPDATE OR IGNORE favorite_track SET track_id = ?2 WHERE track_id = ?1",
         "UPDATE playlist_entry SET track_id = ?2 WHERE track_id = ?1",
         "UPDATE OR IGNORE play SET track_id = ?2 WHERE track_id = ?1",
+        "UPDATE OR IGNORE skip SET track_id = ?2 WHERE track_id = ?1",
     ] {
         sqlx::query(statement)
             .bind(previous)

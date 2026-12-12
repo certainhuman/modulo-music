@@ -48,3 +48,14 @@ String formatReleaseDate(String date) {
   final named = '${_months[month - 1]} ${parts.first}';
   return day == null ? named : '$day $named';
 }
+
+/// A whole number as it is read: 48,210.
+String counted(int number) {
+  final digits = '${number.abs()}';
+  final grouped = StringBuffer(number < 0 ? '-' : '');
+  for (var at = 0; at < digits.length; at++) {
+    if (at > 0 && (digits.length - at) % 3 == 0) grouped.write(',');
+    grouped.write(digits[at]);
+  }
+  return '$grouped';
+}

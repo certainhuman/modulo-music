@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::catalog::store::{self, ArtistInput};
 use crate::catalog::{Album, Artist};
 use crate::collections::{self, ListedTrack};
+use crate::listening::facts;
 use crate::local;
 use crate::musicbrainz::{self, MusicBrainz};
 
@@ -46,6 +47,9 @@ pub struct SavedSong {
     pub listed: ListedTrack,
     /// When its album was added, in Unix seconds.
     pub added_at: i64,
+    /// How often the account has played it, on a page ordered by that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plays: Option<i64>,
 }
 
 /// An artist in someone's library: one credited on an album they have
@@ -180,7 +184,11 @@ pub async fn songs(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<SavedSong
         .filter_map(|(id, added_at)| {
             listed
                 .remove(&id)
-                .map(|listed| SavedSong { listed, added_at })
+                .map(|listed| SavedSong {
+                    listed,
+                    added_at,
+                    plays: None,
+                })
         })
         .collect())
 }
@@ -395,17 +403,13 @@ pub async fn song_page(
         keyed.sort_by(|(a, _), (b, _)| a.cmp(b));
         shown = keyed.into_iter().map(|(_, song)| song).collect();
     }
-    if query.order == SongOrder::Plays {
-        let heard: HashMap<Uuid, (i64, i64)> = sqlx::query_as::<_, (Uuid, i64, i64)>(
-            "SELECT track_id, COUNT(*), MAX(played_at) FROM play
-             WHERE account_id = ? GROUP BY track_id",
-        )
-        .bind(account)
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .map(|(track, plays, last)| (track, (plays, last)))
-        .collect();
+    // How often each was played, plays brought in from elsewhere included:
+    // what the page is ordered by, and says of each song.
+    let heard = match query.order {
+        SongOrder::Plays => Some(facts::every_track(db, account).await?),
+        _ => None,
+    };
+    if let Some(heard) = &heard {
         // A stable sort: songs played alike, and those never played, stay
         // in the order they were added.
         shown.sort_by_key(|song| std::cmp::Reverse(heard.get(&song.id).copied().unwrap_or((0, 0))));
@@ -425,6 +429,9 @@ pub async fn song_page(
             listed.remove(&song.id).map(|listed| SavedSong {
                 listed,
                 added_at: song.added_at,
+                plays: heard
+                    .as_ref()
+                    .map(|heard| heard.get(&song.id).map_or(0, |(plays, _)| *plays)),
             })
         })
         .collect();

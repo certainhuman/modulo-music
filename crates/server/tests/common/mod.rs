@@ -176,7 +176,14 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         Arc::clone(&art),
         Arc::clone(&limits),
     ));
+    let links = Arc::new(modulo_server::links::Links::with(None, None));
     let mut state = AppState {
+        // Not started: a test has it work when it is to.
+        imports: Arc::new(modulo_server::imports::Importer::new(
+            db.clone(),
+            Arc::clone(&musicbrainz),
+            Arc::clone(&links),
+        )),
         sources: Arc::new(SourceManager::new(db.clone(), Environment::default(), None)),
         metadata,
         streams: Arc::new(StreamResolver::new(None)),
@@ -194,7 +201,7 @@ pub async fn state_without_accounts(server: &MockServer) -> AppState {
         art,
         artists: Arc::new(ArtistPages::new()),
         radio,
-        links: Arc::new(modulo_server::links::Links::with(None, None)),
+        links,
         lyrics,
         db,
         musicbrainz,

@@ -272,6 +272,48 @@ impl MusicBrainz {
             .await
     }
 
+    /// The recordings titled `title`, or with it in their title, credited
+    /// to `artist`, and with `album`, on a release so named: the first page
+    /// of them in MusicBrainz's order, and how many there are in all.
+    ///
+    /// For finding the song that something else names, as an import does,
+    /// rather than for what a person types: the title and the artist are
+    /// each asked for as a phrase in their own field, so few come back and
+    /// the caller can say which, if any, is the song meant.
+    pub async fn find_recordings(
+        &self,
+        title: &str,
+        artist: &str,
+        album: Option<&str>,
+    ) -> Result<(u32, Vec<Recording>), Error> {
+        let mut query = format!("recording:{} AND artist:{}", phrase(title), phrase(artist));
+        if let Some(album) = album {
+            write!(query, " AND release:{}", phrase(album))
+                .expect("writing to a String cannot fail");
+        }
+        self.search_page::<RecordingSearch>("recording", &query, 0)
+            .await
+    }
+
+    /// The release groups titled `title`, or with it in their title,
+    /// credited to `artist`: the first page of them. As
+    /// [`Self::find_recordings`], for an album something else names.
+    pub async fn find_release_groups(
+        &self,
+        title: &str,
+        artist: &str,
+    ) -> Result<Vec<ReleaseGroup>, Error> {
+        let query = format!(
+            "releasegroup:{} AND artist:{}",
+            phrase(title),
+            phrase(artist)
+        );
+        let (_, found) = self
+            .search_page::<ReleaseGroupSearch>("release-group", &query, 0)
+            .await?;
+        Ok(found)
+    }
+
     /// An artist's studio albums with an official release, the best known
     /// (the most editions) first.
     pub async fn artist_albums(&self, artist: Uuid) -> Result<Vec<ReleaseGroup>, Error> {
@@ -613,9 +655,31 @@ fn plain_text_query(text: &str) -> String {
     query
 }
 
+/// `text` as a phrase in a MusicBrainz search query: in quotes, where only
+/// a quote and a backslash mean anything, lower-cased as the rest is.
+fn phrase(text: &str) -> String {
+    let mut phrase = String::with_capacity(text.len() + 2);
+    phrase.push('"');
+    for character in text.trim().chars() {
+        if matches!(character, '"' | '\\') {
+            phrase.push('\\');
+        }
+        phrase.extend(character.to_lowercase());
+    }
+    phrase.push('"');
+    phrase
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phrase_keeps_its_words_together_and_escapes_only_quotes() {
+        assert_eq!(phrase(" Either/Or "), "\"either/or\"");
+        assert_eq!(phrase("Say \"Hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(phrase("AC\\DC"), "\"ac\\\\dc\"");
+    }
 
     #[test]
     fn plain_text_queries_escape_lucene_syntax() {

@@ -17,11 +17,13 @@ pub mod fetch;
 pub mod filing;
 pub mod groups;
 pub mod housekeeping;
+pub mod imports;
 pub mod library;
 pub mod limits;
 pub mod links;
 pub mod listen;
 pub mod listenbrainz;
+pub mod listening;
 pub mod local;
 pub mod loudness;
 pub mod lyrics;
@@ -121,4 +123,6 @@ pub struct AppState {
     /// Songs converted to lower bitrates, for connections that cannot
     /// carry them as they are.
     pub transcodes: Arc<transcode::Transcodes>,
+    /// Finds what people's imports from other services name.
+    pub imports: Arc<imports::Importer>,
 }

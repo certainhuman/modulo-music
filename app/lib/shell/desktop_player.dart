@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/features/listening/heard.dart';
 import 'package:modulo/features/library/add_to_playlist.dart';
 import 'package:modulo/features/library/favorite_button.dart';
 import 'package:modulo/features/library/listed_track_tile.dart';
@@ -442,6 +443,8 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     final failed = ref.watch(
       playbackProvider.select((state) => state.notice != null),
     );
+    // Whether how often a song was played is said under its names.
+    final heard = ref.watch(listeningAvailableProvider);
     // Whether the bars along the foot can show: they have a band of their
     // own then, whatever of them the song has just now.
     final bars = ref.watch(visualizerProvider) && !Motion.reduced(context);
@@ -490,6 +493,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                   size,
                   failed: failed,
                   bars: bars,
+                  heard: heard,
                 );
                 final art = _Cover(
                   current: current,
@@ -605,6 +609,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                               current: current,
                               title: type.title,
                               credits: type.credits,
+                              facts: heard ? type.facts : null,
                               centered: 1 - withLyrics,
                             ),
                           ),
@@ -669,6 +674,7 @@ class _Type {
   const _Type({
     required this.title,
     required this.credits,
+    required this.facts,
     required this.names,
     required this.under,
     required this.foot,
@@ -680,6 +686,7 @@ class _Type {
     Size size, {
     required bool failed,
     required bool bars,
+    required bool heard,
   }) {
     final text = theme.textTheme;
     final large = size.width >= 1500 && size.height >= 800;
@@ -687,14 +694,21 @@ class _Type {
       fontWeight: FontWeight.w800,
     );
     final credits = (large ? text.titleLarge : text.titleMedium)!;
+    final facts = (large ? text.bodyLarge : text.bodyMedium)!;
     double line(TextStyle style) =>
         scaler.scale(style.fontSize ?? 14) * (style.height ?? 1.2);
     // Why it could not be played, under them, where that is so.
     final why = failed ? Space.sm + 2 * line(text.bodySmall!) : 0.0;
+    // How often it was played, where that is said: room is kept for it
+    // whether or not this song has been, so nothing moves as one follows
+    // another.
+    final played = heard ? Space.xs + line(facts) : 0.0;
     return _Type(
       title: title,
       credits: credits,
-      names: (line(title) + Space.xs + line(credits) + why + 2).ceilToDouble(),
+      facts: facts,
+      names: (line(title) + Space.xs + line(credits) + played + why + 2)
+          .ceilToDouble(),
       under: large ? Space.xl : Space.lg,
       // The bars' band, where they can show: higher in a higher window,
       // and never less than the controls need.
@@ -706,6 +720,9 @@ class _Type {
 
   final TextStyle title;
   final TextStyle credits;
+
+  /// What how often it was played is set in.
+  final TextStyle facts;
 
   /// How high the names are, and how far under the cover.
   final double names;
@@ -1017,11 +1034,16 @@ class _Names extends ConsumerWidget {
     required this.title,
     required this.credits,
     required this.centered,
+    this.facts,
   });
 
   final QueueItem current;
   final TextStyle title;
   final TextStyle credits;
+
+  /// What how often it was played is set in: `null` where that is not
+  /// said.
+  final TextStyle? facts;
   final double centered;
 
   @override
@@ -1056,6 +1078,15 @@ class _Names extends ConsumerWidget {
               ),
               onOpen: () => Navigator.of(context).pop(),
             ),
+            if (facts case final facts?)
+              SongHeardLine(
+                trackId: current.track.id,
+                first: true,
+                padding: const EdgeInsets.only(top: Space.xs),
+                style: facts.copyWith(
+                  color: ModuloColors.of(context).textSecondary,
+                ),
+              ),
             // Why it could not play, or that it waits for the server.
             if (notice != null) ...[
               const SizedBox(height: Space.sm),

@@ -825,6 +825,9 @@ class FakeServer {
   /// Plays reported, as sent.
   final plays = <Map<String, dynamic>>[];
 
+  /// Songs left early reported, as sent.
+  final skips = <Map<String, dynamic>>[];
+
   /// When set, sign-ins and password changes are refused as too many
   /// attempts, to be tried again after this many seconds.
   int? tooManyAttempts;
@@ -840,6 +843,82 @@ class FakeServer {
 
   /// When set, recording plays fails with this HTTP status.
   int? playsFailure;
+
+  /// Whether the server brings in other services' exports.
+  bool importsAvailable = true;
+
+  /// Whether the server says how often things were played, and what was
+  /// listened to lately. Older ones do not.
+  bool listeningAvailable = true;
+
+  /// What the Listening page is answered with, by window, `4w` or `6m`. A
+  /// window nothing was given for is one in which nothing was played.
+  final listeningWindows = <String, Map<String, dynamic>>{};
+
+  /// What one bar of it holds, by its first day and how many days it is
+  /// of, as `2027-08-13/1`. A bar nothing was given for holds what the
+  /// window says of it, and the album played most in it.
+  final listeningSpans = <String, Map<String, dynamic>>{};
+
+  /// What was asked of the Listening page, in order: its windows and its
+  /// bars, each with the clock's offset it gave.
+  final listeningAsked = <Uri>[];
+
+  /// Whether the server looks back at each year once it is over. Older
+  /// ones do not.
+  bool yearsAvailable = true;
+
+  /// The years that can be looked back at, each as its summary is
+  /// answered. None until a test gives one.
+  final years = <int, Map<String, dynamic>>{};
+
+  /// The years whose look back has been opened.
+  final yearsSeen = <int>{};
+
+  /// The tracks of each year's playlist, in order, for when it is made.
+  final yearSongs = <int, List<String>>{};
+
+  /// The playlist made of each year, once it has been.
+  final yearPlaylists = <int, FakePlaylist>{};
+
+  /// What was asked about years, in order, each with the clock's offset
+  /// it gave.
+  final yearsAsked = <(String, Uri)>[];
+
+  /// How often the tracks [ids] were played together, and when first and
+  /// last, from the [plays] reported.
+  Map<String, dynamic> _heard(Iterable<String> ids) {
+    final wanted = ids.toSet();
+    final times = [
+      for (final play in plays)
+        if (wanted.contains(play['track_id'])) play['played_at'] as int,
+    ]..sort();
+    return {
+      'plays': times.length,
+      'first_played': times.firstOrNull,
+      'last_played': times.lastOrNull,
+    };
+  }
+
+  /// How often each track was played, from the [plays] reported.
+  Map<String, int> get _playsByTrack {
+    final counts = <String, int>{};
+    for (final play in plays) {
+      final id = play['track_id'] as String;
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  /// The exports brought in, oldest first, each with what was sent of it.
+  final broughtIn = <FakeImport>[];
+
+  /// How many of the next pieces of an import are refused, with
+  /// [importPieceFailure], before one is taken again.
+  int importPiecesToFail = 0;
+
+  /// The HTTP status a refused piece of an import is answered with.
+  int importPieceFailure = 503;
 
   /// The tracks whose audio was asked for, in order.
   final audioRequests = <String>[];
@@ -1019,6 +1098,10 @@ class FakeServer {
   /// Whether those pages can be ordered by plays, most first.
   bool topSongsAvailable = true;
 
+  /// Whether the server keeps more of a play than that it happened, and
+  /// says so in its answer. Older ones keep the play alone.
+  bool playDetailsAvailable = true;
+
   /// The recordings asked for to listen to, in order.
   final listens = <String>[];
 
@@ -1148,6 +1231,87 @@ class FakeServer {
     };
   }
 
+  /// Bringing in another service's export.
+  http.Response? _imports(http.Request request, Map<String, dynamic> body) {
+    FakeImport? of(String id) =>
+        broughtIn.where((one) => one.id == id).firstOrNull;
+    final missing = _error(404, 'not_found', 'no such import');
+    http.Response? piece(FakeImport? import) {
+      if (import == null) return missing;
+      if (import.state != 'receiving') {
+        return _error(409, 'import_finished', 'that import was finished');
+      }
+      import.requests++;
+      if (importPiecesToFail > 0) {
+        importPiecesToFail--;
+        return _error(importPieceFailure, 'unavailable', 'restarting');
+      }
+      return null;
+    }
+
+    switch ((request.method, request.url.pathSegments)) {
+      case ('POST', ['api', 'v1', 'me', 'imports']):
+        final service = body['service'];
+        if (!const {
+          'spotify',
+          'apple_music',
+          'youtube_music',
+        }.contains(service)) {
+          return _error(400, 'bad_request', 'no such service');
+        }
+        final import = FakeImport('import-${++_serial}', service as String);
+        broughtIn.add(import);
+        return _json({'id': import.id});
+      case ('POST', ['api', 'v1', 'me', 'imports', final id, 'plays']):
+        final import = of(id);
+        if (piece(import) case final refused?) return refused;
+        final plays = (body['plays'] as List<dynamic>)
+            .cast<Map<String, dynamic>>();
+        if (plays.length > 1000) {
+          return _error(400, 'bad_request', 'too many at once');
+        }
+        return _json({'taken': import!.takePlays(plays)});
+      case ('POST', ['api', 'v1', 'me', 'imports', final id, 'lists']):
+        final import = of(id);
+        if (piece(import) case final refused?) return refused;
+        var taken = 0;
+        for (final list in body['lists'] as List<dynamic>) {
+          taken += import!.takePiece(list as Map<String, dynamic>);
+        }
+        return _json({'taken': taken});
+      case ('POST', ['api', 'v1', 'me', 'imports', final id, 'finish']):
+        final import = of(id);
+        if (import == null) return missing;
+        import.state = 'matching';
+        return http.Response('', 204);
+      case ('GET', ['api', 'v1', 'me', 'imports']):
+        return _json({
+          'items': [for (final import in broughtIn.reversed) import.toJson()],
+        });
+      case ('GET', ['api', 'v1', 'me', 'imports', final id, 'missing']):
+        final import = of(id);
+        if (import == null) return missing;
+        final list = request.url.queryParameters['list'];
+        return _json({
+          'items': [
+            for (final item in import.missing)
+              if (list == null || item['list'] == list)
+                {
+                  'title': item['title'],
+                  'artist': item['artist'],
+                  'album': item['album'],
+                },
+          ],
+        });
+      case ('DELETE', ['api', 'v1', 'me', 'imports', final id]):
+        final import = of(id);
+        if (import == null) return missing;
+        broughtIn.remove(import);
+        return http.Response('', 204);
+    }
+    return null;
+  }
+
   http.Response? _library(
     http.Request request,
     Map<String, dynamic> body,
@@ -1248,8 +1412,17 @@ class FakeServer {
         final offset = int.parse(query['offset'] ?? '0');
         final limit = int.parse(query['limit'] ?? '100').clamp(1, 500);
         songPagesAsked.add(request.url);
+        // Ordered by plays, each says how many, where the server counts.
+        final counts = order == 'plays' && listeningAvailable
+            ? _playsByTrack
+            : null;
         return _json({
-          'items': found.skip(offset).take(limit).toList(),
+          'items': [
+            for (final song in found.skip(offset).take(limit))
+              counts == null
+                  ? song
+                  : {...song, 'plays': counts[song['id']] ?? 0},
+          ],
           'offset': offset,
           'total': found.length,
           'library_total': all.length,
@@ -2618,6 +2791,8 @@ class FakeServer {
     if (collections != null) return collections;
     final library = _library(request, body, me);
     if (library != null) return library;
+    final brought = _imports(request, body);
+    if (brought != null) return brought;
     final shares = _shares(request, body, me);
     if (shares != null) return shares;
 
@@ -2673,7 +2848,14 @@ class FakeServer {
         final sent = (body['plays'] as List<dynamic>)
             .cast<Map<String, dynamic>>();
         plays.addAll(sent);
-        return _json({'recorded': sent.length});
+        skips.addAll(
+          (body['skips'] as List<dynamic>? ?? const [])
+              .cast<Map<String, dynamic>>(),
+        );
+        return _json({
+          'recorded': sent.length,
+          if (playDetailsAvailable) ...{'updated': 0, 'skips': 0},
+        });
       case ('POST', ['api', 'v1', 'auth', 'password']):
         final replacement = body['new_password'] as String;
         if (replacement.length < 8) {
@@ -3005,6 +3187,151 @@ class FakeServer {
           'upgrades': upgradesAvailable,
           if (songPagesAvailable) 'song_pages': true,
           if (topSongsAvailable) 'top_songs': true,
+          if (importsAvailable) 'imports': true,
+          if (listeningAvailable) 'listening': true,
+          if (listeningAvailable && yearsAvailable) 'years': true,
+        });
+      case ('GET', ['api', 'v1', 'me', 'years']) when yearsAvailable:
+        yearsAsked.add(('GET', request.url));
+        return _json({
+          'items': [
+            for (final year in years.keys.toList()..sort((a, b) => b - a))
+              {'year': year, 'seen': yearsSeen.contains(year)},
+          ],
+        });
+      case ('GET', ['api', 'v1', 'me', 'years', final year])
+          when yearsAvailable:
+        yearsAsked.add(('GET', request.url));
+        final summary = years[int.tryParse(year)];
+        if (summary == null) return _error(404, 'year', 'no such year');
+        return _json({
+          ...summary,
+          'playlist': {
+            ...summary['playlist'] as Map<String, dynamic>,
+            'playlist_id': switch (yearPlaylists[int.parse(year)]) {
+              final made? when playlists.contains(made) => made.id,
+              _ => null,
+            },
+          },
+        });
+      case ('PUT', ['api', 'v1', 'me', 'years', final year, 'seen'])
+          when yearsAvailable:
+        yearsAsked.add(('PUT', request.url));
+        yearsSeen.add(int.parse(year));
+        return http.Response('', 204);
+      case ('POST', ['api', 'v1', 'me', 'years', final year, 'playlist'])
+          when yearsAvailable:
+        yearsAsked.add(('POST', request.url));
+        final of = int.tryParse(year);
+        if (!years.containsKey(of)) return _error(404, 'year', 'no such year');
+        // The one made already, while it still exists.
+        var made = yearPlaylists[of];
+        if (made == null || !playlists.contains(made)) {
+          final taken = playlists.any((one) => one.name == 'Your $of');
+          made = addPlaylist(
+            taken ? 'Your $of (2)' : 'Your $of',
+            yearSongs[of] ?? const [],
+          );
+          yearPlaylists[of!] = made;
+        }
+        return _json({'playlist': _playlistAs('admin', made.id)});
+      case ('GET', ['api', 'v1', 'catalog', 'tracks', final id, 'heard'])
+          when listeningAvailable:
+        return _listed(id) == null
+            ? _error(404, 'not_found', 'no such track')
+            : _json(_heard([id]));
+      case ('GET', ['api', 'v1', 'catalog', 'albums', final id, 'heard'])
+          when listeningAvailable:
+        final album = _album(id);
+        if (album == null) return _error(404, 'not_found', 'no such album');
+        final ids = [
+          for (final track in album['tracks'] as List<dynamic>)
+            (track as Map<String, dynamic>)['id'] as String,
+        ];
+        final counts = _playsByTrack;
+        return _json({
+          ..._heard(ids),
+          'tracks': [
+            for (final id in ids)
+              if (counts[id] case final count?)
+                {'track_id': id, 'plays': count},
+          ],
+        });
+      case ('GET', ['api', 'v1', 'catalog', 'artists', final id, 'heard'])
+          when listeningAvailable:
+        // Their songs among those played, most played first, then as
+        // they were first played.
+        final theirs = <(Map<String, dynamic>, int)>[
+          for (final MapEntry(:key, :value) in _playsByTrack.entries)
+            if (_listed(key) case final listed?)
+              if ((listed['artists'] as List<dynamic>).any(
+                (credit) => (credit as Map<String, dynamic>)['artist_id'] == id,
+              ))
+                (listed, value),
+        ]..sort((a, b) => b.$2.compareTo(a.$2));
+        return _json({
+          ..._heard([for (final (listed, _) in theirs) listed['id'] as String]),
+          // None until five different songs of theirs were played.
+          'top': [
+            if (theirs.length >= 5)
+              for (final (listed, count) in theirs.take(5))
+                {...listed, 'plays': count},
+          ],
+        });
+      case ('GET', ['api', 'v1', 'me', 'listening']) when listeningAvailable:
+        listeningAsked.add(request.url);
+        final window = request.url.queryParameters['window'] ?? '4w';
+        return _json(
+          listeningWindows[window] ??
+              {
+                'window': window,
+                'listened_ms': 0,
+                'estimated': false,
+                'songs': 0,
+                'artists': 0,
+                'bars': <dynamic>[],
+                'songs_top': <dynamic>[],
+                'artists_top': <dynamic>[],
+                'albums_top': <dynamic>[],
+              },
+        );
+      case ('GET', ['api', 'v1', 'me', 'listening', 'days', final day])
+          when listeningAvailable:
+        listeningAsked.add(request.url);
+        final days = request.url.queryParameters['days'] ?? '1';
+        // Where nothing more was given of it, what its bar says.
+        final bar = [
+          for (final window in listeningWindows.values)
+            for (final bar in window['bars'] as List<dynamic>)
+              if (bar case {'from': final String from, 'days': final int of}
+                  when from == day && '$of' == days)
+                bar as Map<String, dynamic>,
+        ].firstOrNull;
+        return _json(
+          listeningSpans['$day/$days'] ??
+              {
+                'from': day,
+                'days': int.parse(days),
+                'listened_ms': bar?['listened_ms'] ?? 0,
+                'estimated': false,
+                'plays': bar?['plays'] ?? 0,
+                'albums': [?bar?['album']],
+              },
+        );
+      case ('GET', ['api', 'v1', 'plays', 'recent']):
+        final limit =
+            int.tryParse(request.url.queryParameters['limit'] ?? '') ?? 50;
+        // Newest first; of two at once, the one reported later.
+        final newest = [...plays.reversed]
+          ..sort(
+            (a, b) => (b['played_at'] as int).compareTo(a['played_at'] as int),
+          );
+        return _json({
+          'items': [
+            for (final play in newest)
+              if (_listed(play['track_id'] as String) case final listed?)
+                {...listed, 'played_at': play['played_at']},
+          ].take(limit).toList(),
         });
       case ('POST', ['api', 'v1', 'listen', 'link']):
         linksListened.add(body);
@@ -3391,6 +3718,141 @@ class FakeServer {
         return _error(404, 'not_found', 'no such thing');
     }
   });
+}
+
+/// An export brought in to the [FakeServer]: what was sent of it, and how
+/// far the server says it has got.
+class FakeImport {
+  FakeImport(this.id, this.service);
+
+  final String id;
+  final String service;
+
+  /// `receiving` until finished, then `matching`; a test sets `done`.
+  String state = 'receiving';
+
+  /// When set, what the server says of it, whatever was sent: for how an
+  /// import part way through finding its songs looks.
+  Map<String, dynamic>? says;
+
+  /// When it was begun, in Unix milliseconds.
+  int createdAt = 1767225600000;
+
+  /// The requests made with pieces of it, refused ones included.
+  int requests = 0;
+
+  /// The listens taken, one for each song and moment.
+  final plays = <Map<String, dynamic>>[];
+
+  /// The lists taken, by key, each as its kind, its name and its items by
+  /// their place.
+  final lists = <String, FakeImportedList>{};
+
+  /// What the server says it could not find: each a map with `title`,
+  /// `artist`, `album`, and `list` for the ID of the list it is in.
+  final missing = <Map<String, dynamic>>[];
+
+  /// Keeps the plays not kept already, and says how many those were.
+  int takePlays(List<Map<String, dynamic>> sent) {
+    var taken = 0;
+    for (final play in sent) {
+      final known = plays.any(
+        (other) =>
+            other['at'] == play['at'] &&
+            other['title'] == play['title'] &&
+            other['artist'] == play['artist'],
+      );
+      if (known) continue;
+      plays.add(play);
+      taken++;
+    }
+    return taken;
+  }
+
+  /// Keeps a piece of a list at its place, and says how many of its items
+  /// were new.
+  int takePiece(Map<String, dynamic> piece) {
+    final list = lists.putIfAbsent(
+      piece['key'] as String,
+      () => FakeImportedList(
+        'list-${lists.length + 1}',
+        piece['kind'] as String,
+        piece['name'] as String?,
+      ),
+    );
+    var taken = 0;
+    final from = piece['from'] as int;
+    final items = (piece['items'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    for (final (index, item) in items.indexed) {
+      if (list.items.containsKey(from + index)) continue;
+      list.items[from + index] = item;
+      taken++;
+    }
+    return taken;
+  }
+
+  Map<String, dynamic> toJson() {
+    final songs = {
+      for (final play in plays) '${play['title']}\n${play['artist']}',
+      for (final list in lists.values)
+        for (final item in list.items.values)
+          '${item['title']}\n${item['artist']}\n${item['ext_id']}',
+    }.length;
+    if (says case final says?) return {'id': id, 'service': service, ...says};
+    final settled = state == 'done';
+    final times = [for (final play in plays) play['at'] as int]..sort();
+    return {
+      'id': id,
+      'service': service,
+      'state': state,
+      'created_at': createdAt,
+      'plays': plays.length,
+      'first_play': times.firstOrNull,
+      'last_play': times.lastOrNull,
+      'songs': {
+        'found': settled ? songs - missing.length : 0,
+        'waiting': settled ? 0 : songs,
+        'missing': settled ? missing.length : 0,
+      },
+      'lists': [
+        for (final list in lists.values)
+          () {
+            final lost = missing.where((m) => m['list'] == list.id).length;
+            return {
+              'id': list.id,
+              'kind': list.kind,
+              'name': list.name,
+              'items': list.items.length,
+              'found': settled ? list.items.length - lost : 0,
+              'waiting': settled ? 0 : list.items.length,
+              'missing': settled ? lost : 0,
+              'playlist_id': settled && list.kind == 'playlist'
+                  ? 'playlist-of-${list.id}'
+                  : null,
+              'made': settled,
+            };
+          }(),
+      ],
+    };
+  }
+}
+
+/// A list of a [FakeImport].
+class FakeImportedList {
+  FakeImportedList(this.id, this.kind, this.name);
+
+  final String id;
+  final String kind;
+  final String? name;
+
+  /// Its items, by their place in it.
+  final items = <int, Map<String, dynamic>>{};
+
+  /// The items in their order.
+  List<Map<String, dynamic>> get inOrder => [
+    for (final place in items.keys.toList()..sort()) items[place]!,
+  ];
 }
 
 /// An audio engine that plays nothing, records what it was asked to do, and

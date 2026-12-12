@@ -188,6 +188,10 @@ class ServerApi {
   /// longer.
   static const _linkTimeout = Duration(seconds: 100);
 
+  /// How long the server is given to take a piece of an import: a thousand
+  /// rows written at once, on a server that may be busy with the rest.
+  static const _importTimeout = Duration(seconds: 60);
+
   /// To say what YouTube Music has of an artist's, the server may search it
   /// a few times, read the artist's page there, and ask MusicBrainz.
   static const _youtubeMusicTimeout = Duration(seconds: 60);
@@ -275,10 +279,197 @@ class ServerApi {
 
   Future<void> signOut() => _post(['api', 'v1', 'auth', 'sign-out'], null);
 
-  /// Tells the server about plays, possibly made a while ago. Sending the
-  /// same play again changes nothing.
-  Future<void> recordPlays(List<Json> plays) =>
-      _post(['api', 'v1', 'plays'], {'plays': plays});
+  /// Tells the server about plays, and songs left before they counted as
+  /// one ([skips]), possibly made a while ago. A play sent again is the
+  /// same play: the server keeps the most it was told of it.
+  ///
+  /// Says whether the server keeps more of a play than that it happened.
+  /// One that does not takes the plays, once each, and ignores the rest.
+  Future<bool> recordPlays(
+    List<Json> plays, {
+    List<Json> skips = const [],
+  }) async {
+    final answer = await _post(
+      ['api', 'v1', 'plays'],
+      {'plays': plays, if (skips.isNotEmpty) 'skips': skips},
+    );
+    // Only a server that keeps skips says how many it took.
+    return answer.containsKey('skips');
+  }
+
+  // --- Bringing in another service's export --------------------------------
+
+  /// Begins an import of [service]'s export (`spotify`, `apple_music` or
+  /// `youtube_music`), and answers its ID.
+  Future<String> startImport(String service) async {
+    final answer = await _post(
+      ['api', 'v1', 'me', 'imports'],
+      {'service': service},
+    );
+    return answer['id'] as String;
+  }
+
+  /// Sends some of an import's listens, at most 1,000 at a time. Answers
+  /// how many were new: one sent twice is kept once.
+  Future<int> sendImportPlays(String id, List<Json> plays) async {
+    final answer = await _post(
+      ['api', 'v1', 'me', 'imports', id, 'plays'],
+      {'plays': plays},
+      timeout: _importTimeout,
+    );
+    return (answer['taken'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Sends pieces of an import's lists: each names its list by `key` and
+  /// says where in it the piece begins. A piece sent twice changes nothing.
+  Future<int> sendImportLists(String id, List<Json> pieces) async {
+    final answer = await _post(
+      ['api', 'v1', 'me', 'imports', id, 'lists'],
+      {'lists': pieces},
+      timeout: _importTimeout,
+    );
+    return (answer['taken'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Says everything of an import has been sent. The server finds its
+  /// songs in the background from then on.
+  Future<void> finishImport(String id) =>
+      _post(['api', 'v1', 'me', 'imports', id, 'finish'], null);
+
+  /// What the signed-in person has brought in, newest first.
+  Future<List<Import>> imports() async {
+    final answer = await _get(['api', 'v1', 'me', 'imports']);
+    return [
+      for (final item in answer['items'] as List<dynamic>? ?? const [])
+        Import.fromJson(item as Json),
+    ];
+  }
+
+  /// What the server could not find of an import: of one of its lists, or
+  /// of all the songs it names.
+  Future<List<MissingImport>> missingOfImport(
+    String id, {
+    String? list,
+    int limit = 200,
+  }) async {
+    final answer = await _get(
+      ['api', 'v1', 'me', 'imports', id, 'missing'],
+      query: {'list': ?list, 'limit': '$limit'},
+    );
+    return [
+      for (final item in answer['items'] as List<dynamic>? ?? const [])
+        MissingImport.fromJson(item as Json),
+    ];
+  }
+
+  /// Removes an import and the listens it brought. The playlists,
+  /// favorites, albums and follows it made stay: they are the person's own.
+  Future<void> removeImport(String id) =>
+      _send('DELETE', ['api', 'v1', 'me', 'imports', id]);
+
+  /// How often the signed-in person played a track, and when first and
+  /// last.
+  Future<Plays> trackHeard(String trackId) async => Plays.fromJson(
+    await _get(['api', 'v1', 'catalog', 'tracks', trackId, 'heard']),
+  );
+
+  /// The same of an album's songs, together and each.
+  Future<AlbumPlays> albumHeard(String albumId) async => AlbumPlays.fromJson(
+    await _get(['api', 'v1', 'catalog', 'albums', albumId, 'heard']),
+  );
+
+  /// The same of an artist's songs, with the person's most played of them.
+  Future<ArtistPlays> artistHeard(String artistId) async =>
+      ArtistPlays.fromJson(
+        await _get(['api', 'v1', 'catalog', 'artists', artistId, 'heard']),
+      );
+
+  /// What the signed-in person listened to over [window], `4w` or `6m`,
+  /// by their own days: [utcOffset] is how far this device's clock is from
+  /// UTC, for plays that do not say theirs.
+  Future<Listening> listening(
+    String window, {
+    required Duration utcOffset,
+  }) async => Listening.fromJson(
+    await _get(
+      ['api', 'v1', 'me', 'listening'],
+      query: {'window': window, 'utc_offset_min': '${utcOffset.inMinutes}'},
+    ),
+  );
+
+  /// What one bar of that holds: the [days] from [from], given as
+  /// `YYYY-MM-DD`. `null` where the server's answer names no day.
+  Future<ListeningSpan?> listeningSpan(
+    String from, {
+    int days = 1,
+    required Duration utcOffset,
+  }) async => ListeningSpan.fromJson(
+    await _get(
+      ['api', 'v1', 'me', 'listening', 'days', from],
+      query: {'days': '$days', 'utc_offset_min': '${utcOffset.inMinutes}'},
+    ),
+  );
+
+  /// The years the signed-in person can look back at, newest first: each
+  /// that is over, by a clock [utcOffset] from UTC, and has plays enough.
+  Future<List<YearOf>> years({required Duration utcOffset}) async {
+    final answer = await _get(
+      ['api', 'v1', 'me', 'years'],
+      query: {'utc_offset_min': '${utcOffset.inMinutes}'},
+    );
+    return [
+      for (final item in answer['items'] as List<dynamic>? ?? const [])
+        if (item is Json) ?YearOf.fromJson(item),
+    ];
+  }
+
+  /// The look back at one of those years. `null` for a year that is not
+  /// over, or has too little in it.
+  Future<YearSummary?> year(int year, {required Duration utcOffset}) async {
+    try {
+      return YearSummary.fromJson(
+        await _get(
+          ['api', 'v1', 'me', 'years', '$year'],
+          query: {'utc_offset_min': '${utcOffset.inMinutes}'},
+        ),
+      );
+    } on ServerException catch (error) {
+      if (error.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// Notes that the year's look back has been opened.
+  Future<void> markYearSeen(int year, {required Duration utcOffset}) => _send(
+    'PUT',
+    ['api', 'v1', 'me', 'years', '$year', 'seen'],
+    query: {'utc_offset_min': '${utcOffset.inMinutes}'},
+  );
+
+  /// Makes the year's playlist, or answers the one made of it already.
+  Future<Playlist> makeYearPlaylist(
+    int year, {
+    required Duration utcOffset,
+  }) async {
+    final answer = await _send(
+      'POST',
+      ['api', 'v1', 'me', 'years', '$year', 'playlist'],
+      query: {'utc_offset_min': '${utcOffset.inMinutes}'},
+    );
+    return Playlist.fromJson(answer['playlist'] as Json);
+  }
+
+  /// What the signed-in person played most lately, newest first.
+  Future<List<RecentPlay>> recentPlays({int limit = 50}) async {
+    final answer = await _get(
+      ['api', 'v1', 'plays', 'recent'],
+      query: {'limit': '$limit'},
+    );
+    return [
+      for (final item in answer['items'] as List<dynamic>? ?? const [])
+        RecentPlay.fromJson(item as Json),
+    ];
+  }
 
   /// Changes the signed-in account's password. The server signs it out on
   /// every other device.

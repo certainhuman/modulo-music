@@ -16,6 +16,7 @@ import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/track_row.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/motion.dart';
 import 'package:modulo/widgets/set_large.dart';
@@ -1033,7 +1034,8 @@ class _Disc extends StatelessWidget {
     opacity: faded ? 0.45 : 1,
     child: DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Radii.cover),
+        // The cover's own corners, or its shadow's show round them.
+        borderRadius: BorderRadius.circular(artCorner(size)),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: lifted ? 0.6 : 0.5),
@@ -1042,27 +1044,23 @@ class _Disc extends StatelessWidget {
           ),
         ],
       ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          ArtImage(source: song.art, size: size, icon: Icons.music_note),
-          if (playing)
-            Container(
-              width: size,
-              height: size,
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(Radii.cover),
-              ),
-              child: Center(
+      // The picture itself darkened and the bars drawn on it, inside its
+      // clip: a box of its own over it, rounded apart, let the cover's
+      // corners show round its own.
+      child: ArtImage(
+        source: song.art,
+        size: size,
+        icon: Icons.music_note,
+        shaded: playing,
+        overlay: playing
+            ? CoverMark(
                 child: PlayingMark(
                   playing: true,
                   size: size * 0.6,
                   color: Colors.white,
                 ),
-              ),
-            ),
-        ],
+              )
+            : null,
       ),
     ),
   );

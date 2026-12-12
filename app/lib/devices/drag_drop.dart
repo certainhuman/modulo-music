@@ -1253,7 +1253,8 @@ class GhostCover extends StatelessWidget {
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(Radii.cover),
+              // The cover's own corners, or its shadow's show round them.
+              borderRadius: BorderRadius.circular(artCorner(size)),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.55),

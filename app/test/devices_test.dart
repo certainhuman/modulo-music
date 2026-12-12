@@ -15,7 +15,9 @@ import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -231,6 +233,16 @@ void main() {
     expect(_inList(find.text('Galaxy S24')), findsOneWidget);
     // That it plays is shown by bars over its cover, and said in a word.
     expect(said('Galaxy S24'), 'Galaxy S24, playing Lucky');
+    // Drawn on the cover, inside its clip and exactly over it: in a box of
+    // their own over it, rounded apart, the cover's corners showed round.
+    final bars = _inList(find.byType(PlayingMark));
+    expect(bars, findsOneWidget);
+    final cover = find.ancestor(of: bars, matching: find.byType(ArtImage));
+    expect(cover, findsOneWidget);
+    expect(
+      tester.getRect(find.ancestor(of: bars, matching: find.byType(CoverMark))),
+      tester.getRect(cover),
+    );
     // One gone says so under its name, and what it last played.
     expect(_inList(find.text('Kitchen tablet')), findsOneWidget);
     expect(

@@ -157,6 +157,30 @@ void main() {
     expect(_placeholder, findsNothing);
   });
 
+  testWidgets('a picture decoded once nothing wants it any more is let '
+      'go, as when memory runs short meanwhile', (tester) async {
+    final cover = await _png(tester, 500, const Color(0xff993366));
+    final stream = ShrunkImage(cover, 100).resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener((_, _) {});
+    stream
+      ..addListener(listener)
+      ..removeListener(listener);
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    // The cache lets go of it after a frame, before it is decoded.
+    tester.binding.scheduleFrame();
+    await tester.pump();
+    // Its decoding goes on, a step at a time, between frames.
+    for (var step = 0; step < 20; step++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shown at another size, it is drawn as it was until it is '
       'ready at that size', (tester) async {
     tester.view.devicePixelRatio = 1;

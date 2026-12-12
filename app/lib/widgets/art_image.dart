@@ -29,6 +29,36 @@ double artCorner(double size, {bool circle = false}) =>
 /// Decoding it at the size shown, as `cacheWidth` asked, also made a wide
 /// picture only as tall as its width shrunk, and then blew it up to cover
 /// the square.
+/// One picture, as [OneFrameImageStreamCompleter] has it, except that one
+/// decoded once nothing wants it any more is let go. Flutter's sets it on
+/// its stream all the same, which throws once the stream is disposed: as it
+/// is when the image cache is cleared while the picture is decoded, as it
+/// is when memory runs short, and after each test.
+class _OnePicture extends ImageStreamCompleter {
+  _OnePicture(Future<ImageInfo> picture) {
+    picture.then<void>(
+      (info) => _gone ? info.dispose() : setImage(info),
+      onError: (Object error, StackTrace stack) {
+        if (_gone) return;
+        reportError(
+          context: ErrorDescription('decoding a picture'),
+          exception: error,
+          stack: stack,
+          silent: true,
+        );
+      },
+    );
+  }
+
+  bool _gone = false;
+
+  @override
+  void onDisposed() {
+    _gone = true;
+    super.onDisposed();
+  }
+}
+
 @immutable
 class ShrunkImage extends ImageProvider<ShrunkImage> {
   const ShrunkImage(this.bytes, this.pixels);
@@ -44,7 +74,7 @@ class ShrunkImage extends ImageProvider<ShrunkImage> {
   ImageStreamCompleter loadImage(
     ShrunkImage key,
     ImageDecoderCallback decode,
-  ) => OneFrameImageStreamCompleter(_load(decode));
+  ) => _OnePicture(_load(decode));
 
   Future<ImageInfo> _load(ImageDecoderCallback decode) async {
     final codec = await decode(await ui.ImmutableBuffer.fromUint8List(bytes));

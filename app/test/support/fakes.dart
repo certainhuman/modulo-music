@@ -863,6 +863,10 @@ class FakeServer {
   /// turns the server away.
   bool musicBrainzBusy = false;
 
+  /// When set, adding a recording as a song as it plays fails as it would
+  /// with MusicBrainz busy, and nothing else does.
+  bool listenBusy = false;
+
   /// When set, searches find nothing.
   bool nothingFound = false;
 
@@ -3026,7 +3030,7 @@ class FakeServer {
       case ('POST', ['api', 'v1', 'listen']):
         final musicbrainzId = body['musicbrainz_id'] as String;
         listens.add(musicbrainzId);
-        if (musicBrainzBusy) return _busy;
+        if (musicBrainzBusy || listenBusy) return _busy;
         final track = _listen(musicbrainzId);
         return track == null
             ? _error(404, 'not_found', 'MusicBrainz has no such recording')

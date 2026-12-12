@@ -9,6 +9,7 @@ import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/widgets/collection_page.dart';
 
 import 'support/app_harness.dart';
@@ -91,6 +92,27 @@ void main() {
       expect(tester.widget<ListTile>(_row('Creep')).selected, isTrue);
       // The album was not added.
       expect(app.server.imports, isEmpty);
+    });
+
+    testWidgets('a track that could not be added as it started says so where '
+        'its lyrics would be, and is added on trying again', (tester) async {
+      final app = await _lookAtPabloHoney(tester, streaming: true);
+      app.server.listenBusy = true;
+      await tester.tap(find.text('Creep'));
+      await tester.pumpAndSettle();
+      expect(_playback(tester).current!.isUpcoming, isTrue);
+
+      ProviderScope.containerOf(tester.element(find.byType(ModuloApp)))
+          .read(rightPanelProvider.notifier)
+          .show(RightPanel.lyrics);
+      await tester.pumpAndSettle();
+      expect(find.text("Couldn't add this song"), findsOneWidget);
+
+      app.server.listenBusy = false;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(_playback(tester).current!.isUpcoming, isFalse);
+      expect(find.text("Couldn't add this song"), findsNothing);
     });
 
     testWidgets('its row plays it from the start, or shuffled, without '

@@ -255,6 +255,29 @@ void main() {
     });
   });
 
+  test('a song of a station that could not be added as it started is marked, '
+      'and added when it is played on', () async {
+    await container.read(autoplayProvider.notifier).set(false);
+    // One MusicBrainz knows, first.
+    const known = '06b3d902-e913-4ba5-bc65-d1f77c43ed3e';
+    server.radioItems = [
+      _upcoming(known),
+      for (var i = 0; i < 5; i++) _upcoming('r$i'),
+    ];
+    server.musicBrainzBusy = true;
+    await controller().startRadio(const ArtistSeed(catalogId: 'x'), title: 'X');
+    await settle();
+    expect(state().current?.isUpcoming, isTrue);
+    expect(container.read(unaddedProvider), {known});
+
+    server.musicBrainzBusy = false;
+    await controller().resume();
+    await settle();
+    expect(state().current?.isUpcoming, isFalse);
+    expect(state().current?.track.id, 'listened-$known');
+    expect(container.read(unaddedProvider), isEmpty);
+  });
+
   group('autoplay', () {
     test('as soon as something plays, songs like the last of those chosen '
         'follow them', () async {

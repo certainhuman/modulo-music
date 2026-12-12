@@ -412,6 +412,27 @@ class Starting extends Notifier<String?> {
   }
 }
 
+/// Songs not yet added that could not be added as they started to play,
+/// named as [unaddedKey] names them: what is looked up by the song, such
+/// as its lyrics, waits, and adding it is tried again (see
+/// [PlaybackController.addPlaying]).
+final unaddedProvider = NotifierProvider<Unadded, Set<String>>(Unadded.new);
+
+class Unadded extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const {};
+
+  void mark(String key) => state = {...state, key};
+
+  void unmark(String key) {
+    if (state.contains(key)) state = {...state}..remove(key);
+  }
+}
+
+/// What a song not yet added is known by among [unaddedProvider]'s.
+String unaddedKey(QueueItem item) =>
+    item.recording ?? '${item.page} ${item.songSource}';
+
 final playbackProvider = NotifierProvider<PlaybackController, PlaybackState>(
   PlaybackController.new,
 );
@@ -1230,12 +1251,21 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
   }
 
+  /// Tries again to add what plays, where it is a song not yet added, as
+  /// resuming it or seeking in it does; once, at a time.
+  Future<void> addPlaying() => _settleUpcoming(_local.index);
+
+  /// The songs not yet added that are being added just now.
+  final _settling = Set<QueueItem>.identity();
+
   /// When a song not yet added starts, the server adds it as it streams.
   /// The real track is swapped in, so it can be made a favorite, put in
-  /// a playlist and counted as played.
+  /// a playlist and counted as played. Where that fails it is marked (see
+  /// [unaddedProvider]), to be tried again.
   Future<void> _settleUpcoming(int index) async {
     final item = _local.queue.elementAtOrNull(index);
-    if (item == null || !item.isUpcoming) return;
+    if (item == null || !item.isUpcoming || !_settling.add(item)) return;
+    final unadded = ref.read(unaddedProvider.notifier)..unmark(unaddedKey(item));
     final api = ref.read(serverApiProvider);
     final (recording, page, source) = (
       item.recording,
@@ -1273,6 +1303,9 @@ class PlaybackController extends Notifier<PlaybackState> {
         name: 'modulo.playback',
         error: error,
       );
+      if (ref.mounted) unadded.mark(unaddedKey(item));
+    } finally {
+      _settling.remove(item);
     }
   }
 
@@ -1611,6 +1644,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
     if (state.remote != null) _alongside = true;
     await _orHeldBack(_engine.play);
+    // A song that could not be added as it started is tried again.
+    unawaited(_settleUpcoming(_local.index));
   }
 
   Future<void> next({bool here = false}) async {
@@ -1667,6 +1702,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     await _engine.seek(position);
     _position = position;
     _publish(positionJumped: true);
+    // A song that could not be added as it started is tried again.
+    unawaited(_settleUpcoming(_local.index));
   }
 
   // --- Another device ---------------------------------------------------------

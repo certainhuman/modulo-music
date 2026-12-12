@@ -42,12 +42,27 @@ class LyricsView extends ConsumerWidget {
     );
     if (current == null) return const SizedBox.shrink();
     // Not added yet, so there is nothing to look them up by; it will be in
-    // a moment.
+    // a moment, or, where adding it failed, once it is tried again.
     if (current.isUpcoming) {
+      final unadded = ref.watch(
+        unaddedProvider.select((keys) => keys.contains(unaddedKey(current))),
+      );
+      final here = ref.watch(
+        playbackProvider.select((state) => state.remote == null),
+      );
+      if (unadded && here) {
+        return EmptyState(
+          icon: Icons.lyrics_outlined,
+          title: "Couldn't add this song",
+          message: 'Its lyrics show once the server has added it.',
+          actionLabel: 'Try again',
+          onAction: () => ref.read(playbackProvider.notifier).addPlaying(),
+        );
+      }
       return const EmptyState(
         icon: Icons.lyrics_outlined,
         title: 'Loading lyrics…',
-        message: 'They show once the song starts.',
+        message: 'They show once the song is added.',
       );
     }
     final trackId = current.track.id;

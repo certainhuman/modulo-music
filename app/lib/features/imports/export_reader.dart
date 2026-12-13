@@ -331,8 +331,7 @@ final class _Reader {
         _unread.add(
           UnreadFile(
             source.name,
-            'It is from ${source.kind.service.label}: bring that in on its '
-            'own.',
+            'It is from ${source.kind.service.label}: import that on its own.',
           ),
         );
       }

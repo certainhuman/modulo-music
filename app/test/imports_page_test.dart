@@ -4,11 +4,14 @@ import 'dart:ui' show CheckedState, Tristate;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/imports/export_reader.dart';
 import 'package:modulo/features/imports/imports.dart';
 import 'package:modulo/features/imports/imports_page.dart';
+import 'package:modulo/features/settings/settings_page.dart';
+import 'package:modulo/offline/connection.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/widgets/format.dart';
 
@@ -127,16 +130,21 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _open(WidgetTester tester, Size size) async {
-  if (size == desktop) {
-    await tester.tap(find.byTooltip('Add to your library'));
-  } else {
-    await tester.tap(find.byTooltip('Account').first);
-  }
-  await tester.pumpAndSettle();
-  await tester.tap(find.text('Bring in from elsewhere').last);
+/// Opens Import from its row in Settings.
+Future<void> _open(WidgetTester tester) async {
+  await openSettings(tester);
+  await tester.tap(find.text('Import'));
   await tester.pumpAndSettle();
 }
+
+/// The page's title.
+final _title = find.descendant(
+  of: find.byType(ImportsPage),
+  matching: find.text('Import'),
+);
+
+/// The button that sends what is ticked.
+final _send = find.widgetWithText(FilledButton, 'Import');
 
 Future<void> _choose(WidgetTester tester) async {
   await tester.tap(find.text('Choose an export'));
@@ -188,17 +196,18 @@ void main() {
         tester,
       ) async {
         await _app(tester, size);
-        await _open(tester, size);
+        await _open(tester);
 
         expect(find.byType(ImportsPage), findsOneWidget);
-        expect(find.text('Bring in from elsewhere'), findsOneWidget);
+        expect(_title, findsOneWidget);
+        expect(_send, findsNothing);
         expect(
           find.text(
             'Playlists, liked songs, albums, and what you listened to.',
           ),
           findsOneWidget,
         );
-        expect(find.text('Brought in'), findsNothing);
+        expect(find.text('Imported'), findsNothing);
         expect(find.text('privacy.apple.com'), findsNothing);
 
         await tester.tap(find.text('How to get one'));
@@ -220,7 +229,7 @@ void main() {
       testWidgets('what is in the export chosen is shown, part by part, '
           'before any of it is sent', (tester) async {
         final app = await _app(tester, size);
-        await _open(tester, size);
+        await _open(tester);
         await _choose(tester);
 
         expect(find.textContaining('3 files'), findsOneWidget);
@@ -242,12 +251,12 @@ void main() {
         tester,
       ) async {
         final app = await _app(tester, size);
-        await _open(tester, size);
+        await _open(tester);
         await _choose(tester);
 
         await tester.tap(find.text('3 artists'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Bring in'));
+        await tester.tap(_send);
         await _settle(tester);
 
         final import = app.server.broughtIn.single;
@@ -259,8 +268,8 @@ void main() {
           {'playlist', 'liked', 'albums'},
         );
         // The card is gone, and the import is among what was brought in.
-        expect(find.text('Bring in'), findsNothing);
-        expect(find.text('Brought in'), findsOneWidget);
+        expect(_send, findsNothing);
+        expect(find.text('Imported'), findsOneWidget);
         expect(find.text('Road Trip'), findsOneWidget);
         expect(find.text('Liked songs'), findsOneWidget);
         expect(find.text('Albums'), findsOneWidget);
@@ -281,10 +290,10 @@ void main() {
       ) async {
         final server = FakeServer()..importPiecesToFail = 1;
         await _app(tester, size, server: server);
-        await _open(tester, size);
+        await _open(tester);
         await _choose(tester);
 
-        await tester.tap(find.text('Bring in'));
+        await tester.tap(_send);
         await _settle(tester);
         expect(find.text('Try again'), findsOneWidget);
         expect(server.broughtIn.single.state, 'receiving');
@@ -311,7 +320,7 @@ void main() {
               ('liked', null, 2104, 1310, 23),
             ], created: tester.binding.clock.now()),
         );
-        await _open(tester, size);
+        await _open(tester);
 
         expect(find.textContaining('· today'), findsOneWidget);
         expect(find.text('Finding songs · 1,627 of 2,436'), findsOneWidget);
@@ -363,7 +372,7 @@ void main() {
               },
             ]),
         );
-        await _open(tester, size);
+        await _open(tester);
 
         // Done, it is one line: what it brought, and how much was not found.
         final line = find.textContaining(
@@ -420,7 +429,7 @@ void main() {
               ('playlist', 'Mix', 12, 12, 0),
             ], created: DateTime(2013, 12, 2, 12)),
         );
-        await _open(tester, size);
+        await _open(tester);
         // The test's clock is at the turn of 2015.
         final line = find.textContaining('· 2 Dec 2013 · 1 playlist');
         expect(line, findsOneWidget);
@@ -442,7 +451,7 @@ void main() {
         await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
         await tester.pumpAndSettle();
         expect(server.broughtIn, isEmpty);
-        expect(find.text('Brought in'), findsNothing);
+        expect(find.text('Imported'), findsNothing);
       });
 
       testWidgets('files that are no export say so', (tester) async {
@@ -451,7 +460,7 @@ void main() {
           size,
           chosen: [ChosenFile.bytes('holiday.txt', utf8.encode('hello'))],
         );
-        await _open(tester, size);
+        await _open(tester);
         await _choose(tester);
 
         expect(
@@ -461,11 +470,11 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(find.text('Bring in'), findsNothing);
+        expect(_send, findsNothing);
         expect(app.server.broughtIn, isEmpty);
       });
 
-      testWidgets('a server that brings nothing in offers no way to', (
+      testWidgets('a server that imports nothing offers no way to', (
         tester,
       ) async {
         await _app(
@@ -473,26 +482,70 @@ void main() {
           size,
           server: FakeServer()..importsAvailable = false,
         );
-        if (size == desktop) {
-          await tester.tap(find.byTooltip('Add to your library'));
-        } else {
-          await tester.tap(find.byTooltip('Account').first);
-        }
+        await openSettings(tester);
+        expect(find.text('Change password'), findsOneWidget);
+        expect(find.text('Import'), findsNothing);
+      });
+
+      testWidgets('Settings leads to it, and the account menu does not', (
+        tester,
+      ) async {
+        await _app(tester, size);
+        await tester.tap(find.byTooltip('Account').first);
         await tester.pumpAndSettle();
-        expect(find.text('Bring in from elsewhere'), findsNothing);
+        expect(find.text('Shared links'), findsOneWidget);
+        expect(find.text('Import'), findsNothing);
+        await tester.tap(find.text('Settings').last);
+        await tester.pumpAndSettle();
+
+        final row = find.widgetWithText(ListTile, 'Import');
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.text('Spotify, Apple Music or YouTube Music'),
+          ),
+          findsOneWidget,
+        );
+        // In the account's card, under its password.
+        expect(
+          tester.getTopLeft(row).dy,
+          greaterThan(tester.getTopLeft(find.text('Change password')).dy),
+        );
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(_title, findsOneWidget);
       });
     });
   }
 
-  testWidgets('a desktop reaches it from the account menu too, as with the '
-      'sidebar folded', (tester) async {
+  testWidgets("the library's + has no way to it", (tester) async {
     await _app(tester, desktop);
-    await tester.tap(find.byTooltip('Account').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Bring in from elsewhere').last);
+    await tester.tap(find.byTooltip('Add to your library'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(ImportsPage), findsOneWidget);
+    expect(find.text('Add from a link'), findsOneWidget);
+    expect(find.text('Import'), findsNothing);
+  });
+
+  testWidgets("offline, its row in Settings can't be pressed, and says why", (
+    tester,
+  ) async {
+    await _app(tester, desktop);
+    await openSettings(tester);
+    ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
+        .read(onlineProvider.notifier)
+        .set(online: false);
+    await tester.pumpAndSettle();
+
+    final row = find.widgetWithText(ListTile, 'Import');
+    expect(tester.widget<ListTile>(row).enabled, isFalse);
+    expect(
+      find.descendant(of: row, matching: find.text('Unavailable offline')),
+      findsOneWidget,
+    );
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImportsPage), findsNothing);
   });
 
   testWidgets('with a mouse and a screen reader: parts say whether they are '
@@ -524,8 +577,9 @@ void main() {
       await _settle(tester);
     }
 
-    await click(find.byTooltip('Add to your library'));
-    await click(find.text('Bring in from elsewhere'));
+    await click(find.byTooltip('Account').first);
+    await click(find.text('Settings').last);
+    await click(find.text('Import'));
     await click(find.text('How to get one'));
     await mouse.moveTo(tester.getCenter(find.text('takeout.google.com')));
     await tester.pump(const Duration(seconds: 1));

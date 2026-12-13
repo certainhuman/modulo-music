@@ -973,7 +973,8 @@ class _RecentRow extends ConsumerWidget {
   }
 }
 
-/// The way to the page that brings in what was listened to elsewhere.
+/// The way to Import, which brings in what was listened to elsewhere: here
+/// as well as in Settings, beside the history it adds to.
 class _BringIn extends ConsumerWidget {
   const _BringIn();
 
@@ -992,7 +993,7 @@ class _BringIn extends ConsumerWidget {
           children: [
             Expanded(
               child: Text(
-                'Bring in history from elsewhere',
+                'Import listening history',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colors.textSecondary,
                 ),

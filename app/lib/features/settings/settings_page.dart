@@ -6,6 +6,8 @@ import 'package:modulo/auth/sign_out.dart';
 import 'package:modulo/core/core_info.dart';
 import 'package:modulo/devices/device_name_tile.dart';
 import 'package:modulo/features/admin/admin_format.dart' show formatBytes;
+import 'package:modulo/features/imports/imports.dart';
+import 'package:modulo/features/imports/imports_page.dart';
 import 'package:modulo/features/settings/password_dialog.dart';
 import 'package:modulo/features/settings/settings_group.dart';
 import 'package:modulo/offline/connection.dart';
@@ -132,10 +134,38 @@ class _AccountGroup extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(sessionProvider).value?.user;
     if (user == null) return const SizedBox.shrink();
-    return const SettingsGroup(
+    return SettingsGroup(
       title: 'Account',
-      // What the account's other devices call this one.
-      children: [_AccountTile(), DeviceNameTile()],
+      children: [
+        const _AccountTile(),
+        // Where the server can: an older one cannot.
+        if (ref.watch(canImportProvider)) const _ImportTile(),
+        // What the account's other devices call this one.
+        const DeviceNameTile(),
+      ],
+    );
+  }
+}
+
+/// The way to Import, which brings in playlists, likes and history from
+/// another service's export.
+class _ImportTile extends ConsumerWidget {
+  const _ImportTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final online = ref.watch(onlineProvider);
+    return ListTile(
+      leading: const Icon(Icons.move_to_inbox_outlined),
+      title: const Text('Import'),
+      subtitle: Text(
+        online
+            ? 'Spotify, Apple Music or YouTube Music'
+            : 'Unavailable offline',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      enabled: online,
+      onTap: () => openImports(ref),
     );
   }
 }

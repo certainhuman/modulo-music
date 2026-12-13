@@ -549,12 +549,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('leads to bringing in history, where the server can', (
+  testWidgets('leads to importing history, where the server can', (
     tester,
   ) async {
     await pumpApp(tester, desktop, server: _listened(), now: _now);
     await _open(tester);
-    final way = find.text('Bring in history from elsewhere');
+    final way = find.text('Import listening history');
     await scrollTo(tester, way);
 
     await tester.tap(way);
@@ -565,7 +565,7 @@ void main() {
     expect(find.byType(ListeningPage), findsOneWidget);
   });
 
-  testWidgets('has no way to bring in history where the server cannot', (
+  testWidgets('has no way to import history where the server cannot', (
     tester,
   ) async {
     final server = _listened()..importsAvailable = false;
@@ -574,7 +574,7 @@ void main() {
 
     expect(find.text('48 h · 412 songs · 58 artists'), findsOneWidget);
     expect(
-      find.text('Bring in history from elsewhere', skipOffstage: false),
+      find.text('Import listening history', skipOffstage: false),
       findsNothing,
     );
   });
@@ -625,7 +625,7 @@ void main() {
     });
 
     testWidgets('lists what played last one under another, and leads to '
-        'bringing in history', (tester) async {
+        'importing history', (tester) async {
       final server = _listened();
       for (final (id, minutes) in [
         (weirdFishesTrackId, 0),
@@ -636,7 +636,7 @@ void main() {
       }
       await pumpApp(tester, phone, server: server, now: _now);
       await _open(tester);
-      final way = find.text('Bring in history from elsewhere');
+      final way = find.text('Import listening history');
       await scrollTo(tester, way);
 
       expect(find.text('Recently played'), findsOneWidget);

@@ -61,8 +61,8 @@ final unfoldedImportsProvider = NotifierProvider<UnfoldedImports, Set<String>>(
   UnfoldedImports.new,
 );
 
-/// Opens the page that brings in another service's export, over the section
-/// on screen.
+/// Opens Import, the page that brings in another service's export, over
+/// the section on screen.
 void openImports(WidgetRef ref) => openPlace(ref, const ImportsPlace());
 
 /// [count] of something, in words: "1 playlist", "34 playlists".
@@ -278,7 +278,7 @@ class _ImportsPageState extends ConsumerState<ImportsPage> {
                         child: Semantics(
                           header: true,
                           child: Text(
-                            'Bring in from elsewhere',
+                            'Import',
                             style: theme.textTheme.headlineMedium,
                           ),
                         ),
@@ -296,12 +296,9 @@ class _ImportsPageState extends ConsumerState<ImportsPage> {
                         ),
                       ),
                       if (!online)
-                        note(
-                          'Bringing things in is the server\'s doing. It '
-                          "can be done once it's reachable.",
-                        )
+                        note('Unavailable offline.')
                       else if (!can)
-                        note("This server can't bring things in.")
+                        note("This server can't import.")
                       else ...[
                         chooser,
                         if (still)
@@ -326,7 +323,7 @@ class _ImportsPageState extends ConsumerState<ImportsPage> {
                               child: Semantics(
                                 header: true,
                                 child: Text(
-                                  'Brought in',
+                                  'Imported',
                                   style: theme.textTheme.labelMedium?.copyWith(
                                     color: colors.textSecondary,
                                   ),
@@ -402,7 +399,7 @@ class _ImportsPageState extends ConsumerState<ImportsPage> {
         ];
       case ExportRead(:final reading) when reading.isEmpty:
         return [
-          note('${reading.service!.label}: nothing in it to bring in.'),
+          note('${reading.service!.label}: nothing in it to import.'),
           ...unread(reading),
         ];
       case ExportRead(:final reading, :final parts):
@@ -566,7 +563,7 @@ class _ReadCard extends ConsumerWidget {
           const SizedBox(width: Space.md),
           FilledButton(
             onPressed: parts.isEmpty ? null : controller.send,
-            child: const Text('Bring in'),
+            child: const Text('Import'),
           ),
         ],
       );

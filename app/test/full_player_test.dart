@@ -2,9 +2,15 @@
 // it; in its cover's color on a phone, where the cover is swiped to skip
 // and the lyrics or what is up next take its place.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/app.dart';
+import 'package:modulo/devices/devices_list.dart';
+import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
@@ -14,6 +20,9 @@ import 'package:modulo/widgets/art_image.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
+
+ProviderContainer _containerOf(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(ModuloApp)));
 
 Finder _inPlayer(Finder finder) =>
     find.descendant(of: find.byType(FullPlayer), matching: finder);
@@ -235,6 +244,118 @@ void main() {
       // Unfolded with the cover.
       expect(_inPlayer(find.byType(SeekBar)), findsOneWidget);
       expect(_inPlayer(find.byTooltip('Previous')), findsOneWidget);
+    });
+
+    testWidgets('back, from the lyrics or what is up next, shows the cover '
+        'again; from the cover, it closes the player', (tester) async {
+      await _playFavorites(tester, phone);
+      await tester.tap(_pill('Up next'));
+      await tester.pumpAndSettle();
+      expect(_inPlayer(find.byType(QueueView)), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(_inPlayer(find.byType(QueueView)), findsNothing);
+      expect(_inPlayer(find.byType(SeekBar)), findsOneWidget);
+
+      await tester.tap(_pill('Lyrics'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(_inPlayer(find.byType(LyricsView)), findsNothing);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(FullPlayer), findsNothing);
+    });
+
+    testWidgets('what is said in passing floats over the controls at the '
+        'foot, not on them, folded or not', (tester) async {
+      await _playFavorites(tester, phone);
+      Future<Rect> say(String words) async {
+        ScaffoldMessenger.of(tester.element(find.byType(FullPlayer)))
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(words)));
+        await tester.pumpAndSettle();
+        return tester.getRect(find.byType(SnackBar));
+      }
+
+      final seekBar = tester.getRect(_inPlayer(find.byType(SeekBar)));
+      var said = await say('Added "Paranoid Android" to "Mix".');
+      expect(said.bottom, lessThanOrEqualTo(seekBar.top));
+      // Just over them, under the cover.
+      expect(said.bottom, greaterThan(seekBar.top - 200));
+
+      await tester.tap(_pill('Up next'));
+      await tester.pumpAndSettle();
+      final pause = tester.getRect(_inPlayer(find.byTooltip('Pause')));
+      said = await say('Added "Night Drive" to "Mix".');
+      expect(said.bottom, lessThanOrEqualTo(pause.top));
+      expect(said.bottom, greaterThan(pause.top - 120));
+    });
+
+    for (final motion in [false, true]) {
+      testWidgets('with nothing playing, it is thrown down and away as when '
+          'something plays${motion ? ', moving' : ''}', (tester) async {
+        await pumpApp(tester, phone, motion: motion);
+        unawaited(showFullPlayer(tester.element(find.byType(Scaffold).first)));
+        await _run(tester);
+        expect(_inPlayer(find.text('Nothing playing')), findsOneWidget);
+
+        await tester.fling(
+          _inPlayer(find.text('Nothing playing')),
+          const Offset(0, 300),
+          1500,
+        );
+        await _run(tester);
+        expect(find.byType(FullPlayer), findsNothing);
+      });
+    }
+
+    testWidgets('going from controlling another device to this one with '
+        'nothing playing, and back, the devices stay where they are: only '
+        'what plays changes under them', (tester) async {
+      final server = FakeServer();
+      server.devices.setDevice(
+        'pc',
+        name: 'studio-pc',
+        state: fakePlayerState(),
+      );
+      await pumpApp(tester, phone, server: server, motion: true);
+      final container = _containerOf(tester);
+      final sync = container.read(playbackSyncProvider);
+      final pc = container.read(devicesProvider).devices['pc']!;
+      await sync.control(pc);
+      await _run(tester);
+      await tester.tap(find.byType(NowPlayingBar));
+      await _run(tester);
+      await tester.tap(_inPlayer(find.byType(DevicesButton)).first);
+      await _run(tester);
+      final list = _inPlayer(find.byType(DevicesList));
+      final thisDevice = find.descendant(
+        of: list,
+        matching: find.text('studio-pc'),
+      );
+      final where = tester.getRect(list);
+      final first = tester.getRect(thisDevice.first);
+      final play = tester.getRect(_inPlayer(find.byTooltip('Pause')));
+
+      sync.controlThisDevice();
+      await _run(tester);
+      expect(_inPlayer(find.text('Nothing playing')), findsOneWidget);
+      expect(tester.getRect(list), where);
+      expect(tester.getRect(thisDevice.first), first);
+      // Play, with nothing to play, where pause was.
+      expect(tester.getRect(_inPlayer(find.byTooltip('Play'))), play);
+
+      await sync.control(pc);
+      await _run(tester);
+      expect(_inPlayer(find.text('Nothing playing')), findsNothing);
+      expect(tester.getRect(list), where);
+      expect(tester.getRect(thisDevice.first), first);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('it folds and unfolds in one smooth movement, the names '

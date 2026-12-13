@@ -316,12 +316,12 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
             // Sized at once where less movement is asked for: an
             // AnimatedSize of no time is laid out twice in one frame.
             child: Motion.reduced(context)
-                ? choices
+                ? _KeepsRoom(color: colors.textMuted, child: choices)
                 : AnimatedSize(
                     duration: Motion.page,
                     curve: Motion.enter,
                     alignment: Alignment.bottomCenter,
-                    child: choices,
+                    child: _KeepsRoom(color: colors.textMuted, child: choices),
                   ),
           ),
         ],
@@ -342,6 +342,55 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
       ],
     );
   }
+}
+
+/// Under the devices at the foot of the room, [child]: the volume of the
+/// one controlled, or a word on what to do where this one is, with room
+/// kept for whichever is the taller, so that going from one device to
+/// another moves no device.
+class _KeepsRoom extends StatelessWidget {
+  const _KeepsRoom({required this.color, required this.child});
+
+  /// The word's color.
+  final Color color;
+  final Widget child;
+
+  static double _volumeHeight(BuildContext context) {
+    final slider = SliderTheme.of(context);
+    return [
+      20.0,
+      slider.overlayShape?.getPreferredSize(true, false).height ?? 0,
+      slider.thumbShape?.getPreferredSize(true, false).height ?? 0,
+      slider.trackHeight ?? 0,
+    ].reduce(math.max);
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.bottomCenter,
+    children: [
+      // As tall as the volume's row: its icon, or the slider, worked out as
+      // the slider works out its own height, rather than a slider drawn
+      // for nothing, which assistive technology is told of all the same.
+      SizedBox(width: double.infinity, height: _volumeHeight(context)),
+      IgnorePointer(
+        child: ExcludeSemantics(
+          child: Visibility(
+            visible: false,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: _Note(
+              'Tap a device to control it, or drag the song to it',
+              center: true,
+              color: color,
+            ),
+          ),
+        ),
+      ),
+      child,
+    ],
+  );
 }
 
 /// What every station needs from the room.

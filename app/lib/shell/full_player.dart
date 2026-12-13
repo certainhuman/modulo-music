@@ -327,6 +327,11 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
   late final FullPlayersUp _up;
   bool _isUp = false;
 
+  /// How tall the controls at a phone player's foot are, for what is said
+  /// in passing to float over them rather than on them.
+  final _foot = _Foot();
+  late final _overFoot = _OverFoot(_foot);
+
   @override
   void initState() {
     super.initState();
@@ -387,7 +392,11 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
     // In a wide window, how far it has come in, where anything moves.
     final route = ModalRoute.of(context)?.animation;
     final coming = wide && !Motion.reduced(context) ? route : null;
-    if (current == null) {
+    // On a phone the player stays as it is with nothing playing, the devices
+    // where they were: going from another device to this one, or back, is
+    // no reason for what is pressed to move.
+    final phone = !wide || _sideways(size);
+    if (current == null && !phone) {
       final nothing = Scaffold(
         appBar: AppBar(leading: _CloseButton(onPressed: _close)),
         body: const _NothingPlaying(),
@@ -398,9 +407,8 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
           ? nothing
           : FadeTransition(opacity: fading, child: nothing);
     }
-    final colors = current.art == null
-        ? null
-        : ref.watch(artColorsProvider(current.art!)).value;
+    final art = current?.art;
+    final colors = art == null ? null : ref.watch(artColorsProvider(art)).value;
     return ArtColorsScope(
       colors: colors,
       // Esc, on a desktop, goes back to where the player was opened from.
@@ -423,12 +431,25 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
             backgroundColor: morph == null && coming == null
                 ? ModuloColors.of(context).canvas
                 : Colors.transparent,
+            // On a phone what is said in passing, as that a song was added
+            // to a playlist, floats over the controls at the foot, where
+            // the thumb is, rather than on them: over this mark, which is
+            // nothing to see or press, kept at their top.
+            floatingActionButton: !phone
+                ? null
+                : const IgnorePointer(
+                    child: ExcludeSemantics(
+                      child: SizedBox.square(dimension: 1),
+                    ),
+                  ),
+            floatingActionButtonLocation: _overFoot,
+            floatingActionButtonAnimator: _StaysPut.animator,
             // On its side, it is a phone's, however wide.
-            body: wide && !_sideways(size)
+            body: !phone
                 ? SafeArea(
                     child: DesktopPlayer(
                       key: _desktop,
-                      current: current,
+                      current: current!,
                       onClose: _close,
                       coming: coming,
                     ),
@@ -436,6 +457,7 @@ class _FullPlayerState extends ConsumerState<FullPlayer> {
                 : _PhonePlayer(
                     current: current,
                     onClose: _close,
+                    foot: _foot,
                     // Told here, as the page under the keyboard is not.
                     typing: MediaQuery.viewInsetsOf(context).bottom > 0,
                   ),
@@ -555,7 +577,12 @@ class _Titles extends ConsumerWidget {
     this.failedLines = 2,
   });
 
-  final QueueItem current;
+  /// What plays; `null` with nothing playing, which is what they say then,
+  /// on the same lines, so that nothing around them moves.
+  final QueueItem? current;
+
+  /// What is said where the title would be, with nothing playing.
+  static const nothing = 'Nothing playing';
 
   /// On a line each, smaller, for the phone's player with something in its
   /// cover's place, folded under it: the title, and who made it or why it
@@ -600,26 +627,30 @@ class _Titles extends ConsumerWidget {
     final noticeColor = failure
         ? theme.colorScheme.error
         : ModuloColors.of(context).textSecondary;
+    final current = this.current;
     if (folded) {
       final names = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            current.track.title,
+            current?.track.title ?? nothing,
             style: theme.textTheme.titleMedium,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           if (notice == null)
             PlaysWhere(
-              otherwise: LinkedText(
-                playingParts(current),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: ModuloColors.of(context).textSecondary,
-                ),
-                onOpen: () => Navigator.of(context).pop(),
-              ),
+              otherwise: current == null
+                  // A line all the same, for nothing around it to move.
+                  ? Text(' ', style: theme.textTheme.bodySmall)
+                  : LinkedText(
+                      playingParts(current),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: ModuloColors.of(context).textSecondary,
+                      ),
+                      onOpen: () => Navigator.of(context).pop(),
+                    ),
             )
           else
             Text(
@@ -630,25 +661,27 @@ class _Titles extends ConsumerWidget {
             ),
         ],
       );
-      return PlayingMenuArea(
-        current: current,
-        inPlayer: true,
-        child: around?.call(names) ?? names,
-      );
+      final shown = around?.call(names) ?? names;
+      return current == null
+          ? shown
+          : PlayingMenuArea(current: current, inPlayer: true, child: shown);
     }
     final title = Text(
-      current.track.title,
+      current?.track.title ?? nothing,
       style: theme.textTheme.headlineSmall,
       maxLines: lines,
       overflow: TextOverflow.ellipsis,
     );
-    final credits = LinkedText(
-      playingParts(current),
-      style: theme.textTheme.bodyLarge?.copyWith(
-        color: ModuloColors.of(context).textSecondary,
-      ),
-      onOpen: () => Navigator.of(context).pop(),
+    final creditsStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: ModuloColors.of(context).textSecondary,
     );
+    final credits = current == null
+        ? Text(' ', style: creditsStyle)
+        : LinkedText(
+            playingParts(current),
+            style: creditsStyle,
+            onOpen: () => Navigator.of(context).pop(),
+          );
     final failed = notice == null
         ? null
         : Text(
@@ -667,11 +700,10 @@ class _Titles extends ConsumerWidget {
         if (failed != null) ...[const SizedBox(height: Space.sm), failed],
       ],
     );
-    return PlayingMenuArea(
-      current: current,
-      inPlayer: true,
-      child: around?.call(names) ?? names,
-    );
+    final shown = around?.call(names) ?? names;
+    return current == null
+        ? shown
+        : PlayingMenuArea(current: current, inPlayer: true, child: shown);
   }
 }
 
@@ -1225,11 +1257,20 @@ class _PhonePlayer extends ConsumerStatefulWidget {
   const _PhonePlayer({
     required this.current,
     required this.onClose,
+    required this.foot,
     this.typing = false,
   });
 
-  final QueueItem current;
+  /// What plays; `null` with nothing playing on the device controlled, when
+  /// the devices, or the listen party, are in the cover's place, and the
+  /// rest is folded under them with nothing to play: as the player is with
+  /// them there while something plays, so that nothing moves from one to
+  /// the other.
+  final QueueItem? current;
   final VoidCallback onClose;
+
+  /// Told how tall the controls at its foot are.
+  final _Foot foot;
 
   /// Whether the keyboard is up, as for a listen party's code.
   final bool typing;
@@ -1349,6 +1390,13 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
   bool handleStartBackGesture(PredictiveBackEvent backEvent) {
     final morph = _morph;
     if (!mounted || morph == null || !morph.usable) return false;
+    // From the lyrics, what is up next or the like, it goes back to the
+    // cover (see [PopScope] in [build]); with nothing playing, the player
+    // closes as a page does.
+    if (ref.read(playerShowingProvider) != PlayerShowing.cover ||
+        widget.current == null) {
+      return false;
+    }
     // Something over the player, such as a menu, goes back first.
     if (_holding != null || !(_route?.isCurrent ?? false)) return false;
     if (!morph.hold.take()) return false;
@@ -1384,7 +1432,20 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     final current = widget.current;
     final colors = ModuloColors.of(context);
     final morph = _morph;
-    final shown = ref.watch(playerShowingProvider);
+    final asked = ref.watch(playerShowingProvider);
+    // With nothing playing, there is nothing for the cover, the lyrics or
+    // what is up next to show.
+    final shown = current != null || asked == PlayerShowing.party
+        ? asked
+        : PlayerShowing.devices;
+    // And its button says so, and they stay once something plays.
+    if (shown != asked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.current == null) {
+          ref.read(playerShowingProvider.notifier).show(PlayerShowing.devices);
+        }
+      });
+    }
     Widget pill(
       String label,
       IconData? icon,
@@ -1410,7 +1471,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                 : null,
             color: on ? colors.panel : scheme.onSurface,
             icon: Icon(icon),
-            onPressed: () => _show(showing),
+            onPressed: current == null ? null : () => _show(showing),
           ),
         );
       }
@@ -1421,7 +1482,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
           selected: on,
           child: on
               ? FilledButton.icon(
-                  onPressed: () => _show(showing),
+                  onPressed: current == null ? null : () => _show(showing),
                   style: FilledButton.styleFrom(
                     backgroundColor: scheme.onSurface,
                     foregroundColor: colors.panel,
@@ -1434,7 +1495,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                   label: Text(label),
                 )
               : OutlinedButton.icon(
-                  onPressed: () => _show(showing),
+                  onPressed: current == null ? null : () => _show(showing),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 36),
                     padding: const EdgeInsets.symmetric(
@@ -1470,20 +1531,40 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               child: content,
             ),
     );
-    if (morph == null) {
-      return Stack(
-        children: [
-          Positioned.fill(child: _Backdrop(current: current)),
-          player,
-        ],
-      );
-    }
-    return _Rising(
-      morph: morph,
-      places: _places,
-      current: current,
-      coverTravels: shown == PlayerShowing.cover,
-      child: player,
+    // Back, from the lyrics, what is up next or anything else in the
+    // cover's place, shows the cover again; from the cover, it closes.
+    return PopScope(
+      canPop: shown == PlayerShowing.cover || current == null,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) {
+          ref.read(playerShowingProvider.notifier).show(PlayerShowing.cover);
+        }
+      },
+      child: current == null
+          // With no song to come out of the mini player, it fades.
+          ? Stack(
+              children: [
+                Positioned.fill(child: ColoredBox(color: colors.canvas)),
+                if (morph == null)
+                  player
+                else
+                  FadeTransition(opacity: morph.progress, child: player),
+              ],
+            )
+          : morph == null
+          ? Stack(
+              children: [
+                Positioned.fill(child: _Backdrop(current: current)),
+                player,
+              ],
+            )
+          : _Rising(
+              morph: morph,
+              places: _places,
+              current: current,
+              coverTravels: shown == PlayerShowing.cover,
+              child: player,
+            ),
     );
   }
 
@@ -1519,7 +1600,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
 
   Widget _content(
     BuildContext context,
-    QueueItem current,
+    QueueItem? current,
     PlayerShowing shown,
     Widget Function(
       String label,
@@ -1576,6 +1657,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     // the cover comes back when it lets go. The rest stays as it is, the
     // bar under the finger with it.
     final dragLyrics =
+        current != null &&
         shown == PlayerShowing.cover &&
         !current.isUpcoming &&
         ref.watch(seekLyricsProvider) &&
@@ -1682,10 +1764,15 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               ],
             ),
           ),
-          arrives(
-            FavoriteButton(track: current.listed, iconSize: 28, forThumb: true),
-            byNames: true,
-          ),
+          if (current != null)
+            arrives(
+              FavoriteButton(
+                track: current.listed,
+                iconSize: 28,
+                forThumb: true,
+              ),
+              byNames: true,
+            ),
         ],
       ),
     );
@@ -1737,7 +1824,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
           children: [
             const PartyButton(size: 24, forThumb: true),
             const DevicesButton(size: 24, forThumb: true),
-            _AddToPlaylist(current: current, atFoot: true),
+            if (current != null) _AddToPlaylist(current: current, atFoot: true),
             // Without their icons where they would not fit with them;
             // where their names would not fit even so, as on the
             // narrowest phones, icons alone, as the buttons beside
@@ -1840,6 +1927,7 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     // all that is under what shows in the cover's place: that alone shows,
     // over the keyboard, with the way out of the player above it.
     if (widget.typing) {
+      widget.foot.height = 0;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1873,7 +1961,11 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                       children: [
                         _CloseButton(onPressed: widget.onClose),
                         Expanded(
-                          child: Center(child: _PlayingFrom(current: current)),
+                          child: Center(
+                            child: current == null
+                                ? null
+                                : _PlayingFrom(current: current),
+                          ),
                         ),
                         // As much at its other end as the way out takes at
                         // this one, so that it is over the middle of the
@@ -1944,12 +2036,15 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                           },
                         ),
                       ),
-                      controls(
-                        foot: const EdgeInsets.fromLTRB(
-                          Space.xs,
-                          0,
-                          Space.md,
-                          Space.sm,
+                      _MeasuredFoot(
+                        foot: widget.foot,
+                        child: controls(
+                          foot: const EdgeInsets.fromLTRB(
+                            Space.xs,
+                            0,
+                            Space.md,
+                            Space.sm,
+                          ),
                         ),
                       ),
                     ],
@@ -1993,14 +2088,14 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            current.track.title,
+            current?.track.title ?? _Titles.nothing,
             style: TextStyle.lerp(text.headlineSmall, text.titleMedium, t),
             maxLines: t < 0.5 ? 2 : 1,
             overflow: TextOverflow.ellipsis,
           ),
           SizedBox(height: ui.lerpDouble(Space.xs, 0, t)),
           LinkedText(
-            playingParts(current),
+            current == null ? const [] : playingParts(current),
             style: TextStyle.lerp(
               text.bodyLarge,
               text.bodySmall,
@@ -2021,7 +2116,11 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
               children: [
                 _CloseButton(onPressed: widget.onClose),
                 Expanded(
-                  child: Center(child: _PlayingFrom(current: current)),
+                  child: Center(
+                    child: current == null
+                        ? null
+                        : _PlayingFrom(current: current),
+                  ),
                 ),
                 const _PlayerMenu(),
               ],
@@ -2031,13 +2130,106 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
         Expanded(
           child: KeyedSubtree(key: _inPlace, child: inPlace),
         ),
-        underneath,
-        footRow(
-          const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.lg, Space.lg),
+        _MeasuredFoot(
+          foot: widget.foot,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              underneath,
+              footRow(
+                const EdgeInsets.fromLTRB(
+                  Space.md,
+                  Space.sm,
+                  Space.lg,
+                  Space.lg,
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
   }
+}
+
+/// How tall the controls at a phone player's foot are, as last laid out.
+class _Foot {
+  double height = 0;
+}
+
+/// Tells [foot] how tall [child] is each time it is laid out: as it folds
+/// and unfolds, with nothing built again.
+class _MeasuredFoot extends SingleChildRenderObjectWidget {
+  const _MeasuredFoot({required this.foot, required super.child});
+
+  final _Foot foot;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMeasuredFoot(foot);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderMeasuredFoot renderObject,
+  ) => renderObject.foot = foot;
+}
+
+class _RenderMeasuredFoot extends RenderProxyBox {
+  _RenderMeasuredFoot(this.foot);
+
+  _Foot foot;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    foot.height = size.height;
+  }
+}
+
+/// Where a phone player's [Scaffold] keeps the mark that what is said in
+/// passing floats over: at the top of the controls at its foot, which
+/// reach down to where the screen's own controls begin.
+class _OverFoot extends FloatingActionButtonLocation {
+  const _OverFoot(this.foot);
+
+  final _Foot foot;
+
+  @override
+  Offset getOffset(ScaffoldPrelayoutGeometry scaffoldGeometry) {
+    final bottom = math.min(
+      scaffoldGeometry.contentBottom,
+      scaffoldGeometry.scaffoldSize.height -
+          scaffoldGeometry.minViewPadding.bottom,
+    );
+    return Offset(
+      0,
+      bottom - foot.height - scaffoldGeometry.floatingActionButtonSize.height,
+    );
+  }
+}
+
+/// The mark moves straight to where it is put, rather than animating there.
+class _StaysPut extends FloatingActionButtonAnimator {
+  const _StaysPut();
+
+  static const animator = _StaysPut();
+
+  @override
+  Offset getOffset({
+    required Offset begin,
+    required Offset end,
+    required double progress,
+  }) => end;
+
+  @override
+  Animation<double> getScaleAnimation({required Animation<double> parent}) =>
+      const AlwaysStoppedAnimation(1);
+
+  @override
+  Animation<double> getRotationAnimation({required Animation<double> parent}) =>
+      const AlwaysStoppedAnimation(0);
 }
 
 /// Builds [builder] with whether the player is all the way out of the mini

@@ -1358,6 +1358,33 @@ void main() {
       expect(find.byTooltip('Back'), findsOneWidget);
     });
 
+    testWidgets('moving: Android\'s back gesture, from what is up next in '
+        'the cover\'s place, shows the cover again; from the cover, it '
+        'closes the player', (tester) async {
+      await _playFavorites(tester, motion: true);
+      await tester.tap(find.byType(NowPlayingBar));
+      await _run(tester);
+      // Words where they fit, an icon where the test's wide letters do not.
+      await tester.tap(orPlayerIcon('Up next', find.text('Up next')).last);
+      await _run(tester);
+      expect(find.byType(QueueView), findsOneWidget);
+
+      Future<void> back() async {
+        await _backGesture(tester, 'startBackGesture', progress: 0);
+        await _backGesture(tester, 'updateBackGestureProgress', progress: 1);
+        await _backGesture(tester, 'commitBackGesture');
+        await _run(tester);
+      }
+
+      await back();
+      expect(find.byType(FullPlayer), findsOneWidget);
+      expect(_risen(tester), 1);
+      expect(find.byType(QueueView), findsNothing);
+
+      await back();
+      expect(find.byType(FullPlayer), findsNothing);
+    });
+
     testWidgets('Android\'s back gesture closes it before going back a page', (
       tester,
     ) async {

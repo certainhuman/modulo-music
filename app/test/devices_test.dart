@@ -1010,10 +1010,11 @@ void main() {
     expect(inPlayer(find.byType(DevicesList)), findsOneWidget);
     expect(inPlayer(find.text('Nothing playing')), findsOneWidget);
     // Where a thumb reaches them: this phone at the foot, the others
-    // around it, by the controls rather than at the top of the screen.
+    // around it, by the controls rather than at the top of the screen; and
+    // where they are when something plays, the player folded under them.
     expect(
       tester.getCenter(_round('This phone')).dy,
-      greaterThan(phone.height * 0.7),
+      greaterThan(phone.height * 0.6),
     );
     expect(
       tester.getCenter(_round('studio-pc')).dy,

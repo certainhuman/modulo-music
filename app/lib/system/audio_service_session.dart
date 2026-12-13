@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart' as service;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
-import 'package:modulo/system/background_presence.dart';
 import 'package:modulo/system/system_media_session.dart';
 
 /// Media controls through the audio_service plugin: the notification, lock
@@ -23,13 +22,6 @@ class AudioServiceSession implements SystemMediaSession {
   final AudioSession? _audioFocus;
 
   bool _playing = false;
-
-  /// Whether the playback service has had music since it last had none,
-  /// which on Android keeps it in the foreground, paused or playing.
-  bool _loaded = false;
-
-  static final _android =
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   /// Whether playback was stopped by an interruption, such as a phone call,
   /// and should pick up again when the interruption ends.
@@ -100,11 +92,6 @@ class AudioServiceSession implements SystemMediaSession {
     _playing = nowPlaying?.playing ?? false;
 
     if (nowPlaying == null) {
-      if (_loaded && _android) {
-        // First, while the playback service still holds the app.
-        await AndroidPresence.audio(false);
-      }
-      _loaded = false;
       _handler.mediaItem.add(null);
       _handler.playbackState.add(service.PlaybackState());
       return;
@@ -142,10 +129,6 @@ class AudioServiceSession implements SystemMediaSession {
       ),
     );
 
-    if (startedPlaying && !_loaded) {
-      _loaded = true;
-      if (_android) unawaited(AndroidPresence.audio(true));
-    }
     if (startedPlaying) {
       // Ask Android for the audio focus. If it says no, for instance during
       // a phone call, playback must not go on.

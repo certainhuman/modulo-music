@@ -595,16 +595,6 @@ void main() {
     expect(said(), [true, false]);
   });
 
-  testWidgets('signed in, the app asks to stay where its other devices '
-      'reach it, out of sight too; signed out, no longer', (tester) async {
-    final app = await pumpApp(tester, desktop);
-    expect(app.presence.reachableSaid.last, isTrue);
-    await openSettings(tester);
-    await tester.tap(find.text('Sign out'));
-    await tester.pumpAndSettle();
-    expect(app.presence.reachableSaid.last, isFalse);
-  });
-
   testWidgets('playing it here carries on from where the other device is, '
       'and pauses it there once it plays here', (tester) async {
     final server = FakeServer();

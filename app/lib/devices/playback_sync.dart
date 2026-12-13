@@ -249,9 +249,6 @@ class PlaybackSync {
       onHide: () {
         _hidden = true;
         _reportNow();
-        // Said again as it goes: Android starts what keeps it ready as it
-        // leaves the screen, if it knows by then that it is wanted.
-        _tellPresence();
         unawaited(_sayAsleep());
       },
     );
@@ -515,7 +512,6 @@ class PlaybackSync {
 
   void _reconsider() {
     if (!_ref.read(onlineProvider)) _unsupported = false;
-    _tellPresence();
     if (_wanted) {
       if (_channel == null && !_connecting) unawaited(_connect());
     } else {
@@ -552,7 +548,6 @@ class PlaybackSync {
       log('Could not open the devices channel: $error', name: 'modulo.devices');
       if (error.status == 404) {
         _unsupported = true;
-        _tellPresence();
       } else {
         _tryAgainLater();
       }
@@ -818,15 +813,6 @@ class PlaybackSync {
   }
 
   // --- Out of sight ---------------------------------------------------------
-
-  /// Tells the platform whether the app wants to stay where its other
-  /// devices can reach it, out of sight too: while it is signed in to a
-  /// server that keeps devices in touch, even one not reachable just now.
-  void _tellPresence() {
-    final reachable =
-        !_disposed && !_unsupported && _ref.read(sessionProvider).value != null;
-    unawaited(_presence.reachable(reachable));
-  }
 
   /// Tells the server, and so the account's other devices, whether music
   /// sent here can start: not out of sight where nothing keeps the app
@@ -2098,7 +2084,6 @@ class PlaybackSync {
 
   void dispose() {
     _disposed = true;
-    unawaited(_presence.reachable(false));
     _follower.stop();
     if (_link.send == command) {
       _link

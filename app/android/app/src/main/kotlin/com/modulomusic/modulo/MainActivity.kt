@@ -1,8 +1,6 @@
 package com.modulomusic.modulo
 
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,27 +14,11 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        // Staying where the account's other devices can move music, while
-        // out of sight: see ReadyService.
+        // Whether music the account's other devices send here can start, out
+        // of sight too: see Presence.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "modulo/background")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "reachable" -> {
-                        presence.reachable = call.arguments == true
-                        result.success(null)
-                    }
-                    "audio" -> {
-                        presence.audio = call.arguments == true
-                        // Its service comes into the foreground a moment
-                        // after it is told to play.
-                        if (presence.audio) {
-                            for (delay in longArrayOf(1000, 4000)) {
-                                Handler(Looper.getMainLooper())
-                                    .postDelayed({ presence.update() }, delay)
-                            }
-                        }
-                        result.success(null)
-                    }
                     "canPlay" -> result.success(presence.canPlay)
                     else -> result.notImplemented()
                 }
@@ -58,8 +40,6 @@ class MainActivity : AudioServiceActivity() {
             }
     }
 
-    // Out of sight: while Android still allows it, a moment after leaving
-    // the screen, the app starts what keeps it ready.
     override fun onStop() {
         super.onStop()
         presence.hidden = true

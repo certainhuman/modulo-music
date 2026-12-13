@@ -1862,14 +1862,15 @@ phone signed in with an earlier version of the app, as "localhost
 
 Some limits:
 
-- On Android, Modulo stays ready off screen, so music can move to a
-  phone with its screen off or another app in front. While it has no
-  music of its own, a quiet notification, "Ready for your other devices",
-  says so (otherwise the music's own notification does). Swiped away from
-  the recent apps, it stops, and the phone shows as offline a minute or
-  so later. A command that reaches a phone more than 15 seconds late, as
-  it wakes, is not done; a long queue on a slow connection is allowed
-  longer.
+- On Android, music can move to a phone with its screen off or another
+  app in front while Modulo has music of its own there, paused or
+  playing, which its notification keeps going. With none, Android puts
+  Modulo to sleep soon after it leaves the screen, and the list says so,
+  as for a phone's browser below: keeping it awake would take a
+  notification of its own, always there. Swiped away from the recent
+  apps, it stops, and the phone shows as offline a minute or so later. A
+  command that reaches a phone more than 15 seconds late, as it wakes, is
+  not done; a long queue on a slow connection is allowed longer.
 - A phone's browser puts Modulo to sleep once it is out of sight, and
   nothing can keep it awake. The list says so ("Asleep · open Modulo on
   it"), and sends it nothing it could not start until it is opened again;

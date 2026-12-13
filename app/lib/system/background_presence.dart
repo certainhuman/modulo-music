@@ -6,41 +6,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/logging/log.dart';
 
 /// Whether music that the account's other devices send here can start while
-/// the app is out of sight, and on Android, what keeps it able to.
+/// the app is out of sight.
 ///
 /// Android freezes an app soon after it leaves the screen, and does not let
-/// one out of sight start its playback service. While the app wants to be
-/// reachable, it keeps a quiet foreground service of its own whenever it is
-/// out of sight and its playback service has no music (ReadyService.kt). A
+/// one out of sight start its playback service: out of sight, it can play
+/// only while its playback service holds it in the foreground, as it does
+/// while it has music, paused or playing (Presence.kt). Nothing else keeps
+/// it awake: that would take a notification of its own, always there. A
 /// desktop app plays minimized as it does in sight. A phone's browser puts
 /// a page out of sight to sleep, and nothing can keep it awake.
 abstract interface class BackgroundPresence {
-  /// Whether the app wants to stay where its other devices reach it: it is
-  /// signed in to a server that keeps devices in touch.
-  Future<void> reachable(bool on);
-
   /// Whether music sent here now, out of sight, can start.
   Future<bool> canPlayHidden();
 }
 
-/// For Android: what ReadyService.kt and MainActivity.kt do.
+/// For Android: what Presence.kt says.
 class AndroidPresence implements BackgroundPresence {
   const AndroidPresence();
 
   static const _channel = MethodChannel('modulo/background');
 
   @override
-  Future<void> reachable(bool on) => _call('reachable', on);
-
-  @override
   Future<bool> canPlayHidden() async =>
       await _call<bool>('canPlay', null) ?? false;
-
-  /// Tells the Android side whether audio_service's playback service has
-  /// music, and so keeps the app in the foreground itself. Said after it
-  /// starts playing, and before it is told there is no music, so that one
-  /// service or the other always holds the app out of sight.
-  static Future<void> audio(bool loaded) => _call('audio', loaded);
 
   static Future<T?> _call<T>(String method, Object? argument) async {
     try {
@@ -60,9 +48,6 @@ class FixedPresence implements BackgroundPresence {
   const FixedPresence({required this.playsHidden});
 
   final bool playsHidden;
-
-  @override
-  Future<void> reachable(bool on) async {}
 
   @override
   Future<bool> canPlayHidden() async => playsHidden;

@@ -4362,17 +4362,10 @@ class FakeDeviceHub {
   }
 }
 
-/// What the device the app runs on can do out of sight, as a test sets it,
-/// and what the app asked of it.
+/// What the device the app runs on can do out of sight, as a test sets it.
 class FakePresence implements BackgroundPresence {
   /// Whether music sent here out of sight can start: as on a desktop.
   bool playsHidden = true;
-
-  /// What the app said each time of staying reachable, latest last.
-  final reachableSaid = <bool>[];
-
-  @override
-  Future<void> reachable(bool on) async => reachableSaid.add(on);
 
   @override
   Future<bool> canPlayHidden() async => playsHidden;

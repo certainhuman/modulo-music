@@ -352,15 +352,19 @@ class ArtCache {
   }
 
   /// Keeps the picture of [source] on the device for good, as for an album
-  /// saved for offline play.
-  Future<void> keep(ArtSource source, int size) async {
+  /// saved for offline play. Says whether that is done with: it is kept, or
+  /// the server said there is no such picture.
+  Future<bool> keep(ArtSource source, int size) async {
     final bytes = await load(source, size);
+    final known = peek(source, size);
     // Only at its own size: another standing in for it is not kept as it.
-    if (bytes != null && identical(peek(source, size)?.bytes, bytes)) {
+    if (bytes != null && identical(known?.bytes, bytes)) {
       await _ref
           .read(offlineStoreProvider)
           .writeArt(source.key(size), bytes, kept: true);
+      return true;
     }
+    return known != null && known.bytes == null;
   }
 }
 

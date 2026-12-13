@@ -507,10 +507,12 @@ class _TrackTile extends ConsumerWidget {
                     .select((upgrade) => upgrade.value?.tracks[track.id]),
               ) ??
               mine?.status;
-    // Whether the album is on its way to this device.
+    // Whether the album is on its way to this device, or this song.
     final downloading = ref.watch(
       downloadsProvider.select(
-        (downloads) => downloads.album(album.album.id).inProgress,
+        (downloads) =>
+            downloads.album(album.album.id).inProgress ||
+            downloads.isQueued(track.id),
       ),
     );
     final duration = track.duration;

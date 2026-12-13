@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/drag_drop.dart';
@@ -13,6 +15,7 @@ import 'package:modulo/features/upgrades/upgrade_mark.dart';
 import 'package:modulo/features/upgrades/upgrades.dart';
 import 'package:modulo/features/upgrades/upgrades_page.dart';
 import 'package:modulo/offline/connection.dart';
+import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/playable_now.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -155,6 +158,7 @@ class TrackMenu extends ConsumerStatefulWidget {
         ),
       const MenuDivider(),
       shareLinkMenuItem(context, ref, ShareKind.song, track.track.id),
+      ?songDownloadEntry(ref, track),
       // Asked for there and then; one this person asked for lately leads
       // to how it is going, or went, where it can be asked for again.
       switch (ref.read(myUpgradeProvider(track.track.id))) {
@@ -215,6 +219,43 @@ class TrackMenu extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<TrackMenu> createState() => _TrackMenuState();
+}
+
+/// Downloads [listed] on its own, or stops keeping it so, as a menu entry:
+/// where something else keeps it already, such as its album's download,
+/// says so, grayed out. None where nothing can be downloaded, as in a web
+/// browser, or for a song the server has no audio for.
+MenuAction? songDownloadEntry(WidgetRef ref, ListedTrack listed) {
+  if (!ref.read(downloadsAvailableProvider)) return null;
+  final id = listed.track.id;
+  final downloads = ref.read(downloadsProvider);
+  final notifier = ref.read(downloadsProvider.notifier);
+  if (downloads.keepsSong(id)) {
+    return MenuAction(
+      'Remove download',
+      () => unawaited(notifier.removeSong(id)),
+      icon: Icons.file_download_off_outlined,
+    );
+  }
+  if (downloads.isSaved(id) || downloads.isQueued(id)) {
+    final saved = downloads.isSaved(id);
+    return MenuAction(
+      saved ? Availability.downloaded.label : Availability.downloading.label,
+      () {},
+      icon: saved
+          ? Availability.downloaded.icon
+          : Availability.downloading.icon,
+      enabled: false,
+    );
+  }
+  if (!listed.track.isPlayable) return null;
+  return MenuAction(
+    'Download',
+    () => unawaited(notifier.keepSong(listed)),
+    icon: Icons.arrow_circle_down_outlined,
+    // It comes from the server.
+    enabled: ref.read(onlineProvider),
+  );
 }
 
 /// What is playing's menu on [child]: from a right click or the menu key,
@@ -354,6 +395,9 @@ class ListedTrackTile extends ConsumerWidget {
     final saved = ref.watch(
       playableNowProvider.select((playable) => playable.onDevice(track.id)),
     );
+    final downloading = ref.watch(
+      downloadsProvider.select((downloads) => downloads.isQueued(track.id)),
+    );
     final online = ref.watch(onlineProvider);
     final streaming = ref.watch(canStreamProvider);
     final duration = track.duration;
@@ -373,6 +417,7 @@ class ListedTrackTile extends ConsumerWidget {
       _ when saved => Availability.downloaded,
       // Offline, audio that is only on the server cannot be played.
       _ when !online => Availability.notDownloaded,
+      true when downloading => Availability.downloading,
       true => Availability.onServer,
       false when streaming => Availability.streams,
       false => Availability.none,

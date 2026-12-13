@@ -281,21 +281,30 @@ class LevelsLibrary {
 
   /// Keeps the levels of [track]'s [rendition] on the device, unless they
   /// are already. If the server is still working them out, or cannot be
-  /// asked now, they are fetched the next time the track plays.
-  Future<void> keep(String track, String rendition) =>
+  /// asked now, they are fetched the next time the track plays, or the
+  /// downloads look again.
+  ///
+  /// Says whether that is done with: they are on the device, or the server
+  /// says there are none to be had for that audio.
+  Future<bool> keep(String track, String rendition) =>
       _keepAs(documentFor(rendition), track, rendition);
 
   /// Keeps them as [keep] does, with a song the song cache keeps.
-  Future<void> keepCached(String track, String rendition) =>
+  Future<bool> keepCached(String track, String rendition) =>
       _keepAs(cachedDocumentFor(rendition), track, rendition);
 
-  Future<void> _keepAs(String name, String track, String rendition) async {
-    if (await _store.readDocument(name) != null) return;
+  /// Whether the levels of [rendition] are kept with its download.
+  Future<bool> has(String rendition) async =>
+      await _store.readDocument(documentFor(rendition)) != null;
+
+  Future<bool> _keepAs(String name, String track, String rendition) async {
+    if (await _store.readDocument(name) != null) return true;
     try {
       final bytes = await _api.levels(track, rendition: rendition);
-      if (bytes == null) return;
+      if (bytes == null) return true;
       Levels.fromBytes(bytes);
       await _store.writeDocument(name, {'data': base64Encode(bytes)});
+      return true;
     } on LevelsPendingException {
       // Fetched when it plays.
     } on ServerException catch (error) {
@@ -311,6 +320,7 @@ class LevelsLibrary {
         error: error,
       );
     }
+    return false;
   }
 
   /// Forgets the levels kept for [rendition].

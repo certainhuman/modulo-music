@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:background_downloader/background_downloader.dart';
 import 'package:modulo/logging/log.dart';
@@ -11,11 +12,12 @@ import 'package:modulo/server/server_api.dart';
 
 /// Downloads through the operating system's own background work, so that
 /// an album keeps downloading with the app in the background or closed, and
-/// a notification shows how far it has got. Used on Android.
+/// one notification shows how far they all have got. Used on Android.
 ///
 /// Every track queued is handed to the system as soon as it is known, not
 /// one at a time, because whatever the app still holds when it is closed
-/// would wait for it to be opened again. The system may run a few at once.
+/// would wait for it to be opened again. The system runs [atOnce] of them
+/// at a time, in the order asked.
 /// Files arrive in a folder of the downloader's, and are moved into the
 /// [OfflineStore] once complete: straight away while the app runs, and the
 /// next time it starts otherwise.
@@ -27,6 +29,17 @@ class BackgroundTransport implements DownloadTransport {
 
   static const _group = 'modulo-audio';
   static const _folder = 'modulo_downloads';
+
+  /// The one notification all downloads share.
+  static const _notification = 'modulo-downloads';
+
+  /// How many downloads the system runs at once; the rest wait their turn,
+  /// in the order asked. Left to itself it would run every one handed to
+  /// it, up to 20, each with a notification of its own, sharing the
+  /// connection so that the first songs arrive no sooner than the last.
+  /// Three keep a slow connection busy while songs still arrive about in
+  /// order, so the first can play while the rest come.
+  static const atOnce = 3;
 
   final _downloader = FileDownloader();
   Future<void>? _started;
@@ -44,11 +57,23 @@ class BackgroundTransport implements DownloadTransport {
 
   Future<void> _start() => _started ??= () async {
     _downloader.updates.listen(_heard);
+    // Before anything is handed over. Those waiting are held by the system
+    // too, so they go on with the app in the background; if the app is
+    // closed, they go on when it next opens (see [rescheduleKilledTasks]).
+    await _downloader.configure(
+      globalConfig: (Config.holdingQueue, (atOnce, null, null)),
+    );
+    // One notification for them all, with how many are done of how many
+    // asked for. It goes once they are all done: a song that could not be
+    // downloaded shows where it is, in the app, which tries it again.
     _downloader.configureNotificationForGroup(
       _group,
-      running: const TaskNotification('Downloading music', '{displayName}'),
-      error: const TaskNotification('Download failed', '{displayName}'),
+      running: const TaskNotification(
+        'Downloading music',
+        '{numFinished} of {numTotal}',
+      ),
       progressBar: true,
+      groupNotificationId: _notification,
     );
     await _downloader.trackTasksInGroup(_group);
     await _downloader.resumeFromBackground();
@@ -85,10 +110,23 @@ class BackgroundTransport implements DownloadTransport {
     }
   }
 
+  /// When the last task handed over says it was made, in milliseconds.
+  int _lastMade = 0;
+
+  /// A time for a task to say it was made at: now, or a millisecond after
+  /// the one made before it, if that says it was made as late. The system
+  /// runs waiting tasks in the order they say they were made, to the
+  /// millisecond, and a list of them is made within the same one.
+  DateTime _made() {
+    _lastMade = max(DateTime.now().millisecondsSinceEpoch, _lastMade + 1);
+    return DateTime.fromMillisecondsSinceEpoch(_lastMade);
+  }
+
   DownloadTask _task(DownloadJob job) {
     final api = _api();
     return DownloadTask(
       taskId: _id(job),
+      creationTime: _made(),
       url: api.streamUrl(job.trackId, rendition: job.renditionId).toString(),
       headers: api.authHeaders,
       filename: '${Uri.encodeComponent(_id(job))}.${job.extension}',
@@ -106,9 +144,10 @@ class BackgroundTransport implements DownloadTransport {
   Future<TaskRecord?> _record(DownloadJob job) =>
       _downloader.database.recordForId(_id(job));
 
-  /// Called before each track, with all those after it: only the jobs not
-  /// handed over yet are looked into, all at once, so a long queue is not
-  /// gone through again for every track.
+  /// Called before each track, with it and all those after it: only the
+  /// jobs not handed over yet are looked into, all at once, so a long queue
+  /// is not gone through again for every track. They are handed over in
+  /// order, which is the order they run in.
   @override
   Future<void> prepare(List<DownloadJob> upcoming) async {
     await _start();
@@ -169,7 +208,11 @@ class BackgroundTransport implements DownloadTransport {
       }
       final update = await done.future;
       return switch (update.status) {
-        TaskStatus.complete => await _adopt(job, update.task),
+        TaskStatus.complete => await _adopt(
+          job,
+          update.task,
+          expected: _expectedSize(update),
+        ),
         TaskStatus.notFound => throw const RenditionGoneException(),
         TaskStatus.canceled => throw const DownloadCanceled(),
         _ => throw _failure(update.exception),
@@ -200,15 +243,67 @@ class BackgroundTransport implements DownloadTransport {
     ),
   };
 
-  Future<Uri> _adopt(DownloadJob job, Task task) async {
+  /// Moves what the system downloaded for [job] into the store, once it is
+  /// known to be the audio: the system takes any answer the server gives
+  /// as the file, and does not hold it to the length the server said
+  /// ([expected], where it is known). What is not the audio is let go of,
+  /// and [notAudio] says why: fetched again once the server can be.
+  Future<Uri> _adopt(DownloadJob job, Task task, {int? expected}) async {
+    final path = await task.filePath();
+    final problem = await _check(path, expected: expected);
+    if (problem != null) {
+      log(
+        'A finished download was not the audio: ${problem.message}',
+        name: 'modulo.downloads',
+      );
+      try {
+        await File(path).delete();
+      } on FileSystemException {
+        // Gone already.
+      }
+      await _downloader.database.deleteRecordWithId(task.taskId);
+      _handed.remove(task.taskId);
+      throw problem;
+    }
     final location = await _store().adoptAudio(
       job.trackId,
-      await task.filePath(),
+      path,
       extension: job.extension,
     );
     await _downloader.database.deleteRecordWithId(task.taskId);
     _handed.remove(task.taskId);
     return location;
+  }
+
+  /// What [notAudio] says of the file at [path].
+  static Future<ServerUnreachableException?> _check(
+    String path, {
+    int? expected,
+  }) async {
+    final file = await File(path).open();
+    try {
+      final size = await file.length();
+      final head = await file.read(notAudioHead);
+      return notAudio(head, size: size, expected: expected);
+    } finally {
+      await file.close();
+    }
+  }
+
+  /// How long the server said the whole file is, where it did: the total of
+  /// a continued download's range, or the length of a whole one.
+  static int? _expectedSize(TaskStatusUpdate update) {
+    String? header(String name) => update.responseHeaders?.entries
+        .where((entry) => entry.key.toLowerCase() == name)
+        .firstOrNull
+        ?.value;
+    if (header('content-range') case final range?) {
+      return int.tryParse(range.substring(range.lastIndexOf('/') + 1));
+    }
+    if (update.responseStatusCode == 200) {
+      return int.tryParse(header('content-length') ?? '');
+    }
+    return null;
   }
 
   @override

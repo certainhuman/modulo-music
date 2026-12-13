@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/auth/session.dart';
@@ -161,6 +161,8 @@ class DownloadsState {
     this.collections = const {},
     this.favorites = const {},
     this.leaving = const {},
+    this.songs = const {},
+    this.about = const {},
     this.active,
     this.progress,
     this.waiting = const [],
@@ -199,6 +201,16 @@ class DownloadsState {
   /// Tracks kept for being favorites that no longer are, and when each is
   /// removed, unless it becomes one again or an album has it meanwhile.
   final Map<String, DateTime> leaving;
+
+  /// The songs the person asked to keep on their own, as they were listed
+  /// then: what they are shown as without the server.
+  final Map<String, ListedTrack> songs;
+
+  /// What the server last said of each rendition saved, or on its way: how
+  /// loud it is, and whether it has its levels. By rendition. What the
+  /// player levels a saved track by, however old the list it was queued
+  /// from.
+  final Map<String, Rendition> about;
 
   /// What is being downloaded right now, if anything.
   final DownloadJob? active;
@@ -249,26 +261,40 @@ class DownloadsState {
   SavedAudio get savedAudio => SavedAudio(wanted, saved, playlists);
 
   /// Every track something keeps on the device: a downloaded album or
-  /// playlist, or being a favorite, now or until lately.
+  /// playlist, being a favorite, now or until lately, or being asked for on
+  /// its own.
   Set<String> get kept => {
     for (final tracks in wanted.values) ...tracks,
     for (final tracks in playlists.values) ...tracks,
     ...favorites,
     ...leaving.keys,
+    ...songs.keys,
   };
 
   /// The tracks whose cover is noted in [covers]: those kept one by one,
-  /// for being a favorite or in a playlist, rather than with their album.
+  /// for being a favorite, in a playlist or asked for on their own, rather
+  /// than with their album.
   Set<String> get keptOneByOne => {
     ...favorites,
     ...leaving.keys,
     for (final tracks in playlists.values) ...tracks,
+    ...songs.keys,
   };
+
+  /// Whether [trackId] was asked to be kept on its own: see [songs].
+  bool keepsSong(String trackId) => songs.containsKey(trackId);
 
   /// The rendition that [trackId] plays from on this device: `null` if it
   /// is not saved here, or was saved before renditions were noted.
   String? renditionFor(String trackId) =>
       isSaved(trackId) ? renditions[trackId] : null;
+
+  /// What is known of the rendition [trackId] plays from on this device:
+  /// see [about].
+  Rendition? savedRendition(String trackId) => switch (renditionFor(trackId)) {
+    final rendition? => about[rendition],
+    null => null,
+  };
 
   /// Whether [trackId] is being downloaded or waits to be.
   bool isQueued(String trackId) =>
@@ -325,6 +351,8 @@ class DownloadsState {
     Map<String, KeptCollection>? collections,
     Set<String>? favorites,
     Map<String, DateTime>? leaving,
+    Map<String, ListedTrack>? songs,
+    Map<String, Rendition>? about,
     List<DownloadJob>? waiting,
     Map<String, String>? failed,
     Map<String, DownloadJob>? failedForNow,
@@ -342,6 +370,8 @@ class DownloadsState {
     collections: collections ?? this.collections,
     favorites: favorites ?? this.favorites,
     leaving: leaving ?? this.leaving,
+    songs: songs ?? this.songs,
+    about: about ?? this.about,
     active: active,
     progress: progress,
     waiting: waiting ?? this.waiting,
@@ -364,6 +394,8 @@ class DownloadsState {
         collections: collections,
         favorites: favorites,
         leaving: leaving,
+        songs: songs,
+        about: about,
         active: active,
         progress: progress,
         waiting: waiting,
@@ -446,6 +478,8 @@ class Downloads extends Notifier<DownloadsState> {
       if (document?['leaving'] case final Json leaving)
         for (final track in leaving.keys)
           LibraryRepository.lyricsDocument(track),
+      if (document?['songs'] case final Json songs)
+        for (final track in songs.keys) LibraryRepository.lyricsDocument(track),
     };
   }
 
@@ -507,6 +541,35 @@ class Downloads extends Notifier<DownloadsState> {
     Duration(hours: 1),
   ];
 
+  /// The saved tracks that have all that goes with their audio on the
+  /// device too, as far as the server has it: see [_keepWhatGoesWith].
+  /// Noted with the downloads, so that each is looked into until it has.
+  final _whole = <String>{};
+
+  /// The photo of each kept track's artist kept on the device, by track,
+  /// as the player's side panel shows it: see [_photoSize].
+  final _photos = <String, String>{};
+
+  /// What goes with downloads is fetched one track after another, behind
+  /// the downloads themselves: see [_fillIn].
+  Future<void> _extras = Future.value();
+
+  /// Goes off when what goes with downloads is to be looked into again,
+  /// for tracks the server was still working on.
+  Timer? _fillTimer;
+
+  /// How many times in a row that has been put off.
+  int _fills = 0;
+
+  /// The waits before looking again at what the server was still working
+  /// on for downloads. After the last, it waits for the app to start or the
+  /// server to come back.
+  static const fillWaits = [
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+    Duration(hours: 1),
+  ];
+
   /// Removals waiting to be undone, as [removeUndoably] names them.
   final _removals = <String, Timer>{};
 
@@ -515,6 +578,9 @@ class Downloads extends Notifier<DownloadsState> {
 
   /// What [removeUndoably] calls an album's download.
   static String albumKey(String albumId) => 'album:$albumId';
+
+  /// What [removeUndoably] calls a song's download, of one kept on its own.
+  static String songKey(String trackId) => 'song:$trackId';
 
   /// What [removeUndoably] calls all the downloads.
   static const everything = 'all';
@@ -538,6 +604,8 @@ class Downloads extends Notifier<DownloadsState> {
     _followingPlaylists = false;
     _followingCollections = false;
     _fetching.clear();
+    _whole.clear();
+    _photos.clear();
     // Work begun in this era stops when the provider goes, too.
     ref.onDispose(() {
       _era++;
@@ -547,6 +615,9 @@ class Downloads extends Notifier<DownloadsState> {
       _retryTimer?.cancel();
       _retryTimer = null;
       _retries = 0;
+      _fillTimer?.cancel();
+      _fillTimer = null;
+      _fills = 0;
       // Not removed after all: the app is closing, or someone else is
       // signing in, which deals with what is saved in its own way.
       for (final removal in _removals.values) {
@@ -570,6 +641,8 @@ class Downloads extends Notifier<DownloadsState> {
       if (online) {
         _retries = 0;
         _tryAgain();
+        _fills = 0;
+        _fillIn(era);
       } else if (!state.paused &&
           (state.active != null || state.waiting.isNotEmpty)) {
         // What is under way finds out for itself; what waits says so now.
@@ -651,6 +724,16 @@ class Downloads extends Notifier<DownloadsState> {
           for (final MapEntry(:key, :value) in leaving.entries)
             key: DateTime.fromMillisecondsSinceEpoch(value as int, isUtc: true),
       },
+      songs: {
+        if (document?['songs'] case final Json songs)
+          for (final MapEntry(:key, :value) in songs.entries)
+            key: ListedTrack.fromJson(value as Json),
+      },
+      about: {
+        if (document?['about'] case final Json about)
+          for (final MapEntry(:key, :value) in about.entries)
+            key: Rendition.fromJson(value as Json),
+      },
       waiting: [
         if (document?['queue'] case final List<dynamic> queue)
           for (final item in queue)
@@ -675,6 +758,21 @@ class Downloads extends Notifier<DownloadsState> {
             key: value as String,
       },
     );
+    _whole
+      ..clear()
+      ..addAll([
+        if (document?['whole'] case final List<dynamic> whole)
+          for (final trackId in whole.cast<String>())
+            // Arrived while the app was closed: in place of what was whole.
+            if (!finishedTracks.contains(trackId)) trackId,
+      ]);
+    _photos
+      ..clear()
+      ..addAll({
+        if (document?['photos'] case final Json photos)
+          for (final MapEntry(:key, :value) in photos.entries)
+            key: value as String,
+      });
     if (finished.isNotEmpty) await _save();
     _watchLeaving();
     _watchPlaylists(era);
@@ -684,6 +782,7 @@ class Downloads extends Notifier<DownloadsState> {
     if (!_current(era)) return;
     unawaited(_work());
     _keepSongs();
+    _fillIn(era);
   }
 
   /// Keeps the copy of the library's songs up to date while anything is
@@ -800,7 +899,21 @@ class Downloads extends Notifier<DownloadsState> {
       for (final MapEntry(:key, :value) in state.leaving.entries)
         key: value.millisecondsSinceEpoch,
     },
+    'songs': {
+      for (final MapEntry(:key, :value) in state.songs.entries)
+        key: value.toJson(),
+    },
+    // Only of what is saved or on its way.
+    'about': {
+      for (final MapEntry(:key, :value) in state.about.entries)
+        if (_renditionsInUse.contains(key)) key: value.toJson(),
+    },
     'renditions': state.renditions,
+    'whole': [
+      for (final trackId in _whole)
+        if (state.isSaved(trackId)) trackId,
+    ],
+    'photos': _photos,
     'queue': [
       if (state.active case final active?) active.toJson(),
       for (final job in state.waiting) job.toJson(),
@@ -821,11 +934,7 @@ class Downloads extends Notifier<DownloadsState> {
       for (final entry in album.tracks) ?DownloadJob.best(entry.track),
     ];
     // Its cover too, so the album looks the same offline, and its lyrics.
-    unawaited(
-      ref
-          .read(artCacheProvider)
-          .keep(ArtSource.album(album.album.id), _coverSize),
-    );
+    unawaited(_keepCover(ArtSource.album(album.album.id)));
     unawaited(_keepLyrics([for (final entry in album.tracks) entry.track.id]));
     await _ready;
     if (_signIn == null) return;
@@ -844,6 +953,7 @@ class Downloads extends Notifier<DownloadsState> {
           if (!tracks.contains(entry.key)) entry.key: entry.value,
       },
     );
+    _learn([for (final entry in album.tracks) entry.track]);
     await _save();
     unawaited(_work());
     unawaited(_keepLevels(jobs));
@@ -888,6 +998,7 @@ class Downloads extends Notifier<DownloadsState> {
     final now = best.keys.toList();
     final added = now.toSet().difference({...?before});
     final gone = {...?before}.difference(now.toSet());
+    final tracks = [for (final entry in playlist.entries) entry.listed.track];
     final queue = [
       for (final MapEntry(key: trackId, value: job) in best.entries)
         if (!state.isQueued(trackId) &&
@@ -902,6 +1013,8 @@ class Downloads extends Notifier<DownloadsState> {
           job,
     ];
     if (before != null && added.isEmpty && gone.isEmpty && queue.isEmpty) {
+      // What it says of audio already saved, measured since, say.
+      if (_learn(tracks)) await _save();
       return;
     }
     _canceled.removeAll(now);
@@ -918,6 +1031,7 @@ class Downloads extends Notifier<DownloadsState> {
           if (!(retry && best.containsKey(key))) key: value,
       },
     );
+    _learn(tracks);
     await _forget(gone);
     _watchPlaylists(_era);
     unawaited(_work());
@@ -1070,6 +1184,51 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
+  /// Keeps one song on this device, on its own, whatever else does: its
+  /// audio and all that goes with it, as for a downloaded album. Calling it
+  /// again tries again if it failed. A song the server has no audio for is
+  /// left alone.
+  Future<void> keepSong(ListedTrack listed) async {
+    await _ready;
+    if (!ref.mounted || _signIn == null) return;
+    final track = listed.track;
+    final job = DownloadJob.best(track);
+    if (job == null) return;
+    _canceled.remove(track.id);
+    state = state.copyWith(
+      songs: {...state.songs, track.id: listed},
+      covers: {
+        ...state.covers,
+        if (_coverOf(listed) case final cover?) track.id: cover.key(_coverSize),
+      },
+      waiting: [
+        ...state.waiting,
+        if (!state.isSaved(track.id) && !state.isQueued(track.id)) job,
+      ],
+      failed: {...state.failed}..remove(track.id),
+    );
+    _learn([track]);
+    await _save();
+    unawaited(_work());
+    unawaited(_keepCovers([listed]));
+    unawaited(_keepLyrics([track.id]));
+    // Saved already, for something else: what goes with it is looked into.
+    if (state.isSaved(track.id) && !_whole.contains(track.id)) {
+      _finish(track.id);
+    }
+    _keepSongs();
+  }
+
+  /// Stops keeping a song on its own: its audio goes, unless something else
+  /// keeps it, such as its album's download.
+  Future<void> removeSong(String trackId) async {
+    await _ready;
+    if (!ref.mounted || _signIn == null) return;
+    if (!state.songs.containsKey(trackId)) return;
+    state = state.copyWith(songs: {...state.songs}..remove(trackId));
+    await _forget({trackId});
+  }
+
   /// Removes a playlist's audio from this device. A track that something
   /// else keeps stays: a kept album or playlist that has it, or its being
   /// a favorite.
@@ -1114,6 +1273,315 @@ class Downloads extends Notifier<DownloadsState> {
     }
   }
 
+  /// Takes in what [tracks] say of their renditions, as
+  /// [DownloadsState.about] notes them: of the best of each, which a
+  /// download fetches, and of the one saved, which may have been measured
+  /// since. Notes too the photo of the artist of each that is kept. Says
+  /// whether anything changed, which is not saved yet.
+  bool _learn(Iterable<Track> tracks) {
+    final about = {...state.about};
+    final kept = state.kept;
+    var changed = false;
+    for (final track in tracks) {
+      final saved = state.renditions[track.id];
+      for (final (index, rendition) in track.renditions.indexed) {
+        if (index > 0 && rendition.id != saved) continue;
+        final known = about[rendition.id];
+        if (known != null && mapEquals(known.toJson(), rendition.toJson())) {
+          continue;
+        }
+        about[rendition.id] = rendition;
+        changed = true;
+      }
+      if (!kept.contains(track.id)) continue;
+      final artist = track.artists
+          .where((credit) => credit.musicbrainzId != null)
+          .firstOrNull;
+      final photo = artist == null
+          ? null
+          : ArtSource.artist(artist.musicbrainzId!).key(_photoSize);
+      if (photo != null && _photos[track.id] != photo) {
+        _photos[track.id] = photo;
+        _whole.remove(track.id);
+        changed = true;
+      }
+    }
+    if (changed) state = state.copyWith(about: about);
+    return changed;
+  }
+
+  /// The renditions saved, or on their way: those [DownloadsState.about]
+  /// is kept for.
+  Set<String> get _renditionsInUse => {
+    for (final MapEntry(:key, :value) in state.renditions.entries)
+      if (state.isSaved(key)) value,
+    for (final job in [
+      ?state.active,
+      ...state.waiting,
+      ...state.failedForNow.values,
+    ])
+      job.renditionId,
+  };
+
+  /// Whether the server had measured how loud [rendition] is when it last
+  /// said. (Its levels it says of itself: see [LevelsLibrary.keep].)
+  static bool _measured(Rendition? rendition) =>
+      rendition?.loudnessLufs != null;
+
+  /// Has what goes with [trackId]'s audio kept, once that has arrived, as
+  /// [_keepWhatGoesWith] says, behind whatever else is under way.
+  void _finish(String trackId) {
+    final era = _era;
+    _behind(() async {
+      if (!_current(era) || !state.isSaved(trackId)) return;
+      try {
+        if (await _keepWhatGoesWith(trackId, era) && _current(era)) {
+          _whole.add(trackId);
+          await _save();
+        } else if (_current(era)) {
+          _fillLater(era);
+        }
+      } on ServerUnreachableException {
+        // Looked into again once the server is back.
+      }
+    });
+  }
+
+  /// Looks into every saved track that lacks anything that goes with its
+  /// audio, and keeps what the server has of it: see [_keepWhatGoesWith].
+  /// So downloads made before something was kept with them, or while the
+  /// server was still working on it, come to have it too. Only with the
+  /// server, behind whatever else is under way.
+  ///
+  /// The tracks of kept albums and playlists are looked up a list at a
+  /// time, which keeps the lists' saved copies up to date too.
+  void _fillIn(int era) {
+    _fillTimer?.cancel();
+    _fillTimer = null;
+    _behind(() async {
+      if (!_current(era) || !ref.read(onlineProvider)) return;
+      final kept = state.kept;
+      final lacking = [
+        for (final trackId in state.saved.keys)
+          if (kept.contains(trackId) && !_whole.contains(trackId)) trackId,
+      ];
+      if (lacking.isEmpty) return;
+      final library = ref.read(libraryRepositoryProvider);
+      final looked = <String>{};
+      bool unmeasured(String trackId) =>
+          state.renditionFor(trackId) != null &&
+          !_measured(state.savedRendition(trackId));
+      try {
+        for (final MapEntry(key: albumId, value: tracks)
+            in state.wanted.entries.toList()) {
+          if (!tracks.any(lacking.contains)) continue;
+          if (!tracks.any(unmeasured)) continue;
+          final album = await _lookedUp(() => library.album(albumId));
+          if (!_current(era)) return;
+          if (album == null) continue;
+          _learn([for (final entry in album.tracks) entry.track]);
+          looked.addAll(tracks);
+        }
+        for (final MapEntry(key: playlistId, value: tracks)
+            in state.playlists.entries.toList()) {
+          if (!tracks.any(
+                (id) => lacking.contains(id) && !looked.contains(id),
+              ) ||
+              !tracks.any(unmeasured)) {
+            continue;
+          }
+          final playlist = await _lookedUp(() => library.playlist(playlistId));
+          if (!_current(era)) return;
+          if (playlist == null) continue;
+          _learn([for (final entry in playlist.entries) entry.listed.track]);
+          looked.addAll(tracks);
+        }
+        var whole = true;
+        for (final trackId in lacking) {
+          if (!_current(era)) return;
+          if (!state.isSaved(trackId)) continue;
+          if (await _keepWhatGoesWith(
+            trackId,
+            era,
+            lookUp: !looked.contains(trackId),
+          )) {
+            _whole.add(trackId);
+          } else {
+            whole = false;
+          }
+        }
+        if (!_current(era)) return;
+        await _save();
+        if (whole) {
+          _fills = 0;
+        } else {
+          _fillLater(era);
+        }
+      } on ServerUnreachableException {
+        // Looked into again once the server is back.
+        if (_current(era)) await _save();
+      } on ServerException catch (error) {
+        log(
+          'Could not look into what goes with downloads',
+          name: 'modulo.downloads',
+          error: error,
+        );
+        if (_current(era)) {
+          await _save();
+          _fillLater(era);
+        }
+      }
+    });
+  }
+
+  /// Does [work] after whatever goes with downloads that is under way: one
+  /// thing at a time, behind the downloads themselves. Whatever goes wrong
+  /// with it is noted, and does not hold up what comes after.
+  void _behind(Future<void> Function() work) {
+    _extras = _extras.then((_) => work()).catchError((
+      Object error,
+      StackTrace stackTrace,
+    ) {
+      log(
+        'Could not keep what goes with downloads',
+        name: 'modulo.downloads',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    });
+  }
+
+  /// What [lookUp] gets from the server, or `null` if it refuses: the
+  /// tracks are looked up one by one instead. Throws
+  /// [ServerUnreachableException] if the server cannot be reached.
+  Future<T?> _lookedUp<T>(Future<T> Function() lookUp) async {
+    try {
+      return await lookUp();
+    } on ServerUnreachableException {
+      rethrow;
+    } on ServerException catch (error) {
+      log(
+        'Could not look again at a kept list',
+        name: 'modulo.downloads',
+        error: error,
+      );
+      return null;
+    }
+  }
+
+  /// Looks into what goes with downloads again after a while, the first of
+  /// [fillWaits] not waited yet, if any is left.
+  void _fillLater(int era) {
+    if (_fillTimer?.isActive ?? false) return;
+    if (_fills >= fillWaits.length) return;
+    final wait = fillWaits[_fills++];
+    _fillTimer = Timer(wait, () {
+      _fillTimer = null;
+      if (_current(era)) _fillIn(era);
+    });
+  }
+
+  /// Keeps on the device all that [trackId] needs besides its saved audio
+  /// to play and show as it does with the server, those already kept
+  /// passed by:
+  ///
+  /// - what the server says of its rendition (see [DownloadsState.about]),
+  ///   from the server if not known yet, or not measured, unless [lookUp]
+  ///   is false;
+  /// - the levels of that rendition, for the bars and the silences;
+  /// - its lyrics, with their timings;
+  /// - its covers, at each of [_coverSizes];
+  /// - the photo of its artist.
+  ///
+  /// Says whether all of it is kept now, as far as the server has it.
+  /// Throws [ServerUnreachableException] once the server cannot be reached.
+  Future<bool> _keepWhatGoesWith(
+    String trackId,
+    int era, {
+    bool lookUp = true,
+  }) async {
+    var whole = true;
+    final rendition = state.renditionFor(trackId);
+    if (rendition != null && !_measured(state.about[rendition]) && lookUp) {
+      try {
+        _learn([await ref.read(serverApiProvider).track(trackId)]);
+      } on ServerUnreachableException {
+        rethrow;
+      } on ServerException catch (error) {
+        log(
+          'Could not look up a saved track',
+          name: 'modulo.downloads',
+          error: error,
+        );
+      }
+    }
+    if (!_current(era)) return false;
+    if (rendition != null) {
+      whole &= _measured(state.about[rendition]);
+      whole &= await ref.read(levelsLibraryProvider).keep(trackId, rendition);
+    }
+    if (!_current(era)) return false;
+    whole &= await _keepLyricsOf(trackId);
+    final art = ref.read(artCacheProvider);
+    for (final source in _picturesOf(trackId)) {
+      if (!_current(era)) return false;
+      final sizes = source is ArtistArt ? const [_photoSize] : _coverSizes;
+      for (final size in sizes) {
+        whole &= await art.keep(source, size);
+      }
+    }
+    // Asked for while the server could not be reached, which another
+    // request may have noticed meanwhile.
+    if (!ref.read(onlineProvider)) {
+      throw const ServerUnreachableException('Could not reach the server.');
+    }
+    return whole;
+  }
+
+  /// Keeps [trackId]'s lyrics on the device, unless they are, "none"
+  /// included. Says whether they are now.
+  Future<bool> _keepLyricsOf(String trackId) async {
+    final name = LibraryRepository.lyricsDocument(trackId);
+    if (await _store.readDocument(name) != null) return true;
+    try {
+      await ref.read(libraryRepositoryProvider).lyrics(trackId);
+      return true;
+    } on ServerUnreachableException {
+      rethrow;
+    } on ServerException catch (error) {
+      log(
+        'Could not keep the lyrics of a track',
+        name: 'modulo.downloads',
+        error: error,
+      );
+      return false;
+    }
+  }
+
+  /// The pictures kept with [trackId]: its album's cover, as each kept
+  /// album that has it, or the one noted for it, and its artist's photo.
+  Iterable<ArtSource> _picturesOf(String trackId) => {
+    for (final MapEntry(key: albumId, value: tracks) in state.wanted.entries)
+      if (tracks.contains(trackId)) ArtSource.album(albumId),
+    if (state.covers[trackId] case final key?) ?_sourceOf(key),
+    if (_photos[trackId] case final key?) ?_sourceOf(key),
+  };
+
+  /// The picture kept under [key], as [ArtSource.key] names it.
+  static ArtSource? _sourceOf(String key) {
+    final cut = key.lastIndexOf('-');
+    if (cut < 0) return null;
+    final stem = key.substring(0, cut);
+    for (final (start, source) in const [
+      ('album-', ArtSource.album),
+      ('release-group-', ArtSource.releaseGroup),
+      ('artist-', ArtSource.artist),
+    ]) {
+      if (stem.startsWith(start)) return source(stem.substring(start.length));
+    }
+    return null;
+  }
+
   /// Looks at what the server now says about a kept album: a track of it
   /// that has come to have audio since is downloaded too, and where the
   /// server has better audio than what is saved for a track, that is. The
@@ -1140,7 +1608,12 @@ class Downloads extends Notifier<DownloadsState> {
                 state.renditions[best.trackId] != best.renditionId)
           best,
     ];
-    if (arrived.isEmpty && newer.isEmpty) return;
+    final tracks = [for (final entry in album.tracks) entry.track];
+    if (arrived.isEmpty && newer.isEmpty) {
+      // What it says of audio already saved, measured since, say.
+      if (_learn(tracks)) await _save();
+      return;
+    }
     _canceled.removeAll(arrived.keys);
     state = state.copyWith(
       wanted: {
@@ -1154,6 +1627,7 @@ class Downloads extends Notifier<DownloadsState> {
         ...newer,
       ],
     );
+    _learn(tracks);
     await _save();
     unawaited(_work());
     unawaited(_keepLevels([...arrived.values]));
@@ -1219,8 +1693,28 @@ class Downloads extends Notifier<DownloadsState> {
   static String _albumCover(String albumId) =>
       ArtSource.album(albumId).key(_coverSize);
 
-  /// How wide the covers kept with downloads are.
+  /// How wide the covers kept with downloads are, as they are noted: see
+  /// [DownloadsState.covers]. They are kept at each of [_coverSizes].
   static const _coverSize = 500;
+
+  /// The widths covers are kept at with downloads: what lists, the player
+  /// bar and the system's media controls show, and what the full player
+  /// shows on a phone or a large screen. Anything smaller shows the 500
+  /// scaled down.
+  static const _coverSizes = [_coverSize, 1200];
+
+  /// How wide artists' photos are kept, as the player's side panel shows
+  /// them.
+  static const _photoSize = 250;
+
+  /// Keeps [source] on the device at each of [_coverSizes].
+  Future<void> _keepCover(ArtSource source) async {
+    final art = ref.read(artCacheProvider);
+    for (final size in _coverSizes) {
+      if (!ref.mounted) return;
+      await art.keep(source, size);
+    }
+  }
 
   /// The cover to keep with [listed], kept for being a favorite: its
   /// album's.
@@ -1267,6 +1761,9 @@ class Downloads extends Notifier<DownloadsState> {
       return;
     }
 
+    _whole.removeAll(unwanted);
+    final unneededPhotos = {for (final id in unwanted) ?_photos.remove(id)}
+      ..removeAll(_photos.values);
     _canceled.addAll(unwanted);
     final unwantedLevels = {
       for (final id in unwanted) ?state.renditions[id],
@@ -1300,14 +1797,23 @@ class Downloads extends Notifier<DownloadsState> {
     for (final rendition in unwantedLevels) {
       await levels.forget(rendition);
     }
-    await _removeCovers(unneededCovers);
+    await _removeCovers({...unneededCovers, ...unneededPhotos});
     // There may be room for those waiting now.
     unawaited(_work());
   }
 
+  /// Removes the pictures noted by [keys]: a cover at each of
+  /// [_coverSizes], a photo as it is.
   Future<void> _removeCovers(Set<String> keys) async {
     for (final key in keys) {
-      await _store.removeArt(key);
+      if (key.startsWith('artist-')) {
+        await _store.removeArt(key);
+        continue;
+      }
+      final stem = key.substring(0, key.lastIndexOf('-') + 1);
+      for (final size in _coverSizes) {
+        await _store.removeArt('$stem$size');
+      }
     }
   }
 
@@ -1341,6 +1847,7 @@ class Downloads extends Notifier<DownloadsState> {
 
   Future<void> _removeNow(String key) => switch (key.split(':')) {
     ['album', final albumId] => removeAlbum(albumId),
+    ['song', final trackId] => removeSong(trackId),
     _ => removeAll(),
   };
 
@@ -1358,6 +1865,11 @@ class Downloads extends Notifier<DownloadsState> {
     }
     for (final playlistId in state.playlists.keys.toList()) {
       await removePlaylist(playlistId);
+    }
+    if (state.songs.isNotEmpty) {
+      final songs = {...state.songs.keys};
+      state = state.copyWith(songs: const {});
+      await _forget(songs);
     }
     await _letGoOfFavorites();
   }
@@ -1409,15 +1921,19 @@ class Downloads extends Notifier<DownloadsState> {
       for (final MapEntry(:key, :value) in state.covers.entries)
         if (state.leaving.containsKey(key) ||
             gone.contains(key) ||
-            inPlaylists.contains(key))
+            inPlaylists.contains(key) ||
+            state.songs.containsKey(key))
           key: value,
       for (final listed in tracks)
         if (_coverOf(listed) case final cover?)
           listed.track.id: cover.key(_coverSize),
     };
     if (added.isEmpty && gone.isEmpty && queue.isEmpty) {
+      final learned = _learn([for (final listed in tracks) listed.track]);
       if (!_sameCovers(covers)) {
         state = state.copyWith(covers: covers);
+        await _save();
+      } else if (learned) {
         await _save();
       }
       return _removeLeaving();
@@ -1437,6 +1953,7 @@ class Downloads extends Notifier<DownloadsState> {
           if (!added.contains(key)) key: value,
       },
     );
+    _learn([for (final listed in tracks) listed.track]);
     await _forget(gone.difference(goneSaved));
     if (!_current(era)) return;
     _watchLeaving();
@@ -1459,11 +1976,10 @@ class Downloads extends Notifier<DownloadsState> {
   /// Keeps the cover of each track's album on the device, as for a
   /// downloaded album, so the track looks the same offline.
   Future<void> _keepCovers(List<ListedTrack> tracks) async {
-    final art = ref.read(artCacheProvider);
     final covers = {for (final listed in tracks) ?_coverOf(listed)};
     for (final cover in covers) {
       if (!ref.mounted) return;
-      await art.keep(cover, _coverSize);
+      await _keepCover(cover);
     }
   }
 
@@ -1552,10 +2068,11 @@ class Downloads extends Notifier<DownloadsState> {
         state = state
             .copyWith(waiting: state.waiting.sublist(1))
             .withActive(job);
-        // With a limit, those after it are not handed on ahead: a transport
-        // that works in the background would fetch them whatever room is
-        // left.
-        await _transport.prepare(_limit == null ? state.waiting : const []);
+        // It first, then those after it, in order: a transport that runs a
+        // few at once runs them in the order handed over. With a limit,
+        // those after it are not handed on ahead: a transport that works in
+        // the background would fetch them whatever room is left.
+        await _transport.prepare([job, if (_limit == null) ...state.waiting]);
 
         Uri? location;
         String? problem;
@@ -1597,12 +2114,8 @@ class Downloads extends Notifier<DownloadsState> {
         if (location != null &&
             replaced != null &&
             replaced != job.renditionId) {
-          final levels = ref.read(levelsLibraryProvider);
-          unawaited(
-            levels
-                .forget(replaced)
-                .then((_) => levels.keep(job.trackId, job.renditionId)),
-          );
+          _whole.remove(job.trackId);
+          unawaited(ref.read(levelsLibraryProvider).forget(replaced));
         }
 
         state = state
@@ -1622,8 +2135,12 @@ class Downloads extends Notifier<DownloadsState> {
               paused: serverGone,
             )
             .withActive(null);
-        if (location != null) _retries = 0;
         await _save();
+        if (location != null) {
+          _retries = 0;
+          // What goes with the audio, now that its rendition is known.
+          _finish(job.trackId);
+        }
         if (problem != null && forNow) _tryAgainLater();
         if (gone != null && era == _era) {
           // Picked up again once the server is back. If it only took too
@@ -1649,6 +2166,7 @@ class Downloads extends Notifier<DownloadsState> {
     const noAudio = 'The server no longer has audio for this track.';
     try {
       final track = await ref.read(serverApiProvider).track(gone.trackId);
+      _learn([track]);
       return switch (DownloadJob.best(track)) {
         // Said to be there, but not served: nothing to gain by asking again.
         final job? when job.renditionId == gone.renditionId => (

@@ -136,6 +136,45 @@ ServerException downloadRefusal(
   );
 }
 
+/// Why what a download saved cannot be the audio asked for, or `null` if
+/// it may well be: it is empty, it is shorter than the [expected] bytes the
+/// server said it would send, or it begins as a web page or a document
+/// does, as a network's sign-in page or a proxy's error sent as though it
+/// were the file. [head] is its first bytes, and [size] how many it has.
+///
+/// No audio file begins with `<`, `{` or `[`: the formats there are start
+/// with their own marks (`fLaC`, `ID3`, `OggS`, `RIFF`, a frame's sync
+/// bits, a box's length).
+///
+/// Said as the server being out of reach, as a lost connection is: the
+/// download waits for it, and is fetched again from the start.
+ServerUnreachableException? notAudio(
+  List<int> head, {
+  required int size,
+  int? expected,
+}) {
+  if (size == 0 || (expected != null && expected > 0 && size < expected)) {
+    return const ServerUnreachableException(
+      'The connection was lost during the download.',
+    );
+  }
+  for (final byte in head) {
+    // Whitespace, or the mark some text starts with.
+    if (byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D) continue;
+    if (byte == 0xEF || byte == 0xBB || byte == 0xBF) continue;
+    if (byte == 0x3C || byte == 0x7B || byte == 0x5B) {
+      return const ServerUnreachableException(
+        'Something other than the server answered, in place of the audio.',
+      );
+    }
+    return null;
+  }
+  return null;
+}
+
+/// How many bytes of [head] [notAudio] looks at.
+const notAudioHead = 64;
+
 /// How audio gets from the server into the [OfflineStore].
 abstract interface class DownloadTransport {
   /// Fetches [job] into the store, continuing whatever part of it arrived
@@ -152,8 +191,9 @@ abstract interface class DownloadTransport {
     required bool Function() isCanceled,
   });
 
-  /// Says what will be asked for after the current job, so a transport that
-  /// works in the background can carry on with it while the app is closed.
+  /// Says what will be asked for: the job about to be fetched, then those
+  /// after it, in order, so a transport that works in the background can
+  /// carry on with them while the app is closed.
   Future<void> prepare(List<DownloadJob> upcoming);
 
   /// Stops fetching [trackId], if it is.
@@ -269,8 +309,13 @@ class HttpTransport implements DownloadTransport {
 
     var received = append ? have : 0;
     var shownPercent = -1;
+    // How it begins, unless it continues what came before.
+    final head = <int>[];
     final counted = response.stream.map((chunk) {
       if (isCanceled()) throw const DownloadCanceled();
+      if (!append && head.length < notAudioHead) {
+        head.addAll(chunk.take(notAudioHead - head.length));
+      }
       received += chunk.length;
       if (total != null && total > 0) {
         // Only announce whole percentage points, or every chunk of a large
@@ -300,6 +345,16 @@ class HttpTransport implements DownloadTransport {
       throw const ServerUnreachableException(
         'The connection was lost during the download.',
       );
+    }
+    if (notAudio(head, size: received) case final problem? when !append) {
+      // Not kept to be continued: fetched again from the start.
+      await store.writePart(
+        job.trackId,
+        job.renditionId,
+        const Stream.empty(),
+        append: false,
+      );
+      throw problem;
     }
     return store.completePart(
       job.trackId,

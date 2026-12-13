@@ -129,7 +129,8 @@ void main() {
     expect(store.audio.keys, [_paranoidAndroid]);
     expect(store.documents, isNot(contains('lyrics-$_nightDrive')));
     expect(store.documents, contains('lyrics-$_paranoidAndroid'));
-    expect(store.keptArt, [_okComputerCover]);
+    // At the full player's size too.
+    expect(store.keptArt, {_okComputerCover, 'album-$okComputerAlbumId-1200'});
     expect(store.art.keys, isNot(contains(_fixturesCover)));
 
     await downloader().removeAll();
@@ -154,7 +155,7 @@ void main() {
     // Still a favorite, so still downloaded, with its lyrics and cover.
     expect(store.audio.keys, [_nightDrive]);
     expect(store.documents, contains('lyrics-$_nightDrive'));
-    expect(store.keptArt, [_fixturesCover]);
+    expect(store.keptArt, {_fixturesCover, 'album-$fixturesAlbumId-1200'});
 
     // Not downloaded for being a favorite any more: all of it goes.
     await container.read(downloadFavoritesProvider.notifier).set(false);

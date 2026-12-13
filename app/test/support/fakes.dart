@@ -933,6 +933,10 @@ class FakeServer {
   /// them has now.
   final upgradedAudio = <String, Map<String, dynamic>>{};
 
+  /// How loud renditions were measured to be, by rendition ID, as the
+  /// server says of them once it has: the others are not measured yet.
+  final loudnessOf = <String, ({double lufs, double peak})>{};
+
   /// Every search made, in order, as `albums: words` or `tracks: words`.
   /// Whatever the words, the answer is the recorded one: Radiohead's albums,
   /// or recordings of "Karma Police".
@@ -1017,6 +1021,14 @@ class FakeServer {
       );
       if (upgradedAudio[track['id']] case final better?) {
         (track['renditions'] as List<dynamic>).insert(0, better);
+      }
+      for (final rendition
+          in (track['renditions'] as List<dynamic>)
+              .cast<Map<String, dynamic>>()) {
+        if (loudnessOf[rendition['id']] case final measured?) {
+          rendition['loudness_lufs'] = measured.lufs;
+          rendition['true_peak_dbtp'] = measured.peak;
+        }
       }
       if (fetched.contains(track['id'])) {
         (track['renditions'] as List<dynamic>).add({
@@ -1524,6 +1536,10 @@ class FakeServer {
   /// Lyrics the server has, by track ID, as it sends them. Other tracks
   /// have none.
   final lyricsOf = <String, Map<String, dynamic>>{};
+
+  /// When set, lyrics cannot be looked up, as when the service the server
+  /// asks is down.
+  bool lyricsUnavailable = false;
 
   /// The tracks whose lyrics were asked for, in order.
   final lyricsRequests = <String>[];
@@ -3592,6 +3608,13 @@ class FakeServer {
         lyricsRequests.add(trackId);
         if (_trackById(trackId) == null) {
           return _error(404, 'not_found', 'no such track');
+        }
+        if (lyricsUnavailable) {
+          return _error(
+            503,
+            'lyrics_unavailable',
+            'lyrics cannot be looked up just now',
+          );
         }
         return switch (lyricsOf[trackId]) {
           final lyrics? => _json(lyrics),

@@ -60,8 +60,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Download album'));
     await tester.pumpAndSettle();
-    // A saved album keeps its cover at one size.
-    expect(first.offline.keptArt, {'album-$okComputerAlbumId-500'});
+    // A saved album keeps its cover at the size most places show it, and
+    // the full player's; smaller places make do with the 500.
+    expect(first.offline.keptArt, {
+      'album-$okComputerAlbumId-500',
+      'album-$okComputerAlbumId-1200',
+    });
     await _close(tester);
 
     final offline = FakeServer()..unreachable = true;

@@ -2862,11 +2862,19 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// The rendition that plays for [track]: the one saved or kept on this
   /// device if there is one, and otherwise the best the server has.
   Rendition? _renditionOf(Track track) {
+    final downloads = ref.read(downloadsProvider);
     final saved =
-        ref.read(downloadsProvider).renditionFor(track.id) ??
+        downloads.renditionFor(track.id) ??
         ref.read(songCacheProvider).renditionOf(track.id);
-    return track.renditions.where((r) => r.id == saved).firstOrNull ??
-        track.renditions.firstOrNull;
+    final listed = track.renditions.where((r) => r.id == saved).firstOrNull;
+    // What the download knows of its audio, kept up to date with it, over
+    // what the list it was queued from says: that may be older, from before
+    // the audio was measured, or not list the rendition saved at all.
+    if (downloads.savedRendition(track.id) case final known?
+        when listed?.loudnessLufs == null) {
+      return known;
+    }
+    return listed ?? track.renditions.firstOrNull;
   }
 
   Future<void> _obey(MediaCommand command) async {

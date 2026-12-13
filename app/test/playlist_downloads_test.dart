@@ -151,7 +151,7 @@ void main() {
 
     expect(downloads().playlists, isEmpty);
     expect(store.audio.keys, [nightDriveTrackId]);
-    expect(store.keptArt, [_fixturesCover]);
+    expect(store.keptArt, {_fixturesCover, 'album-$fixturesAlbumId-1200'});
     expect(store.documents, isNot(contains('lyrics-$paranoidAndroidTrackId')));
   });
 

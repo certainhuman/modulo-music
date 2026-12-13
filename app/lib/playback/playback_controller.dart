@@ -402,33 +402,43 @@ final playbackClockProvider = NotifierProvider<PlaybackClocks, PlaybackClock>(
 );
 
 class PlaybackClocks extends Notifier<PlaybackClock> {
+  /// What the engine last said of where it is, as it said it: each time it
+  /// says, even the same, the clock starts again from there.
+  AsyncValue<Duration>? _heard;
+
+  // Worked out again from what it watches, rather than set as that changes:
+  // it may change as a widget first asks for it, which is no time to tell
+  // others that something changed.
   @override
   PlaybackClock build() {
     final now = ref.watch(steadyClockProvider);
-    ref
-      ..listen(playbackPositionProvider, (_, position) {
-        if (position.value case final position?) {
-          state = PlaybackClock(
-            position: position,
-            at: now(),
-            playing: state.playing,
-          );
-        }
-      })
-      ..listen(playbackProvider.select((state) => state.playing), (_, playing) {
-        final at = now();
-        // From where it had got to, so that pausing leaves it there.
-        state = PlaybackClock(
-          position: state.positionAt(at),
-          at: at,
-          playing: playing,
-        );
-      });
-    return PlaybackClock(
-      position: ref.read(playbackPositionProvider).value ?? Duration.zero,
-      at: now(),
-      playing: ref.read(playbackProvider).playing,
+    final heard = ref.watch(playbackPositionProvider);
+    final playing = ref.watch(
+      playbackProvider.select((state) => state.playing),
     );
+    final said = identical(heard, _heard) ? null : heard.value;
+    _heard = heard;
+    final at = now();
+    var clock = stateOrNull;
+    if (clock == null) {
+      return PlaybackClock(
+        position: heard.value ?? Duration.zero,
+        at: at,
+        playing: playing,
+      );
+    }
+    if (said != null) {
+      clock = PlaybackClock(position: said, at: at, playing: clock.playing);
+    }
+    if (playing != clock.playing) {
+      // From where it had got to, so that pausing leaves it there.
+      clock = PlaybackClock(
+        position: clock.positionAt(at),
+        at: at,
+        playing: playing,
+      );
+    }
+    return clock;
   }
 }
 

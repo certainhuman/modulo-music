@@ -634,6 +634,10 @@ class PlaybackController extends Notifier<PlaybackState> {
             // Cut off by the server going for longer than the engine waits,
             // and back by now: it goes on from where it was cut.
             unawaited(_reopen(local.index, cutAt, play: local.playing));
+          } else if (_outOfDate(local.queue[index])) {
+            // Come to by the engine itself, as back to the start of the
+            // queue, from where its audio was when it was queued.
+            unawaited(_reopen(index, Duration.zero, play: local.playing));
           }
         }
       }),
@@ -694,10 +698,11 @@ class PlaybackController extends Notifier<PlaybackState> {
       if (was == online) return;
       online ? unawaited(_serverBack()) : _serverGone();
     });
-    // Songs kept as they come play from the device.
+    // Songs downloaded or kept as they come play from the device, and
+    // those no longer there from the server.
     ref.listen(
-      songCacheProvider.select((cache) => cache.songs),
-      (_, _) => unawaited(_useWhatIsKept()),
+      audioOnDeviceProvider,
+      (_, _) => unawaited(_useWhereAudioIsNow()),
     );
     ref.listen(levelingProvider, (_, _) => unawaited(_level()));
     final silences = SongSilences(ref.read(levelsLibraryProvider));
@@ -1327,13 +1332,12 @@ class PlaybackController extends Notifier<PlaybackState> {
         return;
       }
       if (!identical(_local.queue, local.queue)) return;
-      await _engine.insert(
+      await _engine.replace(
         index,
         _give(item),
         headers: headers,
         stored: _storedOnServer(item),
       );
-      await _engine.remove(index + 1);
     }
   }
 
@@ -2085,11 +2089,41 @@ class PlaybackController extends Notifier<PlaybackState> {
     if (_local.waiting) _local = _local.copyWith(waiting: false);
   }
 
-  /// Has the engine play the track at [index].
+  /// Has the engine play the track at [index]: from where its audio is
+  /// now, opening the queue again there if that changed since the engine
+  /// was given it.
   Future<void> _steer(int index) async {
     _stopWaiting();
     _steered = true;
+    final item = _local.queue.elementAtOrNull(index);
+    if (item != null && _outOfDate(item)) {
+      await _openAt(index, play: true);
+      return;
+    }
     await _orHeldBack(() => _engine.jump(index));
+  }
+
+  /// Has the engine play the queue from the track at [index], [at] that far
+  /// into it, or wait there unless [play], each track from where its audio
+  /// is now.
+  Future<void> _openAt(
+    int index, {
+    Duration at = Duration.zero,
+    required bool play,
+  }) async {
+    final queue = _local.queue;
+    await _orHeldBack(
+      () => _engine.open(
+        [for (final item in queue) _give(item)],
+        startAt: index,
+        headers: ref.read(serverApiProvider).authHeaders,
+        stored: _storedOf(queue),
+        at: at,
+        play: play,
+      ),
+    );
+    final repeat = _local.repeat;
+    if (repeat != Repeat.off) await _engine.setRepeat(repeat);
   }
 
   /// The place in [queue] of the first track at or after [from] that this
@@ -2177,18 +2211,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       clearError: true,
     );
     await _level();
-    await _orHeldBack(
-      () => _engine.open(
-        [for (final item in queue) _give(item)],
-        startAt: index,
-        headers: ref.read(serverApiProvider).authHeaders,
-        stored: _storedOf(queue),
-        at: at,
-        play: play,
-      ),
-    );
-    final repeat = _local.repeat;
-    if (repeat != Repeat.off) await _engine.setRepeat(repeat);
+    await _openAt(index, at: at, play: play);
   }
 
   /// The server cannot be reached now. A track that failed for want of it
@@ -2270,21 +2293,56 @@ class PlaybackController extends Notifier<PlaybackState> {
         );
   }
 
-  /// Has the engine play songs kept on this device since they were queued
-  /// from there instead: those after the track playing, which carries on
-  /// as it is.
-  Future<void> _useWhatIsKept() async {
-    final local = _local;
-    final headers = ref.read(serverApiProvider).authHeaders;
-    for (var index = local.index + 1; index < local.queue.length; index++) {
-      final item = local.queue[index];
-      final kept = ref.read(audioOnDeviceProvider).locationOf(item.track.id);
-      if (kept == null || _given[item] == kept) continue;
-      // The queue may have changed meanwhile.
-      if (!identical(_local.queue, local.queue)) return;
-      _given[item] = kept;
-      await _engine.insert(index, kept, headers: headers);
-      await _engine.remove(index + 1);
+  /// Whether [item] was given to the engine to play from somewhere other
+  /// than where its audio is now: downloaded or kept on this device since,
+  /// replaced there by better audio, or no longer there.
+  bool _outOfDate(QueueItem item) {
+    final given = _given[item];
+    return given != null && given != _urlOf(item);
+  }
+
+  /// Whether [_useWhereAudioIsNow] is at work, and whether it is to go
+  /// through the queue again once done.
+  bool _moving = false;
+  bool _moveAgain = false;
+
+  /// Has the engine play what is up next from where its audio is now,
+  /// where that changed since it was queued: from this device once
+  /// downloaded or kept there, and from the server once no longer there.
+  /// The track playing carries on as it is, and those before it are put
+  /// right when they are gone back to (see [_steer]): changing the engine's
+  /// queue before what plays would move what plays along in it.
+  ///
+  /// One pass at a time, as each takes turns with the engine.
+  Future<void> _useWhereAudioIsNow() async {
+    if (_moving) {
+      _moveAgain = true;
+      return;
+    }
+    _moving = true;
+    try {
+      do {
+        _moveAgain = false;
+        final local = _local;
+        final headers = ref.read(serverApiProvider).authHeaders;
+        for (var index = local.index + 1; index < local.queue.length; index++) {
+          final item = local.queue[index];
+          if (!_outOfDate(item)) continue;
+          // The queue, or where it is in it, may have changed meanwhile.
+          if (!identical(_local.queue, local.queue) ||
+              _local.index != local.index) {
+            break;
+          }
+          await _engine.replace(
+            index,
+            _give(item),
+            headers: headers,
+            stored: _storedOnServer(item),
+          );
+        }
+      } while (_moveAgain && ref.mounted);
+    } finally {
+      _moving = false;
     }
   }
 

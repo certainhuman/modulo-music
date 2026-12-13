@@ -82,6 +82,18 @@ abstract interface class PlaybackEngine {
     bool stored,
   });
 
+  /// Has the item at [index] play from [url] instead, fetched with
+  /// [headers], and [stored] as for [open]: the same song from where its
+  /// audio is now. Not the one playing. What is playing carries on. Once
+  /// another queue is opened, what is left of it is not done: it was meant
+  /// for the queue before.
+  Future<void> replace(
+    int index,
+    Uri url, {
+    Map<String, String> headers,
+    bool stored,
+  });
+
   /// Moves the item at [from] so that it is at [to] afterwards, as
   /// `list.insert(to, list.removeAt(from))` would. What is playing carries
   /// on, and [index] says where it is now.

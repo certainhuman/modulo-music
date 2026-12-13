@@ -34,6 +34,7 @@ import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -81,7 +82,13 @@ class _Server {
     final server = _Server._(
       await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     );
-    server._server.listen((request) => unawaited(server._answer(request)));
+    server._server.listen(
+      (request) => unawaited(
+        // A request cut off as the server closes, at the end of a test, as
+        // one autoplay makes may be.
+        server._answer(request).onError<IOException>((_, _) {}),
+      ),
+    );
     return server;
   }
 
@@ -429,6 +436,15 @@ class _App {
     say('asked to play ${tracks.map((track) => track.id).join(', ')}');
   }
 
+  /// The server gone, as the app finds when a request fails.
+  Future<void> serverGone() async {
+    server.goes();
+    say('server gone');
+    await container
+        .read(onlineProvider.notifier)
+        .unreachable(const ServerUnreachableException('Could not reach it.'));
+  }
+
   Future<void> serverBack() async {
     server.comesBack();
     say('server back');
@@ -725,6 +741,201 @@ void main() {
         expect(app.playback.error, isNull);
         expect(app.playback.waiting, isFalse);
         expect(app.opened().last, contains('c.wav'));
+      } finally {
+        await app.close();
+      }
+    });
+  });
+
+  testWidgets('a song kept while it streamed plays from the device when '
+      'chosen again without the server', (tester) async {
+    await tester.runAsync(() async {
+      final app = await _App.start(keepAhead: true);
+      try {
+        app.server.songs
+          ..['a'] = _silence(12)
+          ..['b'] = _silence(30);
+        await app.play([_track('a', 12), _track('b', 30)]);
+        await app.until('a and b to be kept', () {
+          final kept = app.container.read(songCacheProvider);
+          return kept.contains('a') && kept.contains('b');
+        });
+        await app.until(
+          'b to play',
+          () =>
+              app.playback.index == 1 &&
+              app.playback.playing &&
+              app.position > const Duration(seconds: 1),
+          timeout: const Duration(seconds: 40),
+        );
+        await app.serverGone();
+        await app.until(
+          'the app to find the server gone',
+          () => !app.container.read(onlineProvider),
+        );
+        app.say('chose a again');
+        final before = app.opened().length;
+        await app.controller.jumpTo(0);
+        await app.until(
+          'a to play from the device',
+          () =>
+              app.playback.index == 0 &&
+              app.playback.playing &&
+              app.position > const Duration(seconds: 2),
+          timeout: const Duration(seconds: 15),
+        );
+        expect(app.engine.playingUrl, isNot(startsWith('http')));
+        // Opened from the device at once, not from the server first.
+        expect(app.opened().skip(before).first, isNot(startsWith('http')));
+        expect(app.playback.error, isNull);
+      } finally {
+        await app.close();
+      }
+    });
+  });
+
+  testWidgets('a song downloaded after it was queued plays from the device '
+      'when chosen without the server', (tester) async {
+    await tester.runAsync(() async {
+      final app = await _App.start();
+      try {
+        app.server.songs
+          ..['a'] = _silence(30)
+          ..['b'] = _silence(30);
+        await app.play([_track('a', 30), _track('b', 30)]);
+        await app.until(
+          'a to play',
+          () =>
+              app.playback.playing && app.position > const Duration(seconds: 1),
+        );
+        // b's download completes while a plays.
+        final store = app.container.read(offlineStoreProvider);
+        await store.saveAudio(
+          'b',
+          Stream.value(_silence(30)),
+          extension: 'wav',
+        );
+        await store.writeDocument('downloads', {
+          'albums': {
+            'album': ['b'],
+          },
+        });
+        app.container.invalidate(downloadsProvider);
+        await app.container.read(downloadsProvider.notifier).ready;
+        expect(app.container.read(audioOnDeviceProvider).has('b'), isTrue);
+
+        await app.serverGone();
+        await app.until(
+          'the app to find the server gone',
+          () => !app.container.read(onlineProvider),
+        );
+        app.say('chose b');
+        final before = app.opened().length;
+        await app.controller.jumpTo(1);
+        await app.until(
+          'b to play from the device',
+          () =>
+              app.playback.index == 1 &&
+              app.playback.playing &&
+              app.position > const Duration(seconds: 2),
+          timeout: const Duration(seconds: 15),
+        );
+        expect(app.engine.playingUrl, isNot(startsWith('http')));
+        // Opened from the device at once, not from the server first.
+        expect(app.opened().skip(before).first, isNot(startsWith('http')));
+        expect(app.playback.error, isNull);
+      } finally {
+        await app.close();
+      }
+    });
+  });
+
+  testWidgets('a song kept to play next, chosen in another list without the '
+      'server, plays from the device, and so do the kept songs after it', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final app = await _App.start(keepAhead: true);
+      try {
+        final songs = [
+          for (final id in ['a', 'b', 'c', 'd']) _track(id, 30),
+        ];
+        for (final song in songs) {
+          app.server.songs[song.id] = _silence(30);
+        }
+        app.server.songs['x'] = _silence(30);
+        await app.play(songs);
+        await app.until('b, c and d to be kept', () {
+          final kept = app.container.read(songCacheProvider);
+          return ['b', 'c', 'd'].every(kept.contains);
+        });
+        await app.serverGone();
+        await app.until(
+          'the app to find the server gone',
+          () => !app.container.read(onlineProvider),
+        );
+
+        // A list from here and there: c chosen, d after it, both kept.
+        final list = [_track('x', 30), songs[2], _track('x', 30), songs[3]];
+        app.say('chose c');
+        await app.controller.playList([
+          for (final track in list) QueueItem(track: track, albumTitle: ''),
+        ], startAt: 1);
+        await app.until(
+          'c to play from the device',
+          () =>
+              app.playback.index == 1 &&
+              app.playback.playing &&
+              app.position > const Duration(seconds: 2),
+          timeout: const Duration(seconds: 15),
+        );
+        expect(app.engine.playingUrl, contains('c.wav'));
+        expect(app.engine.queued, hasLength(list.length));
+        expect(app.engine.queued[3], contains('d.wav'));
+        expect(app.playback.error, isNull);
+      } finally {
+        await app.close();
+      }
+    });
+  });
+
+  testWidgets('a downloaded song chosen from a long list without the server '
+      'plays at once, whatever libmpv still does with the list before', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final app = await _App.start(onDevice: {'d': _silence(20)});
+      try {
+        final before = [for (var n = 0; n < 300; n++) _track('x$n', 60)];
+        final list = [
+          for (var n = 0; n < 300; n++) n == 150 ? _track('d', 20) : before[n],
+        ];
+        await app.serverGone();
+        // As the queue kept from before comes back as the app opens: where
+        // it was, waiting for the server, while libmpv tries each of its
+        // songs from the server in turn.
+        await app.controller.playList(
+          [for (final track in before) QueueItem(track: track, albumTitle: '')],
+          startAt: 0,
+          play: false,
+        );
+        expect(app.playback.waiting, isTrue);
+        await app.wait(const Duration(milliseconds: 300));
+        app.say('chose d');
+        await app.controller.playList([
+          for (final track in list) QueueItem(track: track, albumTitle: ''),
+        ], startAt: 150);
+        await app.until(
+          'd to play',
+          () =>
+              app.playback.index == 150 &&
+              app.playback.playing &&
+              app.position > const Duration(seconds: 2),
+          timeout: const Duration(seconds: 15),
+        );
+        expect(app.playback.current?.track.id, 'd');
+        expect(app.playback.waiting, isFalse);
+        expect(app.playback.error, isNull);
       } finally {
         await app.close();
       }

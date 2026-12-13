@@ -95,6 +95,13 @@ class _WatchedEngine implements PlaybackEngine {
     bool stored = false,
   }) => _real.insert(index, url, headers: headers, stored: stored);
   @override
+  Future<void> replace(
+    int index,
+    Uri url, {
+    Map<String, String> headers = const {},
+    bool stored = false,
+  }) => _real.replace(index, url, headers: headers, stored: stored);
+  @override
   Future<void> move(int from, int to) => _real.move(from, to);
   @override
   Future<void> remove(int index) => _real.remove(index);

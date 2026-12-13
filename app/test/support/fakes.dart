@@ -3983,6 +3983,19 @@ class FakeEngine implements PlaybackEngine {
   }
 
   @override
+  Future<void> replace(
+    int index,
+    Uri url, {
+    Map<String, String> headers = const {},
+    bool stored = false,
+  }) async {
+    calls.add('replace $index');
+    if (index >= queue.length) return;
+    this.stored = {...this.stored, if (stored) url};
+    queue = [...queue]..[index] = url;
+  }
+
+  @override
   Future<void> move(int from, int to) async {
     calls.add('move $from $to');
     final moved = [...queue];

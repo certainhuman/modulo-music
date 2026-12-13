@@ -116,6 +116,34 @@ class MediaKitEngine implements PlaybackEngine {
   /// opening then waits.
   bool _paused = false;
 
+  /// The change to libmpv's queue asked for last: each waits for the one
+  /// before to be done, so that none lands part way through another, as a
+  /// jump between the steps of a [replace] would, onto the song it takes
+  /// out. Its turn is taken as it is asked for.
+  Future<void> _lastChange = Future.value();
+
+  /// Makes [change] to libmpv's queue once those asked for before are done.
+  Future<T> _inTurn<T>(Future<T> Function() change) {
+    final done = _lastChange.then((_) => change());
+    _lastChange = done.then<void>((_) {}, onError: (Object _) {});
+    return done;
+  }
+
+  /// How many items libmpv's queue has, and which plays, as libmpv says:
+  /// media_kit's own account of them lags behind just after a queue is
+  /// opened. In a web browser, media_kit's.
+  Future<({int count, int current})> _queueNow() async {
+    if (_mpv case final mpv?) {
+      final count = int.tryParse(await mpv.getProperty('playlist-count'));
+      final current = int.tryParse(await mpv.getProperty('playlist-pos'));
+      if (count != null && current != null) {
+        return (count: count, current: current);
+      }
+    }
+    final playlist = _player.state.playlist;
+    return (count: playlist.medias.length, current: playlist.index);
+  }
+
   /// Whether sound may come out: always, but in a web browser.
   Future<bool> _mayPlay() async => await _webGain?.resume() ?? true;
 
@@ -205,30 +233,38 @@ class MediaKitEngine implements PlaybackEngine {
   }) async {
     final opening = ++_opening;
     _paused = false;
-    final blocked = play && !await _mayPlay();
     final later = at > Duration.zero;
-    Future<Media> media(Uri url) =>
-        _media(url, headers, stored: stored.contains(url));
-    // What libmpv reads first of the first track is on its way before it
-    // asks, and while the rest of a long queue is made ready.
-    final first = switch (queue.elementAtOrNull(startAt)) {
-      final url? => await media(url),
-      null => null,
-    };
-    if (opening != _opening) return;
-    if (first != null) _addresses.prefetch(first.uri);
-    final medias = [
-      for (final (index, url) in queue.indexed)
-        index == startAt ? first! : await media(url),
-    ];
-    if (opening != _opening) return;
-    final jumps = _jumps;
-    await _player.open(
-      Playlist(medias, index: startAt),
-      // Started part way in, it waits until it is there, so the start of
-      // the track is not heard first.
-      play: play && !later && !blocked && !_paused,
-    );
+    var blocked = false;
+    var jumps = _jumps;
+    // In its turn, taken now: what is asked of the queue from here on is
+    // done to this one, once it is in libmpv.
+    final opened = await _inTurn(() async {
+      blocked = play && !await _mayPlay();
+      Future<Media> media(Uri url) =>
+          _media(url, headers, stored: stored.contains(url));
+      // What libmpv reads first of the first track is on its way before it
+      // asks, and while the rest of a long queue is made ready.
+      final first = switch (queue.elementAtOrNull(startAt)) {
+        final url? => await media(url),
+        null => null,
+      };
+      if (opening != _opening) return false;
+      if (first != null) _addresses.prefetch(first.uri);
+      final medias = [
+        for (final (index, url) in queue.indexed)
+          index == startAt ? first! : await media(url),
+      ];
+      if (opening != _opening) return false;
+      jumps = _jumps;
+      await _player.open(
+        Playlist(medias, index: startAt),
+        // Started part way in, it waits until it is there, so the start of
+        // the track is not heard first.
+        play: play && !later && !blocked && !_paused,
+      );
+      return true;
+    });
+    if (!opened) return;
     if (later && opening == _opening) {
       // A track can only be sought once it is open, which its length shows.
       if (_player.state.duration <= Duration.zero) {
@@ -256,13 +292,13 @@ class MediaKitEngine implements PlaybackEngine {
     List<Uri> queue, {
     Map<String, String> headers = const {},
     Set<Uri> stored = const {},
-  }) async {
+  }) => _inTurn(() async {
     for (final url in queue) {
       await _player.add(
         await _media(url, headers, stored: stored.contains(url)),
       );
     }
-  }
+  });
 
   @override
   Future<void> insert(
@@ -270,30 +306,58 @@ class MediaKitEngine implements PlaybackEngine {
     Uri url, {
     Map<String, String> headers = const {},
     bool stored = false,
-  }) async {
-    final end = _player.state.playlist.medias.length;
-    await _player.add(await _media(url, headers, stored: stored));
+  }) => _inTurn(() async {
+    final media = await _media(url, headers, stored: stored);
+    final end = (await _queueNow()).count;
+    await _player.add(media);
     if (index < end) await _player.move(end, index);
+  });
+
+  @override
+  Future<void> replace(
+    int index,
+    Uri url, {
+    Map<String, String> headers = const {},
+    bool stored = false,
+  }) {
+    final opening = _opening;
+    return _inTurn(() async {
+      final media = await _media(url, headers, stored: stored);
+      // Only while the queue is still the one it was meant for, and not the
+      // song playing, which carries on as it is.
+      final queue = await _queueNow();
+      if (opening != _opening ||
+          index >= queue.count ||
+          index == queue.current) {
+        return;
+      }
+      final end = queue.count;
+      await _player.add(media);
+      // In its place, before what was there, which is then taken out.
+      await _player.move(end, index);
+      await _player.remove(index + 1);
+    });
   }
 
   // mpv puts the moved item before the one at the place given, so moving
   // down the list names the place after where it is to end up.
   @override
   Future<void> move(int from, int to) =>
-      _player.move(from, from < to ? to + 1 : to);
+      _inTurn(() => _player.move(from, from < to ? to + 1 : to));
 
   @override
-  Future<void> remove(int index) => _player.remove(index);
+  Future<void> remove(int index) => _inTurn(() => _player.remove(index));
 
   @override
   Future<void> jump(int index) async {
     _paused = false;
     if (!await _mayPlay()) throw const PlaybackBlocked();
-    if (_player.state.playlist.medias.elementAtOrNull(index) case final to?) {
-      _addresses.prefetch(to.uri);
-    }
-    _jumps++;
-    return _player.jump(index);
+    await _inTurn(() async {
+      final to = _player.state.playlist.medias.elementAtOrNull(index);
+      if (to != null) _addresses.prefetch(to.uri);
+      _jumps++;
+      await _player.jump(index);
+    });
   }
 
   @override
@@ -379,13 +443,13 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Future<void> next() async {
     if (!await _mayPlay()) throw const PlaybackBlocked();
-    await _player.next();
+    await _inTurn(_player.next);
   }
 
   @override
   Future<void> previous() async {
     if (!await _mayPlay()) throw const PlaybackBlocked();
-    await _player.previous();
+    await _inTurn(_player.previous);
   }
 
   /// The gain and volume set last, which share mpv's `volume` where it

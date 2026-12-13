@@ -1599,8 +1599,8 @@ to screen readers.
 On Windows the app draws the window's title bar itself, as part of the
 page rather than a strip above it: the panels reach the top of the window,
 the minimize, maximize and close buttons are round, like the app's own, in
-the top row of the panel furthest right (or of the full player), and the
-account button moves to the top of the sidebar, by the app's name. The
+the top row of the panel at the top right (or of the full player), and the
+account button moves to the top of the sidebar, by the app's name. Each
 side panel is hidden from the start of its heading, so the only cross in
 the corner is the window's. The gaps around the panels and the empty parts
 of their top rows move the window as the system's caption would (drag
@@ -1656,9 +1656,12 @@ lit up if it is a row or a cover.
 The bar at the foot of the window has what is playing at its left, with
 its heart; shuffle, previous, play, next and repeat, over the seek bar, in
 the middle; and at its right, buttons for the panels beside the page
-(**Now playing**, with the cover large and an artist card; **Lyrics**;
-**Up next**; the **Listen party**, where there is room; and **Devices**),
-the volume, and the full-screen player. Resting the pointer on the seek
+(**Lyrics**; **Up next**; the **Listen party**, where there is room; and **Devices**),
+the volume, and the full-screen player. Several panels can be open at
+once: they stack in one column, in the order of their buttons. Devices
+and the listen party keep the height they need, and Lyrics and Up next
+share the rest; drag the gap between those two to give one more of it.
+Which are open, and how they share, is kept for next time. Resting the pointer on the seek
 bar shows, over it, the time there and the line of lyrics being sung then
 (the time alone where none is: before the first line, between lines and
 after the last, and without timed lyrics), following the pointer until it
@@ -2230,7 +2233,7 @@ the server), the app says how often, where a thing is already named:
   column, each song's own count in gray, empty for one never played. On a
   phone the rows are as they were.
 - **A song** says "92 plays · first heard 14 Nov" under its credits where
-  it plays: in the Now playing panel, and in the full player on a desktop.
+  it plays: in the full player on a desktop.
   On a phone, a song's menu is headed with its cover and "92 plays · last
   played yesterday".
 - **Songs**, in the Library, ordered **Most played**: a Plays column in a

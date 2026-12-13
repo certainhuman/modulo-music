@@ -31,8 +31,10 @@ void showDevices(BuildContext context, {bool toggle = false}) {
         ? showing.toggle(PlayerShowing.devices)
         : showing.show(PlayerShowing.devices);
   } else if (MediaQuery.sizeOf(context).width >= DesktopPanels.from) {
-    final panel = container.read(rightPanelProvider.notifier);
-    toggle ? panel.toggle(RightPanel.devices) : panel.show(RightPanel.devices);
+    final panels = container.read(rightPanelsProvider.notifier);
+    toggle
+        ? panels.toggle(RightPanel.devices)
+        : panels.show(RightPanel.devices);
   } else {
     showFullPlayer(context, showing: PlayerShowing.devices);
   }
@@ -110,7 +112,7 @@ class DevicesButton extends ConsumerWidget {
         beside &&
         (inPlayer
             ? ref.watch(playerShowingProvider) == PlayerShowing.devices
-            : ref.watch(rightPanelProvider) == RightPanel.devices);
+            : ref.watch(rightPanelsProvider).contains(RightPanel.devices));
     if (where != null && !forThumb) {
       final color = whereColor(context, where);
       final moving = devices.moving;

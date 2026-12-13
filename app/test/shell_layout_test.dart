@@ -13,6 +13,7 @@ import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
@@ -740,32 +741,177 @@ void main() {
       }
     });
 
-    testWidgets('opens what is playing, the queue and the lyrics beside the '
-        'page', (tester) async {
+    testWidgets('opens the lyrics and the queue beside the page, together, '
+        'one over the other, and closes each alone', (tester) async {
       final app = await pumpApp(tester, desktop);
       await _play(tester);
+      final page = find.byType(CurrentPage);
+      final pageAlone = tester.getSize(page).width;
 
-      await tester.tap(find.byTooltip('Now playing view'));
+      await tester.tap(find.byTooltip('Lyrics'));
       await tester.pumpAndSettle();
-      final panel = find.byType(NowPlayingPanel);
-      expect(panel, findsOneWidget);
-      expect(
-        find.descendant(of: panel, matching: find.text('Paranoid Android')),
-        findsOneWidget,
+      final panels = find.byType(SidePanels);
+      final lyrics = find.descendant(
+        of: panels,
+        matching: find.byType(LyricsView),
       );
-      expect(app.preferences.getString('right_panel'), 'nowPlaying');
+      final queue = find.descendant(
+        of: panels,
+        matching: find.byType(QueueView),
+      );
+      expect(lyrics, findsOneWidget);
+      expect(app.preferences.getStringList('right_panels'), ['lyrics']);
+      final pageBeside = tester.getSize(page).width;
+      expect(pageBeside, pageAlone - 340 - Space.sm);
 
       await tester.tap(find.byTooltip('Up next'));
       await tester.pumpAndSettle();
+      expect(lyrics, findsOneWidget);
+      expect(queue, findsOneWidget);
+      // Up next under Lyrics, as wide, and the page as it was.
       expect(
-        find.descendant(of: panel, matching: find.byType(QueueView)),
-        findsOneWidget,
+        tester.getRect(queue).top,
+        greaterThan(tester.getRect(lyrics).bottom),
       );
+      expect(tester.getRect(queue).left, tester.getRect(lyrics).left);
+      expect(tester.getSize(page).width, pageBeside);
+      expect(app.preferences.getStringList('right_panels'), [
+        'lyrics',
+        'queue',
+      ]);
+      // Both buttons lit.
+      for (final tooltip in ['Lyrics', 'Up next']) {
+        expect(
+          tester
+              .widget<IconButton>(
+                find.ancestor(
+                  of: find.byTooltip(tooltip),
+                  matching: find.byType(IconButton),
+                ),
+              )
+              .isSelected,
+          isTrue,
+          reason: tooltip,
+        );
+      }
 
-      await tester.tap(find.byTooltip('Close the panel'));
+      // Each closes alone, and the other takes its room.
+      await tester.tap(find.byTooltip('Close Lyrics'));
       await tester.pumpAndSettle();
-      expect(panel, findsNothing);
-      expect(app.preferences.getString('right_panel'), isNull);
+      expect(lyrics, findsNothing);
+      expect(queue, findsOneWidget);
+      expect(tester.getRect(panels).top, Space.sm);
+      expect(app.preferences.getStringList('right_panels'), ['queue']);
+
+      await tester.tap(find.byTooltip('Close Up next'));
+      await tester.pumpAndSettle();
+      expect(panels, findsNothing);
+      expect(tester.getSize(page).width, pageAlone);
+      expect(app.preferences.getStringList('right_panels'), isEmpty);
+    });
+
+    testWidgets('stacks them in the order of their buttons, Devices and the '
+        'listen party keeping their own height, whatever order they open '
+        'in', (tester) async {
+      await pumpApp(tester, desktop);
+      await _play(tester);
+      for (final tooltip in ['Devices', 'Up next', 'Lyrics']) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NowPlayingBar),
+            matching: find.byTooltip(tooltip),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+      final lyrics = tester.getRect(find.byType(LyricsView));
+      final queue = tester.getRect(find.byType(QueueView));
+      final devices = tester.getRect(find.byType(DevicesList));
+      expect(lyrics.top, lessThan(queue.top));
+      expect(queue.top, lessThan(devices.top));
+      // Devices at the foot, as tall as it wants; the other two share the
+      // rest.
+      final column = tester.getRect(find.byType(SidePanels));
+      expect(devices.bottom, column.bottom);
+      expect(tester.takeException(), isNull);
+      final heights = stackHeights(
+        [RightPanel.lyrics, RightPanel.queue, RightPanel.devices],
+        column.height,
+        share: 0.45,
+      );
+      final devicesCard = find
+          .ancestor(
+            of: find.byType(DevicesList),
+            matching: find.byType(Material),
+          )
+          .first;
+      expect(tester.getSize(devicesCard).height, heights[RightPanel.devices]);
+      expect(
+        heights[RightPanel.lyrics]! + heights[RightPanel.queue]!,
+        column.height - heights[RightPanel.devices]! - 2 * Space.sm,
+      );
+    });
+
+    testWidgets('opens again the panels left open', (tester) async {
+      await pumpApp(
+        tester,
+        desktop,
+        prepare: (app) =>
+            app.preferences.setStringList('right_panels', ['queue', 'devices']),
+      );
+      await _play(tester);
+      expect(find.byType(QueueView), findsOneWidget);
+      expect(find.byType(DevicesList), findsOneWidget);
+      expect(find.byType(LyricsView), findsNothing);
+    });
+
+    testWidgets('the gap between Lyrics and Up next drags, to give one more '
+        'of the height they share, and is kept for next time', (tester) async {
+      final app = await pumpApp(
+        tester,
+        desktop,
+        prepare: (app) =>
+            app.preferences.setStringList('right_panels', ['lyrics', 'queue']),
+      );
+      await _play(tester);
+      final lyrics = find.ancestor(
+        of: find.byType(LyricsView),
+        matching: find.byType(Material),
+      );
+      final queue = find.ancestor(
+        of: find.byType(QueueView),
+        matching: find.byType(Material),
+      );
+      final lyricsWas = tester.getSize(lyrics.first).height;
+      final queueWas = tester.getSize(queue.first).height;
+      // In the gap between them.
+      final gap = Offset(
+        tester.getCenter(lyrics.first).dx,
+        tester.getRect(lyrics.first).bottom + Space.sm / 2,
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: gap);
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      await mouse.down(gap);
+      for (var step = 0; step < 6; step++) {
+        await mouse.moveBy(const Offset(0, 20));
+        await tester.pump();
+      }
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(lyrics.first).height,
+        moreOrLessEquals(lyricsWas + 120, epsilon: 1),
+      );
+      expect(
+        tester.getSize(queue.first).height,
+        moreOrLessEquals(queueWas - 120, epsilon: 1),
+      );
+      expect(
+        app.preferences.getDouble('right_panels_lyrics_share'),
+        greaterThan(0.4),
+      );
     });
 
     testWidgets('leaves the panel out of a narrow window, and its buttons', (
@@ -773,26 +919,49 @@ void main() {
     ) async {
       final app = await pumpApp(tester, desktop);
       await _play(tester);
-      await tester.tap(find.byTooltip('Now playing view'));
+      await tester.tap(find.byTooltip('Lyrics'));
       await tester.pumpAndSettle();
-      expect(find.byType(NowPlayingPanel), findsOneWidget);
+      expect(find.byType(SidePanels), findsOneWidget);
 
       resize(tester, const Size(1000, 800));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byType(NowPlayingPanel), findsNothing);
-      expect(find.byTooltip('Now playing view'), findsNothing);
+      expect(find.byType(SidePanels), findsNothing);
+      expect(find.byTooltip('Lyrics'), findsNothing);
       // Still open where there is room for it again.
-      expect(app.preferences.getString('right_panel'), 'nowPlaying');
+      expect(app.preferences.getStringList('right_panels'), ['lyrics']);
       resize(tester, desktop);
       await tester.pumpAndSettle();
-      expect(find.byType(NowPlayingPanel), findsOneWidget);
+      expect(find.byType(SidePanels), findsOneWidget);
+    });
+
+    testWidgets('opens no panel where the Now playing one was left open, '
+        'and has no button for it', (tester) async {
+      final app = await pumpApp(
+        tester,
+        desktop,
+        prepare: (app) =>
+            app.preferences.setString('right_panel', 'nowPlaying'),
+      );
+      await _play(tester);
+
+      expect(find.byType(SidePanels), findsNothing);
+      expect(find.byTooltip('Now playing view'), findsNothing);
+      expect(find.byTooltip('Lyrics'), findsOneWidget);
+      expect(find.byTooltip('Up next'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // And one opened is kept as the others now are.
+      await tester.tap(find.byTooltip('Up next'));
+      await tester.pumpAndSettle();
+      expect(app.preferences.getStringList('right_panels'), ['queue']);
+      expect(app.preferences.getString('right_panel'), isNull);
     });
 
     /// Opens [panel] at the right, as its button in the player bar does.
     void show(WidgetTester tester, RightPanel panel) =>
         ProviderScope.containerOf(tester.element(find.byType(Sidebar)))
-            .read(rightPanelProvider.notifier)
+            .read(rightPanelsProvider.notifier)
             .show(panel);
 
     testWidgets('the panel opens and closes in one movement, what is in it '
@@ -808,7 +977,7 @@ void main() {
 
       await wait();
       final page = find.byType(CurrentPage);
-      final panel = find.byType(NowPlayingPanel);
+      final panel = find.byType(SidePanels);
       final pageAlone = tester.getSize(page).width;
       final pageStart = tester.getRect(page).left;
       final pageEnd = tester.getRect(page).right;
@@ -874,7 +1043,7 @@ void main() {
       expect(tester.getSize(page).width, pageAlone - taken);
       expect(tester.getSize(panel).width, 340);
 
-      await tester.tap(find.byTooltip('Close the panel'));
+      await tester.tap(find.byTooltip('Close Up next'));
       final closing = await go();
       onTheWay = 0;
       for (var frame = 1; frame < closing.length; frame++) {
@@ -890,7 +1059,8 @@ void main() {
       expect(tester.getSize(page).width, pageAlone);
     });
 
-    testWidgets('from one panel to another, what is in it fades across', (
+    testWidgets('one opening beside another grows in its place, the other '
+        'making room, and one closing shrinks away, not pressed as it goes', (
       tester,
     ) async {
       await pumpApp(tester, desktop, motion: true);
@@ -900,40 +1070,54 @@ void main() {
         }
       }
 
+      final page = find.byType(CurrentPage);
       show(tester, RightPanel.devices);
       await wait();
-      final panelAt = tester.getRect(find.byType(NowPlayingPanel));
+      final column = tester.getRect(find.byType(SidePanels));
+      final pageWidth = tester.getSize(page).width;
+      final devices = find.byType(DevicesList);
+      final party = find.byType(PartyList);
       double shownOf(Finder finder) => tester
-          .widgetList<FadeTransition>(
-            find.ancestor(of: finder, matching: find.byType(FadeTransition)),
+          .widgetList<Opacity>(
+            find.ancestor(of: finder, matching: find.byType(Opacity)),
           )
-          .fold(1.0, (shown, fade) => shown * fade.opacity.value);
+          .fold(1.0, (shown, opacity) => shown * opacity.opacity);
+      expect(tester.getRect(devices).top, lessThan(column.top + 60));
 
       show(tester, RightPanel.party);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      // Both, the one going and the one coming, part faded, in the panel
-      // where it was.
-      final going = find.byType(DevicesList);
-      final coming = find.byType(PartyList);
-      expect(going, findsOneWidget);
-      expect(coming, findsOneWidget);
-      expect(shownOf(going), inExclusiveRange(0, 1));
-      expect(shownOf(coming), inExclusiveRange(0, 1));
-      expect(tester.getRect(find.byType(NowPlayingPanel)), panelAt);
+      // The party on its way in, over Devices, which is on its way down;
+      // the column and the page as they were.
+      expect(shownOf(party), inExclusiveRange(0, 1));
+      expect(tester.getRect(devices).top, greaterThan(column.top + 60));
+      expect(tester.getRect(find.byType(SidePanels)), column);
+      expect(tester.getSize(page).width, pageWidth);
+
+      await wait();
+      expect(shownOf(party), 1);
+      expect(
+        tester.getRect(party).bottom,
+        lessThan(tester.getRect(devices).top),
+      );
+
+      await tester.tap(find.byTooltip('Close Listen party'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(party, findsOneWidget);
+      expect(shownOf(party), inExclusiveRange(0, 1));
       // What goes is not pressed.
       expect(
         tester
             .widgetList<IgnorePointer>(
-              find.ancestor(of: going, matching: find.byType(IgnorePointer)),
+              find.ancestor(of: party, matching: find.byType(IgnorePointer)),
             )
             .any((ignore) => ignore.ignoring),
         isTrue,
       );
-
       await wait();
-      expect(going, findsNothing);
-      expect(shownOf(coming), 1);
+      expect(party, findsNothing);
+      expect(tester.getRect(devices).top, lessThan(column.top + 60));
     });
 
     testWidgets('with as little motion as can be, the panel opens and closes '
@@ -944,18 +1128,68 @@ void main() {
 
       show(tester, RightPanel.queue);
       await tester.pump();
-      expect(tester.getSize(find.byType(NowPlayingPanel)).width, 340);
+      expect(tester.getSize(find.byType(SidePanels)).width, 340);
       expect(tester.getSize(page).width, pageAlone - 340 - Space.sm);
 
       show(tester, RightPanel.devices);
       await tester.pump();
-      expect(find.byType(QueueView), findsNothing);
+      expect(find.byTooltip('Close Up next'), findsOneWidget);
       expect(find.byType(DevicesList), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Close the panel'));
+      await tester.tap(find.byTooltip('Close Up next'));
       await tester.pump();
-      expect(find.byType(NowPlayingPanel), findsNothing);
+      expect(find.byTooltip('Close Up next'), findsNothing);
+      await tester.tap(find.byTooltip('Close Devices'));
+      await tester.pump();
+      expect(find.byType(SidePanels), findsNothing);
       expect(tester.getSize(page).width, pageAlone);
+    });
+  });
+
+  group('the panels at the right share the height', () {
+    const all = [RightPanel.lyrics, RightPanel.queue, RightPanel.devices];
+
+    test('Devices as tall as it wants where there is the room', () {
+      final heights = stackHeights(all, 1200, share: 0.5);
+      expect(heights[RightPanel.devices], 388);
+      expect(heights[RightPanel.lyrics], (1200 - 388 - 16) / 2);
+      expect(heights[RightPanel.queue], (1200 - 388 - 16) / 2);
+    });
+
+    test('beside Lyrics or Up next, two fifths of it at most, and no less '
+        'than its least', () {
+      final short = stackHeights(all, 704, share: 0.5);
+      expect(short[RightPanel.devices], (688 * 0.4).floorToDouble());
+      expect(
+        short[RightPanel.lyrics]! + short[RightPanel.queue]!,
+        688 - (688 * 0.4).floorToDouble(),
+      );
+      final shorter = stackHeights(all, 600, share: 0.5);
+      expect(shorter[RightPanel.devices], 272);
+      expect(shorter[RightPanel.lyrics]! + shorter[RightPanel.queue]!, 312);
+    });
+
+    test('Lyrics with its share of what it shares with Up next', () {
+      final heights = stackHeights(
+        [RightPanel.lyrics, RightPanel.queue],
+        808,
+        share: 0.25,
+      );
+      expect(heights[RightPanel.lyrics], 200);
+      expect(heights[RightPanel.queue], 600);
+    });
+
+    test('with neither, the last takes what the others leave', () {
+      final heights = stackHeights(
+        [RightPanel.party, RightPanel.devices],
+        984,
+        share: 0.5,
+      );
+      expect(heights[RightPanel.party], 200);
+      expect(heights[RightPanel.devices], 984 - 200 - 8);
+      expect(stackHeights([RightPanel.devices], 984, share: 0.5), {
+        RightPanel.devices: 984,
+      });
     });
   });
 

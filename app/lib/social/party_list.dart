@@ -32,8 +32,8 @@ void showParty(BuildContext context, {bool toggle = false}) {
         ? showing.toggle(PlayerShowing.party)
         : showing.show(PlayerShowing.party);
   } else if (MediaQuery.sizeOf(context).width >= DesktopPanels.from) {
-    final panel = container.read(rightPanelProvider.notifier);
-    toggle ? panel.toggle(RightPanel.party) : panel.show(RightPanel.party);
+    final panels = container.read(rightPanelsProvider.notifier);
+    toggle ? panels.toggle(RightPanel.party) : panels.show(RightPanel.party);
   } else {
     showFullPlayer(context, showing: PlayerShowing.party);
   }
@@ -98,7 +98,7 @@ class PartyButton extends ConsumerWidget {
         beside &&
         (inPlayer
             ? ref.watch(playerShowingProvider) == PlayerShowing.party
-            : ref.watch(rightPanelProvider) == RightPanel.party);
+            : ref.watch(rightPanelsProvider).contains(RightPanel.party));
     // At the foot of a phone's player it is one of the pills there, and
     // filled as they are while what it shows is shown.
     final filled = open && inPlayer && forThumb;

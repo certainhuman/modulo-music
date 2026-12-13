@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
-import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -63,6 +62,18 @@ FinderBase<TextRangeContext> _says(Finder where, String words) =>
 
 Future<void> _openInRainbows(WidgetTester tester) async {
   await tester.tap(find.text('In Rainbows'));
+  await tester.pumpAndSettle();
+}
+
+/// Opens the full player from the player bar, where what plays is told of
+/// in a wide window.
+Future<void> _openPlayer(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byType(NowPlayingBar).first,
+      matching: find.byTooltip('Open the player'),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -204,9 +215,8 @@ void main() {
       // Nor of the song, where it plays.
       await tester.tap(find.text('Weird Fishes / Arpeggi'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Now playing view'));
-      await tester.pumpAndSettle();
-      expect(find.byType(NowPlayingPanel), findsOneWidget);
+      await _openPlayer(tester);
+      expect(find.byType(FullPlayer), findsOneWidget);
       expect(find.textContaining('first heard'), findsNothing);
       expect(_heardAsked(server), isEmpty);
     });
@@ -214,68 +224,12 @@ void main() {
 
   group('a song', () {
     testWidgets('says how often it was played and when first, under its '
-        'credits beside the page', (tester) async {
+        'credits in the full player on a desktop', (tester) async {
       await pumpApp(tester, desktop, server: _played(), now: _now);
       await _openInRainbows(tester);
       await tester.tap(find.text('Weird Fishes / Arpeggi'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Now playing view'));
-      await tester.pumpAndSettle();
-
-      final panel = find.byType(NowPlayingPanel);
-      final line = find.descendant(
-        of: panel,
-        matching: find.text('92 plays · first heard 14 Nov'),
-      );
-      expect(line, findsOneWidget);
-      // Under its name and who made it.
-      expect(_says(panel, 'Radiohead'), findsAny);
-      expect(
-        tester.getTopLeft(line).dy,
-        greaterThan(
-          tester
-              .getBottomLeft(
-                find.descendant(
-                  of: panel,
-                  matching: find.text('Weird Fishes / Arpeggi'),
-                ),
-              )
-              .dy,
-        ),
-      );
-      expect(tester.takeException(), isNull);
-
-      // And the next song its own.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(NowPlayingBar),
-          matching: find.byTooltip('Next'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(
-          of: panel,
-          matching: find.textContaining('31 plays · first heard'),
-        ),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('says the same in the full player on a desktop', (
-      tester,
-    ) async {
-      await pumpApp(tester, desktop, server: _played(), now: _now);
-      await _openInRainbows(tester);
-      await tester.tap(find.text('Weird Fishes / Arpeggi'));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(NowPlayingBar).first,
-          matching: find.byTooltip('Open the player'),
-        ),
-      );
-      await tester.pumpAndSettle();
+      await _openPlayer(tester);
 
       final player = find.byType(FullPlayer);
       final line = find.descendant(
@@ -291,7 +245,22 @@ void main() {
         tester.getTopLeft(line).dy,
         greaterThan(tester.getBottomLeft(title.first).dy),
       );
+      // Who made it, over that.
+      expect(_says(player, 'Radiohead'), findsAny);
       expect(tester.takeException(), isNull);
+
+      // And the next song its own.
+      await tester.tap(
+        find.descendant(of: player, matching: find.byTooltip('Next')).first,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: player,
+          matching: find.textContaining('31 plays · first heard'),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('never played says nothing where it plays', (tester) async {
@@ -301,15 +270,14 @@ void main() {
       await scrollTo(tester, find.text('Videotape'));
       await tester.tap(find.text('Videotape'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Now playing view'));
-      await tester.pumpAndSettle();
+      await _openPlayer(tester);
 
       expect(
         find.descendant(
-          of: find.byType(NowPlayingPanel),
+          of: find.byType(FullPlayer),
           matching: find.text('Videotape'),
         ),
-        findsOneWidget,
+        findsAny,
       );
       expect(find.textContaining('first heard'), findsNothing);
       expect(find.textContaining('plays ·'), findsNothing);

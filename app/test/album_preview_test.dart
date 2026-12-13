@@ -103,7 +103,7 @@ void main() {
       expect(_playback(tester).current!.isUpcoming, isTrue);
 
       ProviderScope.containerOf(tester.element(find.byType(ModuloApp)))
-          .read(rightPanelProvider.notifier)
+          .read(rightPanelsProvider.notifier)
           .show(RightPanel.lyrics);
       await tester.pumpAndSettle();
       expect(find.text("Couldn't add this song"), findsOneWidget);

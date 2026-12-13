@@ -13,7 +13,6 @@ import 'package:modulo/features/library/library_search.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/full_player.dart';
-import 'package:modulo/shell/now_playing_panel.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -267,16 +266,6 @@ void main() {
       expect(_playback(tester).upNext.map((item) => item.track.title), [
         'Night Drive',
       ]);
-
-      await mouse.click(find.byTooltip('Now playing view'));
-      await _expectMenu(
-        tester,
-        mouse,
-        _within(NowPlayingPanel, find.text('Night Drive')),
-        where: 'next, in the panel',
-        has: [..._going, 'Go to album'],
-        lacks: _queueing,
-      );
 
       await mouse.click(find.byTooltip('Up next'));
       await _expectMenu(

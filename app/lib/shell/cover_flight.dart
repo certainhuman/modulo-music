@@ -2,10 +2,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The covers of what is playing outside the full player in a wide window:
-/// the player bar's, and the side panel's. Opening, the full player's cover
-/// grows out of one of them, and closing it goes back into it; meanwhile
-/// that one is not drawn, as it is the one on its way.
+/// The covers of what is playing outside the full player in a wide window,
+/// as the player bar's. Opening, the full player's cover grows out of one
+/// of them, and closing it goes back into it; meanwhile that one is not
+/// drawn, as it is the one on its way.
 class PlayingCovers extends ChangeNotifier {
   final _all = <_RenderCoverOrigin>{};
   _RenderCoverOrigin? _chosen;
@@ -28,7 +28,7 @@ class PlayingCovers extends ChangeNotifier {
   RenderBox? get _origin {
     final chosen = _chosen;
     if (chosen != null && chosen.attached && chosen.hasSize) return chosen;
-    // Gone, as the side panel's when the panel is closed: the bar's.
+    // Gone, as one in what has closed: the bar's.
     final bar = _all.where((origin) => origin.inBar).firstOrNull;
     return bar != null && bar.attached && bar.hasSize ? bar : null;
   }

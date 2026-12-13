@@ -222,7 +222,7 @@ void main() {
       await _openOkComputer(tester);
       await _click(tester, 'Paranoid Android');
       _container(tester)
-          .read(rightPanelProvider.notifier)
+          .read(rightPanelsProvider.notifier)
           .show(RightPanel.queue);
       await tester.pumpAndSettle();
       final before = _playback(tester).queue.length;

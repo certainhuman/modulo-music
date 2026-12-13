@@ -441,7 +441,7 @@ class _Extras extends StatelessWidget {
               ? _button
               : math.min(_named, _pillWidth(context, name));
           final room =
-              constraints.maxWidth - ((panels ? 3 : 0) + 2) * _button - named;
+              constraints.maxWidth - ((panels ? 2 : 0) + 2) * _button - named;
           final withParty = always || room - _button >= _slider;
           // The volume's slider has what the buttons leave, up to its own
           // width, and goes where that is too little to move it by.
@@ -451,10 +451,6 @@ class _Extras extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               if (panels) ...const [
-                PanelButton(
-                  panel: RightPanel.nowPlaying,
-                  icon: Icons.slideshow,
-                ),
                 PanelButton(
                   panel: RightPanel.lyrics,
                   icon: Icons.lyrics_outlined,

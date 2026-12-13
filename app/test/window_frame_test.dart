@@ -192,12 +192,12 @@ void main() {
         prepare: (app) => app.preferences.setString('right_panel', 'queue'),
         window: const WindowState(),
       );
-      final panel = tester.getRect(find.byType(NowPlayingPanel));
+      final panel = tester.getRect(find.byType(SidePanels));
       final buttons = tester.getRect(find.byType(CaptionButtons));
       expect(panel.contains(buttons.center), isTrue);
       // One cross in the corner, the window's.
-      expect(find.byTooltip('Close the panel'), findsNothing);
-      final hide = tester.getRect(find.byTooltip('Hide the panel'));
+      expect(find.byTooltip('Close Up next'), findsNothing);
+      final hide = tester.getRect(find.byTooltip('Hide Up next'));
       expect(hide.left, lessThan(panel.left + Space.lg));
       expect(hide.center.dy, buttons.center.dy);
       expect(
@@ -205,7 +205,7 @@ void main() {
             .getRect(
               find
                   .descendant(
-                    of: find.byType(NowPlayingPanel),
+                    of: find.byType(SidePanels),
                     matching: find.text('Up next'),
                   )
                   .first,
@@ -214,9 +214,38 @@ void main() {
         lessThan(buttons.left),
       );
 
-      await tester.tap(find.byTooltip('Hide the panel'));
+      await tester.tap(find.byTooltip('Hide Up next'));
       await tester.pumpAndSettle();
-      expect(find.byType(NowPlayingPanel), findsNothing);
+      expect(find.byType(SidePanels), findsNothing);
+    });
+
+    testWidgets('over the first of several side panels, each hidden from its '
+        'start, and only the first keeping room for them', (tester) async {
+      await pumpApp(
+        tester,
+        desktop,
+        prepare: (app) =>
+            app.preferences.setStringList('right_panels', ['lyrics', 'queue']),
+        window: const WindowState(),
+      );
+      final buttons = tester.getRect(find.byType(CaptionButtons));
+      final lyrics = tester.getRect(find.byTooltip('Hide Lyrics'));
+      final upNext = tester.getRect(find.byTooltip('Hide Up next'));
+      // The first's heading in line with them; the next's under it, and
+      // none of the window's buttons over it.
+      expect(lyrics.center.dy, buttons.center.dy);
+      expect(upNext.top, greaterThan(buttons.bottom));
+      expect(upNext.left, lyrics.left);
+      expect(find.byTooltip('Close Lyrics'), findsNothing);
+      expect(find.byTooltip('Close Up next'), findsNothing);
+
+      await tester.tap(find.byTooltip('Hide Lyrics'));
+      await tester.pumpAndSettle();
+      // Up next, first now, moves up under them, its heading in line.
+      expect(
+        tester.getRect(find.byTooltip('Hide Up next')).center.dy,
+        buttons.center.dy,
+      );
     });
 
     testWidgets('over the full player, in its top row, with what it shows '
@@ -267,7 +296,7 @@ void main() {
           window: const WindowState(),
           sidebarFolded: false,
           prepare: (app) =>
-              app.preferences.setString('right_panel', 'nowPlaying'),
+              app.preferences.setStringList('right_panels', ['queue']),
         );
         await _playOkComputer(tester);
 
@@ -280,10 +309,12 @@ void main() {
         await _dragFrom(
           tester,
           tester.getCenter(
-            find.descendant(
-              of: find.byType(NowPlayingPanel),
-              matching: find.text('OK Computer'),
-            ),
+            find
+                .descendant(
+                  of: find.byType(SidePanels),
+                  matching: find.text('Up next'),
+                )
+                .first,
           ),
         );
         expect(calls, List.filled(4, 'startDrag'));

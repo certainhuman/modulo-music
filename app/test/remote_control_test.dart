@@ -2006,7 +2006,7 @@ void main() {
           .flagsCollection
           .isSelected;
       final panel = find.descendant(
-        of: find.byType(NowPlayingPanel),
+        of: find.byType(SidePanels),
         matching: find.byType(DevicesList),
       );
       await tester.tap(button);
@@ -2441,7 +2441,7 @@ void main() {
         station('This device'),
         station('studio-pc'),
         station('Tablet'),
-        find.byTooltip('Close the panel'),
+        find.byTooltip('Close Devices'),
       ]) {
         await pointAt(target);
       }

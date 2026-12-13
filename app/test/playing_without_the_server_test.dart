@@ -157,7 +157,7 @@ void main() {
 
     // Those that need the server are grayed in the queue, as on an album's
     // page offline; those on the device are not.
-    _container(tester).read(rightPanelProvider.notifier).show(RightPanel.queue);
+    _container(tester).read(rightPanelsProvider.notifier).show(RightPanel.queue);
     await tester.pumpAndSettle();
     // Not what plays, which heads the list as a card.
     for (final (title, here) in [

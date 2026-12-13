@@ -16,8 +16,8 @@ import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/settling_width.dart';
 
-/// While the panel at the right slides in or out, how the width of the page
-/// beside it is changing: see [SettlingWidth].
+/// While the panels at the right slide in or out, how the width of the page
+/// beside them is changing: see [SettlingWidth].
 final sidePanelSlidingProvider = Provider<ValueNotifier<WidthChange>>((ref) {
   final sliding = ValueNotifier(WidthChange.none);
   ref.onDispose(sliding.dispose);
@@ -25,7 +25,7 @@ final sidePanelSlidingProvider = Provider<ValueNotifier<WidthChange>>((ref) {
 });
 
 /// How the width of the page is changing, as the sidebar folds or unfolds
-/// and the panel at the right slides, the two together.
+/// and the panels at the right slide, the two together.
 final pageWidthChangeProvider = Provider<ValueNotifier<WidthChange>>((ref) {
   final sidebar = ref.watch(sidebarFoldingProvider);
   final panel = ref.watch(sidePanelSlidingProvider);
@@ -45,14 +45,15 @@ final pageWidthChangeProvider = Provider<ValueNotifier<WidthChange>>((ref) {
 });
 
 /// Desktop-first chrome: the sidebar with the library, the page in a panel
-/// beside it, what is playing in a panel at the right when open, and the
-/// player bar along the foot.
+/// beside it, whichever of the queue, the lyrics, the listen party and the
+/// devices are open in a column of panels at the right, and the player bar
+/// along the foot.
 ///
 /// Where the app has the window's title bar, there is no strip above them:
 /// the panels reach the top of the window, the window's buttons are in the
-/// top row of the one furthest right, and the account button is at the top
-/// of the sidebar. The gaps between the panels and the empty parts of their
-/// top rows move the window.
+/// top row of the one at the top right, and the account button is at the
+/// top of the sidebar. The gaps between the panels and the empty parts of
+/// their top rows move the window.
 class DesktopShell extends ConsumerWidget {
   const DesktopShell({
     super.key,
@@ -69,11 +70,11 @@ class DesktopShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = ModuloColors.of(context);
     final width = MediaQuery.sizeOf(context).width;
-    // Below this width the panel waits, leaving the page room; it comes
+    // Below this width the panels wait, leaving the page room; they come
     // back in a wider window.
-    final panel = width >= DesktopPanels.from
-        ? ref.watch(rightPanelProvider)
-        : null;
+    final panels = width >= DesktopPanels.from
+        ? ref.watch(shownRightPanelsProvider)
+        : const <RightPanel>[];
     // Material rather than a plain color: rows' ink shows on it.
     Widget rounded(Widget child) => Material(
       color: colors.panel,
@@ -82,7 +83,7 @@ class DesktopShell extends ConsumerWidget {
       child: child,
     );
     final ownTitleBar = ref.watch(windowChromeProvider) != null;
-    // The same widgets each frame of the panel's slide, so not built again.
+    // The same widgets each frame of the panels' slide, so not built again.
     final sidebar = Sidebar(
       selected: selected,
       onSelected: onSelected,
@@ -110,13 +111,13 @@ class DesktopShell extends ConsumerWidget {
                     0,
                   ),
                   child: _Sliding(
-                    panel: panel,
+                    panels: panels,
                     page: ref.read(sidePanelSlidingProvider),
                     builder: (context, shown, at) {
                       final taken = _Sliding._all * Motion.leave.transform(at);
                       // What the top of the page keeps free at its end: for the
                       // account button, or for the window's buttons as far as
-                      // they are over the page and not over the panel.
+                      // they are over the page and not over the panels.
                       final pageRoom = ownTitleBar
                           ? math.max(
                               Space.xl,
@@ -146,7 +147,7 @@ class DesktopShell extends ConsumerWidget {
                                       child: AccountButton(),
                                     ),
                                   // While something is dragged, Up next at
-                                  // the page's edge, which opens beside it.
+                                  // the page's edge, until it shows.
                                   Positioned(
                                     top: Space.sm,
                                     right: Space.sm,
@@ -154,41 +155,34 @@ class DesktopShell extends ConsumerWidget {
                                     child: UpNextTab(
                                       can:
                                           width >= DesktopPanels.from &&
-                                          panel != RightPanel.queue,
-                                      openWidth: _Sliding.width,
+                                          !panels.contains(RightPanel.queue),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
                           ),
-                          if (shown != null) ...[
+                          if (shown.isNotEmpty) ...[
                             SizedBox(width: gap),
-                            // As wide as it is open all the way, in its place at
-                            // the window's edge, and cut off at its own as that
-                            // moves: nothing in it moves or is laid out again,
-                            // and nothing passes under the window's buttons. It
-                            // fades in as it opens, and out before it closes.
+                            // As wide as they are open all the way, in their
+                            // place at the window's edge, and cut off at their
+                            // own as that moves: nothing in them moves or is
+                            // laid out again, and nothing passes under the
+                            // window's buttons. They fade in as they open, and
+                            // out before they close.
                             SizedBox(
                               width: taken - gap,
-                              child: rounded(
-                                OverflowBox(
+                              child: ClipRect(
+                                child: OverflowBox(
                                   alignment: AlignmentDirectional.topEnd,
                                   minWidth: _Sliding.width,
                                   maxWidth: _Sliding.width,
                                   child: Opacity(
                                     opacity: _Sliding.shows.transform(at),
-                                    child: ownTitleBar
-                                        ? NowPlayingPanel(
-                                            panel: shown,
-                                            endRoom:
-                                                SeamlessButtons.fromPanelEnd,
-                                            hideAtStart: true,
-                                            // Its heading in line with the
-                                            // window's buttons over it.
-                                            top: Space.xs,
-                                          )
-                                        : NowPlayingPanel(panel: shown),
+                                    child: SidePanels(
+                                      panels: shown,
+                                      ownTitleBar: ownTitleBar,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -217,26 +211,27 @@ class DesktopShell extends ConsumerWidget {
   }
 }
 
-/// Slides the panel at the right in as [panel] opens and out as it closes,
-/// and tells the page beside it, frame by frame, how its width is changing
-/// ([page]: see [SettlingWidth]). [builder] is given the panel to show,
-/// which is the one going while it slides out, and how far open it is.
+/// Slides the panels at the right in as the first of [panels] opens and out
+/// as the last closes, and tells the page beside them, frame by frame, how
+/// its width is changing ([page]: see [SettlingWidth]). [builder] is given
+/// the panels to show, which are those going while they slide out, and how
+/// far open they are.
 class _Sliding extends StatefulWidget {
   const _Sliding({
-    required this.panel,
+    required this.panels,
     required this.page,
     required this.builder,
   });
 
-  final RightPanel? panel;
+  final List<RightPanel> panels;
   final ValueNotifier<WidthChange> page;
 
   /// Given how far along it is from closed, at 0, to open, at 1: in time,
   /// not eased.
-  final Widget Function(BuildContext context, RightPanel? shown, double at)
+  final Widget Function(BuildContext context, List<RightPanel> shown, double at)
   builder;
 
-  /// How wide the panel is open.
+  /// How wide the panels are open.
   static const width = 340.0;
 
   /// What it takes of the row open, with the gap before it.
@@ -257,15 +252,15 @@ class _SlidingState extends State<_Sliding>
   late final _open = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
-    value: widget.panel == null ? 0 : 1,
+    value: widget.panels.isEmpty ? 0 : 1,
   )..addListener(_tellPage);
 
-  late RightPanel? _shown = widget.panel;
+  late List<RightPanel> _shown = widget.panels;
 
   @override
   void initState() {
     super.initState();
-    // Over what a panel gone mid-way, as the window narrowed to a phone's,
+    // Over what panels gone mid-way, as the window narrowed to a phone's,
     // last told it.
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (mounted) _tellPage();
@@ -282,7 +277,7 @@ class _SlidingState extends State<_Sliding>
 
   /// The page narrows as much as the panel widens.
   void _tellPage() {
-    final ends = widget.panel == null ? 0.0 : _Sliding._all;
+    final ends = widget.panels.isEmpty ? 0.0 : _Sliding._all;
     final change = _open.value == 0 || _open.value == 1
         ? WidthChange.none
         : WidthChange(toCome: _taken - ends, all: _from - ends);
@@ -302,11 +297,11 @@ class _SlidingState extends State<_Sliding>
   @override
   void didUpdateWidget(covariant _Sliding old) {
     super.didUpdateWidget(old);
-    if (widget.panel case final panel?) _shown = panel;
-    // From one panel to another it stays: what is in it changes.
-    if ((old.panel == null) == (widget.panel == null)) return;
+    if (widget.panels.isNotEmpty) _shown = widget.panels;
+    // While any is open they stay: what is in them changes.
+    if (old.panels.isEmpty == widget.panels.isEmpty) return;
     _from = _taken;
-    final to = widget.panel == null ? 0.0 : 1.0;
+    final to = widget.panels.isEmpty ? 0.0 : 1.0;
     if (Motion.reduced(context)) {
       _open.value = to;
     } else {
@@ -323,7 +318,10 @@ class _SlidingState extends State<_Sliding>
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _open,
-    builder: (context, _) =>
-        widget.builder(context, _open.value == 0 ? null : _shown, _open.value),
+    builder: (context, _) => widget.builder(
+      context,
+      _open.value == 0 ? const [] : _shown,
+      _open.value,
+    ),
   );
 }

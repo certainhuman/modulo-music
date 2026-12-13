@@ -295,27 +295,20 @@ class Dragging extends Notifier<Playable?> {
     }
   }
 
-  /// What was open at the right before the drag opened Up next there:
-  /// `null` where nothing was.
-  RightPanel? _panelBefore;
   bool _openedUpNext = false;
   Timer? _putBack;
 
-  /// Opens Up next for the rest of the drag, to drop between its songs:
-  /// at the right where nothing is open there, and otherwise beside what
-  /// is, which stays. It goes as the drag ends.
+  /// Opens Up next for the rest of the drag, to drop between its songs: in
+  /// its place among the panels at the right, which stay, or at the right
+  /// alone where none is open. It goes as the drag ends.
   void openUpNext() {
-    final panel = ref.read(rightPanelProvider);
-    if (state == null || panel == RightPanel.queue) return;
-    if (!_openedUpNext) {
-      _panelBefore = panel;
-      _openedUpNext = true;
+    if (state == null ||
+        ref.read(rightPanelsProvider).contains(RightPanel.queue) ||
+        ref.read(upNextForDragProvider)) {
+      return;
     }
-    if (panel == null) {
-      ref.read(rightPanelProvider.notifier).show(RightPanel.queue);
-    } else {
-      ref.read(upNextBesideProvider.notifier).set(true);
-    }
+    _openedUpNext = true;
+    ref.read(upNextForDragProvider.notifier).set(true);
     lookForDropPlaceAgain();
   }
 
@@ -324,16 +317,7 @@ class Dragging extends Notifier<Playable?> {
     _putBack = null;
     if (!_openedUpNext) return;
     _openedUpNext = false;
-    final before = _panelBefore;
-    _panelBefore = null;
-    if (ref.read(upNextBesideProvider)) {
-      ref.read(upNextBesideProvider.notifier).set(false);
-      return;
-    }
-    // Not where something else has been opened since.
-    if (ref.read(rightPanelProvider) != RightPanel.queue) return;
-    final panels = ref.read(rightPanelProvider.notifier);
-    before == null ? panels.close() : panels.show(before);
+    ref.read(upNextForDragProvider.notifier).set(false);
   }
 
   /// What is open goes with the drag; what was typed and whose queue is
@@ -421,12 +405,6 @@ class Held<T> extends Notifier<T> {
 
   void set(T value) => state = value;
 }
-
-/// Whether a drag has opened Up next beside the panel open at the right,
-/// over the page's edge, rather than in that panel's place.
-final upNextBesideProvider = NotifierProvider<Held<bool>, bool>(
-  () => Held(false),
-);
 
 /// Whether Shift is held while something is dragged: a device then adds
 /// it to its queue rather than playing it.

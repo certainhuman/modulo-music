@@ -161,30 +161,6 @@ void main() {
       expect(tester.renderObject(origin), isNot(paintsNothing));
     });
 
-    testWidgets('moving: opened from the side panel\'s cover, it comes out of '
-        'that one', (tester) async {
-      await _playMoving(tester);
-      await tester.tap(find.byTooltip('Now playing view'));
-      await _run(tester, const Duration(milliseconds: 500));
-      final pressed = find.byTooltip('Open the full-screen player');
-      final panelCover = tester.getRect(
-        find.descendant(of: pressed, matching: find.byType(PlayingCoverOrigin)),
-      );
-
-      await tester.tap(pressed);
-      await _run(tester, const Duration(milliseconds: 32));
-      final leaving = _bigCover(tester);
-      // Near where it was pressed, at about its size, rather than at the
-      // bar's small one.
-      expect(leaving.width, greaterThan(panelCover.width * 0.8));
-      expect(
-        (leaving.center - panelCover.center).distance,
-        lessThan(panelCover.width / 2),
-      );
-      await _run(tester, const Duration(milliseconds: 600));
-      expect(find.byType(FullPlayer), findsOneWidget);
-    });
-
     testWidgets('Esc closes it', (tester) async {
       await _playFavorites(tester, desktop);
       expect(find.byType(FullPlayer), findsOneWidget);

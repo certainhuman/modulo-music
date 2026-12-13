@@ -138,6 +138,10 @@ const roomHolds = 5;
 /// [atFoot] is for a phone: everything as low as it goes, where the thumb
 /// reaches, and what a device can do under it, by the player's controls.
 class DeviceRoom extends ConsumerStatefulWidget {
+  /// Under the arc in a window, at least: the hint or the chosen device's
+  /// buttons, and the space around them.
+  static const under = 64.0;
+
   const DeviceRoom({super.key, this.atFoot = false, this.volume = true});
 
   final bool atFoot;
@@ -327,19 +331,45 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
         ],
       );
     }
-    return ListView(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Space.sm,
-        vertical: Space.xs,
-      ),
-      children: [
-        if (others.length <= roomHolds)
-          SizedBox(height: _Arc.heightFor(context, others.length), child: room)
-        else
+    const padding = EdgeInsets.symmetric(
+      horizontal: Space.sm,
+      vertical: Space.xs,
+    );
+    if (!arc) {
+      return ListView(
+        padding: padding,
+        children: [
           room,
-        const SizedBox(height: Space.sm),
-        choices,
-      ],
+          const SizedBox(height: Space.sm),
+          choices,
+        ],
+      );
+    }
+    final tall = _Arc.heightFor(context, others.length);
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          // Shorter than the arc wants, as under other panels, it closes up
+          // to the room it has, rather than scrolling off its devices.
+          constraints.maxHeight < tall + DeviceRoom.under
+          ? Padding(
+              padding: padding,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: room),
+                  const SizedBox(height: Space.sm),
+                  choices,
+                ],
+              ),
+            )
+          : ListView(
+              padding: padding,
+              children: [
+                SizedBox(height: tall, child: room),
+                const SizedBox(height: Space.sm),
+                choices,
+              ],
+            ),
     );
   }
 }

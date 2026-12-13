@@ -16,6 +16,7 @@ import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/shell/adaptive_shell.dart' show CurrentPage;
 import 'package:modulo/shell/full_player.dart' show AutoplayToggle, QueueView;
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -187,20 +188,24 @@ void main() {
         'reached, takes it between two songs, and closes once it has '
         'landed', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
-      await pumpApp(tester, desktop, server: server);
+      final app = await pumpApp(tester, desktop, server: server);
       await _playOkComputer(tester);
-      RightPanel? panel() => _container(tester).read(rightPanelProvider);
+      List<RightPanel> panel() =>
+          _container(tester).read(shownRightPanelsProvider);
       PlaybackState state() => _container(tester).read(playbackProvider);
       final before = state().queue.length;
       final at = state().index;
-      expect(panel(), isNull);
+      expect(panel(), isEmpty);
 
       final gesture = await _pickUp(
         tester,
         find.text('Paranoid Android').first,
       );
       await _intoUpNext(gesture, tester, 'Subterranean Homesick Alien');
-      expect(panel(), RightPanel.queue);
+      expect(panel(), [RightPanel.queue]);
+      // Only for the drag: not kept open for next time.
+      expect(_container(tester).read(rightPanelsProvider), isEmpty);
+      expect(app.preferences.getStringList('right_panels'), isNull);
       expect(
         _inBar(find.text('Put "Paranoid Android" after "Paranoid Android"')),
         findsOneWidget,
@@ -211,10 +216,10 @@ void main() {
       expect(state().queue[at + 1].track.title, 'Paranoid Android');
       expect(state().queue[at + 2].track.title, 'Subterranean Homesick Alien');
       // Shut again once it has landed, as it was.
-      expect(panel(), RightPanel.queue);
+      expect(panel(), [RightPanel.queue]);
       await tester.pump(Landed.lasts);
       await tester.pumpAndSettle();
-      expect(panel(), isNull);
+      expect(panel(), isEmpty);
       await tester.pump(_noticeGone);
     });
 
@@ -225,7 +230,7 @@ void main() {
       await pumpApp(tester, const Size(1600, 1400), server: server);
       await _playOkComputer(tester);
       _container(tester)
-          .read(rightPanelProvider.notifier)
+          .read(rightPanelsProvider.notifier)
           .show(RightPanel.queue);
       await tester.pumpAndSettle();
       PlaybackState state() => _container(tester).read(playbackProvider);
@@ -271,18 +276,19 @@ void main() {
       await tester.pump(_noticeGone);
     });
 
-    testWidgets('resting on This device opens Up next beside the panel '
-        'that is open, which goes when nothing is dropped in it; resting on '
+    testWidgets('resting on This device opens Up next under the lyrics, '
+        'which stay, and it goes when nothing is dropped in it; resting on '
         'another opens nothing', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
       server.devices.setDevice('pc', state: fakePlayerState());
       await pumpApp(tester, desktop, server: server);
       await _playOkComputer(tester);
-      final panels = _container(tester).read(rightPanelProvider.notifier);
-      RightPanel? panel() => _container(tester).read(rightPanelProvider);
+      final panels = _container(tester).read(rightPanelsProvider.notifier);
+      Set<RightPanel> open() => _container(tester).read(rightPanelsProvider);
       final queue = find.byType(QueueView);
       panels.show(RightPanel.lyrics);
       await tester.pumpAndSettle();
+      final page = tester.getRect(find.byType(CurrentPage));
 
       final gesture = await _pickUp(
         tester,
@@ -296,9 +302,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(queue, findsOneWidget);
-      // Beside the lyrics, which stay.
-      expect(panel(), RightPanel.lyrics);
-      expect(find.byType(LyricsView), findsOneWidget);
+      // Under the lyrics, which stay, with the larger part of the height;
+      // the page as it was.
+      expect(open(), {RightPanel.lyrics});
+      final lyrics = tester.getRect(find.byType(LyricsView));
+      expect(lyrics, isNotNull);
+      expect(tester.getRect(queue).top, greaterThan(lyrics.bottom));
+      expect(tester.getRect(queue).height, greaterThan(lyrics.height));
+      expect(tester.getRect(find.byType(CurrentPage)), page);
 
       // Let go over nothing, on the page left of it: it goes at once.
       await gesture.moveTo(
@@ -311,38 +322,39 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       expect(queue, findsNothing);
-      expect(panel(), RightPanel.lyrics);
+      expect(open(), {RightPanel.lyrics});
     });
 
-    testWidgets('with Devices open, Up next at the page\'s edge opens beside '
-        'it over the page, takes it between two songs, and goes once it has '
+    testWidgets('with Devices open, Up next at the page\'s edge opens over '
+        'it in the column, takes it between two songs, and goes once it has '
         'landed, Devices staying', (tester) async {
       final server = FakeServer()..streamingAvailable = true;
       await pumpApp(tester, desktop, server: server);
       await _playOkComputer(tester);
       _container(tester)
-          .read(rightPanelProvider.notifier)
+          .read(rightPanelsProvider.notifier)
           .show(RightPanel.devices);
       await tester.pumpAndSettle();
-      RightPanel? panel() => _container(tester).read(rightPanelProvider);
+      Set<RightPanel> open() => _container(tester).read(rightPanelsProvider);
       PlaybackState state() => _container(tester).read(playbackProvider);
       final before = state().queue.length;
       final at = state().index;
       final devices = find.byType(DevicesList);
       final devicesAt = tester.getRect(devices);
+      final page = tester.getRect(find.byType(CurrentPage));
 
       final gesture = await _pickUp(
         tester,
         find.text('Paranoid Android').first,
       );
       await _intoUpNext(gesture, tester, 'Subterranean Homesick Alien');
-      expect(panel(), RightPanel.devices);
-      // Up next left of Devices, which has not moved.
-      expect(tester.getRect(devices), devicesAt);
-      expect(
-        tester.getTopRight(find.byType(QueueView)).dx,
-        lessThanOrEqualTo(devicesAt.left),
-      );
+      expect(open(), {RightPanel.devices});
+      // Up next over Devices, in the same column; the page as it was.
+      final queueAt = tester.getRect(find.byType(QueueView));
+      expect(queueAt.bottom, lessThanOrEqualTo(tester.getRect(devices).top));
+      expect(tester.getRect(devices).left, devicesAt.left);
+      expect(tester.getRect(devices).bottom, devicesAt.bottom);
+      expect(tester.getRect(find.byType(CurrentPage)), page);
       expect(
         _inBar(find.text('Put "Paranoid Android" after "Paranoid Android"')),
         findsOneWidget,
@@ -355,8 +367,8 @@ void main() {
       await tester.pump(Landed.lasts);
       await tester.pumpAndSettle();
       expect(find.byType(QueueView), findsNothing);
-      expect(panel(), RightPanel.devices);
-      expect(devices, findsOneWidget);
+      expect(open(), {RightPanel.devices});
+      expect(tester.getRect(devices), devicesAt);
       await tester.pump(_noticeGone);
     });
 

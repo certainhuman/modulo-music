@@ -742,6 +742,19 @@ void main() {
     expect(_barLine(tester), isNull);
   });
 
+  testWidgets('music another device starts here draws no line over the bar: '
+      'that is for controlling another device', (tester) async {
+    final app = await pumpApp(tester, desktop);
+    app.server.devices
+      ..setDevice('pc', name: 'studio-pc')
+      ..command('pc', 'play', fakePlayerState());
+    await tester.pumpAndSettle();
+
+    expect(_playback(tester).playing, isTrue);
+    expect(_playback(tester).remote, isNull);
+    expect(_barLine(tester), isNull);
+  });
+
   testWidgets('another device chosen takes what plays here, which the app '
       'then controls', (tester) async {
     final server = FakeServer();

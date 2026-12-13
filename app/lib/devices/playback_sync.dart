@@ -423,9 +423,6 @@ class PlaybackSync {
   /// Commands from other devices, one after another.
   Future<void> _turns = Future<void>.value();
 
-  /// When each device that controls this one was last said to.
-  final _saidWho = <String, DateTime>{};
-
   /// How far the server's clock is ahead of this device's, where it says.
   Duration? _serverAhead;
 
@@ -1160,11 +1157,10 @@ class PlaybackSync {
 
   /// Does [command], returning what stopped it, if anything did.
   ///
-  /// Only starting music here brings the player back from another device,
-  /// and that is said.
+  /// Only starting music here brings the player back from another device.
+  /// What another device does here is shown by the player, not said.
   Future<String?> _do(Json command) async {
     final controller = _controller;
-    final from = '${command['from']}';
     final by = switch (command['from_name']) {
       final String name when name.isNotEmpty => name,
       _ => 'Another device',
@@ -1172,23 +1168,6 @@ class PlaybackSync {
     const changed = 'Its queue has changed. Try again.';
     int number(String key) => (command[key] as num?)?.toInt() ?? -1;
     final wasControlling = _ref.read(playbackProvider).remote != null;
-    // Someone listening to this device's party: what they do is for all to
-    // hear, and not said each time.
-    final fromParty = command['party'] != null;
-    void whoControls() {
-      if (!fromParty) _sayWhoControls(from, by);
-    }
-
-    void started() {
-      if (fromParty) return;
-      _saidWho[from] = _ref.read(clockProvider)();
-      final back = wasControlling ? ' Back to this device.' : '';
-      _say(
-        controller.localState.error == PlaybackBlocked.message
-            ? '$by wants to play here. ${PlaybackBlocked.message}'
-            : '$by started playing here.$back',
-      );
-    }
 
     switch (command['action']) {
       case 'play':
@@ -1204,14 +1183,6 @@ class PlaybackSync {
         );
         if (!await controller.playSnapshot(snapshot, startedBy: by)) {
           return 'It can\'t play "${wanted.track.title}" just now.';
-        }
-        if (snapshot.playing) {
-          started();
-        } else if (wasControlling && !fromParty) {
-          _saidWho[from] = _ref.read(clockProvider)();
-          _say('$by moved music here, paused. Back to this device.');
-        } else {
-          whoControls();
         }
       case 'resume':
         if (controller.localState.current == null) {
@@ -1229,7 +1200,6 @@ class PlaybackSync {
           );
         }
         await resumed;
-        started();
         return _heldBack;
       case 'start_radio':
         final station = RadioStation.fromJson(command['station']);
@@ -1245,24 +1215,16 @@ class PlaybackSync {
         );
         // Only once it has found something to play.
         controller.controlThisDevice();
-        started();
         return _heldBack;
       case 'pause':
-        if (controller.localState.playing && !fromParty) {
-          _saidWho[from] = _ref.read(clockProvider)();
-          _say('$by paused playback here.');
-        }
         await controller.pause(here: true);
       case 'next':
-        whoControls();
         await controller.next(here: true);
         return _heldBack;
       case 'previous':
-        whoControls();
         await controller.previous(here: true);
         return _heldBack;
       case 'seek':
-        whoControls();
         await controller.seek(
           Duration(milliseconds: number('position_ms').clamp(0, _furthestMs)),
           here: true,
@@ -1270,25 +1232,19 @@ class PlaybackSync {
       case 'jump':
         final at = _placeOf(command, number('index'));
         if (at == null) return changed;
+        // It starts music here.
         if (wasControlling && !controller.localState.playing) {
-          // It starts music here.
           controller.controlThisDevice();
-          await controller.jumpTo(at, here: true);
-          started();
-        } else {
-          whoControls();
-          await controller.jumpTo(at, here: true);
         }
+        await controller.jumpTo(at, here: true);
         return _heldBack;
       case 'volume':
         if (command['level'] case final num level) {
-          whoControls();
           _ref.read(volumeProvider.notifier).setHere(level.toDouble());
           // The player may be showing another device's: only this says so.
           _playbackChanged();
         }
       case 'shuffle':
-        whoControls();
         if ((command['on'] == true) != controller.localState.shuffled) {
           await controller.toggleShuffle(here: true);
         }
@@ -1297,7 +1253,6 @@ class PlaybackSync {
             .where((repeat) => repeat.name == command['mode'])
             .firstOrNull;
         if (mode == null) return null;
-        whoControls();
         await controller.setRepeat(mode, here: true);
       case 'enqueue':
         final items = queueFromJson(command['items']);
@@ -1312,16 +1267,10 @@ class PlaybackSync {
           at: at < 0 ? null : _window.start + at,
         );
         if (added == 0) return "It can't play any of that just now.";
-        if (starts) {
-          controller.controlThisDevice();
-          started();
-        } else {
-          whoControls();
-        }
+        if (starts) controller.controlThisDevice();
       case 'move':
         final at = _placeOf(command, number('from_index'));
         if (at == null) return changed;
-        whoControls();
         await controller.moveInQueue(
           at,
           _window.start + number('to_index'),
@@ -1330,19 +1279,16 @@ class PlaybackSync {
       case 'remove':
         final at = _placeOf(command, number('index'));
         if (at == null) return changed;
-        whoControls();
         await controller.removeFromQueue(at, here: true);
       case 'clear_up_next':
-        whoControls();
         // Cleared by whoever controls this device, autoplay is turned off
         // here, as it is there; not by someone listening to its party.
-        if (command['autoplay'] == false && !fromParty) {
+        if (command['autoplay'] == false && command['party'] == null) {
           await controller.clear(here: true);
         } else {
           await controller.clearUpNext(here: true);
         }
       case 'stop_radio':
-        whoControls();
         await controller.stopRadio(
           here: true,
           dropSongs: command['drop'] == true,
@@ -1366,17 +1312,6 @@ class PlaybackSync {
     if (version == null || version == _queueVersion) return at;
     final track = _controller.localState.queue.elementAtOrNull(at)?.track.id;
     return track != null && track == command['track'] ? at : null;
-  }
-
-  /// Says who controls this device, now and then.
-  void _sayWhoControls(String from, String name) {
-    final now = _ref.read(clockProvider)();
-    final said = _saidWho[from];
-    _saidWho[from] = now;
-    if (said != null && now.difference(said) < const Duration(minutes: 5)) {
-      return;
-    }
-    _say('$name is controlling this device.');
   }
 
   // --- Telling the server what this device plays -----------------------------

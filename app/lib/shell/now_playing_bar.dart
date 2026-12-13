@@ -87,15 +87,15 @@ class _PlayerBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // While the music is not simply here, a thin line over the bar in the
-    // accent, or in the color of something wrong once the device can't be
-    // reached.
-    final where = whereLine(
-      ref.watch(playbackProvider),
-      ref.watch(devicesProvider),
-      inPlayer: true,
-      onPhone: false,
-    );
+    // While another device is controlled, or music is on the move, a thin
+    // line over the bar in the accent, or in the color of something wrong
+    // once the device can't be reached. Music another device started here
+    // plays here: no line.
+    final playback = ref.watch(playbackProvider);
+    final devices = ref.watch(devicesProvider);
+    final where = playback.remote != null || devices.moving != null
+        ? whereLine(playback, devices, inPlayer: true, onPhone: false)
+        : null;
     final canvas = ModuloColors.of(context).canvas;
     // While something is dragged, and as it lands, the devices it can go
     // to, Radio and Playlist are where the controls are, and what dropping

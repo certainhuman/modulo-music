@@ -217,7 +217,7 @@ void main() {
       app.server.devices.command('sam-laptop', 'pause', {'party': 'party-1'});
       await tester.pumpAndSettle();
       expect(app.engine.calls.last, 'pause');
-      expect(find.textContaining('paused playback here'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 

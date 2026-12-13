@@ -326,7 +326,9 @@ void main() {
       expect(hub.answers.last['problem'], PlaybackBlocked.message);
       expect(hub.states.last['error'], PlaybackBlocked.message);
       expect(hub.states.last['playing'], isFalse);
-      expect(find.textContaining('wants to play here'), findsOneWidget);
+      // The player says why, as it would of music started here.
+      expect(find.textContaining(PlaybackBlocked.message), findsWidgets);
+      expect(find.byType(SnackBar), findsNothing);
 
       // Skipping would play without a sound.
       hub.command('phone', 'next', {'answers': true});
@@ -376,15 +378,17 @@ void main() {
       expect(hub.answers.single.containsKey('problem'), isFalse);
     });
 
-    testWidgets('say who started what plays here', (tester) async {
+    testWidgets('say in the player who started what plays here', (
+      tester,
+    ) async {
       final app = await pumpApp(tester, phone);
       app.server.devices
         ..setDevice('pc', name: 'studio-pc')
         ..command('pc', 'play', fakePlayerState());
       await tester.pumpAndSettle();
 
-      // Said in passing, and by the player, under the track, in place of
-      // who made it.
+      // Said by the player, under the track, in place of who made it, and
+      // not in passing.
       expect(
         find.descendant(
           of: find.byType(PlaysWhere),
@@ -392,7 +396,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('studio-pc started playing here.'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('but not once the person here presses Play', (tester) async {
@@ -410,16 +414,23 @@ void main() {
       expect(find.text('Started from studio-pc'), findsNothing);
     });
 
-    testWidgets('say who controls this device', (tester) async {
+    testWidgets('what another device does here is not said in passing', (
+      tester,
+    ) async {
       final app = await pumpApp(tester, desktop);
-      app.server.devices.setDevice('phone', name: 'Galaxy S24');
+      final hub = app.server.devices..setDevice('phone', name: 'Galaxy S24');
       await playHere(tester);
-      app.server.devices.command('phone', 'repeat', {'mode': 'all'});
+      hub
+        ..command('phone', 'repeat', {'mode': 'all'})
+        ..command('phone', 'pause');
       await tester.pumpAndSettle();
-      expect(
-        find.text('Galaxy S24 is controlling this device.'),
-        findsOneWidget,
-      );
+      expect(playbackOf(tester).repeat, Repeat.all);
+      expect(playbackOf(tester).playing, isFalse);
+
+      hub.command('phone', 'resume');
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).playing, isTrue);
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('act here without changing what the player controls', (
@@ -445,14 +456,11 @@ void main() {
       expect(hub.states.last['volume'], 0.3);
       expect(hub.commands, isEmpty);
 
-      // Music starting here brings the player back, and says so.
+      // Music starting here brings the player back, without a word.
       hub.command('phone', 'play', fakePlayerState(index: 1));
       await tester.pumpAndSettle();
       expect(playbackOf(tester).remote, isNull);
-      expect(
-        find.text('Galaxy S24 started playing here. Back to this device.'),
-        findsOneWidget,
-      );
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 
@@ -473,10 +481,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.engine.queue, hasLength(1));
       expect(playbackOf(tester).remote, isNull);
-      expect(
-        find.text('Galaxy S24 started playing here. Back to this device.'),
-        findsOneWidget,
-      );
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 
@@ -504,7 +509,7 @@ void main() {
       expect(hub.answers.last['problem'], isNotNull);
     });
 
-    testWidgets('music moved here paused says the player is back', (
+    testWidgets('music moved here paused brings the player back', (
       tester,
     ) async {
       final server = FakeServer();
@@ -517,10 +522,8 @@ void main() {
       hub.command('phone', 'play', fakePlayerState(playing: false));
       await tester.pumpAndSettle();
       expect(playbackOf(tester).remote, isNull);
-      expect(
-        find.text('Galaxy S24 moved music here, paused. Back to this device.'),
-        findsOneWidget,
-      );
+      expect(playbackOf(tester).playing, isFalse);
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 

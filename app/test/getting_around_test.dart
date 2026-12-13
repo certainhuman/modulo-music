@@ -374,6 +374,126 @@ void main() {
     });
   });
 
+  group("a row's names", () {
+    /// Favorite songs, from the library's playlists.
+    Future<void> openFavorites(WidgetTester tester) async {
+      await tapChip(tester, 'Playlists');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Favorite songs'));
+      await tester.pumpAndSettle();
+    }
+
+    String? playing(WidgetTester tester) =>
+        _container(tester).read(playbackProvider).current?.track.title;
+
+    testWidgets('lead to their pages in a window', (tester) async {
+      final server = FakeServer()..favorites.add(karmaPoliceTrackId);
+      final app = await pumpApp(tester, desktop, server: server);
+      await openFavorites(tester);
+
+      await _follow(tester, 'Radiohead', where: _row('Karma Police'));
+
+      expect(app.server.artistPages, [radioheadMusicbrainzId]);
+      expect(find.text('Group · GB · Since 1991'), findsOneWidget);
+      expect(playing(tester), isNull);
+    });
+
+    testWidgets('on a phone are words: tapped, the row plays, and its menu '
+        'goes to the artist', (tester) async {
+      final server = FakeServer();
+      // A guest's song among The Long Band's, so its row names who.
+      final album = server.addLongAlbum(count: 3);
+      ((server.madeUpAlbums[album]!['tracks'] as List<dynamic>)[1]
+          as Map<String, dynamic>)['artists'] = [
+        {
+          'artist_id': radioheadArtistId,
+          'musicbrainz_id': radioheadMusicbrainzId,
+          'name': 'Radiohead',
+          'join_phrase': '',
+        },
+      ];
+      final app = await pumpApp(tester, phone, server: server);
+      await scrollTo(tester, find.text('Long Player'));
+      await tester.tap(find.text('Long Player'));
+      await tester.pumpAndSettle();
+
+      final guest = find.textRange.ofSubstring(
+        'Radiohead',
+        descendentOf: _row('Song 002'),
+      );
+      await tester.tapOnText(guest);
+      await tester.pumpAndSettle();
+
+      expect(playing(tester), 'Song 002');
+      expect(app.server.artistPages, isEmpty);
+      expect(find.text('Song 001'), findsOneWidget);
+
+      // Held, it has its menu, which goes there.
+      await tester.longPress(_row('Song 002'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Go to artist'));
+      await tester.pumpAndSettle();
+      expect(app.server.artistPages, [radioheadMusicbrainzId]);
+    });
+
+    testWidgets('on a phone are words in a playlist, its album too', (
+      tester,
+    ) async {
+      final server = FakeServer()
+        ..favorites.addAll([paranoidAndroidTrackId, nightDriveTrackId]);
+      // A large phone, with room for the album after the artist.
+      final app = await pumpApp(tester, const Size(800, 900), server: server);
+      await openFavorites(tester);
+
+      await tester.tapOnText(
+        find.textRange.ofSubstring(
+          'The Placeholders',
+          descendentOf: _row('Night Drive'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(playing(tester), 'Night Drive');
+
+      await tester.tapOnText(
+        find.textRange.ofSubstring(
+          'OK Computer',
+          descendentOf: _row('Paranoid Android'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(playing(tester), 'Paranoid Android');
+
+      expect(app.server.artistPages, isEmpty);
+      // Still on the playlist, not the album's page.
+      expect(inHeader('Radiohead'), findsNothing);
+      expect(find.text('Night Drive'), findsWidgets);
+    });
+
+    testWidgets('on a phone are words in a song found', (tester) async {
+      final server = FakeServer()..streamingAvailable = true;
+      final app = await pumpApp(tester, phone, server: server);
+      await _searchFor(tester, 'karma police', 'Songs');
+
+      await tester.tapOnText(
+        find.textRange.ofSubstring(
+          'Easy Star All-Stars',
+          descendentOf: find.ancestor(
+            of: find.textContaining('Easy Star All-Stars feat. Citizen Cope'),
+            matching: find.byType(ListTile),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(app.server.artistPages, isEmpty);
+      expect(playing(tester), 'Karma Police');
+      expect(
+        _container(tester).read(playbackProvider).current?.track.artist,
+        startsWith('Easy Star All-Stars'),
+      );
+    });
+  });
+
   group('a track menu', () {
     testWidgets('goes to the album and the artist of a favorite', (
       tester,

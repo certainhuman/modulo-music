@@ -448,12 +448,17 @@ class _AlbumTile extends ConsumerWidget {
         ),
       ),
       title: Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: LinkedText(
-        joinParts([
-          creditParts(album.artists, printed: album.artist),
-          [if (album.year case final year?) LinkPart(year)],
-          [if (album.kind case final kind?) LinkPart(kind)],
-        ]),
+      // On a phone, as in a song's row, plain words: a finger meant to open
+      // the album cannot open its artist's page instead.
+      subtitle: PlainNames(
+        plain: isPhone(context),
+        child: LinkedText(
+          joinParts([
+            creditParts(album.artists, printed: album.artist),
+            [if (album.year case final year?) LinkPart(year)],
+            [if (album.kind case final kind?) LinkPart(kind)],
+          ]),
+        ),
       ),
       trailing: AddOrOpen(
         musicbrainzId: album.musicbrainzId,

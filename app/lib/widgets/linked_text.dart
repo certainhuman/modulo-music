@@ -62,10 +62,27 @@ List<LinkPart> joinParts(
   return joined;
 }
 
+/// Makes the [LinkedText]s under it plain words, whose names open nothing:
+/// in a row on a phone, where a finger meant to play the row would land on
+/// a name and open its page instead. Its menu goes there.
+class PlainNames extends InheritedWidget {
+  const PlainNames({super.key, this.plain = true, required super.child});
+
+  final bool plain;
+
+  /// Whether names around [context] are plain words.
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PlainNames>()?.plain ?? false;
+
+  @override
+  bool updateShouldNotify(PlainNames oldWidget) => plain != oldWidget.plain;
+}
+
 /// One run of text, such as a track's artists and album, in which names
 /// that have a page open it when tapped, in the section on screen. Tapping
 /// elsewhere on the text does whatever tapping its row does. Pointed at, a
-/// name is underlined and brightened, as a link is.
+/// name is underlined and brightened, as a link is. Under [PlainNames], it
+/// is all plain words.
 class LinkedText extends ConsumerStatefulWidget {
   const LinkedText(
     this.parts, {
@@ -159,6 +176,7 @@ class _LinkedTextState extends ConsumerState<LinkedText> {
   @override
   Widget build(BuildContext context) {
     _disposeRecognizers();
+    final plain = PlainNames.of(context);
     final hovered = TextStyle(
       color: Theme.of(context).colorScheme.onSurface,
       decoration: TextDecoration.underline,
@@ -169,13 +187,13 @@ class _LinkedTextState extends ConsumerState<LinkedText> {
         children: [
           for (final (index, part) in widget.parts.indexed)
             switch (part.place) {
-              final place? => TextSpan(
+              final place? when !plain => TextSpan(
                 text: part.text,
                 recognizer: _recognizer(place),
                 mouseCursor: SystemMouseCursors.click,
                 style: _hovered == index ? hovered : null,
               ),
-              null => TextSpan(text: part.text),
+              _ => TextSpan(text: part.text),
             },
         ],
       ),
@@ -185,7 +203,7 @@ class _LinkedTextState extends ConsumerState<LinkedText> {
       overflow: TextOverflow.ellipsis,
     );
     // Only where something links: plain words have nothing to point at.
-    if (!widget.parts.any((part) => part.place != null)) return text;
+    if (plain || !widget.parts.any((part) => part.place != null)) return text;
     return MouseRegion(
       opaque: false,
       hitTestBehavior: HitTestBehavior.deferToChild,

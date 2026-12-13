@@ -76,6 +76,16 @@ Future<TestApp> _playFavorites(
   return app;
 }
 
+/// The mini player as assistive technology is told of it: a button that
+/// says what is playing, its [title] and then its [artist]. The song's row
+/// says as much, after "Playing", and its album after that.
+SemanticsFinder _miniPlayerSaying(String title, String artist) =>
+    find.semantics.byPredicate(
+      (node) =>
+          node.label.startsWith('$title\n$artist') &&
+          node.getSemanticsData().hasAction(SemanticsAction.tap),
+    );
+
 /// How far out of the mini player the full player is: 0 for in it, 1 for
 /// all the way up.
 double _risen(WidgetTester tester) =>
@@ -1263,12 +1273,7 @@ void main() {
             node.tooltip == 'Close the player' &&
             node.getSemanticsData().hasAction(SemanticsAction.tap),
       );
-      final miniPlayer = find.semantics.byPredicate(
-        (node) =>
-            node.label.contains('Paranoid Android') &&
-            node.label.contains('Radiohead') &&
-            node.getSemanticsData().hasAction(SemanticsAction.tap),
-      );
+      final miniPlayer = _miniPlayerSaying('Paranoid Android', 'Radiohead');
 
       // On its way up under a finger it is to look at: what is told is
       // still the mini player, whose button opens it.
@@ -1521,13 +1526,10 @@ void main() {
     ) async {
       await _playFavorites(tester);
 
-      final card = find.semantics.byPredicate(
-        (node) =>
-            node.label.contains('Paranoid Android') &&
-            node.label.contains('Radiohead') &&
-            node.getSemanticsData().hasAction(SemanticsAction.tap),
+      expect(
+        _miniPlayerSaying('Paranoid Android', 'Radiohead'),
+        findsOneWidget,
       );
-      expect(card, findsOneWidget);
     });
   });
 

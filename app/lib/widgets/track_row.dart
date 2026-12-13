@@ -11,6 +11,7 @@ import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/bits.dart';
+import 'package:modulo/widgets/linked_text.dart';
 import 'package:modulo/widgets/set_large.dart';
 import 'package:modulo/widgets/settling_width.dart';
 import 'package:modulo/widgets/skeleton.dart';
@@ -622,6 +623,9 @@ class _TrackRowState extends State<TrackRow> {
         ),
       ),
     );
+    // On a phone its names are plain words, so that a finger meant to play
+    // it cannot open an artist's page instead: its menu goes there.
+    row = PlainNames(plain: isPhone(context), child: row);
     if (pick != null) {
       row = Semantics(selected: picked ? true : null, child: row);
       // Carried with the others picked, it stays dimmed where it is.

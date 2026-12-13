@@ -38,6 +38,14 @@ class MediaKitEngine implements PlaybackEngine {
       unawaited(
         mpv.setProperty('network-timeout', '${networkTimeout.inSeconds}'),
       );
+      // FFmpeg reads on to a place further into a file, rather than ask for
+      // it afresh, if it is less far than the connection takes in at once:
+      // on a phone, megabytes. Opening a song, a player looks at its end,
+      // as for an Ogg file's length, and would wait for all of it to come
+      // first. Asked for afresh, it comes through the proxy in a moment.
+      unawaited(
+        mpv.setProperty('stream-lavf-o', 'short_seek_size=$_readOnAtMost'),
+      );
     }
     // A song that stops to wait for more of it, once it has begun to
     // arrive, may be more than the connection carries.
@@ -113,6 +121,10 @@ class MediaKitEngine implements PlaybackEngine {
 
   /// How long a track may take to start sending, or stall, before it fails.
   static const networkTimeout = Duration(seconds: 30);
+
+  /// The furthest on in a file FFmpeg reads to, rather than ask for that
+  /// place afresh: what a computer's connection takes in at once.
+  static const _readOnAtMost = 64 * 1024;
 
   final Player _player;
 

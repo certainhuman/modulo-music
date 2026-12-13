@@ -1,10 +1,13 @@
 // What the real audio engine does when asked one thing while it still does
-// another: opens a queue as another is jumped in, or paused. It plays short
-// files of silence that it makes itself, and needs no server.
+// another: opens a queue as another is jumped in, or paused; and how much of
+// a song it waits for as it opens one from a slow server. It plays files
+// that it makes itself, and needs no Modulo server.
 //
 //   flutter test integration_test/engine_test.dart -d windows
 
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +37,150 @@ Uint8List _silence(int seconds) {
   return bytes;
 }
 
+/// The CRC of an Ogg page: polynomial 0x04c11db7, unreflected, from zero.
+final _oggCrcTable = List<int>.generate(256, (index) {
+  var crc = index << 24;
+  for (var bit = 0; bit < 8; bit++) {
+    crc = (crc & 0x80000000) != 0 ? (crc << 1) ^ 0x04c11db7 : crc << 1;
+    crc &= 0xffffffff;
+  }
+  return crc;
+});
+
+int _oggCrc(Uint8List page) {
+  var crc = 0;
+  for (final byte in page) {
+    crc = ((crc << 8) & 0xffffffff) ^ _oggCrcTable[((crc >> 24) & 0xff) ^ byte];
+  }
+  return crc;
+}
+
+/// An Ogg page of [packets], each whole, the last ending at [granule].
+Uint8List _oggPage(
+  List<Uint8List> packets, {
+  required int sequence,
+  int granule = 0,
+  int type = 0,
+}) {
+  final lacing = [
+    for (final packet in packets) ...[
+      for (var left = packet.length; left >= 255; left -= 255) 255,
+      packet.length % 255,
+    ],
+  ];
+  final body = packets.fold(0, (sum, packet) => sum + packet.length);
+  final page = Uint8List(27 + lacing.length + body)
+    ..setAll(0, 'OggS'.codeUnits)
+    ..[5] = type
+    ..[26] = lacing.length
+    ..setAll(27, lacing);
+  ByteData.sublistView(page)
+    ..setUint64(6, granule, Endian.little)
+    ..setUint32(14, 1, Endian.little)
+    ..setUint32(18, sequence, Endian.little);
+  var at = 27 + lacing.length;
+  for (final packet in packets) {
+    page.setAll(at, packet);
+    at += packet.length;
+  }
+  ByteData.sublistView(page).setUint32(22, _oggCrc(page), Endian.little);
+  return page;
+}
+
+/// An Ogg Opus file of [seconds] of 20 ms packets of [packetSize] bytes, as
+/// large as a song the server keeps: its length is in its last page, which
+/// a player reads as it opens it.
+Uint8List _oggOpus(int seconds, {int packetSize = 1000}) {
+  final head = Uint8List(19)..setAll(0, 'OpusHead'.codeUnits);
+  ByteData.sublistView(head)
+    ..setUint8(8, 1)
+    ..setUint8(9, 1)
+    ..setUint32(12, 48000, Endian.little);
+  final tags = Uint8List(8 + 4 + 6 + 4)..setAll(0, 'OpusTags'.codeUnits);
+  ByteData.sublistView(tags).setUint32(8, 6, Endian.little);
+  tags.setAll(12, 'modulo'.codeUnits);
+  // CELT, full band, 20 ms, one channel, one frame.
+  final packet = Uint8List(packetSize)..[0] = 0xf8;
+  final out = BytesBuilder(copy: false)
+    ..add(_oggPage([head], sequence: 0, type: 0x02))
+    ..add(_oggPage([tags], sequence: 1));
+  final count = seconds * 50;
+  const perPage = 60;
+  var sequence = 2;
+  for (var done = 0; done < count; done += perPage) {
+    final here = math.min(perPage, count - done);
+    out.add(
+      _oggPage(
+        List.filled(here, packet),
+        sequence: sequence++,
+        granule: (done + here) * 960,
+        type: done + here == count ? 0x04 : 0,
+      ),
+    );
+  }
+  return out.takeBytes();
+}
+
+/// Serves [bytes] at [bytesPerSecond], parts of it as asked, as a server
+/// over a slow connection does.
+class _SlowServer {
+  _SlowServer(this.bytes, {required this.bytesPerSecond});
+
+  final Uint8List bytes;
+  final int bytesPerSecond;
+  late final HttpServer _server;
+
+  Uri get url => Uri.parse('http://127.0.0.1:${_server.port}/song.opus');
+
+  Future<void> start() async {
+    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server.listen((request) => unawaited(_answer(request)));
+  }
+
+  Future<void> _answer(HttpRequest request) async {
+    final response = request.response;
+    var start = 0;
+    var end = bytes.length - 1;
+    final range = RegExp(r'bytes=(\d*)-(\d*)')
+        .firstMatch(request.headers.value(HttpHeaders.rangeHeader) ?? '');
+    if (range != null) {
+      if (range[1]!.isEmpty) {
+        start = math.max(0, bytes.length - int.parse(range[2]!));
+      } else {
+        start = int.parse(range[1]!);
+        if (range[2]!.isNotEmpty) {
+          end = math.min(end, int.parse(range[2]!));
+        }
+      }
+      response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-$end/${bytes.length}',
+        );
+    }
+    response.headers
+      ..contentType = ContentType('audio', 'ogg')
+      ..contentLength = end - start + 1
+      ..set(HttpHeaders.acceptRangesHeader, 'bytes');
+    const chunk = 16 * 1024;
+    final pause = Duration(microseconds: chunk * 1000000 ~/ bytesPerSecond);
+    try {
+      for (var at = start; at <= end; at += chunk) {
+        final to = math.min(at + chunk, end + 1);
+        response.add(bytes.sublist(at, to));
+        await response.flush();
+        await Future<void>.delayed(pause);
+      }
+      await response.close();
+    } on Object {
+      // Let go of by the player or the proxy.
+    }
+  }
+
+  Future<void> close() => _server.close(force: true);
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -41,6 +188,10 @@ void main() {
   late List<Uri> first;
   late List<Uri> second;
   late MediaKitEngine engine;
+
+  /// A server the test started: closed once the engine is, which may still
+  /// be fetching from it.
+  _SlowServer? server;
 
   setUp(() async {
     MediaKit.ensureInitialized();
@@ -59,6 +210,8 @@ void main() {
 
   tearDown(() async {
     await engine.dispose();
+    await server?.close();
+    server = null;
     await Future<void>.delayed(const Duration(milliseconds: 500));
     try {
       await folder.delete(recursive: true);
@@ -139,6 +292,38 @@ void main() {
       for (final subscription in listening) {
         await subscription.cancel();
       }
+    });
+  });
+
+  testWidgets('a song from a slow server is open once its start and end '
+      'have come, not all of it', (tester) async {
+    await tester.runAsync(() async {
+      // About 900 KB: all of it takes 14 seconds to come at 64 KB a second.
+      // FFmpeg reads on to a place in a file rather than ask for it afresh
+      // if it is less far than the connection's receive buffer: a few
+      // megabytes on a phone, so a whole song, and 1 MB on an emulator.
+      final slow = server = _SlowServer(
+        _oggOpus(18),
+        bytesPerSecond: 64 * 1024,
+      );
+      await slow.start();
+      final timer = Stopwatch()..start();
+      final known = engine.duration.firstWhere(
+        (duration) => duration > Duration.zero,
+      );
+      await engine.open(
+        [slow.url],
+        startAt: 0,
+        stored: {slow.url},
+        play: false,
+      );
+      final duration = await known.timeout(const Duration(seconds: 30));
+      timer.stop();
+      expect(duration.inSeconds, 18);
+      // Its start, its end, and what was on its way meanwhile: an Ogg
+      // file's length is in its last page, which a player that reads on
+      // through the file to reach finds only once all of it has come.
+      expect(timer.elapsed, lessThan(const Duration(seconds: 6)));
     });
   });
 }

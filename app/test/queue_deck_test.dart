@@ -243,6 +243,95 @@ void main() {
     expect(_playing(tester), 'Karma Police');
   });
 
+  testWidgets('thrown down, a flick brings a few out, not all of them', (
+    tester,
+  ) async {
+    await _playFrom(tester, 'The Tourist');
+    final list = _list(tester);
+    final rest = list.pixels;
+    await tester.fling(find.text('Up next').last, const Offset(0, 60), 800);
+    await tester.pumpAndSettle();
+    expect(list.pixels, lessThanOrEqualTo(rest - _pitch));
+    expect(list.pixels, greaterThanOrEqualTo(rest - 4 * _pitch));
+  });
+
+  testWidgets('thrown down, the list glides on a while before it stops, '
+      'rather than stopping dead', (tester) async {
+    await _playFrom(tester, 'The Tourist');
+    final list = _list(tester);
+    await tester.fling(find.text('Up next').last, const Offset(0, 60), 2500);
+    final at = <double>[];
+    for (var frame = 0; frame < 50; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      at.add(list.pixels);
+    }
+    // Still on its way at a third of a second, and at rest by the end, on
+    // a whole song.
+    expect(at[18] - at[24], greaterThan(2));
+    expect(at[48], at[49]);
+    await tester.pumpAndSettle();
+    expect(list.pixels, at.last);
+  });
+
+  testWidgets('thrown back from what is next, the list stops where it rests, '
+      'the last three stacked over what plays', (tester) async {
+    await _playFrom(tester, 'Paranoid Android');
+    final list = _list(tester);
+    final rest = list.pixels;
+    final middle = tester.getCenter(find.byType(Scrollable).last);
+    await tester.dragFrom(middle, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(list.pixels, greaterThan(rest + 200));
+
+    await tester.flingFrom(middle, const Offset(0, 100), 3000);
+    await tester.pumpAndSettle();
+    expect(list.pixels, rest);
+    expect(_row('Airbag'), findsNothing);
+  });
+
+  testWidgets('let go just under where it rests, the list comes to rest '
+      'there; further down, it stays', (tester) async {
+    await _playFrom(tester, 'Paranoid Android');
+    final list = _list(tester);
+    final rest = list.pixels;
+    final middle = tester.getCenter(find.byType(Scrollable).last);
+    Future<void> letGoAfter(double dy) async {
+      final drag = await tester.startGesture(middle);
+      // Past where a drag is told from a tap, then held still.
+      await drag.moveBy(const Offset(0, -30));
+      await tester.pump(const Duration(milliseconds: 16));
+      await drag.moveBy(Offset(0, -dy));
+      await tester.pump(const Duration(milliseconds: 300));
+      await drag.up();
+      await tester.pumpAndSettle();
+    }
+
+    await letGoAfter(20);
+    expect(list.pixels, rest);
+
+    await letGoAfter(120);
+    expect(list.pixels, greaterThan(rest + 100));
+  });
+
+  testWidgets('thrown in from the played songs, the list stops where it '
+      'rests, not on into what is next', (tester) async {
+    await _playFrom(tester, 'Exit Music (for a Film)');
+    final list = _list(tester);
+    final rest = list.pixels;
+    await tester.tap(find.bySemanticsLabel('3 played songs'));
+    await tester.pumpAndSettle();
+    expect(list.pixels, 0);
+
+    await tester.flingFrom(
+      tester.getCenter(find.byType(Scrollable).last),
+      const Offset(0, -100),
+      3000,
+    );
+    await tester.pumpAndSettle();
+    expect(list.pixels, rest);
+    expect(find.bySemanticsLabel('3 played songs'), findsOneWidget);
+  });
+
   testWidgets('dragged back up, they go back into the stack before the list '
       'moves on', (tester) async {
     await _playFrom(tester, 'Subterranean Homesick Alien');

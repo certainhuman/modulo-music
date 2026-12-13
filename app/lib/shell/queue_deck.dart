@@ -179,6 +179,11 @@ class DeckPull {
   /// list, which rests anywhere.
   double? settleAt(double pixels) => _deck?._settleAt(pixels);
 
+  /// Where the list comes to rest, thrown from [from] on its way to [end]:
+  /// as [settleAt], and stopping where it rests on its way there from
+  /// either side. `null` down in the list, which rests anywhere.
+  double? landAt(double from, double end) => _deck?._landAt(from, end);
+
   /// Where a wheel's turn of [delta] sends the list from [from]: whole
   /// songs out of the stack or back into it, where it is among them, and
   /// as far as it turns down in the list.
@@ -579,6 +584,21 @@ class _DeckScrollPosition extends ScrollPositionWithSingleContext
   bool _nudged = false;
   Timer? _rests;
 
+  /// Let go by a finger, and still on its way: such a throw stops where the
+  /// list rests (see [DeckPull.landAt]). Settling after its contents change,
+  /// it stays where it was put.
+  bool _thrown = false;
+
+  @override
+  void goBallistic(double velocity) {
+    if (activity is DragScrollActivity) {
+      _thrown = true;
+    } else if (activity is! BallisticScrollActivity) {
+      _thrown = false;
+    }
+    super.goBallistic(velocity);
+  }
+
   /// The list is to be [by] further down it, so that what is on screen
   /// stays where it is as what is over it grows.
   void keepPlace(double by) {
@@ -648,8 +668,9 @@ class _DeckScrollPosition extends ScrollPositionWithSingleContext
 
 /// A list's scrolling with a [QueueDeck] at its head: let go among the
 /// played songs, it comes to rest with a whole song out of the stack, as a
-/// wheel of dates comes to rest on a date. Down in the list it scrolls as
-/// any list does.
+/// wheel of dates comes to rest on a date. Thrown back from what is next,
+/// or in from the played songs, it stops at rest, the stack just over what
+/// plays. Further down the list it scrolls as any list does.
 class DeckPhysics extends ScrollPhysics {
   const DeckPhysics(this.pull, {super.parent});
 
@@ -667,19 +688,39 @@ class DeckPhysics extends ScrollPhysics {
     final coast = super.createBallisticSimulation(position, velocity);
     if (position is _DeckScrollPosition && position._nudged) return coast;
     if (position.outOfRange) return coast;
-    // Where it would come to rest left to itself, and the whole song
-    // nearest that.
+    // Where it would come to rest left to itself, were the list to go on,
+    // and the whole song nearest where it does.
+    final coasts = coast?.x(30) ?? position.pixels;
     final end = clampDouble(
-      coast?.x(30) ?? position.pixels,
+      coasts,
       position.minScrollExtent,
       position.maxScrollExtent,
     );
-    final to = pull.settleAt(end);
+    final thrown = position is! _DeckScrollPosition || position._thrown;
+    final to = thrown
+        ? pull.landAt(position.pixels, coasts)
+        : pull.settleAt(end);
     if (to == null) return coast;
     final tolerance = toleranceFor(position);
     if ((to - position.pixels).abs() < tolerance.distance &&
         velocity.abs() < tolerance.velocity) {
-      return null;
+      // As good as there, as when a throw that is all but over is begun
+      // again as what is over the list grows: put there exactly, at once.
+      return to == position.pixels
+          ? null
+          : ScrollSpringSimulation(
+              spring,
+              position.pixels,
+              to,
+              0,
+              tolerance: tolerance,
+            );
+    }
+    // On its way past where it is to stop, it slows to a stop there, rather
+    // than springing past it and back.
+    final heading = to - position.pixels;
+    if (velocity * heading > 0 && (coasts - to) * heading > 0) {
+      return _Brake(position.pixels, to, velocity, tolerance: tolerance);
     }
     return ScrollSpringSimulation(
       spring,
@@ -689,6 +730,39 @@ class DeckPhysics extends ScrollPhysics {
       tolerance: tolerance,
     );
   }
+}
+
+/// Going at [velocity] from [from], slowing to a stop at [to] as a list
+/// thrown on Android slows, short of where it would have gone on to: as
+/// fast as the finger let go, its speed falling away as the time left to
+/// the power of [_power] less one, which is how Android's own fling slows.
+class _Brake extends Simulation {
+  _Brake(this.from, this.to, double velocity, {super.tolerance})
+    : _time = _power * (to - from) / velocity;
+
+  static const _power = 2.37;
+
+  final double from;
+  final double to;
+  final double _time;
+
+  @override
+  double x(double time) {
+    if (time >= _time) return to;
+    return to - (to - from) * math.pow(1 - time / _time, _power);
+  }
+
+  @override
+  double dx(double time) {
+    if (time >= _time) return 0;
+    return (to - from) *
+        _power /
+        _time *
+        math.pow(1 - time / _time, _power - 1);
+  }
+
+  @override
+  bool isDone(double time) => time >= _time;
 }
 
 class _QueueDeckState extends ConsumerState<QueueDeck>
@@ -936,6 +1010,22 @@ class _QueueDeckState extends ConsumerState<QueueDeck>
     if (deal == null || _count == 0) return null;
     if (pixels >= deal.rest(_count) - 0.5) return null;
     return deal.posOf(_count, deal.leftAt(_count, pixels).roundToDouble());
+  }
+
+  double? _landAt(double from, double end) {
+    final deal = _deal;
+    if (deal == null || _count == 0) return null;
+    final rest = deal.rest(_count);
+    if (end >= rest - 0.5) {
+      // Down in the list it rests anywhere, but close by it comes to rest
+      // where the stack is just over what plays, and coming in from the
+      // played songs it stops there: going on is a push of its own.
+      return from < rest - 0.5 || end <= rest + deal.pitch / 2 ? rest : null;
+    }
+    // Coming back from what is next, it stops there too.
+    if (from > rest + 0.5) return rest;
+    final left = deal.leftAt(_count, end);
+    return deal.posOf(_count, left.roundToDouble());
   }
 
   double _wheelTo(double from, double delta) {

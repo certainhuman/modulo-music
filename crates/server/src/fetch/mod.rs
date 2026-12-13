@@ -72,6 +72,10 @@ pub struct StreamedCopy {
 /// of silence; another version of the song, by much more.
 const DURATION_TOLERANCE: Duration = Duration::from_secs(4);
 const DURATION_TOLERANCE_SHARE: f64 = 0.02;
+/// How far, as a share of the track's length, the artist's own song of the
+/// track's name may be from it, where nothing is as long: a catalog's
+/// length can be one release's, seconds off the song's.
+const LOOSE_DURATION_SHARE: f64 = 0.1;
 /// How long to wait before looking at the queue again after it could not be
 /// read.
 const PAUSE_AFTER_TROUBLE: Duration = Duration::from_secs(10);
@@ -255,8 +259,16 @@ pub trait Source: Send + Sync {
 /// When the track's length is known, a candidate must be about as long (see
 /// [`DURATION_TOLERANCE`]): that tells the album version from the live one,
 /// the radio edit and the ten-hour loop. Among those, one whose title has
-/// all the words of the track's title is preferred, and otherwise the
-/// source's own order decides.
+/// all the words of the track's title is preferred.
+///
+/// Where none of those has its title, the artist's own song of that name
+/// is taken a little further from the track's length (see
+/// [`LOOSE_DURATION_SHARE`]), the nearest first, if its title names no
+/// other take: the catalog's length may be out. Failing that, a candidate
+/// as long as the track is taken if its title has most of the words of
+/// the track's, as "Motion Picture Soundtrack" for "Motion Picture
+/// Soundtrack / [untitled]": never another song of the artist's that
+/// happens to be as long.
 ///
 /// When the length is not known the title is all there is to go on, so it
 /// must match.
@@ -284,10 +296,59 @@ pub fn choose<'a>(wanted: &Wanted, candidates: &'a [Candidate]) -> Option<&'a Ca
             .duration_ms
             .is_some_and(|theirs| lengths_match(wanted_ms, theirs))
     };
+    let distance = |candidate: &&Candidate| {
+        candidate
+            .duration_ms
+            .map_or(i64::MAX, |theirs| (theirs - wanted_ms).abs())
+    };
+    let loosely_as_long = |candidate: &&Candidate| {
+        distance(candidate) as f64 <= wanted_ms as f64 * LOOSE_DURATION_SHARE
+    };
+    let mostly_named_so = |candidate: &&Candidate| {
+        let theirs: Vec<String> = words(&candidate.title).collect();
+        let shared = wanted_words
+            .iter()
+            .filter(|word| theirs.contains(word))
+            .count();
+        shared * 2 > wanted_words.len()
+    };
     this_take()
         .filter(as_long)
         .find(title_fits)
-        .or_else(|| this_take().find(as_long))
+        .or_else(|| {
+            this_take()
+                .filter(title_fits)
+                .filter(loosely_as_long)
+                .filter(|candidate| by_the_artist(wanted, candidate))
+                .filter(|candidate| !names_another_version(wanted, &candidate.title))
+                .min_by_key(distance)
+        })
+        .or_else(|| this_take().filter(as_long).find(mostly_named_so))
+}
+
+/// Whether the source says `candidate` is the track's artist's: a song's
+/// artist, or the channel that put a video up, "Radiohead - Topic" for
+/// Radiohead.
+fn by_the_artist(wanted: &Wanted, candidate: &Candidate) -> bool {
+    let artist = format!(" {} ", names::key(&wanted.artist));
+    candidate.detail.as_deref().is_some_and(|channel| {
+        let channel = names::key(&names::clean_artist(channel));
+        !channel.is_empty() && artist.contains(&format!(" {channel} "))
+    })
+}
+
+/// Whether `title` names a version ("Live", "Piano Cover", "Extended",
+/// "sped up") that neither the track's title nor its album's does.
+fn names_another_version(wanted: &Wanted, title: &str) -> bool {
+    let mut takes = names::versions(&wanted.title);
+    takes.extend(names::unwanted_in(&wanted.title));
+    if let Some(album) = &wanted.album {
+        takes.extend(names::versions(album));
+    }
+    names::versions(title)
+        .into_iter()
+        .chain(names::unwanted_in(title))
+        .any(|take| !takes.contains(&take))
 }
 
 /// Whether `name`, a candidate's title or file name, names a take of the
@@ -318,8 +379,8 @@ pub fn another_take(wanted: &Wanted, name: &str) -> bool {
 
 /// Whether a candidate fits the track well: about as long, where the
 /// track's length is known, with all the words of its title, and not
-/// [`another_take`] of it. A song that only fits by length is still taken,
-/// but a video that fits well comes before it.
+/// [`another_take`] of it. A song that fits less well may still be taken
+/// (see [`choose`]), but a video that fits well comes before it.
 pub fn fits_well(wanted: &Wanted, candidate: &Candidate) -> bool {
     let wanted_words: Vec<String> = words(&wanted.title).collect();
     let theirs: Vec<String> = words(&candidate.title).collect();
@@ -369,21 +430,7 @@ pub fn video_fits(wanted: &Wanted, video: &Candidate) -> bool {
     if wanted.duration_ms.is_none() || !fits_well(wanted, video) {
         return false;
     }
-    let artist = format!(" {} ", names::key(&wanted.artist));
-    let by_the_artist = video.detail.as_deref().is_some_and(|channel| {
-        let channel = names::key(&names::clean_artist(channel));
-        !channel.is_empty() && artist.contains(&format!(" {channel} "))
-    });
-    let mut takes = names::versions(&wanted.title);
-    takes.extend(names::unwanted_in(&wanted.title));
-    if let Some(album) = &wanted.album {
-        takes.extend(names::versions(album));
-    }
-    let other_take = names::versions(&video.title)
-        .into_iter()
-        .chain(names::unwanted_in(&video.title))
-        .any(|take| !takes.contains(&take));
-    if other_take && !by_the_artist {
+    if names_another_version(wanted, &video.title) && !by_the_artist(wanted, video) {
         return false;
     }
     let title_words: Vec<String> = words(&wanted.title).collect();
@@ -1042,6 +1089,61 @@ mod tests {
             )
             .as_deref(),
             Some("only")
+        );
+    }
+
+    #[test]
+    fn the_artists_own_song_is_taken_when_the_catalog_has_its_length_wrong() {
+        // The catalog says 2:20. YouTube Music's song is 2:13, and the
+        // same search turns up the band's "Dividing By Zero", 2:22.
+        let wanted = Wanted {
+            title: "What Happened to You".to_owned(),
+            artist: "The Offspring".to_owned(),
+            duration_ms: Some(140_000),
+            album: Some("Ixnay on the Hombre".to_owned()),
+        };
+        let song = |id: &str, title: &str, seconds: i64, artist: &str| Candidate {
+            detail: Some(artist.to_owned()),
+            ..candidate(id, title, Some(seconds))
+        };
+        let candidates = [
+            song(
+                "song",
+                "What Happened to You?",
+                133,
+                "The Offspring - Topic",
+            ),
+            song("other", "Dividing By Zero", 142, "The Offspring"),
+            song("theirs", "What Happened to You?", 135, "Someone Else"),
+            song("live", "What Happened to You? (Live)", 150, "The Offspring"),
+            song("far", "What Happened to You?", 120, "The Offspring"),
+            song(
+                "remaster",
+                "What Happened to You? (2008 Remaster)",
+                133,
+                "The Offspring",
+            ),
+        ];
+        assert_eq!(chosen(&wanted, &candidates).as_deref(), Some("song"));
+        assert_eq!(
+            chosen(&wanted, &candidates[1..]).as_deref(),
+            Some("remaster")
+        );
+        // Without it, nothing: not another of the band's songs as long, nor
+        // someone else's of that name, a live take, or one far shorter.
+        assert_eq!(chosen(&wanted, &candidates[1..5]), None);
+        // Nor one as long that shares only a word of its name.
+        assert_eq!(
+            chosen(
+                &wanted,
+                &[song(
+                    "kid",
+                    "You're Gonna Go Far, Kid",
+                    140,
+                    "The Offspring"
+                )]
+            ),
+            None
         );
     }
 

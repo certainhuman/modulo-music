@@ -900,6 +900,19 @@ pub async fn unmeasured_by_reference(
     .await
 }
 
+/// The rendition `id`, with what is needed to measure it and record what is
+/// measured.
+pub async fn unmeasured_by_id(db: &SqlitePool, id: Uuid) -> sqlx::Result<Option<Unmeasured>> {
+    sqlx::query_as(
+        "SELECT id, provider, provider_ref, channels, sample_rate_hz, size_bytes, modified_at
+         FROM rendition
+         WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
 /// Records a rendition's levels, or why they could not be worked out.
 ///
 /// As with [`record_loudness`], nothing is recorded if the file changed while
@@ -947,10 +960,14 @@ pub async fn record_levels(
     Ok(result.rows_affected() > 0)
 }
 
-/// A rendition's levels, as worked out, and when.
+/// A rendition's levels, as worked out, by which analysis, and when.
 #[derive(Debug, Clone)]
 pub struct StoredLevels {
     pub levels: modulo_core::levels::Levels,
+    /// The analysis that made them: see
+    /// [`modulo_core::levels::ANALYSIS_VERSION`]. Those of an older one are
+    /// kept, and sent, until the rendition is measured again.
+    pub version: u32,
     /// Unix milliseconds.
     pub measured_at: i64,
 }
@@ -960,23 +977,26 @@ pub async fn rendition_levels(
     db: &SqlitePool,
     rendition_id: Uuid,
 ) -> sqlx::Result<Option<StoredLevels>> {
-    let row: Option<(i64, i64, i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT frame_ms, bands, measured_at, data FROM rendition_levels
+    let row: Option<(u32, i64, i64, i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT version, frame_ms, bands, measured_at, data FROM rendition_levels
          WHERE rendition_id = ? AND data IS NOT NULL",
     )
     .bind(rendition_id)
     .fetch_optional(db)
     .await?;
-    Ok(row.and_then(|(frame_ms, bands, measured_at, values)| {
-        Some(StoredLevels {
-            levels: modulo_core::levels::Levels {
-                frame_ms: u16::try_from(frame_ms).ok()?,
-                bands: u8::try_from(bands).ok()?,
-                values,
-            },
-            measured_at,
-        })
-    }))
+    Ok(
+        row.and_then(|(version, frame_ms, bands, measured_at, values)| {
+            Some(StoredLevels {
+                levels: modulo_core::levels::Levels {
+                    frame_ms: u16::try_from(frame_ms).ok()?,
+                    bands: u8::try_from(bands).ok()?,
+                    values,
+                },
+                version,
+                measured_at,
+            })
+        }),
+    )
 }
 
 /// Whether working out the rendition's levels failed.
@@ -1002,8 +1022,9 @@ pub async fn rendition_origin(db: &SqlitePool, rendition_id: Uuid) -> sqlx::Resu
     )
 }
 
-/// How many renditions have levels, are waiting for them, and cannot have
-/// them until their file changes.
+/// How many renditions have levels by the current analysis, are waiting
+/// for them, and cannot have them until their file changes. Those with
+/// levels by an older analysis are waiting: they are measured again.
 pub async fn levels_counts(db: &SqlitePool) -> sqlx::Result<(u32, u32, u32)> {
     sqlx::query_as(
         // Measured is a row without an error. Counting `l.data` says the
@@ -1012,8 +1033,10 @@ pub async fn levels_counts(db: &SqlitePool) -> sqlx::Result<(u32, u32, u32)> {
         "SELECT COUNT(l.rendition_id) - COUNT(l.error),
                 COUNT(*) - COUNT(l.rendition_id),
                 COUNT(l.error)
-         FROM rendition r LEFT JOIN rendition_levels l ON l.rendition_id = r.id",
+         FROM rendition r
+         LEFT JOIN rendition_levels l ON l.rendition_id = r.id AND l.version >= ?",
     )
+    .bind(modulo_core::levels::ANALYSIS_VERSION)
     .fetch_one(db)
     .await
 }

@@ -14,7 +14,7 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
-import 'package:modulo/shell/levels_backdrop.dart';
+import 'package:modulo/shell/visualizer.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/page_stack.dart';
 import 'package:modulo/shell/player_morph.dart';
@@ -121,49 +121,58 @@ class _PlayerBar extends ConsumerWidget {
       ),
       child: SizedBox(
         height: _height,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
-          child: Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        ignoring: dropping,
-                        child: AnimatedOpacity(
-                          opacity: dropping ? 0 : 1,
-                          duration: reduced ? Duration.zero : Motion.hover,
-                          child: const _TrackSummary(),
+        child: Stack(
+          children: [
+            // What moves with the music, behind the rest.
+            const Positioned.fill(
+              child: Visualizer(place: VisualizerPlace.bar),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(_left, 0, Space.lg, _foot),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            ignoring: dropping,
+                            child: AnimatedOpacity(
+                              opacity: dropping ? 0 : 1,
+                              duration: reduced ? Duration.zero : Motion.hover,
+                              child: const _TrackSummary(),
+                            ),
+                          ),
                         ),
+                        if (dropping)
+                          const Positioned.fill(child: DropWording()),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: Space.lg),
+                  Expanded(
+                    flex: 4,
+                    child: dropping
+                        ? const Center(child: DropStations())
+                        : const _Playing(),
+                  ),
+                  const SizedBox(width: Space.lg),
+                  Expanded(
+                    flex: 3,
+                    child: IgnorePointer(
+                      ignoring: dropping,
+                      child: AnimatedOpacity(
+                        opacity: dropping ? 0.3 : 1,
+                        duration: reduced ? Duration.zero : Motion.hover,
+                        child: const _Extras(),
                       ),
                     ),
-                    if (dropping) const Positioned.fill(child: DropWording()),
-                  ],
-                ),
-              ),
-              const SizedBox(width: Space.lg),
-              Expanded(
-                flex: 4,
-                child: dropping
-                    ? const Center(child: DropStations())
-                    : const _Playing(),
-              ),
-              const SizedBox(width: Space.lg),
-              Expanded(
-                flex: 3,
-                child: IgnorePointer(
-                  ignoring: dropping,
-                  child: AnimatedOpacity(
-                    opacity: dropping ? 0.3 : 1,
-                    duration: reduced ? Duration.zero : Motion.hover,
-                    child: const _Extras(),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -795,7 +804,8 @@ class MiniPlayerFace extends ConsumerWidget {
       children: [
         Positioned.fill(
           child:
-              backdrop?.call(const LevelsBackdrop()) ?? const LevelsBackdrop(),
+              backdrop?.call(const Visualizer(place: VisualizerPlace.card)) ??
+              const Visualizer(place: VisualizerPlace.card),
         ),
         row,
         // Along the card's foot and a little way up round its corners,

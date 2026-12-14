@@ -19,7 +19,7 @@ import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/desktop_player.dart';
 import 'package:modulo/shell/full_player.dart';
-import 'package:modulo/shell/levels_backdrop.dart';
+import 'package:modulo/shell/visualizer.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_stage.dart';
@@ -976,10 +976,14 @@ void main() {
       return app;
     }
 
+    /// The band along the foot that is the visualizer's own.
+    Rect band(WidgetTester tester) =>
+        tester.getRect(_inPlayer(find.byType(Visualizer)));
+
     testWidgets('have a band along the foot, which the cover, the names and '
         'the lyrics keep above', (tester) async {
       await playing(tester);
-      final bars = tester.getRect(_inPlayer(find.byType(LevelsBackdrop)));
+      final bars = band(tester);
       expect(bars.bottom, desktop.height);
       expect(bars.height, greaterThan(120));
 
@@ -997,7 +1001,7 @@ void main() {
       tester,
     ) async {
       await playing(tester, lyrics: null);
-      final bars = tester.getRect(_inPlayer(find.byType(LevelsBackdrop)));
+      final bars = band(tester);
       final cover = _cover(tester);
       final names = tester.getRect(_inPlayer(find.byType(LinkedText)));
       expect(cover.center.dx, closeTo(desktop.width / 2, 0.5));
@@ -1017,7 +1021,7 @@ void main() {
       await _run(tester, const Duration(milliseconds: 100));
       await tester.tap(_inBar(find.byTooltip('Open the player')));
       await _run(tester);
-      expect(_inPlayer(find.byType(LevelsBackdrop)), findsNothing);
+      expect(_inPlayer(find.byType(Visualizer)), findsNothing);
       expect(_cover(tester).height, greaterThan(beside.height));
     });
   });

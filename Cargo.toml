@@ -30,3 +30,15 @@ opt-level = 3
 
 [profile.dev.package.image-webp]
 opt-level = 3
+
+# Working out a song's levels, likewise: four hundred FFTs for each second
+# of audio, which takes over a minute a song without optimization and a
+# quarter of a second with. The FFT itself is symphonia's.
+[profile.dev.package.modulo-core]
+opt-level = 3
+
+[profile.dev.package.symphonia-core]
+opt-level = 3
+
+[profile.dev.package.ebur128]
+opt-level = 3

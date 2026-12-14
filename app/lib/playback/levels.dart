@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
+import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/logging/log.dart';
@@ -12,16 +14,23 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 
 /// How loud each band of a song's audio is from moment to moment, as the
-/// server works it out: what the bars behind the mini player rise and fall
-/// with.
+/// server works it out: what the visualizer draws from.
 ///
 /// Each frame holds one value for each band, lowest band first (40 Hz up to
-/// 16 kHz, spaced evenly in pitch). 0 is the song's quiet floor in that
-/// band, 255 as loud as the band gets in the song's loud passages. Frame k
-/// is centered [frameMs] × (k + ½) into the song.
+/// 16 kHz, spaced evenly in pitch). There are two kinds, as the server is
+/// new or old:
+///
+/// - [rich]: 255 is a full-scale sine in the band, and each step down
+///   [decibelsPerStep] quieter. Nothing is scaled to the song. A frame's
+///   value is the loudest the band got within the frame.
+/// - otherwise, as servers made before send them: 0 is the song's quiet
+///   floor in that band, 255 as loud as the band gets in the song's loud
+///   passages, 40 dB over it. Frame k is centered [frameMs] × (k + ½) into
+///   the song.
 @immutable
 class Levels {
-  const Levels._({
+  Levels._({
+    required this.rich,
     required this.bands,
     required this.frameMs,
     required this.frames,
@@ -30,10 +39,12 @@ class Levels {
   });
 
   /// Reads levels as the server sends them: little-endian, the four bytes
-  /// `MLVL`, a format version (1), how many bands, how long a frame is in
+  /// `MLVL`, a format version, how many bands, how long a frame is in
   /// milliseconds (two bytes), how many frames (four bytes), then the
-  /// values, frame after frame. Throws a [FormatException] for anything
-  /// else, or for values that do not fill exactly that many frames.
+  /// values, frame after frame. In format 2, the [rich] kind, each value
+  /// after the first frame is sent as its difference from the same band a
+  /// frame before, wrapping. Throws a [FormatException] for anything else,
+  /// or for values that do not fill exactly that many frames.
   factory Levels.fromBytes(Uint8List bytes) {
     if (bytes.length < headerLength) {
       throw const FormatException('Too short to be levels');
@@ -45,7 +56,7 @@ class Levels {
       throw const FormatException('Not levels');
     }
     final version = bytes[4];
-    if (version != formatVersion) {
+    if (version != 1 && version != richFormat) {
       throw FormatException('Levels in an unknown format ($version)');
     }
     final header = ByteData.sublistView(bytes, 0, headerLength);
@@ -61,17 +72,38 @@ class Levels {
         '${bytes.length - headerLength} values came',
       );
     }
+    final rich = version == richFormat;
+    final Uint8List values;
+    if (rich) {
+      values = Uint8List(frames * bands);
+      for (var at = 0; at < values.length; at++) {
+        final before = at < bands ? 0 : values[at - bands];
+        values[at] = (bytes[headerLength + at] + before) & 0xFF;
+      }
+    } else {
+      values = Uint8List.sublistView(bytes, headerLength);
+    }
     return Levels._(
+      rich: rich,
       bands: bands,
       frameMs: frameMs,
       frames: frames,
-      values: Uint8List.sublistView(bytes, headerLength),
+      values: values,
       bytes: bytes,
     );
   }
 
   static const headerLength = 12;
-  static const formatVersion = 1;
+
+  /// The format asked for of the server: the [rich] kind.
+  static const richFormat = 2;
+
+  /// How much quieter each step down from 255 is, in the [rich] kind.
+  static const decibelsPerStep = 0.375;
+
+  /// Whether these are decibels below full scale, not scaled to the song:
+  /// what servers send from format 2 on.
+  final bool rich;
 
   final int bands;
 
@@ -89,61 +121,41 @@ class Levels {
   /// and after the last.
   int at(int frame, int band) =>
       frame < 0 || frame >= frames ? 0 : values[frame * bands + band];
-}
 
-/// How high each band stands at one moment of a song, from 0 to 1, lowest
-/// band first.
-///
-/// Worked out from the song's [Levels] and the moment alone, so whatever
-/// draws the same song at the same moment draws the same thing.
-@immutable
-class LevelsFrame {
-  const LevelsFrame._(this.values);
+  /// For each band, the value under which it is as good as silent in this
+  /// song: 40 dB under how loud the band gets in the song's loud passages
+  /// (all but its loudest fiftieth), a quiet band counted as no more than
+  /// 15 dB under the loudest one, and none as quieter than -40 dBFS. What
+  /// the other kind has as its 0. Only for the [rich] kind.
+  late final Uint8List floors = _floors();
 
-  /// Every band at rest: what is drawn before a song starts and after it
-  /// ends.
-  LevelsFrame.rest(int bands) : values = Float64List(bands);
-
-  /// The bands [position] into the song: between the two frames nearest
-  /// it, or, where the frames before it were louder, what is left of those
-  /// as they fall away, so the bars rise at once and fall smoothly.
-  factory LevelsFrame.at(Levels levels, Duration position) {
-    final bands = levels.bands;
-    final values = Float64List(bands);
-    // In frames, from the middle of the first.
-    final at = position.inMicroseconds / (levels.frameMs * 1000) - 0.5;
-    final before = at.floor();
-    final along = at - before;
-    var weight = 1.0;
-    for (var back = 0; back <= fallFrames; back++, weight *= fall) {
-      final frame = before - back;
-      // This far back, and further, is before the song.
-      if (frame + 1 < 0) break;
-      if (frame >= levels.frames) continue;
-      for (var band = 0; band < bands; band++) {
-        final value =
-            weight *
-            ((1 - along) * levels.at(frame, band) +
-                along * levels.at(frame + 1, band)) /
-            255;
-        if (value > values[band]) values[band] = value;
+  Uint8List _floors() {
+    assert(rich, 'the other kind is scaled to its floor already');
+    final loud = Uint8List(bands);
+    final counts = Int32List(256);
+    for (var band = 0; band < bands; band++) {
+      counts.fillRange(0, 256, 0);
+      for (var frame = 0; frame < frames; frame++) {
+        counts[values[frame * bands + band]]++;
       }
+      var above = 0;
+      var value = 255;
+      for (; value > 0; value--) {
+        above += counts[value];
+        if (above * 50 > frames) break;
+      }
+      loud[band] = value;
     }
-    return LevelsFrame._(values);
+    final loudest = loud.fold(0, math.max);
+    // In steps: 15 dB, -40 dBFS and 40 dB.
+    final lift = (15 / decibelsPerStep).round();
+    final least = 255 - (40 / decibelsPerStep).round();
+    final range = (40 / decibelsPerStep).round();
+    return Uint8List.fromList([
+      for (final value in loud)
+        math.max(0, math.max(math.max(value, loudest - lift), least) - range),
+    ]);
   }
-
-  /// How many frames back a louder moment still shows.
-  static const fallFrames = 4;
-
-  /// How much of a louder moment is left a frame later.
-  static const fall = 0.7;
-
-  /// Each band's height, from 0 to 1, lowest band first.
-  final Float64List values;
-
-  int get bands => values.length;
-
-  bool get isRest => values.every((value) => value == 0);
 }
 
 /// Which levels go with what plays: the track's, of the rendition saved or
@@ -203,6 +215,10 @@ final levelsProvider = FutureProvider.autoDispose.family<Levels?, LevelsKey>((
               ref.read(downloadsProvider).renditionFor(key.track) == rendition,
         null => false,
       },
+      // What is kept is drawn from until then.
+      onBetter: () {
+        if (ref.mounted) ref.invalidateSelf();
+      },
     );
   } on LevelsPendingException {
     askAgainIn(levelsRetry);
@@ -227,9 +243,18 @@ final levelsProvider = FutureProvider.autoDispose.family<Levels?, LevelsKey>((
 /// Fetches levels, and keeps those of audio saved on the device with it, so
 /// the bars move offline too.
 class LevelsLibrary {
-  LevelsLibrary(this._ref);
+  LevelsLibrary(this._ref) {
+    _ref.onDispose(() {
+      for (final timer in _again) {
+        timer.cancel();
+      }
+    });
+  }
 
   final Ref _ref;
+
+  /// What waits to ask the server again for better levels.
+  final _again = <Timer>{};
 
   OfflineStore get _store => _ref.read(offlineStoreProvider);
   ServerApi get _api => _ref.read(serverApiProvider);
@@ -244,39 +269,123 @@ class LevelsLibrary {
 
   /// The levels kept on the device for [rendition], if any: with a
   /// download, or with a song kept to play next.
-  Future<Levels?> saved(String rendition) async {
+  Future<Levels?> saved(String rendition) async =>
+      (await _saved(rendition))?.levels;
+
+  Future<({Levels levels, String document})?> _saved(String rendition) async {
     for (final name in [documentFor(rendition), cachedDocumentFor(rendition)]) {
-      final document = await _store.readDocument(name);
-      if (document?['data'] case final String data) {
-        try {
-          return Levels.fromBytes(base64Decode(data));
-        } on FormatException {
-          continue;
-        }
+      final levels = _read(await _store.readDocument(name));
+      if (levels != null) return (levels: levels, document: name);
+    }
+    return null;
+  }
+
+  /// The levels a document holds: as they came, or packed (see [_document]).
+  static Levels? _read(Map<String, dynamic>? document) {
+    if (document?['data'] case final String data) {
+      try {
+        final kept = base64Decode(data);
+        return Levels.fromBytes(
+          document?['packed'] == 'gzip'
+              ? const GZipDecoder().decodeBytes(kept)
+              : kept,
+        );
+      } on FormatException {
+        // Not levels, or not packed as said: as if there were none.
+        return null;
       }
     }
     return null;
   }
 
+  /// The document levels are kept in. The richer kind is packed, which
+  /// leaves two thirds of it: it is five times the size of the other.
+  static Map<String, dynamic> _document(Uint8List bytes) {
+    if (bytes.length > Levels.headerLength && bytes[4] == Levels.richFormat) {
+      return {
+        'packed': 'gzip',
+        'data': base64Encode(const GZipEncoder().encodeBytes(bytes)),
+      };
+    }
+    return {'data': base64Encode(bytes)};
+  }
+
+  /// Renditions whose kept levels the server has been asked to better this
+  /// run, or is being asked.
+  final _asked = <String>{};
+
+  /// How many times the server is asked again for better levels while it
+  /// works them out, [levelsRetry] apart.
+  static const _betterTries = 5;
+
   /// The levels of [key]: kept on the device if they are, and otherwise
   /// from the server. Those of a rendition are kept for next time if
   /// [keep] says that rendition is still the one saved here.
   ///
+  /// Levels kept from a server made before the richer kind are returned as
+  /// they are, at once, and the server asked, once a run, whether it has
+  /// richer ones now. If it has, they take the place of what is kept and
+  /// [onBetter] is called, for whoever asked to ask again.
+  ///
   /// `null` if there are none. Throws [LevelsPendingException] while the
   /// server works them out, and [FormatException] if what it sent cannot
   /// be read.
-  Future<Levels?> load(LevelsKey key, {bool Function()? keep}) async {
+  Future<Levels?> load(
+    LevelsKey key, {
+    bool Function()? keep,
+    void Function()? onBetter,
+  }) async {
     final rendition = key.rendition;
-    if (rendition != null) {
-      if (await saved(rendition) case final kept?) return kept;
+    final kept = rendition == null ? null : await _saved(rendition);
+    if (kept != null) {
+      if (!kept.levels.rich && _asked.add(rendition!)) {
+        unawaited(_better(key, kept.document, onBetter, _betterTries));
+      }
+      return kept.levels;
     }
     final bytes = await _api.levels(key.track, rendition: rendition);
     if (bytes == null) return null;
     final levels = Levels.fromBytes(bytes);
     if (rendition != null && (keep?.call() ?? false)) {
-      await _write(rendition, bytes);
+      await _store.writeDocument(documentFor(rendition), _document(bytes));
     }
     return levels;
+  }
+
+  /// Puts richer levels from the server in [document], in place of what is
+  /// kept there for [key], if the server has them.
+  Future<void> _better(
+    LevelsKey key,
+    String document,
+    void Function()? onBetter,
+    int tries,
+  ) async {
+    final rendition = key.rendition!;
+    try {
+      final bytes = await _api.levels(key.track, rendition: rendition);
+      if (bytes == null || !Levels.fromBytes(bytes).rich) return;
+      // Unless what was kept has gone meanwhile, with its song.
+      if (await _store.readDocument(document) == null) return;
+      await _store.writeDocument(document, _document(bytes));
+      onBetter?.call();
+    } on LevelsPendingException {
+      // It is measuring the song again: there in a moment.
+      if (tries > 1 && _ref.mounted) {
+        late final Timer timer;
+        timer = Timer(levelsRetry, () {
+          _again.remove(timer);
+          unawaited(_better(key, document, onBetter, tries - 1));
+        });
+        _again.add(timer);
+      } else {
+        _asked.remove(rendition);
+      }
+    } on ServerException {
+      // Offline, most likely: asked again the next time it plays.
+      _asked.remove(rendition);
+    } on FormatException {
+      // What it has cannot be read here: what is kept will do.
+    }
   }
 
   /// Keeps the levels of [track]'s [rendition] on the device, unless they
@@ -303,7 +412,7 @@ class LevelsLibrary {
       final bytes = await _api.levels(track, rendition: rendition);
       if (bytes == null) return true;
       Levels.fromBytes(bytes);
-      await _store.writeDocument(name, {'data': base64Encode(bytes)});
+      await _store.writeDocument(name, _document(bytes));
       return true;
     } on LevelsPendingException {
       // Fetched when it plays.
@@ -330,9 +439,6 @@ class LevelsLibrary {
   /// Forgets those kept with a song the song cache let go of.
   Future<void> forgetCached(String rendition) =>
       _store.removeDocument(cachedDocumentFor(rendition));
-
-  Future<void> _write(String rendition, Uint8List bytes) => _store
-      .writeDocument(documentFor(rendition), {'data': base64Encode(bytes)});
 }
 
 final levelsLibraryProvider = Provider<LevelsLibrary>(LevelsLibrary.new);

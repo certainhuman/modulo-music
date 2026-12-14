@@ -18,7 +18,7 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
-import 'package:modulo/shell/levels_backdrop.dart';
+import 'package:modulo/shell/visualizer.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
@@ -523,7 +523,9 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                         Positioned.fill(
                           child: _Backdrop(current: current, shown: behind),
                         ),
-                        // In their band, which the loudest of them fills.
+                        // What moves with the music, in its band, which
+                        // the cover, the names, the lyrics and the panel
+                        // all keep above.
                         if (bars)
                           Positioned(
                             left: 0,
@@ -531,12 +533,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                             bottom: 0,
                             height: type.foot - Space.md,
                             child: fades(
-                              LevelsBackdrop(
-                                color: accent.withValues(alpha: 0.12),
-                                bar: 14,
-                                space: 6,
-                                reach: 1,
-                              ),
+                              const Visualizer(place: VisualizerPlace.wide),
                             ),
                           ),
                         // Where the window is taken hold of, with the way
@@ -713,7 +710,7 @@ class _Type {
       // The bars' band, where they can show: higher in a higher window,
       // and never less than the controls need.
       foot: bars
-          ? math.max(_Places.controls, (size.height * 0.18).roundToDouble())
+          ? math.max(_Places.controls, (size.height * 0.205).roundToDouble())
           : _Places.controls,
     );
   }

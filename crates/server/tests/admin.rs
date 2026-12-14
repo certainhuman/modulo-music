@@ -794,7 +794,7 @@ async fn status_tells_how_the_server_is() {
         sqlx::query(
             "INSERT INTO rendition_levels
                  (rendition_id, version, frame_ms, bands, error, measured_at, data)
-             VALUES (?, 1, 50, 3, ?, 1, ?)",
+             VALUES (?, 2, 20, 3, ?, 1, ?)",
         )
         .bind(file)
         .bind(error)

@@ -21,8 +21,12 @@ const silenceLead = Duration(milliseconds: 300);
 /// going to it.
 const _worthSkipping = Duration(seconds: 1);
 
-/// A band no higher than this, of 255, is as good as at its floor.
+/// A band no higher than this, of 255, is as good as at its floor: half a
+/// decibel over it, in levels scaled to the song.
 const _quiet = 3;
+
+/// The same in the richer kind, in its steps over [Levels.floors].
+const _quietSteps = 2;
 
 /// The silences a song starts and ends with, from its [levels]: a stretch
 /// at least [least] long, from its first moment or to its last, through
@@ -34,13 +38,17 @@ const _quiet = 3;
 ///
 /// A band's floor is 40 dB under how loud that band gets in the song, so
 /// this is silence as the song has it: digital nothing, the hiss before a
-/// record's first note, the tail of a fade.
+/// record's first note, the tail of a fade. Levels of the richer kind are
+/// not scaled to the song, so each band's floor is worked out here
+/// ([Levels.floors]), the same way.
 List<Silence> silencesIn(Levels levels, {Duration least = leastSilence}) {
   final needed = (least.inMilliseconds / levels.frameMs).ceil();
   Duration at(int frame) => Duration(milliseconds: frame * levels.frameMs);
+  final floors = levels.rich ? levels.floors : null;
   bool quiet(int frame) {
     for (var band = 0; band < levels.bands; band++) {
-      if (levels.at(frame, band) > _quiet) return false;
+      final most = floors == null ? _quiet : floors[band] + _quietSteps;
+      if (levels.at(frame, band) > most) return false;
     }
     return true;
   }

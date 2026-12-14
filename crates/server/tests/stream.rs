@@ -190,7 +190,10 @@ async fn setup() -> Setup {
 
 impl Setup {
     async fn levels(&self) -> (StatusCode, HeaderMap, Bytes) {
-        let request = Request::get(format!("/api/v1/catalog/tracks/{}/levels", self.airbag));
+        let request = Request::get(format!(
+            "/api/v1/catalog/tracks/{}/levels?format=2",
+            self.airbag
+        ));
         send_raw(&self.app, request.body(Body::empty()).unwrap()).await
     }
 
@@ -583,8 +586,13 @@ async fn a_streamed_track_has_levels_once_worked_out() {
     let source = headers["x-modulo-levels-source"].to_str().unwrap();
     assert!(source.starts_with("youtube:video-"), "{source}");
     let levels = Levels::from_bytes(&body).unwrap();
-    assert!((59..=61).contains(&levels.frames()), "{}", levels.frames());
-    assert!(levels.frame(30)[8] >= 250, "{:?}", levels.frame(30));
+    assert!(
+        (149..=151).contains(&levels.frames()),
+        "{}",
+        levels.frames()
+    );
+    let frame = levels.frame(75);
+    assert_eq!(frame.iter().max(), Some(&frame[17]), "{frame:?}");
 }
 
 #[tokio::test]

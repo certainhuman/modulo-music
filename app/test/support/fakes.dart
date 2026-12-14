@@ -1556,6 +1556,9 @@ class FakeServer {
   /// if one was named.
   final levelsRequests = <({String track, String? rendition})>[];
 
+  /// The format each of those was asked for in, if any was said.
+  final levelsFormats = <String?>[];
+
   /// The artists' pages asked for, in order, by MusicBrainz ID.
   final artistPages = <String>[];
 
@@ -3578,6 +3581,7 @@ class FakeServer {
       case ('GET', ['api', 'v1', 'catalog', 'tracks', final trackId, 'levels']):
         final rendition = request.url.queryParameters['rendition'];
         levelsRequests.add((track: trackId, rendition: rendition));
+        levelsFormats.add(request.url.queryParameters['format']);
         if (levelsPending.contains(trackId)) {
           return _error(
             404,
@@ -4595,6 +4599,33 @@ Uint8List levelsBytes({
   for (var frame = 0; frame < frames; frame++) {
     for (var band = 0; band < bands; band++) {
       bytes[12 + frame * bands + band] = value?.call(frame, band) ?? 200;
+    }
+  }
+  return bytes;
+}
+
+/// Levels of the richer kind as the server sends them: [frames] frames of
+/// [bands] bands, each [frameMs] long, every value [value] of its frame and
+/// band (255 for full scale, each step down 0.375 dB quieter), each sent as
+/// its difference from the frame before.
+Uint8List richLevelsBytes({
+  required int frames,
+  int bands = 32,
+  int frameMs = 20,
+  int Function(int frame, int band)? value,
+}) {
+  final bytes = Uint8List(12 + frames * bands);
+  bytes.setAll(0, ascii.encode('MLVL'));
+  bytes[4] = 2;
+  bytes[5] = bands;
+  ByteData.sublistView(bytes)
+    ..setUint16(6, frameMs, Endian.little)
+    ..setUint32(8, frames, Endian.little);
+  for (var frame = 0; frame < frames; frame++) {
+    for (var band = 0; band < bands; band++) {
+      final now = value?.call(frame, band) ?? 200;
+      final before = frame == 0 ? 0 : value?.call(frame - 1, band) ?? 200;
+      bytes[12 + frame * bands + band] = (now - before) & 0xFF;
     }
   }
   return bytes;

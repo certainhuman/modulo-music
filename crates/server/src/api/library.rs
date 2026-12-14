@@ -352,16 +352,57 @@ async fn relay(
 /// Names the stream levels came from, when they are not a rendition's own.
 const LEVELS_SOURCE_HEADER: HeaderName = HeaderName::from_static("x-modulo-levels-source");
 
+/// What levels in format 2 are sent as, which says they are worth
+/// compressing: see `compress_text` in `api/mod.rs`.
+pub const LEVELS_CONTENT_TYPE: &str = "application/vnd.modulo.levels";
+
 #[derive(Debug, Deserialize)]
 pub struct LevelsQuery {
     /// A particular rendition, rather than the best.
     rendition: Option<Uuid>,
+    /// The format the player reads: 2, or the one before it when not said,
+    /// as players made before format 2 do not say.
+    format: Option<u8>,
+}
+
+/// How the levels asked for are to be sent.
+#[derive(Clone, Copy)]
+struct LevelsFormat {
+    /// Format 2, rather than the one before.
+    rich: bool,
+}
+
+impl LevelsFormat {
+    fn bytes(self, levels: &modulo_core::levels::Levels) -> Vec<u8> {
+        if self.rich {
+            levels.to_bytes()
+        } else {
+            levels.to_legacy_bytes()
+        }
+    }
+
+    /// Marks `tag` as for this format, so that neither is taken for the
+    /// other by a cache.
+    fn tagged(self, tag: &str) -> String {
+        if self.rich {
+            format!("\"{tag}-2\"")
+        } else {
+            format!("\"{tag}\"")
+        }
+    }
 }
 
 /// How loud the track is from moment to moment, band by band, for drawing
-/// bars that move with it: the levels of the rendition asked for, or of the
+/// what moves with it: the levels of the rendition asked for, or of the
 /// best one, or of the source it streams from. 404 `levels_pending` while
 /// they are being worked out, and `no_levels` when they cannot be.
+///
+/// With `format=2` they are as [`modulo_core::levels::Levels::to_bytes`]
+/// writes them; without, as players made before read them. Levels kept from
+/// the analysis before are sent as they are, in the old format whatever is
+/// asked for, unless the rendition can be measured again right away: then
+/// one who asked for format 2 is told they are pending, and has them in a
+/// moment.
 pub async fn track_levels(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -372,21 +413,41 @@ pub async fn track_levels(
         Some(rendition) => store::rendition_of_track(&state.db, id, rendition).await?,
         None => store::best_rendition(&state.db, id).await?,
     };
+    let format = LevelsFormat {
+        rich: query.format.is_some_and(|format| format >= 2),
+    };
     if let Some((rendition, _)) = chosen {
         if let Some(stored) = store::rendition_levels(&state.db, rendition.id).await? {
-            let tag = format!("\"{}-{}\"", rendition.id.simple(), stored.measured_at);
+            let tag = format!("{}-{}", rendition.id.simple(), stored.measured_at);
+            let named = (RENDITION_HEADER, rendition.id.to_string());
+            if stored.version >= modulo_core::levels::ANALYSIS_VERSION {
+                return Ok(levels_answer(
+                    &headers,
+                    format.rich,
+                    &format.tagged(&tag),
+                    (named.0, &named.1),
+                    || format.bytes(&stored.levels),
+                ));
+            }
+            // By the analysis before: measured again now for one who can
+            // read better, and sent as they are otherwise.
+            if format.rich && state.loudness.sooner(rendition.id) {
+                return Err(ApiError::LevelsPending);
+            }
+            let levels = &stored.levels;
             return Ok(levels_answer(
                 &headers,
-                &stored.levels,
-                &tag,
-                (RENDITION_HEADER, &rendition.id.to_string()),
+                false,
+                &format!("\"{tag}\""),
+                (named.0, &named.1),
+                || modulo_core::levels::legacy_bytes(levels.frame_ms, levels.bands, &levels.values),
             ));
         }
         // Not measured yet: the stream it was kept from may have them.
         if let Some(origin) = store::rendition_origin(&state.db, rendition.id).await? {
             let name = SourceLevels::key_of_rendition(&rendition.provider, &origin);
             if let SourceLevelsState::Ready(levels) = state.source_fetches.levels().get(&name) {
-                return Ok(source_answer(&headers, &levels, &name));
+                return Ok(source_answer(&headers, format, &levels, &name));
             }
         }
         return Err(
@@ -418,7 +479,7 @@ pub async fn track_levels(
     };
     let name = SourceLevels::key_of(&found);
     match state.source_fetches.levels().get(&name) {
-        SourceLevelsState::Ready(levels) => Ok(source_answer(&headers, &levels, &name)),
+        SourceLevelsState::Ready(levels) => Ok(source_answer(&headers, format, &levels, &name)),
         SourceLevelsState::Working => Err(ApiError::LevelsPending),
         // A copy the server is keeping brings levels of its own.
         SourceLevelsState::Failed if state.streams.is_kept(track.id) => {
@@ -441,20 +502,29 @@ pub async fn track_levels(
 
 fn source_answer(
     headers: &HeaderMap,
+    format: LevelsFormat,
     levels: &modulo_core::levels::Levels,
     name: &str,
 ) -> Response {
     // Levels worked out from a stream do not change while they are kept.
-    let tag = format!("\"{}\"", name.replace('"', ""));
-    levels_answer(headers, levels, &tag, (LEVELS_SOURCE_HEADER, name))
+    let tag = format.tagged(&name.replace('"', ""));
+    levels_answer(
+        headers,
+        format.rich,
+        &tag,
+        (LEVELS_SOURCE_HEADER, name),
+        || format.bytes(levels),
+    )
 }
 
-/// The levels as bytes, or 304 if the client has them already.
+/// The levels as `bytes` makes them, or 304 if the client has them already.
+/// Those in format 2 (`rich`) are named as such, and compressed on the way.
 fn levels_answer(
     headers: &HeaderMap,
-    levels: &modulo_core::levels::Levels,
+    rich: bool,
     tag: &str,
     (header, value): (HeaderName, &str),
+    bytes: impl FnOnce() -> Vec<u8>,
 ) -> Response {
     let has_them = headers
         .get(IF_NONE_MATCH)
@@ -469,9 +539,13 @@ fn levels_answer(
         (
             [(
                 CONTENT_TYPE,
-                HeaderValue::from_static("application/octet-stream"),
+                HeaderValue::from_static(if rich {
+                    LEVELS_CONTENT_TYPE
+                } else {
+                    "application/octet-stream"
+                }),
             )],
-            levels.to_bytes(),
+            bytes(),
         )
             .into_response()
     };

@@ -912,15 +912,15 @@ class ServerApi {
   /// audio the track streams from when none is named. `null` when there can
   /// be none. Throws [LevelsPendingException] while the server works them
   /// out, which for a song streamed from a source takes a few seconds.
+  ///
+  /// Asked for in the richer format; a server made before it sends the one
+  /// it has, which is read as well.
   Future<Uint8List?> levels(String trackId, {String? rendition}) async {
-    final url = _url([
-      'api',
-      'v1',
-      'catalog',
-      'tracks',
-      trackId,
-      'levels',
-    ], query: rendition == null ? null : {'rendition': rendition});
+    final url = _url(
+      ['api', 'v1', 'catalog', 'tracks', trackId, 'levels'],
+      // `Levels.richFormat`.
+      query: {'rendition': ?rendition, 'format': '2'},
+    );
     final http.Response response;
     try {
       response = await _client

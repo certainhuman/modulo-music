@@ -5,7 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
-import 'package:modulo/shell/levels_backdrop.dart';
+import 'package:modulo/shell/visualizer.dart';
+import 'package:modulo/shell/visualizer_looks.dart';
 import 'package:modulo/theme/tokens.dart';
 
 /// How far apart two colors are in lightness, from 1 (the same) to 21
@@ -70,13 +71,28 @@ void main() {
     }
   });
 
-  test('and on the bars behind the mini player, which can be seen', () {
-    void check(Color card, String cover) {
-      final bars = LevelsBackdrop.colorOn(card);
-      expect(Palette.text, readableOn(bars), reason: cover);
-      expect(Palette.textSecondary, readableOn(bars), reason: cover);
-      // Not so close to the card as to be lost on it.
-      expect(contrast(bars, card), greaterThan(1.25), reason: cover);
+  test('and over what moves with the music behind the mini player and the '
+      'bar, which can be seen', () {
+    void check(Color card, String cover, {Color? accent}) {
+      for (final (place, ground) in [
+        (VisualizerPlace.card, card),
+        (VisualizerPlace.bar, Palette.canvas),
+      ]) {
+        final colors = LookColors.of(accent ?? Palette.accent, ground);
+        // From its faintest to its strongest.
+        for (final depth in [0.0, 0.55, 0.7, 0.85, 1.0]) {
+          final ink = Look.inkOf(colors, place, depth);
+          final reason = '$cover, ${place.name}, depth $depth';
+          expect(Palette.text, readableOn(ink), reason: reason);
+          expect(Palette.textSecondary, readableOn(ink), reason: reason);
+        }
+        // At its strongest, not so close to what it is on as to be lost.
+        expect(
+          contrast(Look.inkOf(colors, place, 1), ground),
+          greaterThan(1.25),
+          reason: '$cover, ${place.name}',
+        );
+      }
     }
 
     for (var hue = 0; hue < 360; hue += 15) {
@@ -89,7 +105,11 @@ void main() {
               tone.toDouble(),
             ).toInt(),
           );
-          check(colors.tint, 'hue $hue, chroma $chroma, tone $tone');
+          check(
+            colors.tint,
+            'hue $hue, chroma $chroma, tone $tone',
+            accent: colors.accent,
+          );
         }
       }
     }

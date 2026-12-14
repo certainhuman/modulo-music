@@ -263,9 +263,12 @@ async fn levels_are_worked_out_with_loudness() {
 
     let rendition = library.rendition("Reference").await;
     assert_eq!(rendition["levels"], true, "{rendition}");
-    let (status, headers, body) = library.levels("Reference", "").await;
+    let (status, headers, body) = library.levels("Reference", "?format=2").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "application/vnd.modulo.levels"
+    );
     assert_eq!(
         headers["x-modulo-rendition"],
         rendition["id"].as_str().unwrap()
@@ -273,13 +276,115 @@ async fn levels_are_worked_out_with_loudness() {
     let levels = Levels::from_bytes(&body).unwrap();
     assert_eq!(
         (levels.bands, levels.frame_ms, levels.frames()),
-        (16, 50, 60)
+        (32, 20, 150)
     );
-    // A 1 kHz tone, in the ninth band.
-    assert!(levels.frame(30)[8] >= 250, "{:?}", levels.frame(30));
+    // A 1 kHz tone, in the eighteenth band, at its level: 23 dB down.
+    let frame = levels.frame(75);
+    assert_eq!(frame.iter().max(), Some(&frame[17]), "{frame:?}");
+    assert!((i32::from(frame[17]) - (255 - 61)).abs() <= 3, "{frame:?}");
     let status = library.status().await;
     assert_eq!(status["levels"]["measured"], 1, "{status}");
     assert_eq!(status["levels"]["waiting"], 0, "{status}");
+}
+
+/// What a player made before format 2 reads: how many bands, how long a
+/// frame is, and the values.
+fn before_format_2(body: &Bytes) -> (u8, u16, Vec<u8>) {
+    assert_eq!(&body[..5], b"MLVL\x01", "format 1");
+    let frames = u32::from_le_bytes([body[8], body[9], body[10], body[11]]) as usize;
+    assert_eq!(body.len(), 12 + frames * usize::from(body[5]));
+    (
+        body[5],
+        u16::from_le_bytes([body[6], body[7]]),
+        body[12..].to_vec(),
+    )
+}
+
+#[tokio::test]
+async fn players_made_before_get_levels_as_they_read_them() {
+    let library = library(|folder| {
+        folder.write_tone("Reference.wav", REFERENCE_AMPLITUDE, 3.0);
+    })
+    .await;
+    library.state.loudness.run_pass().await.unwrap();
+
+    let (status, headers, body) = library.levels("Reference", "").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+    let (bands, frame_ms, values) = before_format_2(&body);
+    assert_eq!((bands, frame_ms, values.len()), (16, 50, 60 * 16));
+    // A 1 kHz tone, in the ninth band of those, as loud as it gets.
+    let frame = &values[30 * 16..31 * 16];
+    assert!(frame[8] >= 250, "{frame:?}");
+    // Not the same thing to a cache as the other format.
+    let (_, rich, _) = library.levels("Reference", "?format=2").await;
+    assert_ne!(headers[header::ETAG], rich[header::ETAG]);
+}
+
+#[tokio::test]
+async fn levels_are_compressed_on_the_way() {
+    let library = library(|folder| {
+        folder.write_tone("Song.wav", REFERENCE_AMPLITUDE, 3.0);
+    })
+    .await;
+    library.state.loudness.run_pass().await.unwrap();
+    let id = library.track_id("Song").await;
+
+    let request = Request::get(format!("/api/v1/catalog/tracks/{id}/levels?format=2"))
+        .header(header::ACCEPT_ENCODING, "gzip")
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, body) = send_raw(&library.app, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+    assert!(body.len() < 12 + 150 * 32, "{}", body.len());
+}
+
+#[tokio::test]
+async fn levels_by_the_analysis_before_are_sent_as_they_were_then_made_again() {
+    let library = library(|folder| {
+        folder.write_tone("Song.wav", REFERENCE_AMPLITUDE, 2.0);
+    })
+    .await;
+    library.state.loudness.run_pass().await.unwrap();
+    // As a server that measured it before the analysis changed.
+    sqlx::query("UPDATE rendition_levels SET version = 1, frame_ms = 50, bands = 16, data = ?")
+        .bind(vec![9u8; 40 * 16])
+        .execute(&library.state.db)
+        .await
+        .unwrap();
+    let waiting = library.status().await;
+    assert_eq!(waiting["levels"]["measured"], 0, "{waiting}");
+    assert_eq!(waiting["levels"]["waiting"], 1, "{waiting}");
+
+    // One that reads only the old format has them as they are.
+    let (status, _, body) = library.levels("Song", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(before_format_2(&body), (16, 50, vec![9u8; 40 * 16]));
+
+    // One that reads the new one is told to wait, and has it measured
+    // ahead of its turn.
+    let (status, _, body) = library.levels("Song", "?format=2").await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::NOT_FOUND, "levels_pending".into())
+    );
+    let mut answer = library.levels("Song", "?format=2").await;
+    for _ in 0..100 {
+        if answer.0 == StatusCode::OK {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        answer = library.levels("Song", "?format=2").await;
+    }
+    assert_eq!(answer.0, StatusCode::OK);
+    assert_eq!(Levels::from_bytes(&answer.2).unwrap().frames(), 100);
+    assert_eq!(library.status().await["levels"]["measured"], 1);
+    // And the old format is made from the new.
+    let (_, _, body) = library.levels("Song", "").await;
+    assert_ne!(before_format_2(&body).2, vec![9u8; 40 * 16]);
 }
 
 #[tokio::test]
@@ -330,9 +435,9 @@ async fn a_changed_file_gets_its_levels_again() {
     );
 
     library.state.loudness.run_pass().await.unwrap();
-    let (status, _, body) = library.levels("Song", "").await;
+    let (status, _, body) = library.levels("Song", "?format=2").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(Levels::from_bytes(&body).unwrap().frames(), 80);
+    assert_eq!(Levels::from_bytes(&body).unwrap().frames(), 200);
 }
 
 #[tokio::test]
@@ -402,7 +507,7 @@ async fn a_silent_file_has_levels_at_the_floor() {
 
     library.state.loudness.run_pass().await.unwrap();
 
-    let (status, _, body) = library.levels("Quiet", "").await;
+    let (status, _, body) = library.levels("Quiet", "?format=2").await;
     assert_eq!(status, StatusCode::OK);
     let levels = Levels::from_bytes(&body).unwrap();
     assert!(levels.frames() > 0);
@@ -455,9 +560,9 @@ async fn levels_are_not_recorded_for_a_file_that_changed_meanwhile() {
         .write_tone("Song.wav", REFERENCE_AMPLITUDE, 2.0);
     library.state.local.as_ref().unwrap().scan().await.unwrap();
     let stale = Levels {
-        frame_ms: 50,
-        bands: 16,
-        values: vec![0; 16 * 20],
+        frame_ms: 20,
+        bands: 32,
+        values: vec![0; 32 * 50],
     };
     let recorded = store::record_levels(&library.state.db, &waiting[0], Ok(&stale))
         .await
@@ -475,12 +580,17 @@ async fn opus_gets_its_levels_through_ffmpeg() {
 
     library.state.loudness.run_pass().await.unwrap();
 
-    let (status, _, body) = library.levels("Tone", "").await;
+    let (status, _, body) = library.levels("Tone", "?format=2").await;
     assert_eq!(status, StatusCode::OK);
     let levels = Levels::from_bytes(&body).unwrap();
     // Three seconds.
-    assert!((59..=61).contains(&levels.frames()), "{}", levels.frames());
-    assert!(levels.frame(30)[8] >= 250, "{:?}", levels.frame(30));
+    assert!(
+        (149..=151).contains(&levels.frames()),
+        "{}",
+        levels.frames()
+    );
+    let frame = levels.frame(75);
+    assert_eq!(frame.iter().max(), Some(&frame[17]), "{frame:?}");
 }
 
 #[tokio::test]

@@ -258,19 +258,22 @@ pub fn router(state: AppState) -> Router {
         // Share links, for anyone who has one.
         .merge(share::public_routes())
         .fallback(not_found)
-        .layer(compress_json())
+        .layer(compress_text())
         .with_state(state)
 }
 
 /// Compresses answers in JSON, for clients that accept it: a large library
-/// is many megabytes of it, but a fraction of that compressed. Audio and
-/// pictures are compressed already, and a stream must keep its byte ranges.
-fn compress_json() -> CompressionLayer<impl Predicate> {
+/// is many megabytes of it, but a fraction of that compressed. A song's
+/// levels too, which come to two thirds. Audio and pictures are compressed
+/// already, and a stream must keep its byte ranges.
+fn compress_text() -> CompressionLayer<impl Predicate> {
     let json = |_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions| {
         headers
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.starts_with("application/json"))
+            .is_some_and(|value| {
+                value.starts_with("application/json") || value == library::LEVELS_CONTENT_TYPE
+            })
     };
     CompressionLayer::new()
         // Little is gained on less, and a large answer is better sent sooner

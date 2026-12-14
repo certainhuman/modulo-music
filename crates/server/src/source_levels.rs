@@ -17,8 +17,8 @@ use modulo_core::levels::Levels;
 
 use crate::stream::Found;
 
-/// How many songs' levels are kept: about 5 MB.
-const KEPT: usize = 64;
+/// How many songs' levels are kept: about 12 MB.
+const KEPT: usize = 32;
 /// How long a failure is remembered before trying again.
 const REMEMBER_FAILURES_FOR: Duration = Duration::from_secs(2 * 60);
 

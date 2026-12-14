@@ -21,6 +21,7 @@ import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/shell/seek_bar.dart';
+import 'package:modulo/shell/visualizer.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
@@ -510,21 +511,48 @@ class _SkipSilencesTile extends ConsumerWidget {
   );
 }
 
-/// Whether bars rise and fall with the music behind the mini player.
+/// Whether something moves with the music behind the players, and which
+/// look it has.
 class _VisualizerTile extends ConsumerWidget {
   const _VisualizerTile();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => SwitchListTile(
-    secondary: const Icon(Icons.graphic_eq),
-    title: const Text('Visualizer'),
-    subtitle: const Text(
-      'Bars move with the music behind the mini player. Off when reduced '
-      'motion is on.',
-    ),
-    value: ref.watch(visualizerProvider),
-    onChanged: ref.read(visualizerProvider.notifier).set,
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final on = ref.watch(visualizerProvider);
+    final look = ref.watch(visualizerLookProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          secondary: const Icon(Icons.graphic_eq),
+          title: const Text('Visualizer'),
+          subtitle: const Text(
+            'Moves with the music in the players. Off when reduced motion '
+            'is on.',
+          ),
+          value: on,
+          onChanged: ref.read(visualizerProvider.notifier).set,
+        ),
+        if (on)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(56, 0, Space.lg, Space.md),
+            child: Wrap(
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              children: [
+                for (final value in VisualizerLook.values)
+                  ChoiceChip(
+                    label: Text(value.label),
+                    selected: look == value,
+                    onSelected: (_) =>
+                        ref.read(visualizerLookProvider.notifier).set(value),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 /// Whether, on a phone, the lyrics come into the cover's place while a

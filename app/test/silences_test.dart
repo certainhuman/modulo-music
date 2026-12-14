@@ -109,6 +109,34 @@ void main() {
       expect(silencesIn(hum(2)), [(start: _s(0), end: _s(10))]);
       expect(silencesIn(hum(40)), isEmpty);
     });
+
+    test('are found the same in levels of the richer kind, which are not '
+        'scaled to the song: under each band\'s own floor', () {
+      // A song at -20 dBFS (202), 50 frames a second. Its floor is 40 dB
+      // under that: 95.
+      Levels song(int Function(double at, int band) quiet) => Levels.fromBytes(
+        richLevelsBytes(
+          frames: 240 * 50,
+          value: (frame, band) {
+            final at = frame / 50;
+            final silent = at < 90 || (at >= 150 && at < 170) || at >= 230;
+            return silent ? quiet(at, band) : 202;
+          },
+        ),
+      );
+
+      // Digital nothing, and hiss well under the floor.
+      for (final quiet in [0, 60]) {
+        expect(silencesIn(song((at, band) => quiet)), [
+          (start: _s(0), end: _s(90)),
+          (start: _s(230), end: _s(240)),
+        ], reason: '$quiet');
+      }
+      // A band barely over its floor is silence still; one clearly over
+      // it is sound.
+      expect(silencesIn(song((at, band) => band == 4 ? 97 : 0)), hasLength(2));
+      expect(silencesIn(song((at, band) => band == 4 ? 120 : 0)), isEmpty);
+    });
   });
 
   group('where to go on from', () {

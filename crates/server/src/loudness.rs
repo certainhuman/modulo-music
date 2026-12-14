@@ -6,24 +6,27 @@
 //! A rendition is recorded first and measured afterwards: scanning a large
 //! music folder should not wait for every file to be decoded. Measuring wakes
 //! after each scan and each fetch, and also looks round every few minutes.
-//! Renditions measured before levels existed are gone through again, one at
-//! a time, until they have them.
+//! Renditions whose levels are by an older analysis, or that were measured
+//! before levels existed, are gone through again, one at a time, until they
+//! have them; one that someone starts to play meanwhile goes first.
 //!
 //! Files are decoded by `modulo-core` where it can. What it cannot decode,
 //! Opus from YouTube among them, is decoded by ffmpeg, and measured by the
-//! same code.
+//! same code. So is AAC, which ffmpeg starts where players do.
 
+use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use modulo_core::loudness::{Analysis, LoudnessError, Meters, analyze_file};
 use serde::Serialize;
 use sqlx::SqlitePool;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
+use uuid::Uuid;
 
 use crate::catalog::store::{self, Unmeasured};
 use crate::local::LocalLibrary;
@@ -71,6 +74,16 @@ impl Analyzer {
         channels: Option<u32>,
         sample_rate_hz: Option<u32>,
     ) -> Outcome {
+        // AAC begins with samples its encoder put there to prime a decoder.
+        // Players skip them, as ffmpeg does and `modulo-core` does not, so
+        // what it measured would be that much late: 14 to 23 ms on the files
+        // tried, which shows in what is drawn. Where ffmpeg is there, it
+        // decodes these.
+        if is_primed(path)
+            && let Ok(analysis) = analyze_with_ffmpeg(&self.ffmpeg, path, channels, sample_rate_hz)
+        {
+            return Outcome::Measured(analysis);
+        }
         let own = match analyze_file(path) {
             Ok(analysis) => return Outcome::Measured(analysis),
             // Not a single sample in it.
@@ -89,6 +102,17 @@ impl Analyzer {
             Err(FfmpegError::Failed(reason)) => Outcome::Failed(reason),
         }
     }
+}
+
+/// Whether the file at `path` is one that holds AAC, by its name.
+fn is_primed(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["m4a", "m4b", "m4r", "mp4", "aac"]
+                .iter()
+                .any(|primed| extension.eq_ignore_ascii_case(primed))
+        })
 }
 
 enum FfmpegError {
@@ -246,7 +270,22 @@ pub struct LoudnessWorker {
     analyzer: Arc<Analyzer>,
     wake: Arc<Notify>,
     running: AtomicBool,
+    /// Renditions being measured ahead of their turn, and those that could
+    /// not be, lately.
+    hurried: Mutex<HashMap<Uuid, Hurried>>,
+    /// One of those at a time.
+    hurrying: Arc<Semaphore>,
 }
+
+enum Hurried {
+    Working,
+    /// It could not be measured just now.
+    GaveUp(Instant),
+}
+
+/// How long a rendition that could not be measured ahead of its turn is
+/// left before that is tried again.
+const HURRY_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
 
 impl LoudnessWorker {
     pub fn new(
@@ -262,7 +301,74 @@ impl LoudnessWorker {
             analyzer: Arc::new(analyzer),
             wake: Arc::new(Notify::new()),
             running: AtomicBool::new(false),
+            hurried: Mutex::new(HashMap::new()),
+            hurrying: Arc::new(Semaphore::new(1)),
         }
+    }
+
+    /// Measures `rendition` ahead of its turn: asked for one whose levels
+    /// are by an older analysis, as someone starts to play it, while the
+    /// rest of the library waits its turn to be measured again.
+    ///
+    /// Says whether it is being measured, now or already. If not, it could
+    /// not be, lately, and what there is of it will have to do.
+    pub fn sooner(self: &Arc<Self>, rendition: Uuid) -> bool {
+        {
+            let mut hurried = self.hurried();
+            match hurried.get(&rendition) {
+                Some(Hurried::Working) => return true,
+                Some(Hurried::GaveUp(at)) if at.elapsed() < HURRY_AGAIN_AFTER => return false,
+                _ => {}
+            }
+            hurried.insert(rendition, Hurried::Working);
+        }
+        let worker = Arc::clone(self);
+        tokio::spawn(async move {
+            let measured = worker.measure_ahead(rendition).await;
+            let mut hurried = worker.hurried();
+            if measured {
+                hurried.remove(&rendition);
+            } else {
+                hurried.insert(rendition, Hurried::GaveUp(Instant::now()));
+            }
+            // Those given up on long ago are forgotten.
+            hurried.retain(|_, state| match state {
+                Hurried::Working => true,
+                Hurried::GaveUp(at) => at.elapsed() < HURRY_AGAIN_AFTER,
+            });
+        });
+        true
+    }
+
+    /// Whether `rendition` now has levels by the current analysis.
+    async fn measure_ahead(&self, rendition: Uuid) -> bool {
+        let Ok(_turn) = self.hurrying.acquire().await else {
+            return false;
+        };
+        let Ok(Some(rendition)) = store::unmeasured_by_id(&self.db, rendition).await else {
+            return false;
+        };
+        let Outcome::Measured(analysis) = self.measure(&rendition).await else {
+            return false;
+        };
+        // Its loudness is recorded only if it has none.
+        let loudness = analysis.loudness.ok_or("The audio is silent.");
+        if let Err(error) = store::record_loudness(&self.db, &rendition, loudness).await {
+            tracing::error!(%error, "could not record loudness");
+        }
+        match store::record_levels(&self.db, &rendition, Ok(&analysis.levels)).await {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                tracing::error!(%error, "could not record levels");
+                false
+            }
+        }
+    }
+
+    fn hurried(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Hurried>> {
+        self.hurried
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Signal this when renditions have been added or changed.

@@ -443,9 +443,11 @@ mod tests {
             (loudness.integrated_lufs - REFERENCE_LUFS).abs() < 0.5,
             "{loudness:?}"
         );
-        assert_eq!(analysis.levels.frames(), 100);
-        // 1 kHz is in the ninth band.
-        assert!(analysis.levels.frame(50)[8] >= 250);
+        assert_eq!(analysis.levels.frames(), 250);
+        // 1 kHz is in the eighteenth band, where nothing else is as loud.
+        let frame = analysis.levels.frame(125);
+        assert_eq!(frame.iter().max(), Some(&frame[17]), "{frame:?}");
+        assert!(frame[17] > 150, "{frame:?}");
     }
 
     #[test]
@@ -457,7 +459,7 @@ mod tests {
         let analysis = analyze_file(&path).unwrap();
 
         assert_eq!(analysis.loudness, None);
-        assert_eq!(analysis.levels.frames(), 40);
+        assert_eq!(analysis.levels.frames(), 100);
         assert!(analysis.levels.values.iter().all(|&value| value == 0));
     }
 

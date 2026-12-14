@@ -27,6 +27,7 @@ import 'package:modulo/shell/queue_deck.dart';
 import 'package:modulo/shell/queue_pager.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
+import 'package:modulo/shell/visualizer.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
@@ -1568,6 +1569,10 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
     );
   }
 
+  /// With less room than this under the cover, what moves with the music
+  /// is not drawn there.
+  static const _leastUnderCover = 48.0;
+
   /// How large the pills' icons are, and the room either side of what is
   /// in them.
   static const _pillIcon = 18.0;
@@ -1686,6 +1691,17 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                 120.0,
                 math.min(constraints.maxWidth - 48, constraints.maxHeight - 24),
               );
+              // What moves with the music has the room under the cover,
+              // which moves up to give it what there is to spare. The cover
+              // stays as large as it is: it is as wide as the names under
+              // it. Where too little is to spare, as on a short phone,
+              // nothing is drawn here.
+              final spare = constraints.maxHeight - cover - 24;
+              final room = math.min(
+                Visualizer.roomUnderCover(context, ref),
+                spare,
+              );
+              final under = room >= _leastUnderCover ? room : 0.0;
               // The covers of the queue side by side: swiped sideways, the
               // one before or after comes with the finger, and its track
               // plays.
@@ -1722,12 +1738,38 @@ class _PhonePlayerState extends ConsumerState<_PhonePlayer>
                   );
                 },
               );
-              return morph == null
+              final covers = morph == null
                   ? pager(up: true)
                   : _WhenUp(
                       progress: morph.progress,
                       builder: (context, up) => pager(up: up),
                     );
+              if (under == 0) return covers;
+              final above = Size(
+                constraints.maxWidth,
+                constraints.maxHeight - under,
+              );
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  // There once the player is up, as what the mini player
+                  // has nothing of is.
+                  arrives(
+                    Visualizer(
+                      place: VisualizerPlace.phone,
+                      cover: Rect.fromCenter(
+                        center: above.center(Offset.zero),
+                        width: cover,
+                        height: cover,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.only(bottom: under),
+                    child: covers,
+                  ),
+                ],
+              );
             },
           ),
         },

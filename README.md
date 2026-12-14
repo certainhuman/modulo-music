@@ -328,7 +328,7 @@ under `/api/v1`:
 | `GET /catalog/artists/{id}/youtube-music` | A catalog artist's page from their page on YouTube Music, for an artist some of whose songs came from there, which the app shows when MusicBrainz does not know them or lists nothing of theirs: `catalog_id`, `name`, `page` (their page there), `picture` (the wide one at its top), whether you are `following` them, `releases` (their albums, then their singles and EPs, as album search offers YouTube Music's: `link`, `title`, `artist`, `kind`, `year`, `picture`, and `catalog_id` if it was added already) and `popular`, as on `GET /metadata/artists/{id}`. The artist is found through their songs that came from YouTube, which say which artist on YouTube Music they are; for an artist with none, `page` is `null` and `releases` empty. What YouTube Music says is kept for an hour. 503 `youtube_music_unavailable` when YouTube Music cannot be asked directly. |
 | `GET /catalog/tracks/{id}` | One track, with its renditions. |
 | `GET /catalog/tracks/{id}/lyrics` | The track's lyrics: `lines` (each `{"time_ms", "text"}`, an empty text for a pause, and `words` where it is known when each word is sung: each `{"time_ms", "text"}`, the texts together making the line's) when they are timed, `plain` words, whether it is `instrumental`, and their `source` (`file`, `tags` or `lrclib`). 404 `no_lyrics` when none were found, 503 `lyrics_unavailable` when they could not be looked up just now. See Lyrics. |
-| `GET /catalog/tracks/{id}/levels` | How loud the track is from moment to moment, in 16 bands from 40 Hz to 16 kHz, for drawing bars that move with the music: its best rendition's, or with `?rendition=<id>` that one's, or for a track streamed from a source, the stream's. Binary (`application/octet-stream`), little-endian: `MLVL`, a format version (1), the number of bands, the frame length in ms (u16) and the number of frames (u32), then each frame's bands, lowest first, a byte each, from 0 for the band's quiet floor to 255 for its loudest. Frame *k* is centered at (*k* + ½) × the frame length. `X-Modulo-Rendition` names the rendition, or `X-Modulo-Levels-Source` the stream; an `ETag` lets a client ask again cheaply (304). 404 `levels_pending` while they are being worked out, `no_levels` when they cannot be. A rendition's `levels` says whether its are ready. See Loudness. |
+| `GET /catalog/tracks/{id}/levels` | How loud the track is from moment to moment, band by band from 40 Hz to 16 kHz, for drawing what moves with the music: its best rendition's, or with `?rendition=<id>` that one's, or for a track streamed from a source, the stream's. Binary, little-endian: `MLVL`, a format version, the number of bands, the frame length in ms (u16) and the number of frames (u32), then each frame's bands, lowest first, a byte each. With `?format=2` (`application/vnd.modulo.levels`, compressed for a client that accepts it): 32 bands every 20 ms, a byte being 255 for a full-scale sine in the band and each step down 0.375 dB quieter, the loudest the band got within the frame, not scaled to the track; every frame after the first is sent as each band's difference from the frame before, wrapping. Without it, format 1 (`application/octet-stream`), as apps made before read it: 16 bands every 50 ms, from 0 for the band's quiet floor to 255 for its loudest in the track, frame *k* centered at (*k* + ½) × the frame length. Levels kept from before the richer analysis are sent in format 1 whatever is asked; asking for format 2 has that rendition measured again ahead of its turn, and answers `levels_pending` meanwhile. `X-Modulo-Rendition` names the rendition, or `X-Modulo-Levels-Source` the stream; an `ETag` lets a client ask again cheaply (304). 404 `levels_pending` while they are being worked out, `no_levels` when they cannot be. A rendition's `levels` says whether its are ready. See Loudness. |
 | `POST /catalog/tracks/{id}/upgrade` | Look for better audio for the track, in the background. 409 `upgrades_disabled` without an upgrade source. |
 | `GET /catalog/tracks/{id}/upgrade` | The track's best audio now (`current`), the latest request's `state` (`queued`, `running`, `done`, `failed` or `stopped`) and `error`, and the `offers` the sources made, best first, each saying whether it is `better` and whether it was `chosen`. An offer's `id` is opaque: the source's own can hold secrets, such as Prowlarr's API key in a download link, and is never sent. Also where it has got to (`stage`, below), the copies given up on (`tried`: each copy's `source`, `source_name`, `title`, `quality`, `size_bytes`, `detail`, and the `reason`), once done the `quality` of the audio it `replaced`, `requested_at` and `finished_at` (Unix seconds), and `can_stop`: whether the one asking may stop it. |
 | `POST /catalog/tracks/{id}/upgrade/choose` | Fetch one of the offers and keep it whatever the server thinks of it. Body: `{"source", "id"}`, as the offer gave them. 409 `upgrade_in_progress` while the server is still busy with the track. |
@@ -356,7 +356,7 @@ with their `name` as credited, the `join_phrase` that follows it, and their
 MusicBrainz `musicbrainz_id`, which their page is found by. In the catalog's
 albums and tracks each also has its `artist_id` there; an artist known only
 from the music folder has no `musicbrainz_id`.
-| `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`); `levels` counts the same for their levels. |
+| `GET /library/loudness` | How many renditions have had their loudness measured, how many are `waiting`, and how many could not be (`failed`); `levels` counts the same for their levels, those worked out by an older analysis among the waiting. |
 | `POST /library/scan` | Start a scan in the background. Administrators only. |
 | `GET /recommendations` | What the app's Home shows, in `sections`, each with a `kind` (`jump_back_in`, `new_releases`, `your_artists`, `others_playing`, `similar_artists`, `artists_to_try`), a `title`, `albums`, and for `artists_to_try`, `artists` (`{"musicbrainz_id", "name", "catalog_id"}`). An album has a `catalog_id` if the catalog has it, a `musicbrainz_id` to add it by, and for a new release the day it came out (`released`). Sections with nothing in them are left out. |
 | `POST /plays` | Record plays, and songs left before they counted as played. Body: `{"plays": [{"track_id", "played_at", "listened_ms"}], "skips": [{"track_id", "started_at", "listened_ms"}]}`, with the times in Unix milliseconds, at most 500 of each at a time; either list may be left out. A play may also say its `utc_offset_min` (the device's offset from UTC then, in minutes, east positive), how it `ended` (`finished`, `skipped` or `stopped`), its `source` (`album`, `playlist`, `collection`, `favorites`, `artist`, `link` or `radio`) and `source_id` (which playlist, artist or link), the `album_id` it was played as part of, and its `party` (`host` or `member`, in a listen party); a skip, its `utc_offset_min`, `source` and `source_id`. Each new play is also marked with the name and kind of the device that sent it. A play sent again, with the same `track_id` and `played_at`, is recorded once, and adds what it says that the first did not: a longer `listened_ms`, how it `ended`, and anything else not said before. So an app reports a play when it counts and again when the song is over. Left out, without refusing the rest: plays and skips of tracks that are gone, and ones dated more than a day ahead or lasting less than nothing. What the server does not know, such as another way to end, is dropped from the play. Answers `{"recorded", "updated", "skips"}`: plays newly recorded, plays already recorded that it said more of, and skips newly recorded. |
@@ -1438,18 +1438,31 @@ about the same volume.
 - A file that is silent, or that nothing can decode, is not tried again
   until it changes. A changed file is measured again.
 - A mono file is measured as heard from both speakers.
-- In the same decode, the server works out each rendition's levels: twenty
-  times a second, how loud it is in 16 bands from 40 Hz to 16 kHz, each
-  scaled to how loud that band gets in the track's own loud passages. Quiet
-  and loud recordings move alike, as they sound alike once their volume is
-  evened out, while a quiet passage still looks quieter. They take about
-  75 KB for a four-minute song. Renditions measured before levels existed
-  are gone through again in the background, one at a time, which takes a
-  while for a large library; `GET /library/loudness` shows how far it has
-  got, as Administration does.
+- In the same decode, the server works out each rendition's levels: fifty
+  times a second, how loud it is in 32 bands from 40 Hz to 16 kHz, in
+  decibels below full scale. A frame's value is the loudest the band got
+  within it, from a few short looks, so a drum hit lands in the frame it
+  sounds in at its full height. Nothing is scaled to the track: the app
+  sets each band against the track's own loud passages as it draws, so
+  quiet and loud recordings move alike, as they sound alike once their
+  volume is evened out, while a quiet passage still looks quieter. They
+  take about 95 KB for each minute of a song, 380 KB for four minutes, and
+  two thirds of that on the way to a player.
+- AAC files are decoded with ffmpeg where it is there: an AAC file begins
+  with samples its encoder put there, which players and ffmpeg skip, and
+  the server's own decoder does not, so what it measured came out 14 to
+  23 ms late.
+- Renditions whose levels are from the analysis before (16 bands, twenty
+  times a second, scaled to the track), or that have none, are gone through
+  again in the background, one at a time, which takes a while for a large
+  library; `GET /library/loudness` shows how far it has got, as
+  Administration does. One that someone starts to play meanwhile is
+  measured first. Until a rendition's turn comes, its old levels are sent
+  as they are, and the app draws from those. Apps made before the richer
+  levels are sent what they read, made from the new.
 - A song streamed from a source has its levels from its first play: the
   download it streams from (see Streaming) is decoded with ffmpeg once it
-  has arrived, a few seconds in. They are kept in memory for the 64 songs
+  has arrived, a few seconds in. They are kept in memory for the 32 songs
   streamed last. The copy the server keeps of the song is given the same
   loudness and levels, rather than decoded again.
 
@@ -1492,8 +1505,8 @@ window and at the top of Home, Search and the Library on a phone, opens
 **Settings**, for administrators **Administration** too, or signs you out.
 Settings, in cards: the account (its password can be changed, which signs
 it out on every other device), the server, with a way to Administration
-for administrators, how loud tracks play and whether bars move behind the
-mini player, and what is saved on the device. On a computer it also lists
+for administrators, how loud tracks play and what moves with the music in
+the players, and what is saved on the device. On a computer it also lists
 the keyboard shortcuts.
 
 The app keeps the sign-in token, never the password. On Windows, macOS and
@@ -1585,7 +1598,7 @@ be there and, where it can, offers the way to it: an empty library has a
 **Find music** button, and a filter that matches nothing a button that
 clears it. Where the system asks for less movement, nothing moves that
 need not: the bars by the playing track, the light passing over what loads,
-and the bars behind the mini player, which are not drawn at all.
+and what moves with the music in the players, which is not drawn at all.
 
 What is playing is marked the same wherever it shows: three bars that
 bounce while it plays and the pause sign while it is paused, by its row in
@@ -1680,17 +1693,37 @@ with the finger, as far as the finger takes it, up or back down; let go,
 it goes on to where it was heading, or the way it was flicked. Swiped
 sideways, it goes on to the next track or back to the one before.
 
-Behind the mini player, soft bars rise and fall with the music, bass at
-the left, in a deeper shade of the cover's color, so the names over them
-stay as readable as anywhere. They move only while something plays, settle
-when it pauses, and go with the card as it grows into the player. The
-levels they follow come from the server (see Loudness): for a song played
-from the server's own copy, its file's, worked out in the background; for
-one streamed from a source, the stream's, a few seconds into its first
-play; and for a song saved on the device, the copy saved with it, so they
-move offline too. Between the player's reports of where it is, the app
-works out the position itself, so the bars move smoothly. **Bars behind the
-player** in Settings turns them off.
+Something moves with the music wherever it plays from: behind the mini
+player, behind the bar along the foot of a window, under the cover in the
+phone's full player, and along the foot of the full player in a window.
+**Visualizer** in Settings turns it off, and chooses its look:
+
+- **Bars**: each band its own bar, bass at the left, up at once and
+  falling as if dropped. Under the phone's cover they are a row of pills
+  that open about their middle, and at rest a row of dots. Along the foot
+  of the full player in a window, as behind the bar, the bass is in the
+  middle; every bar there has the same height to rise through, is brighter
+  the higher it reaches, and leaves a marker floating at its peak.
+- **Ridges**: the song's next two seconds as ridges, one behind another,
+  coming nearer as their time comes; the one in front is what sounds now.
+
+Behind the mini player and the bar, where names are over it, it is drawn
+in a deeper shade of the cover's color, never a lighter one, so the names
+stay as readable as anywhere, with light along the foot, under the names,
+that swells on a kick. It moves only while something plays, settles when
+it pauses, and goes with the card as it grows into the player. Under the
+phone's cover it has what room there is to spare, the cover moving up for
+it; on a phone too short to spare any, it is not drawn there.
+
+The levels it follows come from the server (see Loudness): for a song
+played from the server's own copy, its file's, worked out in the
+background; for one streamed from a source, the stream's, a few seconds
+into its first play; and for a song saved on the device, the copy saved
+with it, so it moves offline too. Levels saved from a server made before
+the richer ones are drawn from as they are, and replaced once the server
+has richer ones. Between the player's reports of where it is, the app
+works out the position itself, so it moves smoothly, at the screen's own
+rate.
 
 In a window, the full player fills it, over the cover blurred: the cover,
 large, with the title, the artist and album under it (each opening its
@@ -1704,8 +1737,10 @@ foot. Its heading names it, and for what is up next says how many songs
 and minutes wait, with **Clear** beside it; a song there is its cover and
 names until the pointer is on it, and then has what takes it out and what
 it is dragged by. A party's code is the largest thing in its column, and
-those in it are their pictures in a row, names under them. The bars that move with the music have a band of their own along the
-foot, which the cover, its names and the lyrics all keep above. At rest
+those in it are their pictures in a row, names under them. What moves with
+the music has a band of its own along the foot, which the cover, its names,
+the lyrics and the column at the right all keep above, and it stays within
+it. At rest
 there is nothing else but a line along the foot for how far the song is,
 and what plays next, with its cover. One line of controls comes with the
 pointer, or a key, and goes three seconds after it rests, with the pointer

@@ -70,15 +70,22 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
     -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+# The WSL runner goes when WSL stops (wsl --shutdown, an update), which the
+# Windows one would not notice: its run.sh is started again half a minute
+# after it ends.
 $tasks = [ordered]@{
     'Modulo release runner (Windows)' = "cmd.exe /c `"$Dir\run.cmd`""
-    'Modulo release runner (WSL)'     = "wsl.exe -d $Distro --cd ~ -- ./actions-runner/run.sh"
+    'Modulo release runner (WSL)'     = "cmd.exe /c `"for /l %i in (0,0,1) do @(wsl.exe -d $Distro --cd ~ -- ./actions-runner/run.sh & ping -n 31 127.0.0.1 >nul)`""
 }
 foreach ($name in $tasks.Keys) {
     $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless $($tasks[$name])"
     Register-ScheduledTask -TaskName $name -Trigger $trigger -Action $action `
         -Settings $settings -User $user -Force | Out-Null
-    Start-ScheduledTask -TaskName $name
+    # Started from here, not by Start-ScheduledTask: Task Scheduler can put
+    # a task in an older session of this user that Windows left "Down" after
+    # a crash, where no program starts (0xC0000142, seen 2026-12-13), and it
+    # says nothing of it.
+    Start-Process conhost.exe -ArgumentList "--headless $($tasks[$name])"
 }
 
 Write-Output 'Both runners start in the background at logon, and are starting now. Check them under Settings > Actions > Runners.'

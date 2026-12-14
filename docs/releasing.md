@@ -173,7 +173,9 @@ runner (Windows)" and "(WSL)", that start them in the background whenever
 that user logs on. They run as that user, not as services, since the
 Windows jobs use that user's Flutter, Rust, Android SDK and `JAVA_HOME`; and
 the WSL runner's `wsl.exe` keeps the distribution running, which WSL would
-otherwise shut down when idle. The Windows jobs build with the PC's own
+otherwise shut down when idle; if WSL is stopped all the same, by
+`wsl --shutdown` or an update, its task starts the runner again half a
+minute later. The Windows jobs build with the PC's own
 `stable` Rust (keep it current with `rustup update`); the WSL jobs install
 the latest stable each run.
 

@@ -9,4 +9,3 @@
 Dockerfile text eol=lf
 .dockerignore text eol=lf
 *.sh text eol=lf
-ci/runner/modulo-runner text eol=lf

@@ -11,8 +11,8 @@
 # 24.04 (the tests, the image, the Linux app, the release) and
 # "modulo-pc-windows" on Windows (the Windows and Android apps). They have no
 # other labels, so nothing else reaches them, and they keep their tools and
-# build caches between runs. Never the NAS: building there stalled the other
-# services on its disk.
+# build caches between runs. Not on the server's own machine: building there
+# stalled the other services on its disk.
 #
 # The iOS and macOS apps can only be built on a Mac, so they are built on
 # GitHub's own macOS runners, which are free for a public repository and

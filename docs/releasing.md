@@ -23,7 +23,7 @@ The workflow is `.github/workflows/release.yml`. It runs the server's and the
 app's tests, then builds the server image and each app in a job of its own,
 on two self-hosted runners on the release PC: one in its WSL Ubuntu 24.04,
 one on Windows (see "The release PC" below). The iOS and macOS apps are
-built on GitHub's own macOS runners. Nothing is built on the NAS.
+built on GitHub's own macOS runners.
 
 ## Choosing the version
 
@@ -38,8 +38,8 @@ Before 1.0:
   feature, a change in how something behaves, something new in the API, and
   **every new database migration**. A release that migrates the database
   cannot be undone by going back to the previous image alone: the database
-  backed up before it is needed too, so back it up before putting a minor
-  release on the NAS (see below).
+  backed up before it is needed too, so back it up before upgrading a
+  server to a minor release (see below).
 - **Patch** (`0.2.1` after `0.2.0`): fixes alone, with no migration and
   nothing new. Going back from one is only the image.
 
@@ -90,18 +90,18 @@ release PC's own Flutter to it too: the Windows and Android jobs build with
 that one, and stop if its version differs. The Apple jobs download the
 version the workflow names.
 
-### Putting a new server on the NAS
+### Upgrading a server
 
 Download `modulo-server-<version>.tar.gz` from the release. Then load it and
-point the app at it, as in docs/docker.md:
+point the server's container at it, as in docs/docker.md:
 
 ```bash
 sudo docker load -i modulo-server-<version>.tar.gz
 ```
 
-Then change `image:` in the app's YAML to `modulo-server:<version>` and save
-the app, or `midclt call -j app.update`. Restarting the container alone
-keeps the old image.
+Then change `image:` to `modulo-server:<version>` and recreate the container
+(`docker compose up -d`, or on TrueNAS, edit the app and save it).
+Restarting the container alone keeps the old image.
 
 ## The Apple apps
 
@@ -223,12 +223,23 @@ Two runners on one Windows PC build releases, both set up by
 
 | Runner | Where | Jobs |
 |---|---|---|
-| `modulo-pc-wsl` | WSL's `Ubuntu-24.04`, in `~/actions-runner` | the tests, the server image, the Linux app, the release |
-| `modulo-pc-windows` | Windows, in `C:\ghr` | the Windows app, the Android app |
+| `pc-wsl`, label `modulo-pc-wsl` | WSL's `Ubuntu-24.04`, in `/srv/ghr/runner` | the tests, the server image, the Linux app, the release |
+| `pc-windows`, label `modulo-pc-windows` | Windows, in `C:\ghr` | the Windows app, the Android app |
 
 Each has only its own label, not GitHub's default `self-hosted`, `Linux` and
-the like, so no other workflow, and none of the old tags' (which ask for the
-NAS's `modulo-linux`), can reach them.
+the like, so no other workflow, and none of the old tags' (which ask for an
+earlier runner's `modulo-linux`), can reach them.
+
+**What the logs show.** A run's logs can be read by anyone who can read the
+repository, so everyone once it is public. So the runners are named for
+what they are rather than for the PC, and their jobs have homes of their own
+outside any user's: `/srv/ghr/home` in WSL, with its own rustup, and
+`C:\ghr\home` on Windows, which only Git goes by (so that the checkout
+doesn't copy, and name, the user's `.gitconfig`). Each job's "Machine
+name", the PC's own name otherwise, is `pc-wsl` or `pc-windows` too: WSL's
+hostname is set in `/etc/wsl.conf`, and the Windows runner's `.env` sets
+`_CLUSTER_NETWORK_NAME_`, which Windows gives its programs as the
+computer's name in place of the PC's own.
 
 **Before setting it up**, the PC needs:
 
@@ -262,7 +273,7 @@ the latest stable each run.
 The runners have no window: each runs in `conhost --headless`, since with
 Windows Terminal as the default terminal `powershell -WindowStyle Hidden`
 still opens one, and closing it stops the runner. Their logs are in
-`C:\ghr\_diag` and, in WSL, `~/actions-runner/_diag`. To restart them, or
+`C:\ghr\_diag` and, in WSL, `/srv/ghr/runner/_diag`. To restart them, or
 re-create the tasks, run this; it refuses while a job is running, and ending
 a task in Task Scheduler leaves its runner running:
 
@@ -276,10 +287,10 @@ jobs, until GitHub drops the old session.
 
 **What stays on the PC between releases:** Docker's build cache, so that
 the image usually rebuilds only the workspace's own code; the server tests'
-build, in `~/.cache/modulo-release`; Flutter, in the WSL runner's tool cache;
+build, in `/srv/ghr/home/.cache/modulo-release`; Flutter, in the WSL runner's tool cache;
 and Cargo's, pub's and Gradle's downloads. The checkout itself is cleaned
 for every job, so the apps' own Rust is built afresh each time. To reclaim
-the space, delete `~/.cache/modulo-release` or run `docker builder prune` in
+the space, delete `/srv/ghr/home/.cache/modulo-release` or run `docker builder prune` in
 WSL; the next release is then slower.
 
 **Security.** The runners run whatever the workflow of the pushed tag says,
@@ -290,17 +301,14 @@ with write access can push a tag or start a run. Never give the workflow a
 **To retire a runner,** remove it under Settings → Actions → Runners, delete
 its scheduled task, end its `Runner.Listener` process, and delete its folder.
 
-## Never build on the NAS
+## Not on the server's machine
 
 Up to v0.1.5 the tests, the server image and the Android and Linux apps were
-built by a self-hosted runner on the NAS, from `ci/runner/`. Its services
-share one SSD. Each kind of build stalled it enough that other apps' workers
-lost their leases and restarted, and so did the tests built from scratch
-with the lighter settings tried later (no debug info, four links at a time).
-So never register a runner on the NAS again. Loading a finished image there
-is fine.
+built by a self-hosted runner on a small home server, beside the services it
+runs. Each kind of build stalled its disk enough that other services timed
+out and restarted. Build releases on a machine of their own; loading a
+finished image on the server is fine.
 
-The NAS's runner was unregistered on 2026-11-22. Its app (`modulo-runner` on
-TrueNAS) and that app's volumes can go too. A run uses the workflow of the
-tag it runs on, so re-running v0.1.5 or older now waits for a runner that
-never comes: don't. (v0.1.5 has no release: its run was canceled.)
+That runner is gone. A run uses the workflow of the tag it runs on, so
+re-running v0.1.5 or older now waits for a runner that never comes: don't.
+(v0.1.5 has no release: its run was canceled.)

@@ -16,12 +16,13 @@
 # Each runs in a console with no window, "conhost --headless": with Windows
 # Terminal as the default terminal, "powershell -WindowStyle Hidden" still
 # opens a window, and closing it stops the runner. Their logs are in
-# C:\ghr\_diag and, in WSL, ~/actions-runner/_diag.
+# C:\ghr\_diag and, in WSL, /srv/ghr/runner/_diag.
 
 $ErrorActionPreference = 'Stop'
 
 $Dir = 'C:\ghr'
 $Distro = 'Ubuntu-24.04'
+$WslDir = '/srv/ghr/runner'
 
 # --- Stopping runners already running ----------------------------------------
 
@@ -33,22 +34,23 @@ function Get-RunnerProcess {
     Get-CimInstance Win32_Process | Where-Object {
         $_.ExecutablePath -like "$Dir\*" -or
         $_.CommandLine -like "*$Dir\run.cmd*" -or
-        $_.CommandLine -like '*actions-runner/run.sh*'
+        $_.CommandLine -like "*$WslDir/run.sh*"
     }
 }
 
 $busy = @(Get-RunnerProcess | Where-Object Name -eq 'Runner.Worker.exe').Count -gt 0
-wsl.exe -d $Distro -e pgrep -f 'actions-runner/bin/Runner\.Worker' | Out-Null
+wsl.exe -d $Distro -e pgrep -f "^$WslDir/bin/Runner\.Worker" | Out-Null
 if ($LASTEXITCODE -eq 0) { $busy = $true }
 if ($busy) { throw 'A runner is running a job: run this again once it has finished.' }
 
 # In WSL, the runner gets Ctrl+C, so that it ends its session with GitHub,
 # and its scripts then exit by themselves. Killing run.sh first would end the
-# WSL session, and the runner with it, before it could. ([a] keeps pkill
-# from matching the bash running this.)
-$stop = 'pkill -INT -x Runner.Listener; ' +
-    'for i in $(seq 40); do pgrep -x Runner.Listener >/dev/null || break; sleep 0.5; done; ' +
-    'pkill -KILL -x Runner.Listener; pkill -KILL -f ''[a]ctions-runner/run''; true'
+# WSL session, and the runner with it, before it could. Only this one, by
+# its path: other projects' runners may share the distribution.
+$listener = "^$WslDir/bin/Runner\.Listener"
+$stop = "pkill -INT -f '$listener'; " +
+    "for i in `$(seq 40); do pgrep -f '$listener' >/dev/null || break; sleep 0.5; done; " +
+    "pkill -KILL -f '$listener'; pkill -KILL -f '[/]srv/ghr/runner/run'; true"
 wsl.exe -d $Distro -e bash -c $stop
 # On Windows, whole trees: run.cmd restarts a runner that is killed alone.
 # Killed, it can't end its session, so the new one waits a few minutes for
@@ -75,7 +77,7 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) 
 # after it ends.
 $tasks = [ordered]@{
     'Modulo release runner (Windows)' = "cmd.exe /c `"$Dir\run.cmd`""
-    'Modulo release runner (WSL)'     = "cmd.exe /c `"for /l %i in (0,0,1) do @(wsl.exe -d $Distro --cd ~ -- ./actions-runner/run.sh & ping -n 31 127.0.0.1 >nul)`""
+    'Modulo release runner (WSL)'     = "cmd.exe /c `"for /l %i in (0,0,1) do @(wsl.exe -d $Distro --cd $WslDir -- $WslDir/run.sh & ping -n 31 127.0.0.1 >nul)`""
 }
 foreach ($name in $tasks.Keys) {
     $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless $($tasks[$name])"

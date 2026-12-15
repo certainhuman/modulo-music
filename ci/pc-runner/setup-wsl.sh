@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Sets up "modulo-pc-wsl", the release PC's runner in WSL's Ubuntu 24.04:
-# the tests, the server image, the Linux app and the release itself run on
-# it. See docs/releasing.md.
+# Sets up "pc-wsl", the release PC's runner in WSL's Ubuntu 24.04: the tests,
+# the server image, the Linux app and the release itself run on it. See
+# docs/releasing.md.
 #
 # setup-windows.ps1 runs this with a registration token. By hand, from WSL:
 #
@@ -16,7 +16,12 @@ token="${2:?usage: setup-wsl.sh <owner/repo> <registration token>}"
 
 runner_version=2.338.2
 runner_sha256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
-dir="$HOME/actions-runner"
+# Outside anyone's home, and with a home of its own for its jobs, so that the
+# runs' logs, which anyone can read once the repository is public, name no
+# one: every path in them is under /srv/ghr.
+root=/srv/ghr
+dir="$root/runner"
+home="$root/home"
 
 # What the jobs need and can't install themselves, having no sudo: the Linux
 # app's build tools and libraries, ffmpeg for the server's tests, gh for the
@@ -35,10 +40,30 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-# rustup, which the workflow installs the stable toolchain with.
-if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+if [ ! -d "$root" ]; then
+  sudo mkdir -p "$root"
+  sudo chown "$(id -u):$(id -g)" "$root"
+fi
+mkdir -p "$home"
+
+# Each job's "Machine name" is the distribution's hostname, which is the
+# PC's own unless /etc/wsl.conf says otherwise. Takes effect once WSL
+# restarts (wsl --terminate Ubuntu-24.04), for everything in it.
+if ! grep -q '^hostname *= *pc-wsl' /etc/wsl.conf 2>/dev/null; then
+  if grep -q '^\[network\]' /etc/wsl.conf 2>/dev/null; then
+    sudo sed -i -e '/^hostname *=/d' -e '/^\[network\]/a hostname = pc-wsl' /etc/wsl.conf
+  else
+    printf '\n[network]\nhostname = pc-wsl\n' | sudo tee -a /etc/wsl.conf >/dev/null
+  fi
+  echo "WSL's hostname will be pc-wsl once WSL restarts: wsl --terminate Ubuntu-24.04." >&2
+fi
+
+# rustup, which the workflow installs the stable toolchain with, in the jobs'
+# home.
+if [ ! -x "$home/.cargo/bin/rustup" ]; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-    | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+    | HOME="$home" CARGO_HOME="$home/.cargo" RUSTUP_HOME="$home/.rustup" \
+      sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
 fi
 
 if [ ! -f "$dir/.runner" ]; then
@@ -53,17 +78,17 @@ if [ ! -f "$dir/.runner" ]; then
   # for, so that nothing but this repository's release jobs reaches it.
   ./config.sh --unattended --replace \
     --url "https://github.com/$repo" --token "$token" \
-    --name "$(hostname)-wsl" --labels modulo-pc-wsl --no-default-labels \
+    --name pc-wsl --labels modulo-pc-wsl --no-default-labels \
     --work _work
 fi
 
-# The jobs' PATH: Linux's own, without the Windows folders WSL appends, whose
-# Flutter, Java and the like would otherwise be found, and some of which
-# can't be searched, so that a program that isn't there is "permission
-# denied" rather than "not found". In .env, which the runner reads when it
-# starts (.path is read only when it runs as a service).
-path="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-{ grep -v '^PATH=' "$dir/.env" 2>/dev/null || true; echo "PATH=$path"; } > "$dir/.env.new"
+# The jobs' home, and their PATH: Linux's own, without the Windows folders
+# WSL appends, whose Flutter, Java and the like would otherwise be found, and
+# some of which can't be searched, so that a program that isn't there is
+# "permission denied" rather than "not found". In .env, which the runner
+# reads when it starts (.path is read only when it runs as a service).
+path="$home/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+{ grep -v -E '^(PATH|HOME)=' "$dir/.env" 2>/dev/null || true; echo "HOME=$home"; echo "PATH=$path"; } > "$dir/.env.new"
 mv "$dir/.env.new" "$dir/.env"
 rm -f "$dir/.path"
 

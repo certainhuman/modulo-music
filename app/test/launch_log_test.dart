@@ -78,7 +78,7 @@ void main() {
     test('hides tokens, passwords and keys', () {
       log.write(
         'GET /stream?token=abc123&format=opus Authorization: Bearer eyJhbGc.x',
-        error: '{"token": "s3cret", "name": "Home-Rig"} password=hunter2',
+        error: '{"token": "s3cret", "name": "Desk PC"} password=hunter2',
       );
       final entry = written.single;
       for (final secret in ['abc123', 'eyJhbGc', 's3cret', 'hunter2']) {
@@ -86,7 +86,7 @@ void main() {
       }
       expect(entry, contains('token=<hidden>&format=opus'));
       expect(entry, contains('Bearer <hidden>'));
-      expect(entry, contains('"token": "<hidden>", "name": "Home-Rig"'));
+      expect(entry, contains('"token": "<hidden>", "name": "Desk PC"'));
       expect(entry, contains('password=<hidden>'));
     });
 

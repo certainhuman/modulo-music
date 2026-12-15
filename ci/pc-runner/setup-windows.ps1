@@ -1,8 +1,8 @@
 # Sets up the release PC's two self-hosted runners. See docs/releasing.md.
 #
-# - "modulo-pc-windows", in C:\ghr: the Windows and Android apps.
-# - "modulo-pc-wsl", in WSL's Ubuntu 24.04 (setup-wsl.sh, which this runs):
-#   the tests, the server image, the Linux app and the release.
+# - "pc-windows", in C:\ghr: the Windows and Android apps.
+# - "pc-wsl", in WSL's Ubuntu 24.04, in /srv/ghr (setup-wsl.sh, which this
+#   runs): the tests, the server image, the Linux app and the release.
 #
 # Run it from this folder, in Windows PowerShell, as the user who builds the
 # app by hand, with gh signed in as someone who administers the repository:
@@ -50,10 +50,23 @@ if (-not (Test-Path (Join-Path $Dir '.runner'))) {
     # Only its own label: nothing but this repository's release jobs reaches it.
     & (Join-Path $Dir 'config.cmd') --unattended --replace `
         --url "https://github.com/$repo" --token (Get-RegistrationToken) `
-        --name "$env:COMPUTERNAME-windows" --labels modulo-pc-windows --no-default-labels `
+        --name pc-windows --labels modulo-pc-windows --no-default-labels `
         --work w
     if ($LASTEXITCODE -ne 0) { throw 'Registering the Windows runner failed.' }
 }
+
+# What the logs, which anyone can read once the repository is public, say of
+# this PC. In .env, which the runner reads when it starts:
+# - HOME, for Git: actions/checkout copies the .gitconfig in HOME into each
+#   job, and says where from. Flutter, Rust, Gradle and the Android SDK go by
+#   USERPROFILE and APPDATA, not HOME, and still find this user's.
+# - _CLUSTER_NETWORK_NAME_, which Windows gives the runner as its computer's
+#   name in place of the PC's own, for each job's "Machine name".
+$jobHome = Join-Path $Dir 'home'
+New-Item -ItemType Directory -Force $jobHome | Out-Null
+$envFile = Join-Path $Dir '.env'
+$lines = @(if (Test-Path $envFile) { Get-Content $envFile | Where-Object { $_ -notmatch '^(HOME|_CLUSTER_NETWORK_NAME_)=' } })
+Set-Content -Encoding ascii $envFile (@($lines) + "HOME=$jobHome" + '_CLUSTER_NETWORK_NAME_=pc-windows')
 
 # --- The WSL runner -----------------------------------------------------------
 

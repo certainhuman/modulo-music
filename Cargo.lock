@@ -1886,7 +1886,7 @@ dependencies = [
 
 [[package]]
 name = "modulo-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "ebur128",
  "lofty",
@@ -1898,7 +1898,7 @@ dependencies = [
 
 [[package]]
 name = "modulo-server"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "argon2",
  "axum",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "modulo_bridge"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",

@@ -128,7 +128,7 @@ sudo docker load -i modulo-server-<version>.tar.gz
 
 Apple's apps can only be built on a Mac with Xcode, and neither runner on
 the release PC is one. So the `ios` and `macos` jobs run on GitHub's own
-`macos-15` runners, which are free for a public repository. While the
+`macos-26` runners, which are free for a public repository. While the
 repository is private they would be charged, at ten times the rate of
 Linux, so each job has `if: ${{ !github.event.repository.private }}`: it is
 skipped, uses no minutes, and the release goes ahead without its file.
@@ -138,8 +138,8 @@ to try them out before a release.
 
 The release also goes ahead, without them, if either Apple job fails, with
 a warning on the run; every other build must succeed. When GitHub retires
-the `macos-15` image, change `runs-on` in both jobs. Flutter needs Xcode 15
-or later.
+the `macos-26` image, change `runs-on` in both jobs. The plugins need the
+Xcode 26 SDK or later.
 
 **iOS.** `flutter build ios --release --no-codesign` makes `Runner.app`
 unsigned, and the job zips it as `Payload/Runner.app`, the shape of an

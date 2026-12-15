@@ -340,8 +340,9 @@ jobs:
     needs: check
     if: ${{ !github.event.repository.private }}
     # A fixed image rather than macos-latest, so a release doesn't change
-    # Xcode under it. Flutter needs Xcode 15 or later.
-    runs-on: macos-15
+    # Xcode under it. Its Xcode 26 SDK has what the plugins use, such as
+    # connectivity_plus's NWPath.isUltraConstrained.
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -386,7 +387,7 @@ jobs:
     name: macOS app
     needs: check
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.check.outputs.version }}

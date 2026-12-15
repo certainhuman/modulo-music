@@ -340,9 +340,11 @@ jobs:
     needs: check
     if: ${{ !github.event.repository.private }}
     # A fixed image rather than macos-latest, so a release doesn't change
-    # Xcode under it. Its Xcode 26 SDK has what the plugins use, such as
-    # connectivity_plus's NWPath.isUltraConstrained.
-    runs-on: macos-26
+    # Xcode under it. iOS jobs on macos-26 were not given a runner, so this
+    # one runs on macos-15 and builds with the newest Xcode 26 there: its
+    # SDK has what the plugins use, such as connectivity_plus's
+    # NWPath.isUltraConstrained.
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -350,6 +352,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$xcode" ]; then
+            echo "::error::This image has no Xcode 26."
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:

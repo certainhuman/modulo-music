@@ -82,7 +82,8 @@ class DesktopShell extends ConsumerWidget {
       clipBehavior: Clip.antiAlias,
       child: child,
     );
-    final ownTitleBar = ref.watch(windowChromeProvider) != null;
+    final ownTitleBar = ref.watch(ownWindowButtonsProvider);
+    final endButtons = ref.watch(windowButtonsProvider).appEnd.length;
     // The same widgets each frame of the panels' slide, so not built again.
     final sidebar = Sidebar(
       selected: selected,
@@ -121,7 +122,9 @@ class DesktopShell extends ConsumerWidget {
                       final pageRoom = ownTitleBar
                           ? math.max(
                               Space.xl,
-                              SeamlessButtons.fromPanelEnd + Space.md - taken,
+                              SeamlessButtons.fromPanelEnd(endButtons) +
+                                  Space.md -
+                                  taken,
                             )
                           : AccountButton.cornerRoom;
                       final gap = math.min(taken, Space.sm);

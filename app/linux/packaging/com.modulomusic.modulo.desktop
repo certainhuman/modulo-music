@@ -3,7 +3,8 @@ Type=Application
 Name=Modulo
 GenericName=Music Player
 Comment=Play the music on your Modulo server
-# The bundle's executable, once installed where PATH finds it.
+# The bundle's executable, once installed where PATH finds it; install.sh
+# beside it puts its own path here instead.
 Exec=modulo
 Icon=com.modulomusic.modulo
 StartupWMClass=com.modulomusic.modulo

@@ -390,6 +390,9 @@ class _SidebarState extends ConsumerState<Sidebar> {
     if (!collapsed) _unfolded = layout.width;
     final unfolded = _unfolded;
     final items = _items();
+    // Room at the start of its top row for the window's buttons there, as
+    // on macOS: the app's name after them, and the row there, folded too.
+    final buttons = ref.watch(startButtonsWidthProvider);
     return _Folding(
       folded: collapsed,
       unfolded: unfolded,
@@ -414,6 +417,14 @@ class _SidebarState extends ConsumerState<Sidebar> {
             child: AccountButton(size: fold.lerp(28, _accountFolded)),
           ),
         );
+        final name = buttons > 0
+            ? SizedBox(
+                height: StartButtons.row,
+                child: fold.unfoldedOnly(
+                  _Wordmark(start: StartButtons.nameAfter(buttons)),
+                ),
+              )
+            : fold.unfoldedOnly(const _Wordmark(), collapses: true);
         return SizedBox(
           width: width,
           child: Stack(
@@ -432,16 +443,17 @@ class _SidebarState extends ConsumerState<Sidebar> {
                         if (widget.account)
                           WindowDragArea(
                             child: Stack(
-                              alignment: Alignment.centerRight,
+                              // Folded, below the window's buttons, if they
+                              // are at its top too.
+                              alignment: buttons > 0
+                                  ? Alignment(1, fold.moved)
+                                  : Alignment.centerRight,
                               children: [
                                 Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    fold.unfoldedOnly(
-                                      const _Wordmark(),
-                                      collapses: true,
-                                    ),
+                                    name,
                                     SizedBox(
                                       height:
                                           fold.moved *
@@ -456,7 +468,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                             ),
                           )
                         else
-                          fold.unfoldedOnly(const _Wordmark(), collapses: true),
+                          WindowDragArea(child: name),
                         // Each answers to the panel's edges, with no gap.
                         _NavItem(
                           destination: Destination.home,
@@ -740,11 +752,14 @@ class _Panel extends StatelessWidget {
 }
 
 class _Wordmark extends StatelessWidget {
-  const _Wordmark();
+  const _Wordmark({this.start = 20});
+
+  /// Where it starts, from the sidebar's edge.
+  final double start;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(20, 6 + Space.sm, 16, 10),
+    padding: EdgeInsets.fromLTRB(start, 6 + Space.sm, 16, 10),
     // Not pressed, so that the window is moved from it.
     child: const IgnorePointer(child: ExcludeSemantics(child: Wordmark())),
   );

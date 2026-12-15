@@ -379,7 +379,9 @@ class _SidePanelsState extends ConsumerState<SidePanels>
                       hideAtStart: widget.ownTitleBar,
                       // The window's buttons over the corner of the first.
                       endRoom: widget.ownTitleBar && first
-                          ? SeamlessButtons.fromPanelEnd
+                          ? SeamlessButtons.fromPanelEnd(
+                              ref.watch(windowButtonsProvider).appEnd.length,
+                            )
                           : 0,
                       // Its heading in line with the window's buttons.
                       top: widget.ownTitleBar && first ? Space.xs : Space.sm,

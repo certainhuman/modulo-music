@@ -59,6 +59,12 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
+  // The window's frame, drawn by the app, and what the app asks of its
+  // window: to be moved, maximized, to cover the whole screen. Before the
+  // window is realized, when its title bar can still be taken away.
+  window_frame_attach(
+      window, view, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
+
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
@@ -66,10 +72,6 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
-
-  // What the app asks of its window: to cover the whole screen, and back.
-  window_frame_attach(
-      window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

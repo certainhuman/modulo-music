@@ -83,11 +83,11 @@ Everything fits a phone 360 wide with text 1.3 times its usual size, and
 every button that is only an icon says what it does when pointed at, and
 to screen readers.
 
-On Windows the app draws the window's title bar itself, as part of the
-page rather than a strip above it: the panels reach the top of the window,
-the minimize, maximize and close buttons are round, like the app's own, in
-the top row of the panel at the top right (or of the full player), and the
-account button moves to the top of the sidebar, by the app's name. Each
+On Windows, Linux and macOS the app draws the window's title bar itself,
+as part of the page rather than a strip above it: the panels reach the top
+of the window, and the window's buttons are round, like the app's own, in
+the top row of the panel at the top right (or of the full player), the
+account button moving to the top of the sidebar, by the app's name. Each
 side panel is hidden from the start of its heading, so the only cross in
 the corner is the window's. The gaps around the panels and the empty parts
 of their top rows move the window as the system's caption would (drag
@@ -95,11 +95,34 @@ them, snap the window to an edge, double-click to maximize, right-click
 for the window's menu). Maximized, the buttons reach the top of the screen
 and the close button its corner. Over signing in, and a phone's layout in
 a narrow window, a plain strip along the top holds the buttons instead.
-The runner (`app/windows/runner/window_frame.cpp`) takes the system's
-caption away only once the app asks, so a runner built before it keeps
-the system's title bar. On macOS and Linux the system draws the title bar
-as before, and the account stays over the page's corner. The window can
-be made no smaller than 360 by 560.
+The Windows runner (`app/windows/runner/window_frame.cpp`) takes the
+system's caption away only once the app asks, so a runner built before it
+keeps the system's title bar.
+
+On Linux the buttons are the desktop's: which there are, in what order and
+at which end, as GTK's decoration layout says (KDE's own keeps it in step
+with its title bars; GNOME's has a close button alone), with their glyphs
+from the desktop's icon theme, as its title bars draw them (Breeze's
+chevrons and diamond on KDE), but a close icon drawn as a badge, which the
+app draws as a cross. Those at the start sit small in the middle of the
+folded sidebar's top row, folded or not, the app's name after them. The
+runner (`app/linux/runner/window_frame.cc`) has GTK draw the window's
+frame from the start, so that no desktop draws a title bar over it, KDE's
+included, on Wayland and X11: the edges resize the window, and where the
+desktop composites windows there is a shadow round it and its corners are
+rounded, as Windows 11 rounds them. Started with
+`MODULO_TITLE_BAR=system`, it keeps the desktop's title bar.
+
+On macOS (`app/macos/Runner/MainFlutterWindow.swift`) the title bar draws
+nothing once the app asks, and the page runs up under it. The system's
+red, yellow and green buttons stay, moved into the sidebar's top row, in
+line with the page's, the app's name after them, or to the start of the
+full player's top row, before its way back; the account stays over the
+page's corner. Double-clicking what is empty at the top does what the
+system's setting for a title bar says. Over signing in, a strip as tall as
+the title bar holds the buttons where the system has them; in full screen
+the system hides them. The window can be made no smaller than 360 by 560
+on Windows and Linux.
 
 ## Covers
 

@@ -135,3 +135,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons"
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/${APPLICATION_ID}.desktop"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/share/applications"
   COMPONENT Runtime)
+# And beside the executable, what adds the two to a person's own
+# applications, so that the desktop finds the icon by the windows' app id.
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/install.sh"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)

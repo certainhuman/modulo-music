@@ -432,6 +432,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
     final current = widget.current;
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
+    final startButtons = ref.watch(startButtonsWidthProvider);
     // What changes what shows moves it there.
     ref.listen(playerShowingProvider, (_, _) => _aim());
     ref.listen(stageLyricsProvider, (_, _) => _aim());
@@ -544,8 +545,12 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                               child: Align(
                                 alignment: AlignmentDirectional.topStart,
                                 child: Padding(
-                                  padding: const EdgeInsetsDirectional.only(
-                                    start: Space.sm,
+                                  padding: EdgeInsetsDirectional.only(
+                                    // After the window's buttons at the
+                                    // start, as on macOS.
+                                    start: startButtons > 0
+                                        ? StartButtons.playerAfter(startButtons)
+                                        : Space.sm,
                                     top: Space.sm,
                                   ),
                                   // In line with the window's own buttons,

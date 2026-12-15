@@ -13,7 +13,12 @@ and run `modulo.exe`.
 
 **Linux.** Unpack `Modulo-<version>-linux-x64.tar.gz` and run
 `modulo-<version>/modulo`. It needs GTK 3, libmpv and libsecret installed:
-for libmpv, for example, `sudo apt install libmpv-dev mpv`.
+for libmpv, for example, `sudo apt install libmpv-dev mpv`. Run
+`modulo-<version>/install.sh` once to have Modulo among your applications,
+and its icon on its windows (KDE shows a "W" without it); again after
+moving the folder, and with `--remove` to take it away. Modulo draws its
+own title bar; to keep your desktop's, start it with
+`MODULO_TITLE_BAR=system`.
 
 **In a browser.** The server serves the web app at its own address, so there
 is nothing to install: open the server's address (see

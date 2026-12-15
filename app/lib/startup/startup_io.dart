@@ -30,9 +30,10 @@ Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
   // The app's own data folder, which the system does not clear on a whim the
   // way it may clear a cache folder: downloads are meant to stay.
   final dataFolder = await getApplicationSupportDirectory();
-  // On Windows the app draws the window's title bar itself, before the
-  // window is first shown. On Linux the system keeps it, and the runner
-  // says how the window is, and can have it cover the whole screen.
+  // On Windows, Linux and macOS the app draws the window's title bar
+  // itself (on macOS, all but its buttons), from its first frame. Where
+  // the system keeps it, on Linux when asked to, the runner says how the
+  // window is, and can have it cover the whole screen.
   final chrome = await WindowChrome.takeOver();
   final window = chrome ?? await WindowChrome.ask();
 

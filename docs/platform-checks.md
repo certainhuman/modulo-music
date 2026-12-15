@@ -77,11 +77,22 @@ flutter test integration_test -d linux --dart-define=MODULO_TEST_SERVER=http://1
 ```
 
 `window_linux_test.dart` among them needs no server, but a desktop session:
-it is the window manager, or the Wayland compositor, that lets the window
-cover the whole screen.
+it is the window manager, or the Wayland compositor, that maximizes the
+window and lets it cover the whole screen. Run it again with
+`MODULO_TITLE_BAR=system` for the desktop's own title bar.
 
-And by hand: F11 in the full player covers the whole screen, and F11 or
-Esc brings the window back; the media keys and the desktop's media controls
+And by hand, on KDE and GNOME, Wayland and X11: the desktop draws no title
+bar over the window; its buttons are the desktop's, in its order and with
+its glyphs, and change with its button layout and icon theme; dragging the empty strip at the top, or the gaps
+between the panels, moves the window and snaps it to an edge;
+double-clicking there maximizes it and back; right-clicking there shows the
+desktop's menu for the window; the edges and corners resize it, down to
+360 by 560; a click works as usual right after a drag; the window has a
+shadow and rounded corners where the desktop composites windows, square
+when maximized or snapped. After `install.sh`, the window and the task
+manager show Modulo's icon. F11 in the full player covers the whole
+screen, and F11 or Esc brings the window back; the media keys and the
+desktop's media controls
 (MPRIS) pause, skip and show the track; the token survives a restart of the app (Secret
 Service); downloads, offline playback and reconnecting as on Android.
 
@@ -93,7 +104,14 @@ From `app/` on a Mac with Xcode, Rust and Flutter:
 flutter test integration_test -d macos --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4651
 ```
 
-and by hand: Now Playing in the menu bar and the media keys; the token
+and by hand: the title bar draws nothing; the red, yellow and green
+buttons are in the sidebar's top row, in line with the page's back button,
+folded or not, and at the start of the full player's top row, and stay
+there through resizing and full screen; they work, and nothing of the page
+is under them; dragging what is empty at the top moves the window, and a
+click works as usual right after; double-clicking it zooms the window, or
+does what System Settings > Desktop & Dock says a double click on a title
+bar does; over signing in they are in a strip along the top; Now Playing in the menu bar and the media keys; the token
 survives a restart (Keychain); an album downloads and plays with the server
 stopped. The app runs outside the App Sandbox (see
 [releasing.md](releasing.md#the-apple-apps)).

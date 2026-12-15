@@ -330,11 +330,13 @@ class _ToldState extends ConsumerState<_Told>
     final media = MediaQuery.of(context);
     final offset = ref.watch(clockProvider)().timeZoneOffset;
     // Its own title bar, in a wide window, has the window's buttons over
-    // the corner, and is what the window is moved by.
+    // its corners, and is what the window is moved by.
     final ownFrame =
         media.size.width >= desktopBreakpoint &&
         ref.watch(windowChromeProvider) != null &&
         !ref.watch(windowStateProvider.select((window) => window.fullscreen));
+    final endButtons = ref.watch(windowButtonsProvider).appEnd.length;
+    final startButtons = ref.watch(startButtonsWidthProvider);
     return Focus(
       focusNode: _focus,
       autofocus: true,
@@ -357,11 +359,15 @@ class _ToldState extends ConsumerState<_Told>
             media.padding.right / by,
             media.padding.bottom / by,
           );
-          final buttons = wide && ownFrame
-              ? (SeamlessButtons.width +
+          final buttons = wide && ownFrame && endButtons > 0
+              ? (SeamlessButtons.widthOf(endButtons) +
                         SeamlessButtons.inset(player: false) +
                         Space.lg) /
                     by
+              : 0.0;
+          // And at the start, on macOS the system's.
+          final startRoom = wide && ownFrame
+              ? StartButtons.reach(startButtons) / by
               : 0.0;
           // The whole of the window, whatever it is given to be in.
           return SizedBox.fromSize(
@@ -424,7 +430,7 @@ class _ToldState extends ConsumerState<_Told>
                           child: const WindowDragArea(child: SizedBox.expand()),
                         ),
                       Positioned(
-                        left: (wide ? 24 : 14) + inset.left,
+                        left: (wide ? 24 : 14) + inset.left + startRoom,
                         right: (wide ? 24 : 14) + inset.right + buttons,
                         top: (wide ? 18 : 14) + inset.top,
                         child: _Ticks(
@@ -436,7 +442,7 @@ class _ToldState extends ConsumerState<_Told>
                         ),
                       ),
                       Positioned(
-                        left: (wide ? 20 : 6) + inset.left,
+                        left: (wide ? 20 : 6) + inset.left + startRoom,
                         top: (wide ? 34 : 28) + inset.top,
                         child: _CloseButton(onPressed: widget.onClose),
                       ),

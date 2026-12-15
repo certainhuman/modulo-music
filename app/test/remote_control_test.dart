@@ -16,6 +16,7 @@ import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/device_room.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
+import 'package:modulo/devices/playing_reporter.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/devices/queue_window.dart';
@@ -1014,11 +1015,11 @@ void main() {
       var waited = Duration.zero;
       const step = Duration(milliseconds: 50);
       while (!hub.taken.any((state) => state['index'] == 1) &&
-          waited < PlaybackSync.heartbeat * 2) {
+          waited < PlayingReporter.heartbeat * 2) {
         await tester.pump(step);
         waited += step;
       }
-      expect(waited, lessThanOrEqualTo(PlaybackSync.settle));
+      expect(waited, lessThanOrEqualTo(PlayingReporter.settle));
       expect(hub.refused, isEmpty);
       expect(hub.taken.last['position_ms'], 0);
     });

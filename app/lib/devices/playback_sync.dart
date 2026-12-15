@@ -10,6 +10,7 @@ import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/devices_channel.dart';
 import 'package:modulo/devices/devices_state.dart';
+import 'package:modulo/devices/playing_reporter.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/server_time.dart';
 import 'package:modulo/devices/sync_channel.dart';
@@ -102,35 +103,6 @@ class PlaybackSync {
     _lifecycle = AppLifecycleListener(onHide: _reportNow);
   }
 
-  /// How often a device that is playing says how far in it is.
-  static const heartbeat = Duration(seconds: 30);
-
-  /// The same for a device hosting a listen party, whose members keep in
-  /// step by it.
-  static const hostBeat = Duration(seconds: 5);
-
-  /// The same just after what a party's host plays has changed, a few
-  /// times: those listening find sooner that its word holds.
-  static const hostBeatAfterChange = Duration(seconds: 1);
-
-  /// Where a report could only roughly say when this device was where it
-  /// says, as when a song begins, it says it again exactly after this long.
-  static const exactlyAfter = Duration(milliseconds: 300);
-
-  /// Just after a change, the engine may not say where its sound is for a
-  /// moment: a report waits this long at most for it to, rather than say
-  /// roughly and then exactly, as those keeping in step would go by the
-  /// rough word first. It asks every [askAgainEvery].
-  static const exactlyWithin = Duration(milliseconds: 400);
-  static const askAgainEvery = Duration(milliseconds: 25);
-
-  /// Changes coming together are told together, after this long.
-  static const settle = Duration(milliseconds: 250);
-
-  /// The same for what another device just asked for, which it is waiting
-  /// to see.
-  static const settleAsked = Duration(milliseconds: 50);
-
   /// A command older than this when it arrives is not done: the device was
   /// asleep, and whoever sent it has given up.
   static const tooOld = Duration(seconds: 15);
@@ -159,9 +131,6 @@ class PlaybackSync {
   /// bits, a web browser shifts to zero.
   static final int _furthestMs = const Duration(days: 1).inMilliseconds;
 
-  /// The most of an error another device is told.
-  static const _longestError = 300;
-
   final Ref _ref;
   late final StreamSubscription<({String device, String action})> _asks;
 
@@ -178,29 +147,11 @@ class PlaybackSync {
   /// The connection while the channel is open.
   SyncChannel? get _channel => _channels.current;
 
-  // What this device has told, to tell only what changed.
-  List<QueueItem>? _queue;
-  int _queueVersion = 0;
-  bool _queueToSend = true;
-  String? _told;
-  Timer? _settling;
-  bool _settlingAsked = false;
-  Timer? _beat;
+  /// What this device plays, as the server is told.
+  PlayingReporter get _reporter => _ref.read(playingReporterProvider);
+
+  /// Where the engine last said it was.
   Duration? _lastPosition;
-
-  /// The part of the queue last told, which is what places in commands are
-  /// places in.
-  QueueWindow _window = QueueWindow.none;
-  List<QueueItem> _windowed = const [];
-  bool _windowDue = true;
-
-  /// Running for a moment after another device asked something of this
-  /// one.
-  Timer? _justAsked;
-
-  /// Whether another device asked this one to play and it has yet to say
-  /// that sound has begun.
-  bool _awaitingSound = false;
 
   /// What another device last asked this one to play, to be answered if
   /// it fails as it starts.
@@ -219,22 +170,6 @@ class PlaybackSync {
   /// live checks.
   @visibleForTesting
   ({Duration? ahead, Duration? trip}) get serverClock => _time.compared;
-
-  /// Reports, one after another: one that says when this device was where
-  /// it says waits a moment to ask the engine.
-  Future<void> _sending = Future<void>.value();
-
-  /// Running while a report has said only roughly when this device was
-  /// where it says: one that says it exactly follows, a few times at most,
-  /// where the engine can tell at all.
-  Timer? _exactly;
-  int _roughly = 0;
-  bool _engineTells = false;
-
-  /// How many of a party host's next beats come quicker, and what was
-  /// last said to play, to tell that it changed.
-  int _quickBeats = 0;
-  ({int index, bool playing, QueueItem? current})? _lastSaid;
 
   PartyState get _partyState => _ref.read(partyProvider);
 
@@ -264,10 +199,8 @@ class PlaybackSync {
   /// Without the channel, other devices can no longer be known or
   /// controlled. One being controlled is waited for.
   void _lostTouch() {
-    _beat?.cancel();
-    _settling?.cancel();
+    _reporter.stop();
     _time.stop();
-    _exactly?.cancel();
     if (_disposed) return;
     final now = _ref.read(clockProvider)();
     _commands.forgetAsked();
@@ -331,10 +264,8 @@ class PlaybackSync {
           serverAhead: _serverAhead,
           welcome: true,
         );
-        _queueToSend = true;
         // Whatever it was told before may not have reached it.
-        _told = null;
-        _reportNow();
+        _reporter.welcomed();
         // A new connection starts out awake.
         _channels.sayAwake();
         unawaited(_replaceStandInName());
@@ -384,8 +315,7 @@ class PlaybackSync {
           now: now,
           serverAhead: _serverAhead,
         )) {
-          _quickBeats = 2;
-          _reportNow();
+          _reporter.hostingNow();
         }
       case 'party_state':
         _partyNow.heardHost(frame, now, serverAhead: _serverAhead);
@@ -403,8 +333,7 @@ class PlaybackSync {
         // It may have been what this device plays, queue and all: the next
         // word brings all of it, rather than leave the others with a queue
         // from before.
-        _queueToSend = true;
-        _told = null;
+        _reporter.tellAllNext();
     }
   }
 
@@ -436,10 +365,7 @@ class PlaybackSync {
       return;
     }
     _answer(command);
-    if (command['action'] != 'volume') {
-      _justAsked?.cancel();
-      _justAsked = Timer(const Duration(seconds: 1), () {});
-    }
+    if (command['action'] != 'volume') _reporter.asked();
     _turns = _turns.then(
       (_) => _obey(command).timeout(_turn, onTimeout: () {}),
     );
@@ -511,7 +437,7 @@ class PlaybackSync {
         final wanted = snapshot.current;
         if (wanted == null) return 'There was nothing in it to play.';
         cancelMove();
-        _awaitingSound = snapshot.playing;
+        _reporter.awaitingSound = snapshot.playing;
         _startedFor = (
           command: command,
           wanted: wanted,
@@ -551,7 +477,7 @@ class PlaybackSync {
         final station = RadioStation.fromJson(command['station']);
         if (station == null) return "It doesn't know that kind of radio.";
         cancelMove();
-        _awaitingSound = true;
+        _reporter.awaitingSound = true;
         await own.startRadio(
           station.seed,
           title: station.title,
@@ -607,7 +533,7 @@ class PlaybackSync {
           items,
           next: command['next'] == true,
           // Where it was asked for, in the part of the queue told of.
-          at: at < 0 ? null : _window.start + at,
+          at: at < 0 ? null : _reporter.window.start + at,
           fromElsewhere: true,
         );
         if (added == 0) return "It can't play any of that just now.";
@@ -615,7 +541,7 @@ class PlaybackSync {
       case 'move':
         final at = _placeOf(command, number('from_index'));
         if (at == null) return changed;
-        await own.moveInQueue(at, _window.start + number('to_index'));
+        await own.moveInQueue(at, _reporter.window.start + number('to_index'));
       case 'remove':
         final at = _placeOf(command, number('index'));
         if (at == null) return changed;
@@ -647,32 +573,25 @@ class PlaybackSync {
   /// unless the track named is still there.
   int? _placeOf(Json command, int told) {
     if (told < 0) return null;
-    final at = _window.start + told;
+    final at = _reporter.window.start + told;
     final version = (command['queue_version'] as num?)?.toInt();
-    if (version == null || version == _queueVersion) return at;
+    if (version == null || version == _reporter.queueVersion) return at;
     final track = _controller.localState.queue.elementAtOrNull(at)?.track.id;
     return track != null && track == command['track'] ? at : null;
   }
 
-  // --- Telling the server what this device plays -----------------------------
+  // --- What this device plays changed -----------------------------------------
 
   void _playbackChanged() {
-    // Counted at once, so a command about a place in the queue is checked
-    // against the queue as it is.
+    final reporter = _reporter..countQueue();
     final local = _controller.localState;
-    if (!identical(local.queue, _queue)) {
-      _queue = local.queue;
-      _queueVersion++;
-      _queueToSend = true;
-      _windowDue = true;
-    }
     if (_startedFor case (:final command, :final wanted, :final at)?
         when identical(local.current, wanted)) {
       if (local.error case final error?) {
         _startedFor = null;
         // Long after, it is no answer: the player shows it.
         if (_ref.read(clockProvider)().difference(at) < startWait) {
-          _answer(command, _short(error));
+          _answer(command, PlayingReporter.short(error));
         }
       }
     }
@@ -682,16 +601,7 @@ class PlaybackSync {
     }
     _watchTouch();
     _checkHere();
-    _scheduleReport();
-  }
-
-  void _scheduleReport() {
-    if (_channel == null) return;
-    final asked = _justAsked?.isActive ?? false;
-    if ((_settling?.isActive ?? false) && (!asked || _settlingAsked)) return;
-    _settling?.cancel();
-    _settlingAsked = asked;
-    _settling = Timer(asked ? settleAsked : settle, _report);
+    reporter.schedule();
   }
 
   void _positionChanged(Duration position) {
@@ -705,199 +615,13 @@ class PlaybackSync {
       // begun, which whoever asked for it is waiting to hear of.
       if (step <= Duration.zero) return;
       _checkHere();
-      if (!_awaitingSound || !_controller.localState.playing) return;
-      _awaitingSound = false;
+      if (!_reporter.soundBegan()) return;
     }
     // Otherwise a jump, from seeking: worth saying at once.
-    _quickBeats = 2;
-    _scheduleReport();
+    _reporter.jumped();
   }
 
-  void _reportNow() {
-    _settling?.cancel();
-    _report();
-  }
-
-  /// What this device itself plays now, with all of its queue.
-  PlayerSnapshot _ownSnapshot() {
-    final controller = _controller;
-    final local = controller.localState;
-    return PlayerSnapshot(
-      queue: local.queue,
-      queueVersion: _queueVersion,
-      index: local.index,
-      position: controller.localPosition,
-      duration: local.duration,
-      playing: local.playing,
-      repeat: local.repeat,
-      shuffled: local.shuffled,
-      volume: _ref.read(volumeProvider.notifier).local,
-      radio: local.radio,
-      error: switch (local.error) {
-        final error? => _short(error),
-        null => null,
-      },
-    );
-  }
-
-  /// The same, as other devices are told of it: with as much of the queue
-  /// as can be.
-  PlayerSnapshot _snapshot() {
-    final own = _ownSnapshot();
-    if (_windowDue || !_window.holds(own.index)) {
-      final window = QueueWindow.around(own.queue, own.index);
-      final moved = !_windowDue && !window.sameAs(_window);
-      if (_windowDue || moved) {
-        // Another part of it: places in the one before are places in this
-        // one no longer.
-        if (moved) _queueVersion++;
-        _queueToSend = true;
-        _window = window;
-        _windowed = window.of(own.queue);
-        _windowDue = false;
-      }
-    }
-    return PlayerSnapshot(
-      queue: _windowed,
-      queueVersion: _queueVersion,
-      index: own.current == null ? 0 : own.index - _window.start,
-      position: own.position,
-      duration: own.duration,
-      playing: own.playing,
-      repeat: own.repeat,
-      shuffled: own.shuffled,
-      volume: own.volume,
-      radio: own.radio,
-      error: own.error,
-    );
-  }
-
-  static String _short(String error) =>
-      error.length > _longestError ? error.substring(0, _longestError) : error;
-
-  void _report() {
-    final channel = _channel;
-    if (channel == null || _disposed || !_devices.connected) return;
-    _playbackChanged();
-    _settling?.cancel();
-    final snapshot = _snapshot();
-    final json = snapshot.toJson(withQueue: _queueToSend);
-    final hosting = _partyState.hosting;
-    final said = (
-      index: snapshot.index,
-      playing: snapshot.playing,
-      current: snapshot.current,
-    );
-    if (said != _lastSaid) _quickBeats = 2;
-    _lastSaid = said;
-    _beat?.cancel();
-    if (snapshot.playing) {
-      final beat = !hosting
-          ? heartbeat
-          : _quickBeats-- > 0
-          ? hostBeatAfterChange
-          : hostBeat;
-      _beat = Timer(beat, _report);
-    }
-    if (snapshot.playing && _serverAhead != null) {
-      // Playing, it says when it was where it was, by the server's clock:
-      // those listening to its party keep in step by it, and a device
-      // controlling it shows how far in it is.
-      _queueToSend = false;
-      _sending = _sending
-          .then((_) => _sendWhenItWas(channel, json, snapshot.position))
-          // One that failed holds up none after it.
-          .catchError((Object error) {
-            log(
-              'Could not say what this device plays',
-              name: 'modulo.devices',
-              error: error,
-            );
-          });
-      return;
-    }
-    final told = jsonEncode(json);
-    // Nothing new, and not playing on.
-    if (told == _told && !snapshot.playing) return;
-    _told = told;
-    _queueToSend = false;
-    channel.send('{"type":"state","state":$told}');
-  }
-
-  /// Sends [json], what this device plays at [position] as the player last
-  /// heard, saying when it was where it says: as exactly as the engine can
-  /// tell, to the microsecond, or else roughly, and exactly soon after.
-  Future<void> _sendWhenItWas(
-    SyncChannel channel,
-    Json json,
-    Duration position,
-  ) async {
-    final clock = _ref.read(clockProvider);
-    final engine = _ref.read(playbackEngineProvider);
-    bool exactly(Heard? heard) =>
-        heard != null &&
-        !heard.position.isNegative &&
-        (heard.position - position).abs() < const Duration(seconds: 2);
-    Heard? heard;
-    try {
-      heard = await hear(engine, clock);
-      final until = clock().add(exactlyWithin);
-      while (!exactly(heard) &&
-          _engineTells &&
-          clock().isBefore(until) &&
-          !_disposed &&
-          identical(_channel, channel)) {
-        await Future<void>.delayed(askAgainEvery);
-        heard = await hear(engine, clock);
-      }
-    } on Object catch (error) {
-      log(
-        'Could not hear where the sound is',
-        name: 'modulo.devices',
-        error: error,
-      );
-    }
-    final ahead = _serverAhead;
-    if (_disposed || !identical(_channel, channel) || ahead == null) return;
-    // As the engine says, unless that is of another moment than the
-    // player's, as just as the next song begins.
-    final exact = exactly(heard);
-    if (exact) position = heard!.position;
-    json.addAll(
-      _whenItWas(position, exact ? heard!.at : clock(), ahead, exact: exact),
-    );
-    if (heard != null) _engineTells = true;
-    if (exact) {
-      _exactly?.cancel();
-      _roughly = 0;
-    } else if (_engineTells && _exactly?.isActive != true && _roughly++ < 5) {
-      _exactly = Timer(exactlyAfter, _report);
-    }
-    final told = jsonEncode(json);
-    _told = told;
-    channel.send('{"type":"state","state":$told}');
-  }
-
-  /// What says that music was at [position] at [at] by this device's
-  /// clock, the server's being [ahead]: the whole millisecond it was at,
-  /// and when it was there by the server's clock, to the microsecond where
-  /// that is known [exact]ly.
-  static Json _whenItWas(
-    Duration position,
-    DateTime at,
-    Duration ahead, {
-    required bool exact,
-  }) {
-    final whole = Duration(
-      milliseconds: position.isNegative ? 0 : position.inMilliseconds,
-    );
-    final then = at.subtract(position - whole).add(ahead);
-    return {
-      'position_ms': whole.inMilliseconds,
-      'position_at': (then.microsecondsSinceEpoch / 1000).round(),
-      if (exact) 'position_at_us': then.microsecondsSinceEpoch,
-    };
-  }
+  void _reportNow() => _reporter.reportNow();
 
   /// Where music moving from this device or [source] is, and when, for the
   /// device it goes to to start in step with it while it plays on here or
@@ -908,7 +632,7 @@ class PlaybackSync {
     final clock = _ref.read(clockProvider);
     if (source != null) {
       final now = clock();
-      return _whenItWas(
+      return PlayingReporter.whenItWas(
         source.positionAt(now),
         now,
         ahead,
@@ -926,8 +650,18 @@ class PlaybackSync {
         !heard.position.isNegative &&
         (heard.position - music.position).abs() < const Duration(seconds: 2);
     return exact
-        ? _whenItWas(heard.position, heard.at, ahead, exact: true)
-        : _whenItWas(music.position, clock(), ahead, exact: false);
+        ? PlayingReporter.whenItWas(
+            heard.position,
+            heard.at,
+            ahead,
+            exact: true,
+          )
+        : PlayingReporter.whenItWas(
+            music.position,
+            clock(),
+            ahead,
+            exact: false,
+          );
   }
 
   // --- Answers to what was asked ----------------------------------------------
@@ -984,7 +718,7 @@ class PlaybackSync {
     final now = _ref.read(clockProvider)();
     final PlayerSnapshot music;
     if (source == null) {
-      music = _ownSnapshot();
+      music = _reporter.ownSnapshot();
     } else {
       final played = source.state;
       if (played == null) return;
@@ -1040,7 +774,7 @@ class PlaybackSync {
   }) async {
     if (items.isEmpty) return null;
     if (device == null) {
-      final before = _ownSnapshot();
+      final before = _reporter.ownSnapshot();
       cancelMove();
       await _own.playList(items, startAt: startAt);
       _controller.controlThisDevice();
@@ -1481,10 +1215,6 @@ class PlaybackSync {
   void dispose() {
     _disposed = true;
     for (final timer in [
-      _settling,
-      _beat,
-      _justAsked,
-      _exactly,
       _moveStepping,
       _outOfTouch,
       ...?_move?.timers,

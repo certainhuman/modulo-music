@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/devices/devices_list.dart';
-import 'package:modulo/devices/playback_sync.dart';
+import 'package:modulo/devices/playing_reporter.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -871,7 +871,7 @@ void main() {
         asked.add(tester.binding.clock.now().microsecondsSinceEpoch);
         return const Duration(milliseconds: 120);
       };
-      await tester.pump(PlaybackSync.askAgainEvery);
+      await tester.pump(PlayingReporter.askAgainEvery);
       expect(told(), before + 1, reason: 'said exactly, once it could');
       said = app.server.devices.states.last;
       expect(said['position_ms'], 120);
@@ -882,8 +882,8 @@ void main() {
       app.engine.reportPosition(const Duration(seconds: 30));
       before = told();
       await tester.pump(
-        PlaybackSync.settle +
-            PlaybackSync.exactlyWithin +
+        PlayingReporter.settle +
+            PlayingReporter.exactlyWithin +
             const Duration(milliseconds: 50),
       );
       expect(told(), before + 1);
@@ -891,7 +891,7 @@ void main() {
       expect(said['position_at'], isA<int>());
       expect(said.containsKey('position_at_us'), isFalse);
       app.engine.hearing = () async => const Duration(seconds: 30);
-      await tester.pump(PlaybackSync.exactlyAfter);
+      await tester.pump(PlayingReporter.exactlyAfter);
       expect(app.server.devices.states.last['position_at_us'], isA<int>());
     });
 
@@ -911,7 +911,7 @@ void main() {
       expect(told(), before + 1, reason: 'said at once');
       await tester.pump(const Duration(seconds: 2));
       expect(told(), before + 3, reason: 'each second, twice');
-      await tester.pump(PlaybackSync.hostBeat);
+      await tester.pump(PlayingReporter.hostBeat);
       expect(told(), before + 4);
       expect(app.server.devices.states.last['position_at'], isA<int>());
     });

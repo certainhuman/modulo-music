@@ -27,6 +27,39 @@
   --md-typeset-a-color: #5cc8ff;
 }
 
+/* One top bar: where the section tabs show (wide screens), they sit in the
+   header's row, after the site's name, rather than in a row of their own.
+   The page then starts right under the header. */
+@media screen and (min-width: 76.25em) {
+  .md-tabs {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 5;
+    background: none;
+    pointer-events: none;
+  }
+
+  .md-tabs__list {
+    padding-left: 6.2rem;
+  }
+
+  .md-tabs__item {
+    pointer-events: auto;
+  }
+
+  /* Room for the tabs: the repository link keeps its icon only. */
+  .md-header__source {
+    width: auto;
+    margin-left: 0.4rem;
+  }
+
+  .md-source__repository {
+    display: none;
+  }
+}
+
 /* Screenshots: rounded, a little apart. */
 .md-typeset img.shot {
   border-radius: 8px;

@@ -9,7 +9,7 @@ syncs, fetches and streams music for its users.
 |---|---|
 | `crates/core` | `modulo-core`: file-level audio work shared by the app and the server (tag reading so far). |
 | `crates/server` | `modulo-server`: the HTTP server (axum). |
-| `app` | The Flutter app for Android, Windows, macOS and Linux. |
+| `app` | The Flutter app for Android, iOS, Windows, macOS and Linux. |
 | `app/rust` | `modulo_bridge`: exposes `modulo-core` to Dart through flutter_rust_bridge, and drives Windows' media controls. |
 | `app/rust_builder` | Generated build glue that compiles the bridge during `flutter build`. Do not edit. |
 | `tool` | Scripts for working on Modulo: cleaning old build cache (see Build cache). |
@@ -1514,9 +1514,64 @@ the keyboard shortcuts.
 
 The app keeps the sign-in token, never the password. On Windows, macOS and
 Linux the token goes into the system's credential store (Credential Manager,
-Keychain, Secret Service) through the Rust bridge. On Android it goes into the
-app's private storage, which other apps cannot read and which is excluded
-from backups.
+Keychain, Secret Service) through the Rust bridge. On iOS it goes into the
+Keychain too, readable from the first unlock after the phone starts, and
+never into a backup; if the Keychain refuses it, as it may for an app run
+inside LiveContainer, it goes into the app's own preferences instead, so
+the sign-in still lasts. On Android it goes into the app's private storage,
+which other apps cannot read and which is excluded from backups.
+
+### Installing a release
+
+Each release on GitHub carries the apps; docs/releasing.md lists its files.
+The iOS and macOS apps are in releases made since the repository became
+public.
+
+**iPhone and iPad.** Modulo is not on the App Store: SideStore installs it,
+signed with your own Apple ID. It needs iOS 15 or later.
+
+1. Install SideStore on the phone, as [its site](https://sidestore.io)
+   explains.
+2. In SideStore's Sources, add
+   `https://github.com/certainhuman/modulo-music/releases/latest/download/sidestore.json`,
+   and install Modulo from it. SideStore offers each new release there as
+   an update. (Or download `Modulo-<version>-ios.ipa` from a release and
+   open it in SideStore.)
+3. The first time Modulo reaches a server on your network, iOS asks
+   whether it may find devices on the local network. Allow it, or a server
+   at a local address can't be reached.
+
+With a free Apple ID, an app SideStore signs works for 7 days, and SideStore
+must refresh it before then: in the background, or with Refresh All. An app
+left past that won't open until it is refreshed; what it saved stays. A
+free Apple ID signs at most 3 apps at a time, SideStore itself among them.
+A paid developer account signs for a year.
+
+**In LiveContainer.** LiveContainer, often installed through SideStore,
+runs unsigned apps inside itself, so they need no app ID or signing of
+their own. Modulo should run there from the same `.ipa`, or from the
+SideStore source added in LiveContainer, though no one has tried it yet.
+The app has no extensions and asks for no entitlements, which LiveContainer
+would not pass on. Background playback and plain `http://` rely on
+LiveContainer's own settings instead. They allow playing in the background
+and `http://` on the local network, but with local networking allowed, iOS
+ignores the setting that would allow it anywhere: reach a server by its
+domain name over `https://` there.
+
+**Mac.** Download `Modulo-<version>-macos.zip`, open it, and move Modulo to
+Applications. It runs on macOS 12 or later, natively on Apple silicon and
+Intel. It is signed ad hoc, not by a developer Apple knows, so macOS stops
+it the first time, and again for each new version:
+
+- On macOS 15 and later, open it and choose Done in the warning. Then in
+  System Settings → Privacy & Security, choose Open Anyway beside the
+  message about Modulo, and confirm with your password.
+- On macOS 14 and earlier, Control-click it in Applications, choose Open,
+  and Open again.
+- Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/Modulo.app`
+
+Each new version also asks once whether it may use the sign-in kept in the
+Keychain: enter your Mac's password and choose Always Allow.
 
 ### Administration
 
@@ -2515,19 +2570,20 @@ library instead.
   the album says so; it carries on by itself once the server is back. What
   was queued is saved, so it also carries on after the app is closed and
   opened again.
-- On Android, downloads are handed to the system (WorkManager, through the
-  background_downloader plugin), so an album keeps downloading with the app
-  in the background or closed, with a notification showing progress. The
-  system may fetch a few tracks at once. The files are moved into the app's
-  own folder when the app next runs. Signing out stops them.
+- On Android and iOS, downloads are handed to the system (WorkManager on
+  Android, a background URLSession on iOS, through the background_downloader
+  plugin), so an album keeps downloading with the app in the background or
+  closed, on Android with a notification showing progress. The system may
+  fetch a few tracks at once. The files are moved into the app's own folder
+  when the app next runs. Signing out stops them.
 - Everything saved lives under the app's own data folder, in `offline/`:
   `documents/` holds the server's JSON and `audio/` one file per track.
 - Settings shows how many tracks are downloaded and how much room they take
   up, and can remove them all. It can also set a limit (2, 5, 10, 20 or
   50 GB; off at first): past it, new downloads wait, and Settings and the
   album say so, until a limit is raised or something is removed. With a
-  limit set, an Android phone hands the system one track at a time, so
-  downloads no longer carry on while the app is closed.
+  limit set, a phone hands the system one track at a time, so downloads
+  no longer carry on while the app is closed.
 - Removing a download removes its lyrics and its kept cover too, unless
   another download still needs them, as a downloaded favorite on the same
   album does.
@@ -2574,8 +2630,8 @@ library instead.
   is left stays on the device and is sent when the same account signs in
   there again. Another account signing in drops them unsent.
 
-Playback goes through media_kit (libmpv). Windows, macOS and Android builds
-bundle it. On Linux, install it first, for example
+Playback goes through media_kit (libmpv). Windows, macOS, Android and iOS
+builds bundle it. On Linux, install it first, for example
 `sudo apt install libmpv-dev mpv`.
 
 The Linux app loads the system's unwinder, `libgcc_s`, before Flutter's
@@ -2625,6 +2681,7 @@ track starts if the app has not shown it already.
 |---|---|
 | Windows | System Media Transport Controls, driven from the Rust bridge (`app/rust/src/windows_media.rs`). |
 | Android | The audio_service plugin. Its foreground service is also what keeps music playing in the background, and the app pauses for phone calls and when headphones are unplugged. |
+| iOS | The audio_service plugin: the lock screen and Control Center. The audio session's playback category and the audio background mode keep music playing in the background, and the app pauses for phone calls and when headphones are unplugged. |
 | macOS, Linux | The audio_service plugin (Now Playing on macOS, MPRIS on Linux). |
 
 If the system's controls cannot be set up, the app still plays, without them.

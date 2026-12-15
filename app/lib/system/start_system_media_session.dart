@@ -14,7 +14,10 @@ import 'package:modulo/system/windows_media_session.dart';
 Future<SystemMediaSession> startSystemMediaSession() async {
   try {
     if (rust.mediaControlsAvailable()) return WindowsMediaSession();
-    if (Platform.isAndroid || Platform.isMacOS || Platform.isLinux) {
+    if (Platform.isAndroid ||
+        Platform.isIOS ||
+        Platform.isMacOS ||
+        Platform.isLinux) {
       return await AudioServiceSession.start();
     }
   } on Object catch (error, stackTrace) {

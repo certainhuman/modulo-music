@@ -13,6 +13,9 @@ It writes, under the app folder:
   monochrome one Android 13 tints for themed icons) and its background
   color, the plain icon older Androids show, and the white silhouette
   the playback notification puts in the status bar.
+- iOS: Runner/Assets.xcassets/AppIcon.appiconset, the one 1024 px
+  picture Xcode makes every size from, square and opaque, since iOS
+  rounds the corners itself. The SideStore source shows it too.
 - macOS: Runner/Assets.xcassets/AppIcon.appiconset, 16 to 1024 px, on
   Apple's grid, with its shadow.
 - Linux: linux/packaging/icons, the hicolor theme's sizes and the
@@ -29,6 +32,7 @@ filters.
 """
 import copy
 import io
+import json
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -268,6 +272,27 @@ def android(drawing):
         res / 'values' / 'ic_launcher_background.xml')
 
 
+def ios(drawing):
+    print('iOS')
+    folder = APP / 'ios' / 'Runner' / 'Assets.xcassets' / 'AppIcon.appiconset'
+    # Xcode 14 and later make every size from this one picture. It must
+    # have no transparency: iOS would show black where it is clear.
+    name = 'app_icon_1024.png'
+    icon = on_tile(drawing, drawing.svg(tile=False), 1024).convert('RGB')
+    save_png(icon, folder / name)
+    contents = {
+        'images': [{'filename': name, 'idiom': 'universal',
+                    'platform': 'ios', 'size': '1024x1024'}],
+        'info': {'author': 'xcode', 'version': 1},
+    }
+    save_text(json.dumps(contents, indent=2) + '\n', folder / 'Contents.json')
+    # Anything else there is an old size Xcode would warn about.
+    for stale in folder.glob('*.png'):
+        if stale.name != name:
+            stale.unlink()
+            print(f'  {stale.relative_to(APP)} (removed)')
+
+
 def macos(drawing):
     print('macOS')
     folder = (APP / 'macos' / 'Runner' / 'Assets.xcassets'
@@ -330,6 +355,7 @@ def main():
     drawing = Drawing(SOURCE)
     windows(drawing)
     android(drawing)
+    ios(drawing)
     macos(drawing)
     linux(drawing)
     web(drawing)

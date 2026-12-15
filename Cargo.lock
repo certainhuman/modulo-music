@@ -1936,8 +1936,10 @@ name = "modulo_bridge"
 version = "0.14.0"
 dependencies = [
  "anyhow",
+ "apple-native-keyring-store",
  "flutter_rust_bridge",
  "keyring",
+ "keyring-core",
  "modulo-core",
  "windows",
 ]

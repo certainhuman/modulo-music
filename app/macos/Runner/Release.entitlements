@@ -2,11 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Modulo is handed out outside the App Store, signed ad hoc, so it runs
+	     outside the App Sandbox. macOS 14 and later tie a sandboxed app's
+	     container to the app's signature, and an ad hoc signature changes
+	     with every build: each update would have to be let into its own
+	     settings and downloads again. -->
 	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<!-- What the sandbox would need, should it come back: the server, and an
+	     export of another service chosen to bring in (file_selector). -->
+	<key>com.apple.security.network.client</key>
 	<true/>
 	<key>com.apple.security.files.user-selected.read-only</key>
-	<true/>
-	<key>com.apple.security.network.client</key>
 	<true/>
 </dict>
 </plist>

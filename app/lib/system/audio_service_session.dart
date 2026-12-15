@@ -6,19 +6,23 @@ import 'package:flutter/foundation.dart';
 import 'package:modulo/system/system_media_session.dart';
 
 /// Media controls through the audio_service plugin: the notification, lock
-/// screen and headset buttons on Android, Now Playing on macOS, MPRIS on
-/// Linux, and in a web browser its Media Session.
+/// screen and headset buttons on Android, the lock screen and Control Center
+/// on iOS, Now Playing on macOS, MPRIS on Linux, and in a web browser its
+/// Media Session.
 ///
-/// On Android this is also what makes background playback possible. The
-/// plugin runs a foreground service for as long as something is playing or
-/// paused, and Android keeps the app alive while that service runs.
+/// On a phone this is also what makes background playback possible. On
+/// Android the plugin runs a foreground service for as long as something is
+/// playing or paused, and Android keeps the app alive while that service
+/// runs. On iOS the audio session's playback category, with the audio
+/// background mode in Info.plist, keeps the app running while it plays.
 class AudioServiceSession implements SystemMediaSession {
   AudioServiceSession._(this._handler, this._commands, this._audioFocus);
 
   final _Handler _handler;
   final StreamController<MediaCommand> _commands;
 
-  /// Android's audio focus; `null` on platforms that have no such thing.
+  /// A phone's audio session: Android's audio focus, iOS's AVAudioSession;
+  /// `null` on platforms that have no such thing.
   final AudioSession? _audioFocus;
 
   bool _playing = false;
@@ -45,7 +49,9 @@ class AudioServiceSession implements SystemMediaSession {
     );
 
     AudioSession? audioFocus;
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
       audioFocus = await AudioSession.instance;
       await audioFocus.configure(const AudioSessionConfiguration.music());
     }
@@ -57,7 +63,7 @@ class AudioServiceSession implements SystemMediaSession {
   @override
   Stream<MediaCommand> get commands => _commands.stream;
 
-  /// Turns what Android tells every well-behaved audio app into commands.
+  /// Turns what a phone tells every well-behaved audio app into commands.
   void _followAudioFocus() {
     final audioFocus = _audioFocus;
     if (audioFocus == null) return;
@@ -130,8 +136,8 @@ class AudioServiceSession implements SystemMediaSession {
     );
 
     if (startedPlaying) {
-      // Ask Android for the audio focus. If it says no, for instance during
-      // a phone call, playback must not go on.
+      // Ask the phone for the audio focus. If it says no, for instance
+      // during a phone call, playback must not go on.
       final granted = await _audioFocus?.setActive(true) ?? true;
       if (!granted) _commands.add(const Refused());
     }

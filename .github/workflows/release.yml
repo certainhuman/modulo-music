@@ -2,16 +2,22 @@
 #
 # Pushing a tag such as v0.2.0, whose version matches Cargo.toml's, runs the
 # tests, builds the server's Docker image (with the web app) and the Android,
-# Linux and Windows apps, then makes a GitHub release of them. Run by hand
-# from the Actions tab, it builds everything without publishing: the builds
-# can be downloaded from the run's page for a day.
+# Linux, Windows, iOS and macOS apps, then makes a GitHub release of them.
+# Run by hand from the Actions tab, it builds everything without publishing:
+# the builds can be downloaded from the run's page for a day.
 #
-# Every job runs on one of two self-hosted runners on the release PC, set up
-# with ci/pc-runner/: "modulo-pc-wsl" in its WSL Ubuntu 24.04 (the tests, the
-# image, the Linux app, the release) and "modulo-pc-windows" on Windows (the
-# Windows and Android apps). They have no other labels, so nothing else
-# reaches them, and they keep their tools and build caches between runs.
-# Never the NAS: building there stalled the other services on its disk.
+# Every job but the Apple ones runs on one of two self-hosted runners on the
+# release PC, set up with ci/pc-runner/: "modulo-pc-wsl" in its WSL Ubuntu
+# 24.04 (the tests, the image, the Linux app, the release) and
+# "modulo-pc-windows" on Windows (the Windows and Android apps). They have no
+# other labels, so nothing else reaches them, and they keep their tools and
+# build caches between runs. Never the NAS: building there stalled the other
+# services on its disk.
+#
+# The iOS and macOS apps can only be built on a Mac, so they are built on
+# GitHub's own macOS runners, which are free for a public repository and
+# charged at ten times Linux's rate for a private one. While the repository
+# is private their jobs are skipped, and the release goes ahead without them.
 #
 # Only tags and people with write access can start it: it runs on that PC and
 # is given the Android signing key, so it must never run code from pull
@@ -314,10 +320,119 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # The iOS app, unsigned, for SideStore, which signs it on the phone with
+  # its owner's Apple ID (see docs/releasing.md). On GitHub's macOS runner,
+  # only while the repository is public: see the top of this file.
+  ios:
+    name: iOS app
+    needs: check
+    if: ${{ !github.event.repository.private }}
+    # A fixed image rather than macos-latest, so a release doesn't change
+    # Xcode under it. Flutter needs Xcode 15 or later.
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios
+
+      - name: iOS app
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build ios --release --no-codesign \
+            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          # An .ipa is Payload/Runner.app, zipped.
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" ../dist
+          cp -R build/ios/iphoneos/Runner.app "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/dist/Modulo-$VERSION-ios.ipa" Payload)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-app
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # The macOS app, for Apple silicon and Intel Macs, signed ad hoc: it runs,
+  # but Gatekeeper knows no developer for it (see the README). Like the iOS
+  # app, only while the repository is public.
+  macos:
+    name: macOS app
+    needs: check
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: macOS app
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build macos --release \
+            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          # Xcode signs it ad hoc (CODE_SIGN_IDENTITY "-"), nested frameworks
+          # and all; a Mac with Apple silicon runs nothing unsigned.
+          app=build/macos/Build/Products/Release/modulo.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo -info "$app/Contents/MacOS/modulo"
+          # Named as the menu bar names it. Renaming the bundle leaves its
+          # signature as it was.
+          mkdir -p "$RUNNER_TEMP/mac" ../dist
+          ditto "$app" "$RUNNER_TEMP/mac/Modulo.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/mac/Modulo.app" "../dist/Modulo-$VERSION-macos.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-app
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   release:
     name: GitHub release
-    needs: [check, image, android, linux, windows]
-    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
+    needs: [check, image, android, linux, windows, ios, macos]
+    # The Apple apps are left out, rather than holding the release up, when
+    # their jobs were skipped (a private repository) or failed. Every other
+    # build must have worked.
+    if: >-
+      ${{ !cancelled()
+      && needs.check.result == 'success'
+      && needs.image.result == 'success'
+      && needs.android.result == 'success'
+      && needs.linux.result == 'success'
+      && needs.windows.result == 'success'
+      && github.ref_type == 'tag'
+      && (github.event_name == 'push' || inputs.publish) }}
     runs-on: modulo-pc-wsl
     timeout-minutes: 30
     permissions:
@@ -325,15 +440,57 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
+      # For the script that writes the SideStore source.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # The builds by name, so that no other artifact of the run ends up in
       # the release; and into the job's temporary folder, which the runner
       # empties after each job, unlike the workspace, which other jobs leave
       # files in.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: "{server-image,android-app,linux-app,windows-build}"
+          pattern: "{server-image,android-app,linux-app,windows-build,ios-app,macos-app}"
           path: ${{ runner.temp }}/dist
           merge-multiple: true
+
+      - name: Missing Apple apps
+        if: needs.ios.result == 'failure' || needs.macos.result == 'failure'
+        env:
+          IOS: ${{ needs.ios.result }}
+          MACOS: ${{ needs.macos.result }}
+        run: echo "::warning::An Apple app failed to build (iOS $IOS, macOS $MACOS); the release goes out without it."
+
+      # SideStore finds the app, and its updates, through a source that
+      # every release carries as sidestore.json, so that
+      # releases/latest/download/sidestore.json is always the newest. It
+      # keeps the versions the last release's source listed. A release
+      # without an iOS app carries the last source on unchanged.
+      - name: SideStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dist="$RUNNER_TEMP/dist"
+          ipa="$dist/Modulo-$VERSION-ios.ipa"
+          previous="$RUNNER_TEMP/previous/sidestore.json"
+          # The latest release so far; this one isn't made yet.
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern sidestore.json \
+            --dir "$RUNNER_TEMP/previous" 2>/dev/null || echo "No earlier SideStore source."
+          url="https://github.com/$GITHUB_REPOSITORY"
+          if [ -f "$ipa" ]; then
+            args=()
+            [ -f "$previous" ] && args=(--previous "$previous")
+            python3 ci/sidestore_source.py --ipa "$ipa" "${args[@]}" \
+              --download-url "$url/releases/download/$GITHUB_REF_NAME/Modulo-$VERSION-ios.ipa" \
+              --icon-url "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png" \
+              --release-url "$url/releases/tag/$GITHUB_REF_NAME" \
+              --source-url "$url/releases/latest/download/sidestore.json" \
+              --website "$url" \
+              --output "$dist/sidestore.json"
+          elif [ -f "$previous" ]; then
+            cp "$previous" "$dist/sidestore.json"
+          fi
 
       - name: Checksums
         working-directory: ${{ runner.temp }}/dist

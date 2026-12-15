@@ -12,7 +12,8 @@ import 'package:modulo/server/server_api.dart';
 
 /// Downloads through the operating system's own background work, so that
 /// an album keeps downloading with the app in the background or closed, and
-/// one notification shows how far they all have got. Used on Android.
+/// on Android one notification shows how far they all have got. Used on
+/// Android and iOS.
 ///
 /// Every track queued is handed to the system as soon as it is known, not
 /// one at a time, because whatever the app still holds when it is closed
@@ -65,34 +66,39 @@ class BackgroundTransport implements DownloadTransport {
     );
     // One notification for them all, with how many are done of how many
     // asked for. It goes once they are all done: a song that could not be
-    // downloaded shows where it is, in the app, which tries it again.
-    _downloader.configureNotificationForGroup(
-      _group,
-      running: const TaskNotification(
-        'Downloading music',
-        '{numFinished} of {numTotal}',
-      ),
-      progressBar: true,
-      groupNotificationId: _notification,
-    );
+    // downloaded shows where it is, in the app, which tries it again. Only
+    // on Android: iOS would post a new one each time a song finished.
+    if (Platform.isAndroid) {
+      _downloader.configureNotificationForGroup(
+        _group,
+        running: const TaskNotification(
+          'Downloading music',
+          '{numFinished} of {numTotal}',
+        ),
+        progressBar: true,
+        groupNotificationId: _notification,
+      );
+    }
     await _downloader.trackTasksInGroup(_group);
     await _downloader.resumeFromBackground();
     // Tasks the system dropped along with a killed app are queued again.
     await _downloader.rescheduleKilledTasks();
     // Asked for, not waited on: downloads go ahead whatever the answer, and
     // whenever it comes. Without it they just show no notification.
-    unawaited(
-      _downloader.permissions.request(PermissionType.notifications).then((
-        permission,
-      ) {
-        if (permission != PermissionStatus.granted) {
-          log(
-            'Downloads will run without a notification: $permission',
-            name: 'modulo.downloads',
-          );
-        }
-      }),
-    );
+    if (Platform.isAndroid) {
+      unawaited(
+        _downloader.permissions.request(PermissionType.notifications).then((
+          permission,
+        ) {
+          if (permission != PermissionStatus.granted) {
+            log(
+              'Downloads will run without a notification: $permission',
+              name: 'modulo.downloads',
+            );
+          }
+        }),
+      );
+    }
   }();
 
   void _heard(TaskUpdate update) {

@@ -10,12 +10,20 @@ one tag:
 | `Modulo-<version>-android-arm32.apk` | The Android app, for older 32-bit phones. |
 | `Modulo-<version>-linux-x64.tar.gz` | The Linux app: run `modulo-<version>/modulo`. It needs GTK 3, libmpv and libsecret installed. Add `--log` to keep a log (see the README's "Logging"). |
 | `Modulo-<version>-windows-x64.zip` | The Windows app: unpack it anywhere and run `modulo.exe`. |
+| `Modulo-<version>-ios.ipa` | The iOS app, unsigned, for SideStore to sign and install. |
+| `Modulo-<version>-macos.zip` | The macOS app, for Apple silicon and Intel, signed ad hoc. |
+| `sidestore.json` | The source SideStore installs and updates the iOS app from. |
 | `SHA256SUMS` | The SHA-256 of each. |
+
+The README's "Installing a release" says how to install the iOS and macOS
+apps. They are only in releases made while the repository is public (see
+"The Apple apps" below).
 
 The workflow is `.github/workflows/release.yml`. It runs the server's and the
 app's tests, then builds the server image and each app in a job of its own,
 on two self-hosted runners on the release PC: one in its WSL Ubuntu 24.04,
-one on Windows (see "The release PC" below). Nothing is built on the NAS.
+one on Windows (see "The release PC" below). The iOS and macOS apps are
+built on GitHub's own macOS runners. Nothing is built on the NAS.
 
 ## Choosing the version
 
@@ -72,12 +80,15 @@ GitHub-hosted compute that GitHub Free gives a private repository each
 month; [GitHub's billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 says whether it charges anything for self-hosted minutes. The builds are
 kept for a day, against the 500 MB of artifact storage that comes with the
-plan, which counts by the hour.
+plan, which counts by the hour. GitHub's own runners, which build the Apple
+apps, are free for a public repository; for a private one a macOS minute
+costs ten Linux ones, so those jobs don't run while it is private.
 
 **When the app moves to another Flutter,** change `FLUTTER_VERSION` in the
 workflow and in the `Dockerfile`, which builds the web app, and move the
 release PC's own Flutter to it too: the Windows and Android jobs build with
-that one, and stop if its version differs.
+that one, and stop if its version differs. The Apple jobs download the
+version the workflow names.
 
 ### Putting a new server on the NAS
 
@@ -91,6 +102,75 @@ sudo docker load -i modulo-server-<version>.tar.gz
 Then change `image:` in the app's YAML to `modulo-server:<version>` and save
 the app, or `midclt call -j app.update`. Restarting the container alone
 keeps the old image.
+
+## The Apple apps
+
+Apple's apps can only be built on a Mac with Xcode, and neither runner on
+the release PC is one. So the `ios` and `macos` jobs run on GitHub's own
+`macos-15` runners, which are free for a public repository. While the
+repository is private they would be charged, at ten times the rate of
+Linux, so each job has `if: ${{ !github.event.repository.private }}`: it is
+skipped, uses no minutes, and the release goes ahead without its file.
+Nothing needs changing when the repository becomes public; the next tag
+builds them. A dry run (Run workflow, above) builds them too, which is a way
+to try them out before a release.
+
+The release also goes ahead, without them, if either Apple job fails, with
+a warning on the run; every other build must succeed. When GitHub retires
+the `macos-15` image, change `runs-on` in both jobs. Flutter needs Xcode 15
+or later.
+
+**iOS.** `flutter build ios --release --no-codesign` makes `Runner.app`
+unsigned, and the job zips it as `Payload/Runner.app`, the shape of an
+.ipa. No Apple account or certificate is involved: SideStore signs the app
+on the phone with its owner's Apple ID. With a free Apple ID that signature
+lasts 7 days, so SideStore refreshes it, and a free ID can have only 3 apps
+signed at a time, SideStore among them.
+
+The app is kept fit for LiveContainer, which runs unsigned apps inside
+itself without their entitlements or extensions: it has no app extensions
+(each would also cost a free Apple ID an app ID) and asks for no
+entitlements, and if the Keychain refuses the sign-in token, the token goes
+into the app's preferences instead (`app/lib/auth/token_store.dart`). It has
+not been tried in LiveContainer.
+
+The release job writes `sidestore.json` with `ci/sidestore_source.py`, in
+[AltStore's source format](https://faq.altstore.io/developers/make-a-source),
+which SideStore reads. The bundle ID, version, build number, minimum iOS
+and the permissions the app asks for (its usage descriptions; an unsigned
+.ipa has no entitlements) come from the .ipa's own Info.plist, since
+SideStore refuses an app that doesn't match its source; size and download
+address come from the release. It keeps the versions the previous
+release's source listed, newest first, up to 20. A release without an iOS
+app carries the previous source on unchanged. So this address always has
+the newest, and is the one to add in SideStore:
+
+```text
+https://github.com/certainhuman/modulo-music/releases/latest/download/sidestore.json
+```
+
+It and the .ipa are only reachable while the repository is public. The
+source's icon is `app/ios/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png`
+at the release's tag.
+
+**macOS.** `flutter build macos` makes `modulo.app` for both Apple silicon
+and Intel, which Xcode signs ad hoc (`CODE_SIGN_IDENTITY = "-"`): enough for
+a Mac to run it, but not a developer ID Gatekeeper trusts, so the first
+launch of each version has to be allowed by hand (the README says how).
+Notarizing would need a paid Apple Developer account. The job checks the
+signature, renames the app `Modulo.app` and zips it with `ditto`, which
+keeps the frameworks' symbolic links.
+
+The app runs outside the App Sandbox (`app/macos/Runner/*.entitlements`).
+macOS 14 and later tie a sandboxed app's container to its signature, and an
+ad hoc signature changes with every build, so each update would have to be
+let into its own settings and downloads. Its data is in
+`~/Library/Application Support/com.modulomusic.modulo`. The sign-in token
+is in the login keychain, which asks each new version once whether it may
+read it, for the same reason.
+
+The app's iOS and macOS icons come from `app/tool/make_icons.py`, as the
+other platforms' do.
 
 ## Signing the Android app
 

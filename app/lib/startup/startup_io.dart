@@ -45,9 +45,11 @@ Future<List<Override>> platformOverrides(SharedPreferences preferences) async {
     offlineStoreProvider.overrideWithValue(
       FileOfflineStore(Directory('${dataFolder.path}/offline')),
     ),
-    if (Platform.isAndroid) ...[
+    if (Platform.isAndroid || Platform.isIOS) ...[
       // On a phone the app is often in the background or closed, and the
-      // system can download for it meanwhile. On a computer it stays open.
+      // system can download for it meanwhile: iOS suspends an app soon after
+      // it leaves the screen unless it is playing. On a computer it stays
+      // open.
       downloadTransportProvider.overrideWith(
         (ref) => BackgroundTransport(
           api: () => ref.read(serverApiProvider),

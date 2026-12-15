@@ -17,6 +17,7 @@ import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/kept_queue.dart';
+import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
@@ -553,6 +554,9 @@ class PlaybackSync {
       _ref.read(devicesProvider.notifier)._set(state);
 
   PlaybackController get _controller => _ref.read(playbackProvider.notifier);
+
+  /// This device's own playback, whichever device the app controls.
+  LocalPlayer get _own => _ref.read(localPlayerProvider.notifier);
 
   bool get _wanted =>
       !_disposed &&
@@ -1258,6 +1262,7 @@ class PlaybackSync {
   /// What another device does here is shown by the player, not said.
   Future<String?> _do(Json command) async {
     final controller = _controller;
+    final own = _own;
     final by = switch (command['from_name']) {
       final String name when name.isNotEmpty => name,
       _ => 'Another device',
@@ -1296,7 +1301,7 @@ class PlaybackSync {
           return 'It has nothing to play.';
         }
         controller.controlThisDevice();
-        final resumed = controller.resume(here: true, startedBy: by);
+        final resumed = own.resume(startedBy: by);
         final local = controller.localState;
         // A failure that was there already is no answer to this.
         if (local.error == null) {
@@ -1313,28 +1318,26 @@ class PlaybackSync {
         if (station == null) return "It doesn't know that kind of radio.";
         cancelMove();
         _awaitingSound = true;
-        await controller.startRadio(
+        await own.startRadio(
           station.seed,
           title: station.title,
           first: queueItemFromJson(command['first']),
-          here: true,
           startedBy: by,
         );
         // Only once it has found something to play.
         controller.controlThisDevice();
         return _heldBack;
       case 'pause':
-        await controller.pause(here: true);
+        await own.pause();
       case 'next':
-        await controller.next(here: true);
+        await own.next();
         return _heldBack;
       case 'previous':
-        await controller.previous(here: true);
+        await own.previous();
         return _heldBack;
       case 'seek':
-        await controller.seek(
+        await own.seek(
           Duration(milliseconds: number('position_ms').clamp(0, _furthestMs)),
-          here: true,
         );
       case 'jump':
         final at = _placeOf(command, number('index'));
@@ -1343,7 +1346,7 @@ class PlaybackSync {
         if (wasControlling && !controller.localState.playing) {
           controller.controlThisDevice();
         }
-        await controller.jumpTo(at, here: true);
+        await own.jumpTo(at, askedElsewhere: true);
         return _heldBack;
       case 'volume':
         if (command['level'] case final num level) {
@@ -1353,53 +1356,46 @@ class PlaybackSync {
         }
       case 'shuffle':
         if ((command['on'] == true) != controller.localState.shuffled) {
-          await controller.toggleShuffle(here: true);
+          await own.toggleShuffle();
         }
       case 'repeat':
         final mode = Repeat.values
             .where((repeat) => repeat.name == command['mode'])
             .firstOrNull;
         if (mode == null) return null;
-        await controller.setRepeat(mode, here: true);
+        await own.setRepeat(mode);
       case 'enqueue':
         final items = queueFromJson(command['items']);
         // Into an empty queue, it starts playing.
         final starts = controller.localState.queue.isEmpty;
         final at = number('at');
-        final added = await controller.enqueue(
+        final added = await own.enqueue(
           items,
           next: command['next'] == true,
-          here: true,
           // Where it was asked for, in the part of the queue told of.
           at: at < 0 ? null : _window.start + at,
+          fromElsewhere: true,
         );
         if (added == 0) return "It can't play any of that just now.";
         if (starts) controller.controlThisDevice();
       case 'move':
         final at = _placeOf(command, number('from_index'));
         if (at == null) return changed;
-        await controller.moveInQueue(
-          at,
-          _window.start + number('to_index'),
-          here: true,
-        );
+        await own.moveInQueue(at, _window.start + number('to_index'));
       case 'remove':
         final at = _placeOf(command, number('index'));
         if (at == null) return changed;
-        await controller.removeFromQueue(at, here: true);
+        await own.removeFromQueue(at);
       case 'clear_up_next':
         // Cleared by whoever controls this device, autoplay is turned off
         // here, as it is there; not by someone listening to its party.
         if (command['autoplay'] == false && command['party'] == null) {
-          await controller.clear(here: true);
+          await own.clear();
         } else {
-          await controller.clearUpNext(here: true);
+          await own.clearUpNext();
         }
       case 'stop_radio':
-        await controller.stopRadio(
-          here: true,
-          dropSongs: command['drop'] == true,
-        );
+        await own.stopRadio(dropSongs: command['drop'] == true);
     }
     return null;
   }
@@ -1975,7 +1971,7 @@ class PlaybackSync {
     if (device == null) {
       final before = _ownSnapshot();
       cancelMove();
-      await _controller.playList(items, startAt: startAt, here: true);
+      await _own.playList(items, startAt: startAt);
       _controller.controlThisDevice();
       if (before.current == null) return null;
       return () => unawaited(_controller.playSnapshot(before));
@@ -2063,6 +2059,7 @@ class PlaybackSync {
     String? startedBy,
   }) async {
     final controller = _controller;
+    final own = _own;
     final clock = _ref.read(clockProvider);
     final at = other(clock());
     final opened = await controller.playSnapshot(
@@ -2078,8 +2075,8 @@ class PlaybackSync {
     final inStep = _moveStep = InStep(
       engine: _ref.read(playbackEngineProvider),
       clock: clock,
-      seek: (to) => controller.seek(to, here: true),
-      play: () => controller.resume(here: true, startedBy: startedBy),
+      seek: own.seek,
+      play: () => own.resume(startedBy: startedBy),
     );
     await inStep.start(other);
     final item = controller.localState.current;
@@ -2229,7 +2226,7 @@ class PlaybackSync {
     if (!move.follow) {
       // Moved between devices the player was not on: it stays where it
       // was, and what moved stops where it came from.
-      if (from == null) await _controller.pause(here: true);
+      if (from == null) await _own.pause();
       return;
     }
     final fromHere = from == null || move.handed == from.id;
@@ -2284,7 +2281,7 @@ class PlaybackSync {
       // Where the player never came here, nothing here has changed.
       if (move.wasControlled && _ref.read(playbackProvider).remote == null) {
         // Also where it has yet to say that it plays: it may be about to.
-        unawaited(_controller.pause(here: true));
+        unawaited(_own.pause());
         unawaited(_controller.control(fromNow, pauseHere: true));
         _devices = _devices.copyWith(handedTo: () => move.handed);
       }

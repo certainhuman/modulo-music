@@ -24,6 +24,7 @@ import 'package:modulo/features/library/collections.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
 import 'package:modulo/features/library/song_menu.dart';
 import 'package:modulo/offline/library_repository.dart';
+import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/models.dart';
@@ -883,8 +884,8 @@ Future<void> dropIntoQueue(
   final items = await _itemsOf(read, playable, queue: true);
   if (items == null) return;
   if (device.here) {
-    await read(playbackProvider.notifier)
-        .enqueue(items, next: false, here: true, at: index);
+    await read(localPlayerProvider.notifier)
+        .enqueue(items, next: false, at: index, fromElsewhere: true);
   } else {
     read(playbackSyncProvider).command(device.device!, 'enqueue', {
       'items': [for (final item in items) queueItemToJson(item)],
@@ -1071,7 +1072,6 @@ Future<void> dropOnDevice(
   required void Function(String message) say,
 }) async {
   final sync = read(playbackSyncProvider);
-  final controller = read(playbackProvider.notifier);
   final notices = read(dropNoticeProvider.notifier);
   if (playable.current) {
     final remote = read(playbackProvider).remote;
@@ -1094,7 +1094,8 @@ Future<void> dropOnDevice(
   if (items.isEmpty) return;
   if (shift) {
     if (device.here) {
-      await controller.enqueue(items, next: false, here: true);
+      await read(localPlayerProvider.notifier)
+          .enqueue(items, next: false, fromElsewhere: true);
     } else {
       sync.command(device.device!, 'enqueue', {
         'items': [for (final item in items) queueItemToJson(item)],

@@ -738,33 +738,21 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// A radio station playing stops, unless [radio] is the one to play on.
   ///
   /// It starts [at] that far into the first track, and paused unless
-  /// [play]. While the app controls another device, that device plays it,
-  /// unless it is to play [here] all the same, as another device asked:
-  /// [startedBy] is then that device's name.
+  /// [play]. While the app controls another device, that device plays it
+  /// (see [playerProvider]).
   Future<void> playList(
     List<QueueItem> items, {
     required int startAt,
     RadioStation? radio,
     Duration at = Duration.zero,
     bool play = true,
-    bool here = false,
-    String? startedBy,
-  }) => here
-      ? _localPlayer.playList(
-          items,
-          startAt: startAt,
-          radio: radio,
-          at: at,
-          play: play,
-          startedBy: startedBy,
-        )
-      : _player.playList(
-          items,
-          startAt: startAt,
-          radio: radio,
-          at: at,
-          play: play,
-        );
+  }) => _player.playList(
+    items,
+    startAt: startAt,
+    radio: radio,
+    at: at,
+    play: play,
+  );
 
   /// Puts [items] into the queue as [enqueue] does, and says so in [say]:
   /// that [what] plays next or was added, or that none of it can be played
@@ -792,46 +780,35 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Those that cannot be played now are left out. Returns how many went
   /// in.
   ///
-  /// While the app controls another device they go into that one's queue,
-  /// unless they are to go in [here], as another device asked.
+  /// While the app controls another device they go into that one's queue.
   ///
   /// [at] puts them at that place in the queue instead, as where they were
   /// dropped in it.
-  Future<int> enqueue(
-    List<QueueItem> items, {
-    required bool next,
-    bool here = false,
-    int? at,
-  }) => here
-      ? _localPlayer.enqueue(items, next: next, at: at, fromElsewhere: true)
-      : _player.enqueue(items, next: next, at: at);
+  Future<int> enqueue(List<QueueItem> items, {required bool next, int? at}) =>
+      _player.enqueue(items, next: next, at: at);
 
   /// Moves the track at [from] in the queue to [to], as
   /// `queue.insert(to, queue.removeAt(from))` would. What is playing keeps
   /// playing.
-  Future<void> moveInQueue(int from, int to, {bool here = false}) =>
-      (here ? _localPlayer : _player).moveInQueue(from, to);
+  Future<void> moveInQueue(int from, int to) => _player.moveInQueue(from, to);
 
   /// Takes the track at [index] out of the queue. Not the one playing.
-  Future<void> removeFromQueue(int index, {bool here = false}) =>
-      (here ? _localPlayer : _player).removeFromQueue(index);
+  Future<void> removeFromQueue(int index) => _player.removeFromQueue(index);
 
   /// What Clear in Up next does: everything after what is playing goes, and
   /// so does what would fill it again, a station and autoplay alike. Autoplay
   /// stays off until it is turned on again.
-  Future<void> clear({bool here = false}) async {
+  Future<void> clear() async {
     await ref.read(autoplayProvider.notifier).set(false);
     if (!ref.mounted) return;
-    await clearUpNext(here: here, autoplayToo: true);
+    await clearUpNext(autoplayToo: true);
   }
 
   /// Takes everything after what is playing out of the queue, and stops a
   /// station that would fill it again. With [autoplayToo], the device that
   /// plays turns autoplay off as well.
-  Future<void> clearUpNext({bool here = false, bool autoplayToo = false}) =>
-      here
-      ? _localPlayer.clearUpNext()
-      : _player.clearUpNext(autoplayToo: autoplayToo);
+  Future<void> clearUpNext({bool autoplayToo = false}) =>
+      _player.clearUpNext(autoplayToo: autoplayToo);
 
   /// Takes [queue] as this device's own where it differs only after the
   /// track playing, which is at [index] in it and plays on as it is: what
@@ -841,13 +818,10 @@ class PlaybackController extends Notifier<PlaybackState> {
       _localPlayer.adoptUpNext(queue, index);
 
   /// Plays the track at [index] in the queue from its start.
-  Future<void> jumpTo(int index, {bool here = false}) => here
-      ? _localPlayer.jumpTo(index, askedElsewhere: true)
-      : _player.jumpTo(index);
+  Future<void> jumpTo(int index) => _player.jumpTo(index);
 
   /// Puts what is up next in a random order, or back in the order it was.
-  Future<void> toggleShuffle({bool here = false}) =>
-      (here ? _localPlayer : _player).toggleShuffle();
+  Future<void> toggleShuffle() => _player.toggleShuffle();
 
   /// Goes from not repeating, to repeating everything, to repeating the
   /// track, and back.
@@ -861,8 +835,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   /// What happens at the end of a track, from now on.
-  Future<void> setRepeat(Repeat repeat, {bool here = false}) =>
-      (here ? _localPlayer : _player).setRepeat(repeat);
+  Future<void> setRepeat(Repeat repeat) => _player.setRepeat(repeat);
 
   /// Plays a song found in a search at once, the server adding it as a
   /// song on its own, then queues the rest of its album after it.
@@ -983,8 +956,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   ];
 
   /// Adds [items] to the end of the queue.
-  Future<void> append(List<QueueItem> items, {bool here = false}) =>
-      (here ? _localPlayer : _player).append(items);
+  Future<void> append(List<QueueItem> items) => _player.append(items);
 
   /// Tries again to add what plays, where it is a song not yet added, as
   /// resuming it or seeking in it does; once, at a time.
@@ -999,21 +971,12 @@ class PlaybackController extends Notifier<PlaybackState> {
     RadioSeed seed, {
     required String title,
     QueueItem? first,
-    bool here = false,
-    String? startedBy,
-  }) => here
-      ? _localPlayer.startRadio(
-          seed,
-          title: title,
-          first: first,
-          startedBy: startedBy,
-        )
-      : _player.startRadio(seed, title: title, first: first);
+  }) => _player.startRadio(seed, title: title, first: first);
 
   /// Stops adding songs from the station. What it queued stays, unless
   /// [dropSongs]: then the songs it added that have not played go too.
-  Future<void> stopRadio({bool here = false, bool dropSongs = false}) =>
-      (here ? _localPlayer : _player).stopRadio(dropSongs: dropSongs);
+  Future<void> stopRadio({bool dropSongs = false}) =>
+      _player.stopRadio(dropSongs: dropSongs);
 
   /// Turns autoplay on or off, as the setting does. Off, the songs it
   /// added go with it; on, with nothing up next, they follow at once.
@@ -1035,37 +998,31 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   Future<void> togglePlaying() => state.playing ? pause() : resume();
 
-  Future<void> pause({bool here = false}) =>
-      (here ? _localPlayer : _player).pause();
+  Future<void> pause() => _player.pause();
 
-  /// Plays on, if there is anything to play. Another device that asked is
-  /// [startedBy].
+  /// Plays on, if there is anything to play.
   ///
   /// Without the server, a track that needs it is passed over for the next
   /// that this device has, or with none, waits for the server.
-  Future<void> resume({bool here = false, String? startedBy}) =>
-      here ? _localPlayer.resume(startedBy: startedBy) : _player.resume();
+  Future<void> resume() => _player.resume();
 
-  Future<void> next({bool here = false}) =>
-      (here ? _localPlayer : _player).next();
+  Future<void> next() => _player.next();
 
-  Future<void> previous({bool here = false}) =>
-      (here ? _localPlayer : _player).previous();
+  Future<void> previous() => _player.previous();
 
   /// Goes to the track before this one however far into this one it is:
   /// what swiping back to its cover does. [previous], the button, first
   /// starts this one again.
   Future<void> stepBack() => _player.stepBack();
 
-  Future<void> seek(Duration position, {bool here = false}) =>
-      (here ? _localPlayer : _player).seek(position);
+  Future<void> seek(Duration position) => _player.seek(position);
 
   // --- Another device ---------------------------------------------------------
   //
   // While the app controls another device, what is done to the player is
-  // asked of that device. What is done [here] is done to this device's own
-  // playback all the same: what another device asks, and what keeps this
-  // device's own music going as it plays on alongside.
+  // asked of that device (see [RemoteControl]). What another device asks,
+  // and what keeps this device's own music going as it plays on alongside,
+  // is done to this device's own playback all the same (see [LocalPlayer]).
 
   /// When [item] last began to play on this device, while the app has
   /// run; `null` for a song another device played, or one not played yet.

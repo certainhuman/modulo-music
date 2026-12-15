@@ -11,6 +11,7 @@ import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -252,7 +253,7 @@ void main() {
       expect(controller().localState.playing, isFalse);
       expect(asked, isEmpty);
 
-      await controller().resume(here: true);
+      await container.read(localPlayerProvider.notifier).resume();
       await settle();
       expect(controller().localState.error, isNull);
     });

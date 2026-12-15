@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/social/in_step.dart';
 import 'package:modulo/social/party.dart';
@@ -64,8 +65,8 @@ class PartyFollower {
   InStep get _inStep => _made ??= InStep(
     engine: _ref.read(playbackEngineProvider),
     clock: _ref.read(clockProvider),
-    seek: (to) => _controller.seek(to, here: true),
-    play: () => _controller.resume(here: true),
+    seek: (to) => _own.seek(to),
+    play: () => _own.resume(),
   );
 
   /// This device asked the host to change the queue, and made the change
@@ -82,6 +83,9 @@ class PartyFollower {
   }
 
   PlaybackController get _controller => _ref.read(playbackProvider.notifier);
+
+  /// This device's own playback, whichever device the app controls.
+  LocalPlayer get _own => _ref.read(localPlayerProvider.notifier);
 
   PartyState get _party => _ref.read(partyProvider);
 
@@ -177,12 +181,13 @@ class PartyFollower {
     final host = party.party?.host;
     if (!_keepsUp(party) || host == null) return;
     final controller = _controller;
+    final own = _own;
     final snapshot = host.state;
     final wanted = snapshot?.current;
     final local = controller.localState;
     if (snapshot == null || wanted == null) {
       await _inStep.stop();
-      if (local.playing) await controller.pause(here: true);
+      if (local.playing) await own.pause();
       return;
     }
     _judge(host);
@@ -222,7 +227,7 @@ class PartyFollower {
       return;
     } else if (sameQueue) {
       _inStep.changed();
-      await controller.jumpTo(snapshot.index, here: true);
+      await own.jumpTo(snapshot.index, askedElsewhere: true);
     } else if (local.index == snapshot.index &&
         local.current?.track.id == wanted.track.id &&
         await controller.adoptUpNext(snapshot.queue, snapshot.index)) {
@@ -244,7 +249,7 @@ class PartyFollower {
     }
     if (!_ref.mounted) return;
     if (controller.localState.repeat != snapshot.repeat) {
-      await controller.setRepeat(snapshot.repeat, here: true);
+      await own.setRepeat(snapshot.repeat);
     }
     final playing = controller.localState.playing;
     if (host.playing && !playing) {
@@ -253,9 +258,9 @@ class PartyFollower {
     }
     if (!host.playing) {
       await _inStep.stop();
-      if (playing) await controller.pause(here: true);
+      if (playing) await own.pause();
       final off = controller.localPosition - at;
-      if (off.abs() > drift) await controller.seek(at, here: true);
+      if (off.abs() > drift) await own.seek(at);
       return;
     }
     // Both play. Near the end of its track, each goes on to the next by
@@ -270,7 +275,7 @@ class PartyFollower {
     // engine last said it was.
     at = hostPosition(host, clock());
     if ((controller.localPosition - at).abs() > drift) {
-      await controller.seek(at, here: true);
+      await own.seek(at);
     }
   }
 

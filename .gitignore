@@ -12,3 +12,7 @@ Thumbs.db
 
 # Server data (database, later: audio files)
 /data/
+
+# The documentation site: its build and a local virtualenv
+/site/build/
+/site/.venv/

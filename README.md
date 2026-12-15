@@ -65,28 +65,21 @@ release](https://github.com/certainhuman/modulo-music/releases/latest):
 | iPhone and iPad | Through [SideStore](https://sidestore.io), from the source `https://github.com/certainhuman/modulo-music/releases/latest/download/sidestore.json` |
 | Web | Served by the server, at its own address |
 
-[Installing the apps](docs/install.md) has the steps for iOS and for the
-Mac's first launch.
+[Installing the apps](https://certainhuman.github.io/modulo-music/start/apps/)
+has the steps for iOS and for the Mac's first launch.
 
 To reach the server from outside your network, put HTTPS in front of it:
-[docker.md](docs/docker.md#behind-a-reverse-proxy) shows how, Cloudflare
-Tunnel included.
+[Reach it from outside](https://certainhuman.github.io/modulo-music/start/outside/)
+shows how, Cloudflare Tunnel included.
 
 What you fetch from YouTube, Soulseek or torrents is your responsibility:
 check that you're allowed to, for the music and where you live.
 
 ## Learn more
 
-- [Running the server in Docker](docs/docker.md): settings, upgrading,
-  backups, NAS setups.
-- [Running a server](docs/server.md): every setting, HTTPS without Docker,
-  the music folder, Administration.
-- [Where audio comes from](docs/sources.md): YouTube Music, Soulseek,
-  Prowlarr and qBittorrent, and upgrades.
-- [Accounts and privacy](docs/accounts.md): who can see what.
-- [What Modulo keeps](docs/persistence.md), and for how long.
-- [AGENTS.md](AGENTS.md): building, testing and working on the code, and
-  the rest of the docs.
+The [Modulo docs](https://certainhuman.github.io/modulo-music/) cover
+setting up a server, installing the apps, adding music, and everything
+Modulo does. Working on the code? Start with [AGENTS.md](AGENTS.md).
 
 ## License
 

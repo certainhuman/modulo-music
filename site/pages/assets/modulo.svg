@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Modulo's icon: the modulo sign, %, set italic, white on black.
+       tool/make_icons.py makes every platform's icon from this drawing.
+       It looks for two parts by id: the tile behind, and the mark on it,
+       which it also draws alone where a platform cuts its own shape or
+       wants a silhouette. Keep to paths and basic shapes in flat colors:
+       the script draws nothing else. -->
+  <rect id="tile" width="1024" height="1024" rx="232" fill="#0B0B0B"/>
+  <g id="mark" fill="#F2F2F2">
+    <circle cx="290" cy="288" r="96"/>
+    <path d="M580 192H724L444 832H300Z"/>
+    <circle cx="734" cy="736" r="96"/>
+  </g>
+</svg>

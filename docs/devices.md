@@ -7,46 +7,70 @@ devices of different accounts can listen together in step.
 
 Every device signed in as you tells the server what it plays, and hears what
 your other devices play. **Devices** is by the volume in the player bar, at
-the foot of the full player on a phone (and on the mini player while it
-controls another device), and in the account menu. The devices are part of the
+the foot of the full player on a phone (and on the mini player while the
+music is elsewhere), and in the account menu. The devices are part of the
 player, and nothing opens over it to show them: in a window they are a panel
 beside the page, like Up next and Lyrics, or the column of the full-screen
 player where the window is too narrow for the one beside the page; on a phone
 they show in the full player, in the cover's place, at its foot where a thumb
 reaches them, and the mini player's button opens the player on them. What is
-chosen happens with the list still there, which shows it happening.
+chosen happens with the devices still there, which shows it happening.
 
-Each device is a row: its name, and what it plays, with bars that move
-while it does. This device is first, then the others that are on, by name,
-then those that are off but have something to carry on with ("The Tourist ·
-2 hours ago"). At the end of a row is what tapping it does, and beside
-that, in a word or two, the other thing it offers, which says the rest
-when pointed at.
+They are a room: this device at the foot, and the others in an arc around
+it, by name, so that none moves as it goes out of touch or wakes. Each is a
+round with its icon and its name under it, and on its shoulder the cover of
+what it has (playing, paused, or last played), with bars over it while it
+plays. A word under the name says what else there is to say: "Moving
+here…", "Asleep", "Gone", "Can't reach it", or "Remote" under this device
+while it controls another. Past five others the arc becomes a grid, those
+playing first, then those ready, and those away folded into one row
+("Away · 3") that shows them when tapped; on a phone it runs upward from
+this device, those playing lowest. The device the player controls is joined
+to this one by a line whose dashes flow while it plays, and which breaks,
+in red, where it is out of touch.
 
-- **Move to it**: tapping a device moves the music to it, from where it is,
-  and the player becomes its remote. The music plays on where it was until it
-  has played for a second on the other device, and only then pauses there; the
-  other device starts at the very moment of the song heard where it was, and
-  keeps in step with it until then, so nothing is heard twice or missed. If it
-  never does, as on a phone that is asleep or a browser page not clicked since
-  it loaded, nothing stops, and a message says why. While it is on its way,
-  **Cancel** calls it off. Called off, it is paused where it was sent, and
-  again if it starts there late, as an older app can once it wakes.
-- **Control**: a device playing something of its own is only controlled
-  when tapped, and nothing stops, on either. **Move to it**, beside that,
-  is how to play over it on purpose. Paused music moves paused, and only
-  onto a device with nothing of its own; otherwise that device is
-  controlled.
-- **Bring here**, on this device, brings the music back from where it has
-  got to; **Switch back** leaves the music where it is.
-- **Play here**, on another device, plays on here with what that one has,
-  also one that is off. Listening on your phone, open Modulo on the
-  computer and carry on: while nothing plays on it, the computer's player
-  bar says what the phone is playing, under "Nothing playing", and that
-  shows the devices. A phone with nothing in its player has no mini
-  player; a card in its place shows what another device plays, or has
-  paused, and where, and leads to the devices, which its player, with
-  nothing in it, lists.
+- **Tap a device to control it.** The player becomes its remote. Tapping
+  this device stops controlling the other, leaving its music there. Tapped
+  again, the one controlled shows its volume under the room; one asleep or
+  gone says why it can't be controlled, or what it last played and when.
+- **Drag a cover from one device to another to move the music there**, from
+  where it is, this device included. The music plays on where it was until
+  it has played for a second on the other device, and only then pauses
+  there; the other device starts at the very moment of the song heard where
+  it was, and keeps in step with it until then, so nothing is heard twice or
+  missed. If it never does, as on a phone that is asleep or a browser page
+  not clicked since it loaded, nothing stops, and a message says why. While
+  it is on its way, an arc goes round the device it goes to, with a **×**
+  that calls it off. Called off, it is paused where it was sent, and again
+  if it starts there late, as an older app can once it wakes. A move takes
+  the whole queue, where it is and whether it plays, in place of what the
+  other device had.
+- **Right-click or hold a device for its menu**, which names what each
+  choice does: on another device, **Play "Song" here** (from where it
+  stopped, for one that is off), **Play "Song" on it** (or **on it
+  instead**, over what it plays), and **Control**, or **Stop controlling**
+  for the one controlled; on this one, **Play "Song" here** or, for music
+  paused there, **Bring "Song" here**, and **Stop controlling**; on one
+  that is off, **Remove until it's back**; and **Cancel moving** while
+  music is on its way.
+
+Under the room is what to do ("Click a device to control it, or drag a
+song onto it."; on a phone, "Tap a device to control it, or drag the song
+to it"), or, while another device is controlled, its volume, and "Music you
+play will play on studio-pc." while it has nothing to play. Without the
+server it says "Your other devices show up when the server is reachable.",
+and with no other device, "Sign in to Modulo on another device to see it
+here."
+
+**Dropping music on a device.** In a window, a song, several songs picked
+together, an album, a playlist or a shortcut can be picked up from the
+library, Search, Home or a collection. While it is dragged, the player bar
+holds where it can go, the devices among them, and the room's devices take
+it too. Dropped on a device, it plays there from its first song with
+audio, in place of what that device plays, and the player says so where it
+names what plays ("Started on studio-pc"), with **Undo**. With Shift held,
+it is added to the end of that device's queue instead. What the player has,
+dragged onto a device, moves there.
 
 While the app controls another device, the player shows what that device
 plays, at the moment heard there (its seek bar and time, the lyrics and the
@@ -54,26 +78,35 @@ visualizer all go by when that device said it was where), and everything
 in it acts there: play and pause, next and previous,
 seeking, the volume, the queue, shuffle and repeat. So does playing an
 album, a playlist, a song or radio, or putting something next. Each shows
-at once, and is put back, saying why, if the device cannot do it. Where
-the music is, the player says only with its **Devices** button, never in
-words of its own: lit while another device plays it, waiting while the
-music moves or the device is reconnecting or slow to answer, and broken
-off, in red, once it can't be reached. Pointed at, the button says it
-("Playing on studio-pc", "Moving to studio-pc…", "Waiting for
-studio-pc…"), and so it is told to assistive technology. The volume
-is the device's too, since a phone's volume buttons are for the phone: on
-a phone it is on the device's row in the list, as is the phone's own
-whenever that is not full, so that a phone turned down from another device
-can be turned back up.
+at once, and is put back, saying why, if the device cannot do it. The
+volume is the device's too, since a phone's volume buttons are for the
+phone: it is under the room, and so is this device's own when it is
+tapped there and not at full, so that a phone turned down from another
+device can be turned back up.
 
-If either device drops out, the app waits for it: "Reconnecting to
-studio-pc…", and after half a minute "Can't reach studio-pc", on the
-**Devices** button. Until you choose **Switch back** on this device in the
-list, or the app is started again, nothing meant for that device plays on
-this one instead.
+Where the music is, the player says in place of who made what plays, in
+the accent, and pressed, it shows the devices: "Playing on studio-pc",
+"Paused on studio-pc", "Controlling studio-pc" while it has nothing,
+"Moving to studio-pc…" or "Moving to this device…", "Waiting for
+studio-pc…" while it is slow to answer, and "Started from Galaxy S24" when
+another device started what plays here. In the player bar, with nothing
+playing here, it says what another device plays ("Galaxy S24 is playing
+Lucky"), and leads to the devices to carry on with it. A phone with nothing
+in its player has no mini player; a card in its place shows what another
+device plays, or has paused ("Paused on Galaxy S24: Lucky"), and leads to
+the devices. The **Devices** button says it too: in a window it becomes the
+name of the device the music plays on, in the accent, going round while the
+music moves; on a phone, where there is no room for a name, the button is
+lit and marked at its corner. Pointed at, it says it in words, and so it is
+told to assistive technology; with the music here, it names the other
+devices playing, and how many more are ready or away.
 
-A device being controlled says who by, in passing: "Galaxy S24 started playing
-here". What another device asks of it is done there without changing which
+If the device controlled drops out, the app waits for it: "Reconnecting to
+studio-pc…", and after half a minute "Can't reach studio-pc", in red, with
+**Stop controlling** beside it. Until you stop controlling it, or the app is
+started again, nothing meant for that device plays on this one instead.
+
+What another device asks of this one is done here without changing which
 device its own player controls, except that music starting on it brings its
 player back, saying so.
 
@@ -90,18 +123,19 @@ Some limits:
 - On Android, music can move to a phone with its screen off or another
   app in front while Modulo has music of its own there, paused or
   playing, which its notification keeps going. With none, Android puts
-  Modulo to sleep soon after it leaves the screen, and the list says so,
+  Modulo to sleep soon after it leaves the screen, and the room says so,
   as for a phone's browser below: keeping it awake would take a
   notification of its own, always there. Swiped away from the recent
   apps, it stops, and the phone shows as offline a minute or so later. A
   command that reaches a phone more than 15 seconds late, as it wakes, is
   not done; a long queue on a slow connection is allowed longer.
 - A phone's browser puts Modulo to sleep once it is out of sight, and
-  nothing can keep it awake. The list says so ("Asleep · open Modulo on
-  it"), and sends it nothing it could not start until it is opened again;
-  what it had can still play here. An app on a computer plays minimized
-  as it does in sight, and so does a browser tab in the background once
-  it has been clicked since it loaded.
+  nothing can keep it awake. The room says so ("Asleep", and tapped,
+  "Asleep: open Modulo on it to play there"), and sends it nothing it
+  could not start until it is opened again; what it had can still play
+  here. An app on a computer plays minimized as it does in sight, and so
+  does a browser tab in the background once it has been clicked since it
+  loaded.
 - Of a very long queue, devices tell each other of the part around what
   plays, up to 2000 tracks or about 900 KB, and moving it moves that part.
 - Devices with older versions of the app work with newer ones, without
@@ -109,13 +143,13 @@ Some limits:
   what it says it plays. With an older server, commands are not dated, so
   late ones are done.
 
-This needs the server. Offline, the list shows only this device and
+This needs the server. Offline, the room shows only this device and
 whichever it was controlling, and nothing is tried until the server is
 back. The server keeps what each device last played, even through a
 restart, until the device signs out. A device that is off, such as an old
-one signed in again under another name, can be taken off the list with the
-**×** at the end of its row. It stays signed in, and is listed again once
-it connects.
+one signed in again under another name, can be taken out of the room with
+**Remove until it's back** in its menu. It stays signed in, and is back
+once it connects.
 
 ## Listen parties
 
@@ -133,9 +167,11 @@ says whose party it is.
 **Start** makes this device the host of a party with a code of six
 letters and digits, shown in two threes ("K7Q 4MD") with a button that
 copies it. Whoever is given the code types it in under **Listen
-together**, in either case, and joins. In place, the host chooses who
-besides them may change the music (**Only me**, **Add songs** or
-**Everyone**), and sees who listens, and whose device is away. **End**
+together**, in either case, and joins. In place, under **Everyone can**,
+the host chooses what those listening may do: **Listen** ("Only you change
+the music"), **Add songs** ("They can add to the queue") or **Control**
+("They can skip, pause and change the queue"), and sees who listens, and
+whose device is away. **End**
 ends it for everyone, and while anyone listens it asks to be pressed
 again ("End for 2?").
 
@@ -162,13 +198,13 @@ what plays. Someone coming lights up the host's button
 for a moment, and is counted on it.
 
 What a listener does to the player goes to the host's device as far as
-the host allows. With **Only me**, nothing does: previous, next, shuffle,
+the host allows. With **Listen**, nothing does: previous, next, shuffle,
 repeat and the seek bar look it, and pressing one lights up the party's
 button for a moment, which says "sam controls the music". Pausing pauses
 only this device, which sits the party out until played again, when it
 catches up; meanwhile the button is not lit, and the party's panel says
 so. With **Add songs**, Play next and Add to queue go to the host too.
-With **Everyone**, everything does but the volume, which is always each
+With **Control**, everything does but the volume, which is always each
 device's own. **Leave** stops following; what plays plays on. Joining on
 another of your devices moves you there.
 
@@ -194,11 +230,12 @@ from a page of this server.
 - **Clocks.** `clock {t}` is answered `clock {t, now, now_us}`, to compare
   clocks, `now_us` being `now` to the microsecond.
 - **Starting and joining a party.** A device starts one with
-  `party_start {mode}` (`host`, `add` or `everyone`: who besides the host
-  may change the music), and as its host sends `party_mode {mode}` and
-  `party_end`. Any device on the server joins one with `party_join {code}`
-  (its six letters and digits, in either case, spaces and dashes left out)
-  and leaves with `party_leave`. The welcome carries the device's `party`.
+  `party_start {mode}` (`host`, `add` or `everyone`, which the app calls
+  Listen, Add songs and Control: what those listening may do), and as its
+  host sends `party_mode {mode}` and `party_end`. Any device on the server
+  joins one with `party_join {code}` (its six letters and digits, in either
+  case, spaces and dashes left out) and leaves with `party_leave`. The
+  welcome carries the device's `party`.
 - **What the server sends.** `party` (the party: its `code`, host, mode,
   those listening as `people`, and what the host plays) to the host and
   those listening whenever it changes; `party_state` to those listening

@@ -1,7 +1,9 @@
 # Working on Modulo
 
-For developers and coding agents. [README.md](README.md) is for people who
-use Modulo; how each part behaves, in detail, is in [docs/](#reference).
+For developers and coding agents. [README.md](README.md) and the
+[docs site](https://certainhuman.github.io/modulo-music/) (from
+[site/](#the-docs-site)) are for people who use Modulo; how each part
+behaves, in detail, is in [docs/](#reference).
 
 ## Layout
 
@@ -17,6 +19,7 @@ use Modulo; how each part behaves, in detail, is in [docs/](#reference).
 | `.github/workflows/release.yml` | Tests, builds and publishes a release. |
 | `Dockerfile`, `compose.yaml` | The server's image, with yt-dlp, ffmpeg and the web app. |
 | `docs` | Reference, listed below. |
+| `site` | The docs site for people using Modulo, built with Zensical. |
 | `fixtures` | Audio files for tests. |
 | `tool` | Scripts for working on Modulo, such as cleaning old build cache. |
 
@@ -117,7 +120,9 @@ platform by hand is in [platform-checks.md](docs/platform-checks.md).
   actions low, within the thumb's reach; a setting shows its effect in view.
 - **Docs follow behavior.** When behavior changes, change the topic file in
   `docs/` that describes it, and [api.md](docs/api.md) for the API. Plain
-  words, no filler. The README stays short and for users.
+  words, no filler. The README stays short and for users. Change the
+  [docs site](#the-docs-site)'s page too where what someone sees or sets
+  up changes.
 - **Commits:** a subject that says, as a plain imperative sentence, what
   changes for the person using Modulo ("Wait on the song when no sound
   output opens, rather than skip the queue"), no prefix; a body that says
@@ -129,13 +134,37 @@ platform by hand is in [platform-checks.md](docs/platform-checks.md).
 - **Release logs are public.** Keep personal names, paths and machine
   details out of CI output and the docs.
 
+## The docs site
+
+`site/` is the [docs site](https://certainhuman.github.io/modulo-music/),
+written for people setting up and using Modulo rather than for developers:
+`zensical.toml`, the pages in `site/pages/`, and the pinned
+[Zensical](https://zensical.org) in `site/requirements.txt` (Python 3.11 or
+newer). To preview it, from `site/`:
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt   # .venv\Scripts\pip on Windows
+.venv/bin/zensical serve                    # http://localhost:8000
+```
+
+`zensical build --strict` builds it into `site/build/` and fails on a link to
+a page or an anchor that does not exist. Pictures are in `site/pages/images/`:
+draw new ones from a widget test with the fake server and a made-up band,
+never real covers or lyrics.
+
+`.github/workflows/site.yml` builds and publishes it to GitHub Pages on every
+push to `master` that touches `site/`, and when run by hand. It is skipped
+while the repository is private. Once it is public, set **Settings → Pages →
+Source** to **GitHub Actions**, once, then run the workflow.
+
 ## Releasing
 
 [releasing.md](docs/releasing.md): set the version in the workspace's
-`Cargo.toml` and the image tag in `compose.yaml` and
-[docker.md](docs/docker.md), commit, and push a `vX.Y.Z` tag. The workflow
-builds on two self-hosted runners on the release PC and, while the
-repository is public, on GitHub's macOS runners.
+`Cargo.toml` and the image tag in `compose.yaml`, [docker.md](docs/docker.md)
+and the site's [server page](site/pages/start/server.md), commit, and push a
+`vX.Y.Z` tag. The workflow builds on two self-hosted runners on the release
+PC and, while the repository is public, on GitHub's macOS runners.
 
 ## Reference
 

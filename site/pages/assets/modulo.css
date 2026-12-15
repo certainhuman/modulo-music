@@ -1,0 +1,47 @@
+/* Modulo's colors: the app's near-black and its sky-blue accent
+   (app/lib/theme/tokens.dart). On white the accent is darkened, so that
+   links read. */
+
+:root > * {
+  --md-primary-fg-color: #0b0b0b;
+  --md-primary-fg-color--light: #232323;
+  --md-primary-fg-color--dark: #000000;
+  --md-primary-bg-color: #f2f2f2;
+  --md-primary-bg-color--light: #b3b3b3;
+  --md-accent-fg-color: #0a6fa8;
+  --md-accent-fg-color--transparent: #0a6fa81a;
+  --md-typeset-a-color: #0a6fa8;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 0;
+  --md-default-bg-color: #121212;
+  --md-default-bg-color--light: #121212b3;
+  --md-default-bg-color--lighter: #1212124d;
+  --md-default-bg-color--lightest: #1212121a;
+  --md-code-bg-color: #1a1a1a;
+  --md-footer-bg-color: #0b0b0b;
+  --md-footer-bg-color--dark: #000000;
+  --md-accent-fg-color: #5cc8ff;
+  --md-accent-fg-color--transparent: #5cc8ff1a;
+  --md-typeset-a-color: #5cc8ff;
+}
+
+/* Screenshots: rounded, a little apart. */
+.md-typeset img.shot {
+  border-radius: 8px;
+}
+
+.md-typeset .shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  align-items: flex-start;
+}
+
+.md-typeset .shots img {
+  border-radius: 8px;
+  max-height: 26rem;
+  width: auto;
+  max-width: 100%;
+}

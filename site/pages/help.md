@@ -36,7 +36,8 @@
 
     **Administration** → **Needs attention** says when yt-dlp is missing or
     YouTube Music is turning the server away for a while. If yt-dlp says it
-    needs a JavaScript runtime, rebuild the image with Deno:
+    needs a JavaScript runtime, [build the image
+    yourself](start/server.md#build-it-yourself) with Deno:
 
     ```bash
     docker compose build --build-arg DENO=on && docker compose up -d

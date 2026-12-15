@@ -14,7 +14,7 @@ Read by the `compose.yaml` that comes with Modulo:
 | `MODULO_MUSIC_MODE` | `rw` | `ro` mounts it read-only, so Modulo never writes there. |
 | `MODULO_PORT` | `4650` | The port on this machine. |
 | `MODULO_UID`, `MODULO_GID` | `1000` | The user and group the server runs as. Use the owner of your folders: `568` on TrueNAS. |
-| `MODULO_IMAGE` | `modulo-server:<version>` | The image to run. |
+| `MODULO_IMAGE` | `ghcr.io/certainhuman/modulo-music:<version>` | The image to run. `modulo-server:local` to [build it yourself](../start/server.md#build-it-yourself). |
 
 ## For the server
 

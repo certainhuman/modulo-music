@@ -48,8 +48,9 @@ playing or fetching with an error from yt-dlp, update it:
 docker compose exec server yt-dlp -U
 ```
 
-That lasts until the container is replaced. To keep it, rebuild or load a
-newer image: each build takes the latest yt-dlp.
+That lasts until the container is replaced. To keep it, move to a newer
+image, a new release's or one you build: each build takes the latest
+yt-dlp.
 In **Administration** → **Audio sources**, YouTube Music's **Check** says
 which version the server has.
 

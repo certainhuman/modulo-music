@@ -2,7 +2,18 @@
 
 The repository's `Dockerfile` builds an image of the server with everything
 it runs beside it, and `compose.yaml` runs that image with its data kept in a
-volume and your music folder mounted.
+volume and your music folder mounted. Each release publishes the image on
+GitHub's container registry, for x86-64 machines:
+
+```text
+ghcr.io/certainhuman/modulo-music:0.15.0   # one release
+ghcr.io/certainhuman/modulo-music:0.15     # the latest 0.15.x
+ghcr.io/certainhuman/modulo-music:latest   # the latest release
+```
+
+It is the same image as the release's `modulo-server-<version>.tar.gz`
+(see Running it without the registry). On another kind of machine, such as
+ARM, build it (see Building it yourself).
 
 The image holds:
 
@@ -44,13 +55,19 @@ Without `MODULO_MUSIC_FOLDER`, the music is read from `./music`, which Docker
 creates, empty, if it is not there. Then, from the repository's root:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
-This builds the image, `modulo-server:0.15.0`, which takes a few minutes the
-first time, and starts the server. **Create the administrator account at
-once**, from the app pointed at `http://<this machine>:4650`: until an
-account exists, anyone who can reach the server can claim it.
+This downloads the image, `ghcr.io/certainhuman/modulo-music:0.15.0`, and
+starts the server. **Create the administrator account at once**, from the
+app pointed at `http://<this machine>:4650`: until an account exists,
+anyone who can reach the server can claim it.
+
+`compose.yaml` names the image at the checkout's own version, with
+`pull_policy: missing`: Docker downloads it only when it doesn't have it.
+If the download fails, as on a checkout whose version isn't released yet,
+Compose builds the image from the checkout instead, which takes a few
+minutes the first time.
 
 `docker compose logs -f` follows the server's log; `docker compose ps` shows
 whether it is healthy. After changing `.env` or `compose.yaml`,
@@ -64,7 +81,7 @@ Every variable `compose.yaml` reads:
 | `MODULO_MUSIC_MODE` | `rw` | How it is mounted: `rw`, so that the server can save fetched tracks into it, or `ro` to have it only ever read. |
 | `MODULO_UID`, `MODULO_GID` | `1000` | The user and group the server runs as. See Running as another user. |
 | `MODULO_PORT` | `4650` | The port on this machine. |
-| `MODULO_IMAGE` | `modulo-server:0.15.0` | The image's name and tag. See Running it where it was not built. |
+| `MODULO_IMAGE` | `ghcr.io/certainhuman/modulo-music:0.15.0` | The image to run. See Building it yourself. |
 | `MODULO_CONTACT` | none | Passed on to the server. See Environment. |
 | `MODULO_PUBLIC_URL` | none | Passed on to the server: the address share links are made with. See Environment. |
 | `MODULO_TRUSTED_PROXIES` | none | Passed on to the server. See Behind a reverse proxy. |
@@ -74,7 +91,6 @@ Only the last three reach the server; the others are for Compose.
 ## Without Compose
 
 ```bash
-docker build -t modulo-server:0.15.0 .
 docker volume create modulo-data
 docker run -d --name modulo --restart unless-stopped \
   -p 4650:4650 \
@@ -82,7 +98,7 @@ docker run -d --name modulo --restart unless-stopped \
   -v /srv/music:/music \
   -e MODULO_CONTACT=you@example.org \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  modulo-server:0.15.0
+  ghcr.io/certainhuman/modulo-music:0.15.0
 ```
 
 Add `--user 568:568` to run as another user.
@@ -184,61 +200,79 @@ worth setting:
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose up -d
 ```
 
-The image is rebuilt from the new code, and the container is replaced by
-one from the new image, with the same volume. The server brings the database
-up to date by itself when it starts. Back up `/data` first (see Backing up)
-if you want to be able to go back: a database moved forward cannot be opened
-by an older server.
+The new `compose.yaml` names the new version's image, which Compose
+downloads, and the container is replaced by one from it, with the same
+volume. The server brings the database up to date by itself when it starts.
+Back up `/data` first (see Backing up) if you want to be able to go back: a
+database moved forward cannot be opened by an older server.
 
-Rebuilding also brings yt-dlp up to date (see below). After a rebuild,
-`docker image prune` removes the images it left unused.
+With a Compose file of your own, change the version in `image:` and run
+`docker compose up -d`. A file that names `:latest` or `:0.15` instead is
+brought up to date with `docker compose pull && docker compose up -d`; when
+it says `pull_policy: missing`, as `compose.yaml` does, `docker compose
+pull` skips an image it already has, and `docker compose pull --policy
+always` is needed.
 
-## Running it where it was not built
+A new image also brings the yt-dlp release that was current when it was
+built (see below). `docker image prune` removes the images left unused.
 
-The image is never pulled from a registry: `compose.yaml` names it
-`modulo-server:0.15.0`, after the server's version, and says
-`pull_policy: never`. To run it on a machine that is not to build it, such
-as a NAS with little memory to spare for a Rust build, build it here and
-carry it over:
+## Building it yourself
+
+The published image is for x86-64. To run the server on another kind of
+machine, such as ARM, or with changes of your own, build the image from the
+checkout, under a name of its own so that it isn't taken for the published
+one. In `.env`:
+
+```bash
+MODULO_IMAGE=modulo-server:local
+```
+
+Then `docker compose up -d --build` builds it, which takes a few minutes
+the first time (see Building), and starts the server. After `git pull`, the
+same command builds the new version. Rebuilding also brings yt-dlp up to
+date (see below).
+
+## Running it without the registry
+
+For a machine that can't reach ghcr.io, each release also has the image as
+an archive that `docker load` takes, `modulo-server-<version>.tar.gz`,
+about 90 MB:
+
+```bash
+docker load -i modulo-server-0.15.0.tar.gz
+```
+
+It loads as `modulo-server:0.15.0`. Name that in `MODULO_IMAGE`, or in
+`image:` in a Compose file of your own, and Compose runs it without
+downloading anything.
+
+An image built here can be carried over the same way, such as to a NAS
+with little memory to spare for a Rust build. Build on a machine of the
+same kind as the one it runs on (both x86-64, or both ARM), or add
+`--platform linux/amd64` (or `linux/arm64`) to `docker build`. Where the
+user on the other machine can run `docker` without a password:
 
 ```bash
 docker compose build
-docker save modulo-server:0.15.0 | gzip > modulo-server-0.15.0.tar.gz
-scp modulo-server-0.15.0.tar.gz admin@nas:/tmp/
-ssh -t admin@nas sudo docker load -i /tmp/modulo-server-0.15.0.tar.gz
+docker save modulo-server:local | gzip | ssh nas docker load
 ```
 
-The archive is about 90 MB. Where the user on the other machine can run
-`docker` without a password, one line does it:
-`docker save modulo-server:0.15.0 | gzip | ssh nas docker load`. Build on a
-machine of the same kind as the one it runs on (both x86-64, or both ARM),
-or add `--platform linux/amd64` (or `linux/arm64`) to `docker build`.
-
-There, run it with a Compose file that has no `build:` section, such as the
-TrueNAS one below. With `pull_policy: never`, a missing image is an error
-rather than a download from Docker Hub.
-
-**Updating** is the same again: build, save, load, then have the container
-recreated from the newly loaded image of the same name: `docker compose up
--d`, or on TrueNAS, edit the app and save it. Restarting the container
-alone keeps the image it was created from. To keep the previous
-image to go back to, give each build its own tag, such as
-`MODULO_IMAGE=modulo-server:0.15.0-20261118 docker compose build`, and name
-that tag on the other machine.
+**Updating** is the same again: load the new image, name it in `image:` if
+its name changed, and have the container recreated from it: `docker
+compose up -d`, or on TrueNAS, edit the app and save it. Restarting the
+container alone keeps the image it was created from.
 
 ### On TrueNAS SCALE
 
-As a custom app installed with Install via YAML, once the image is loaded as
-above:
+As a custom app installed with Install via YAML:
 
 ```yaml
 services:
   server:
-    image: modulo-server:0.15.0
-    pull_policy: never
+    image: ghcr.io/certainhuman/modulo-music:0.15.0
     restart: unless-stopped
     user: "568:568"
     ports:
@@ -260,6 +294,7 @@ services:
 - The image's health check needs nothing here; TrueNAS shows it.
 - `/mnt/tank/apps/modulo/data` is everything the server knows: snapshot or
   back up that dataset.
+- To upgrade, edit the app, change the version in `image:`, and save.
 
 ## Keeping yt-dlp current
 
@@ -279,11 +314,12 @@ ways:
   change to the app's settings; a restart keeps it. When a fix is only in
   yt-dlp's nightly builds so far, `yt-dlp --update-to nightly` takes the
   latest of those.
-- **Rebuild the image** (`docker compose up -d --build`, or build and carry
-  it over as above). The image takes the latest yt-dlp release whenever it is
-  built: Docker checks the download for a newer one on every build, so a
-  rebuild is quick when only yt-dlp has changed, and nothing needs clearing.
-  This is the lasting way.
+- **A new image**: the next release's, or one you build (see Building it
+  yourself; `docker compose up -d --build`, or build and carry it over as
+  above). The image takes the latest yt-dlp release whenever it is built:
+  Docker checks the download for a newer one on every build, so a rebuild is
+  quick when only yt-dlp has changed, and nothing needs clearing. This is
+  the lasting way.
 
 In the app's Administration, the YouTube Music source's Check button has the
 server run yt-dlp and say which version it found.
@@ -307,8 +343,9 @@ with it.
 yt-dlp recommends a JavaScript runtime for YouTube, and looks for Deno.
 Without one it still finds YouTube's audio today, but warns that this is
 deprecated and that some formats may be missing. Deno adds about 90 MB to
-the image (45 MB compressed), so it is left out unless asked for with the
-build argument `DENO=on`:
+the image (45 MB compressed), so it is left out of the published image and
+of your own builds unless asked for with the build argument `DENO=on`. With
+an image of your own (see Building it yourself):
 
 ```bash
 docker compose build --build-arg DENO=on && docker compose up -d
@@ -427,14 +464,16 @@ within seconds.
   `CARGO_CHEF_VERSION`.
 - **The image's tag** follows the server's version in `Cargo.toml`
   (`0.15.0`). When that changes, change the default of `MODULO_IMAGE` in
-  `compose.yaml` to match.
+  `compose.yaml` to match, and the other places
+  [releasing.md](releasing.md#cutting-a-release) lists.
 - **A newer ffmpeg.** Download the release and its signature from
   <https://ffmpeg.org/download.html>, check the signature against FFmpeg's
   release key (fingerprint `FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676
   58D8`), and change `FFMPEG_VERSION` and `FFMPEG_SHA256` in the
   `Dockerfile` to the release and its SHA-256.
 - **Platforms.** The image builds for `linux/amd64`, and the `Dockerfile`
-  also picks the arm64 builds of yt-dlp and Deno for `linux/arm64`.
+  also picks the arm64 builds of yt-dlp and Deno for `linux/arm64`. Releases
+  publish the `linux/amd64` image only.
 
 How long a build takes, measured on a 16-core machine:
 

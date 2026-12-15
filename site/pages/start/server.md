@@ -15,11 +15,12 @@ Get Modulo's code, say where your music is, and start it:
 git clone https://github.com/certainhuman/modulo-music.git
 cd modulo-music
 echo "MODULO_MUSIC_FOLDER=/path/to/your/music" > .env
-docker compose up -d --build
+docker compose up -d
 ```
 
-The first build takes a few minutes. Then the server is at
-`http://<this machine>:4650`.
+Docker downloads the server's image, about 90 MB, and starts it. Then the
+server is at `http://<this machine>:4650`. The image runs on x86-64
+machines; on ARM, [build it yourself](#build-it-yourself).
 
 !!! warning "Create your account right away"
     Until the first account exists, anyone who can reach the server can
@@ -56,24 +57,15 @@ docker compose ps        # is it running and healthy?
 docker compose stop      # stop it
 ```
 
-## From a release, without building
+## With your own Compose file
 
-Each [release](https://github.com/certainhuman/modulo-music/releases/latest)
-has the server's image ready to load: `modulo-server-<version>.tar.gz`. It
-runs on x86-64 machines. Use it where building would be slow, such as on a
-NAS.
-
-```bash
-docker load -i modulo-server-<version>.tar.gz
-```
-
-Then run it with this `compose.yaml`, with your own folders and version:
+You don't need Modulo's code to run it. Put this in a `compose.yaml` of
+your own, with your own folders:
 
 ```yaml
 services:
   server:
-    image: modulo-server:0.15.0
-    pull_policy: never
+    image: ghcr.io/certainhuman/modulo-music:0.15.0
     restart: unless-stopped
     user: "1000:1000"
     ports:
@@ -95,35 +87,32 @@ docker compose up -d
   pictures. Create the folder first, owned by the user in `user:`.
 - `/music` is your music folder. The server needs to read it, and write to
   it only if `MODULO_SAVE_TO_MUSIC_DIR` is `on`.
-
-The image is never downloaded from Docker Hub: Modulo isn't published
-there. If Docker says the image is missing, load it first.
+- `0.15.0` is the version. `ghcr.io/certainhuman/modulo-music:latest` is
+  always the newest release instead; [Upgrading](../server/upgrading.md)
+  says how each moves on.
 
 ## On TrueNAS
 
-1. Copy `modulo-server-<version>.tar.gz` from a release onto the NAS, and
-   load it in TrueNAS's shell: `sudo docker load -i modulo-server-<version>.tar.gz`.
-2. Under **Apps**, choose **Discover Apps** → **⋮** → **Install via YAML**,
-   and paste:
+Under **Apps**, choose **Discover Apps** → **⋮** → **Install via YAML**,
+and paste:
 
-    ```yaml
-    services:
-      server:
-        image: modulo-server:0.15.0
-        pull_policy: never
-        restart: unless-stopped
-        user: "568:568"
-        ports:
-          - "4650:4650"
-        environment:
-          MODULO_CONTACT: you@example.org
-          MODULO_SAVE_TO_MUSIC_DIR: "on"
-        volumes:
-          - /mnt/tank/apps/modulo/data:/data
-          - /mnt/tank/media/music:/music:rw
-        cap_drop: [ALL]
-        security_opt: [no-new-privileges:true]
-    ```
+```yaml
+services:
+  server:
+    image: ghcr.io/certainhuman/modulo-music:0.15.0
+    restart: unless-stopped
+    user: "568:568"
+    ports:
+      - "4650:4650"
+    environment:
+      MODULO_CONTACT: you@example.org
+      MODULO_SAVE_TO_MUSIC_DIR: "on"
+    volumes:
+      - /mnt/tank/apps/modulo/data:/data
+      - /mnt/tank/media/music:/music:rw
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+```
 
 - Change both paths to datasets of yours, and create them first, owned by
   `apps` (568:568). A folder Docker creates belongs to root, and Modulo
@@ -135,21 +124,44 @@ there. If Docker says the image is missing, load it first.
 Any NAS that runs Docker containers, such as Synology's Container Manager,
 Unraid or OpenMediaVault, runs Modulo the same way:
 
-1. Load the image from a release (on an x86-64 NAS), or build it on a
-   computer of the same kind and carry it over:
-
-    ```bash
-    docker compose build
-    docker save modulo-server:0.15.0 | gzip > modulo-server.tar.gz
-    ```
-
-    Then `docker load -i modulo-server.tar.gz` on the NAS. Building on the
-    NAS itself works too, but takes a lot of its memory.
-
-2. Run it with the `compose.yaml` above, pointing `/data` and `/music` at
+1. Run it with the `compose.yaml` above, pointing `/data` and `/music` at
    folders on the NAS.
-3. Run it as the user that owns those folders (`user:`), or make the
+2. Run it as the user that owns those folders (`user:`), or make the
    folders writable by `1000:1000`.
+
+On an ARM NAS, build the image on a computer of the same kind and carry it
+over, as below. Building on the NAS itself works too, but takes a lot of
+its memory.
+
+## Build it yourself
+
+The published image is for x86-64. On ARM, such as a Raspberry Pi, or to
+run changes of your own, build it from the code. Give it a name of its own
+in `.env`:
+
+```bash
+MODULO_IMAGE=modulo-server:local
+```
+
+Then build it and start it. The first build takes a few minutes:
+
+```bash
+docker compose up -d --build
+```
+
+To carry it to another machine, save it to a file, copy that over, and
+load it there with `docker load -i modulo-server.tar.gz`. Name
+`modulo-server:local` in `image:` there.
+
+```bash
+docker compose build
+docker save modulo-server:local | gzip > modulo-server.tar.gz
+```
+
+!!! tip "No internet on the server?"
+    Each [release](https://github.com/certainhuman/modulo-music/releases/latest)
+    also has the image as a file, `modulo-server-<version>.tar.gz`. Load it
+    with `docker load -i`, and name `modulo-server:<version>` in `image:`.
 
 !!! tip "Running out of room on `/data`?"
     Songs you stream but don't save are kept for a while, up to 20 GB by

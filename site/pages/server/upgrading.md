@@ -8,33 +8,44 @@ versions work together: an older app does without what's new.
     can't open it afterward. [Back up](backups.md) `/data` if you might
     want to go back.
 
-## Built with Docker Compose
+## With Modulo's compose.yaml
 
 From the folder you cloned:
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose up -d
 ```
 
-The container is replaced by one from the new image, with the same data.
-`docker image prune` removes the old image afterward.
+The new `compose.yaml` names the new version, which Docker downloads, and
+the container is replaced by one from the new image, with the same data.
+If you [build it yourself](../start/server.md#build-it-yourself), run
+`docker compose up -d --build` instead. `docker image prune` removes the
+old image afterward.
 
-## From a release
+## With your own Compose file
 
-1. Download `modulo-server-<version>.tar.gz` from the
-   [latest release](https://github.com/certainhuman/modulo-music/releases/latest),
-   and load it:
-
-    ```bash
-    docker load -i modulo-server-<version>.tar.gz
-    ```
-
-2. Change `image:` in your Compose file to `modulo-server:<version>`.
-3. Recreate the container: `docker compose up -d`, or on TrueNAS, edit the
+1. Change the version at the end of `image:` to the new one. The
+   [releases](https://github.com/certainhuman/modulo-music/releases) list
+   them.
+2. Recreate the container: `docker compose up -d`, or on TrueNAS, edit the
    app and save it.
 
+With `ghcr.io/certainhuman/modulo-music:latest` instead, download the
+newest and recreate the container:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
 Restarting the container alone keeps the old image.
+
+## From a release file
+
+If you loaded `modulo-server-<version>.tar.gz` from a release, load the new
+one, change `image:` to `modulo-server:<version>`, and recreate the
+container as above.
 
 ## The apps
 

@@ -1,10 +1,10 @@
 # The Modulo server with Docker Compose. From this folder:
 #
-#   docker compose up -d --build
+#   docker compose up -d
 #
-# builds the image and starts the server on port 4650. docs/docker.md says
-# what each setting does, how to upgrade, and how to run the image on a
-# machine that cannot build it, such as a NAS.
+# downloads the server's image, the one each release publishes on ghcr.io,
+# and starts the server on port 4650. docs/docker.md says what each setting
+# does, how to upgrade, and how to build the image yourself.
 #
 # Settings marked "compose" are read by Docker Compose from the environment or
 # from a .env file beside this one; the defaults below apply when unset.
@@ -13,12 +13,15 @@ name: modulo
 
 services:
   server:
-    # compose: MODULO_IMAGE. The image's name here; by default the server's
-    # version, as in Cargo.toml. It is never pulled from a registry: it is
-    # built from this checkout (build: below), or loaded with `docker load`.
-    # Without the build: section, this file runs a loaded image as it is.
-    image: ${MODULO_IMAGE:-modulo-server:0.15.0}
-    pull_policy: never
+    # compose: MODULO_IMAGE. By default the release's image at this
+    # checkout's version, as in Cargo.toml, for x86-64 machines. It is
+    # downloaded when missing, so a new version after `git pull` is
+    # downloaded by `docker compose up -d`. If it can't be, Docker builds it
+    # from this checkout instead (build: below). To build your own, such as
+    # on an ARM machine, name it something else, as MODULO_IMAGE=modulo-server:local,
+    # and run `docker compose up -d --build`.
+    image: ${MODULO_IMAGE:-ghcr.io/certainhuman/modulo-music:0.15.0}
+    pull_policy: missing
     build:
       context: .
       # args:

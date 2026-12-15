@@ -161,10 +161,12 @@ Source** to **GitHub Actions**, once, then run the workflow.
 ## Releasing
 
 [releasing.md](docs/releasing.md): set the version in the workspace's
-`Cargo.toml` and the image tag in `compose.yaml`, [docker.md](docs/docker.md)
-and the site's [server page](site/pages/start/server.md), commit, and push a
-`vX.Y.Z` tag. The workflow builds on two self-hosted runners on the release
-PC and, while the repository is public, on GitHub's macOS runners.
+`Cargo.toml` (and `Cargo.lock`) and the image's version in `compose.yaml`,
+[docker.md](docs/docker.md) and the site's
+[server page](site/pages/start/server.md), commit, and push a `vX.Y.Z` tag.
+The workflow builds on two self-hosted runners on the release PC. While the
+repository is public, it also builds the Apple apps on GitHub's macOS
+runners and pushes the server image to `ghcr.io/certainhuman/modulo-music`.
 
 ## Reference
 

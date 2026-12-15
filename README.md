@@ -39,15 +39,18 @@ or search for what you don't have and play it at once.
 
 ## Quick start
 
-Run the server with Docker Compose, which builds an image with yt-dlp,
-ffmpeg and the web app inside:
+Run the server with Docker Compose, which downloads its image, with yt-dlp,
+ffmpeg and the web app inside, from `ghcr.io/certainhuman/modulo-music`:
 
 ```bash
 git clone https://github.com/certainhuman/modulo-music.git
 cd modulo-music
 echo "MODULO_MUSIC_FOLDER=/path/to/your/music" > .env
-docker compose up -d --build
+docker compose up -d
 ```
+
+The image is for x86-64; on ARM, [build it
+yourself](https://certainhuman.github.io/modulo-music/start/server/#build-it-yourself).
 
 Then open `http://<your server>:4650` in a browser or an app, and **create
 the first account right away**: it becomes the administrator, and until it

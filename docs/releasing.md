@@ -5,7 +5,7 @@ one tag:
 
 | File | What |
 |---|---|
-| `modulo-server-<version>.tar.gz` | The server's Docker image, with the web app, as `docker save` writes it. Load it with `docker load`; see docs/docker.md. |
+| `modulo-server-<version>.tar.gz` | The server's Docker image, with the web app, as `docker save` writes it. Load it with `docker load`; see docs/docker.md. The same image is pushed to ghcr.io (see "The server image on ghcr.io" below). |
 | `Modulo-<version>-android-arm64.apk` | The Android app, for phones of the last ten years. |
 | `Modulo-<version>-android-arm32.apk` | The Android app, for older 32-bit phones. |
 | `Modulo-<version>-linux-x64.tar.gz` | The Linux app: run `modulo-<version>/modulo`. It needs GTK 3, libmpv and libsecret installed. Add `--log` to keep a log (see [Keeping a log](install.md#keeping-a-log)). |
@@ -23,7 +23,8 @@ The workflow is `.github/workflows/release.yml`. It runs the server's and the
 app's tests, then builds the server image and each app in a job of its own,
 on two self-hosted runners on the release PC: one in its WSL Ubuntu 24.04,
 one on Windows (see "The release PC" below). The iOS and macOS apps are
-built on GitHub's own macOS runners.
+built on GitHub's own macOS runners. Once the release is made, the server
+image is pushed to GitHub's container registry.
 
 ## Choosing the version
 
@@ -55,16 +56,34 @@ Their tags stay as they are.
 
 ## Cutting a release
 
-1. Set the version in the workspace's `Cargo.toml` (`[workspace.package]`).
-   The server reports it, and the image is tagged with it. The apps are
-   given the same version when they are built, whatever `pubspec.yaml` says.
-2. Commit, and push `master`.
-3. Tag the commit and push the tag:
+1. Set the version in the workspace's `Cargo.toml` (`[workspace.package]`),
+   and let Cargo carry it into `Cargo.lock` (any `cargo build` or
+   `cargo check` does). The server reports it, and the image is tagged with
+   it. The apps are given the same version when they are built, whatever
+   `pubspec.yaml` says.
+2. Change the image's version where the Docker files and docs name it.
+   `git grep -n -F <old MAJOR.MINOR>` finds each:
+   - `compose.yaml`: the default of `MODULO_IMAGE`, which
+     `docker compose up -d` downloads after a `git pull`;
+   - `docs/docker.md`: the tags listed at the top, the Quick start, the
+     `MODULO_IMAGE` row, Without Compose, Upgrading's `MAJOR.MINOR` tag,
+     the archive in Running it without the registry, the TrueNAS file, and
+     the tag in Building;
+   - `site/pages/start/server.md`: the two `image:` lines and the note
+     under the first.
+
+   `ci/sidestore_source.py`'s usage example can keep its version.
+3. Commit, and push `master`.
+4. Tag the commit and push the tag:
 
    ```bash
    git tag v0.2.0
    git push origin v0.2.0
    ```
+
+Between pushing `master` and the image reaching ghcr.io, `compose.yaml`
+names an image that isn't there yet, and Compose builds it instead for
+anyone who pulls and starts it then.
 
 The release PC must be on, with its user logged on: until it is, the run's
 jobs wait, for up to a day. The workflow refuses a tag that does not match
@@ -92,16 +111,18 @@ version the workflow names.
 
 ### Upgrading a server
 
-Download `modulo-server-<version>.tar.gz` from the release. Then load it and
-point the server's container at it, as in docs/docker.md:
+Change `image:` to the new version, `ghcr.io/certainhuman/modulo-music:<version>`,
+and recreate the container (`docker compose up -d`, or on TrueNAS, edit the
+app and save it); with the repository's `compose.yaml`, `git pull` changes
+it. Restarting the container alone keeps the old image.
+
+Where the server can't reach ghcr.io, download `modulo-server-<version>.tar.gz`
+from the release and load it instead, as in docs/docker.md, then name
+`modulo-server:<version>` in `image:`:
 
 ```bash
 sudo docker load -i modulo-server-<version>.tar.gz
 ```
-
-Then change `image:` to `modulo-server:<version>` and recreate the container
-(`docker compose up -d`, or on TrueNAS, edit the app and save it).
-Restarting the container alone keeps the old image.
 
 ## The Apple apps
 
@@ -171,6 +192,39 @@ read it, for the same reason.
 The app's iOS and macOS icons come from `app/tool/make_icons.py`, as the
 other platforms' do.
 
+## The server image on ghcr.io
+
+Once the release is made, the `ghcr` job pushes its server image to
+GitHub's container registry as `ghcr.io/<owner>/<repository>`, lowercased:
+`ghcr.io/certainhuman/modulo-music`. Each release is tagged `<version>`,
+`<major>.<minor>` and `latest`; a pre-release version such as `1.0.0-rc.1`
+gets only its own tag. The image is the release's own
+`modulo-server-<version>.tar.gz`, downloaded from the release, checked
+against `SHA256SUMS` and loaded, then pushed as its `linux/amd64` image
+alone: Docker's own store keeps it in an index beside the build's
+provenance, and ghcr.io reads the labels (the repository it links the
+package to, the description and the license) only from a single image.
+Pushing after the release, rather than as soon as the image is built,
+means a run whose other builds fail publishes nothing.
+
+It logs in with the run's `GITHUB_TOKEN`, which only this job may use to
+write packages (`packages: write`), through a Docker configuration folder
+of its own in the job's temporary folder, so the token never reaches the
+runner's `~/.docker`; it logs out and deletes the folder at the end, even
+when the push fails. Like the Apple jobs it has
+`!github.event.repository.private` in its condition, so it is skipped while
+the repository is private, and a dry run never pushes. If it fails after
+the release is made, re-run that job alone: it takes the image from the
+release again.
+
+**Once, after the first push,** check the package's visibility: GitHub may
+create a new package private, and then nobody can pull it without signing
+in, and `compose.yaml` builds instead. Open the package (the repository's
+page → **Packages** → **modulo-music**), then **Package settings** →
+**Danger Zone** → **Change visibility** → **Public**, and type the
+package's name to confirm. The package page should show the repository
+under it, and the description. Later releases keep the visibility.
+
 ## Signing the Android app
 
 Android installs an update over an older copy only if both were signed with
@@ -222,7 +276,7 @@ Two runners on one Windows PC build releases, both set up by
 
 | Runner | Where | Jobs |
 |---|---|---|
-| `pc-wsl`, label `modulo-pc-wsl` | WSL's `Ubuntu-24.04`, in `/srv/ghr/runner` | the tests, the server image, the Linux app, the release |
+| `pc-wsl`, label `modulo-pc-wsl` | WSL's `Ubuntu-24.04`, in `/srv/ghr/runner` | the tests, the server image, the Linux app, the release, the push to ghcr.io |
 | `pc-windows`, label `modulo-pc-windows` | Windows, in `C:\ghr` | the Windows app, the Android app |
 
 Each has only its own label, not GitHub's default `self-hosted`, `Linux` and

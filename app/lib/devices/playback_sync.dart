@@ -160,12 +160,115 @@ Holding holdingHere(PlaybackState local) => (
   hasQueue: local.current != null,
 );
 
+/// The account's devices, as the devices channel tells of them (see
+/// [PlaybackSync]), and what is under way with them.
 class DevicesNotifier extends Notifier<DevicesState> {
   @override
   DevicesState build() => const DevicesState();
 
-  // ignore: use_setters_to_change_properties
-  void _set(DevicesState state) => this.state = state;
+  /// The channel opened, and the server's [welcome], heard at [now], says
+  /// which device this is and which devices the account has.
+  void welcomed(Json welcome, {required DateTime now, Duration? serverAhead}) {
+    final previous = state.devices;
+    state = state.copyWith(
+      connected: true,
+      thisDevice: welcome['device_id'] as String?,
+      devices: {
+        for (final json in welcome['devices'] as List<dynamic>? ?? const [])
+          if (json case final Json json)
+            json['id'] as String: RemoteDevice.fromJson(
+              json,
+              previous: previous[json['id']],
+              now: now,
+              serverAhead: serverAhead,
+            ),
+      },
+    );
+  }
+
+  /// Takes in what the server says of a device, [json], heard at [now]:
+  /// returns it as it was, if known, and as it is now.
+  ({RemoteDevice? was, RemoteDevice device}) heard(
+    Json json, {
+    required DateTime now,
+    Duration? serverAhead,
+  }) {
+    final id = json['id'] as String;
+    final was = state.devices[id];
+    final device = RemoteDevice.fromJson(
+      json,
+      previous: was,
+      now: now,
+      serverAhead: serverAhead,
+    );
+    state = state.copyWith(devices: {...state.devices, id: device});
+    return (was: was, device: device);
+  }
+
+  /// Takes the device with [id] off the list, returning it as it was.
+  RemoteDevice? remove(Object? id) {
+    final gone = state.devices[id];
+    state = state.copyWith(devices: {...state.devices}..remove(id));
+    return gone;
+  }
+
+  /// Puts [device] back on the list, as it was.
+  void putBack(RemoteDevice device) =>
+      state = state.copyWith(devices: {...state.devices, device.id: device});
+
+  /// The channel closed: no device is known to be online any more, those
+  /// that were last seen [now].
+  void lostTouch(DateTime now) {
+    state = state.copyWith(
+      connected: false,
+      devices: {
+        for (final device in state.devices.values)
+          device.id: device.copyWith(
+            online: false,
+            seenAt: device.online ? now : null,
+          ),
+      },
+    );
+  }
+
+  /// Moves what devices said of when they were where they were by [by],
+  /// as the server's clock is now known better.
+  void toldAgain(Duration by) {
+    state = state.copyWith(
+      devices: {
+        for (final MapEntry(:key, :value) in state.devices.entries)
+          key: value.toldAgain(by),
+      },
+    );
+  }
+
+  /// This device's name is [name] now.
+  void renamed(String name) {
+    final self = state.self;
+    if (self == null) return;
+    state = state.copyWith(
+      devices: {
+        ...state.devices,
+        self.id: self.copyWith(name: name),
+      },
+    );
+  }
+
+  /// That the device named [name] takes its time to answer, or with
+  /// `null`, that none does.
+  void waitingFor(String? name) =>
+      state = state.copyWith(waitingFor: () => name);
+
+  /// Whether the device controlled has been out of touch too long to be
+  /// expected back any moment.
+  void cantReach(bool cantReach) =>
+      state = state.copyWith(cantReach: cantReach);
+
+  /// The device controlled, where what it plays went to it from this one.
+  void handedTo(String? id) => state = state.copyWith(handedTo: () => id);
+
+  /// What is on its way to another device, or to this one.
+  void moving(Moving? moving) => state = state.copyWith(moving: () => moving);
 }
 
 final devicesProvider = NotifierProvider<DevicesNotifier, DevicesState>(
@@ -550,8 +653,7 @@ class PlaybackSync {
 
   DevicesState get _devices => _ref.read(devicesProvider);
 
-  set _devices(DevicesState state) =>
-      _ref.read(devicesProvider.notifier)._set(state);
+  DevicesNotifier get _devicesNow => _ref.read(devicesProvider.notifier);
 
   PlaybackController get _controller => _ref.read(playbackProvider.notifier);
 
@@ -687,16 +789,7 @@ class PlaybackSync {
     if (_disposed) return;
     final now = _ref.read(clockProvider)();
     _forgetAsked();
-    _devices = _devices.copyWith(
-      connected: false,
-      devices: {
-        for (final device in _devices.devices.values)
-          device.id: device.copyWith(
-            online: false,
-            seenAt: device.online ? now : null,
-          ),
-      },
-    );
+    _devicesNow.lostTouch(now);
     final remote = _ref.read(playbackProvider).remote;
     if (remote != null) {
       _controller.mirror(
@@ -725,11 +818,11 @@ class PlaybackSync {
     if (remote == null || remote.online) {
       _outOfTouch?.cancel();
       _outOfTouch = null;
-      if (_devices.cantReach) _devices = _devices.copyWith(cantReach: false);
+      if (_devices.cantReach) _devicesNow.cantReach(false);
       return;
     }
     _outOfTouch ??= Timer(cantReachAfter, () {
-      _devices = _devices.copyWith(cantReach: true);
+      _devicesNow.cantReach(true);
     });
   }
 
@@ -768,21 +861,7 @@ class PlaybackSync {
             heard: now,
           );
         }
-        final previous = _devices.devices;
-        _devices = _devices.copyWith(
-          connected: true,
-          thisDevice: frame['device_id'] as String?,
-          devices: {
-            for (final json in frame['devices'] as List<dynamic>? ?? const [])
-              if (json case final Json json)
-                json['id'] as String: RemoteDevice.fromJson(
-                  json,
-                  previous: previous[json['id']],
-                  now: now,
-                  serverAhead: _serverAhead,
-                ),
-          },
-        );
+        _devicesNow.welcomed(frame, now: now, serverAhead: _serverAhead);
         _devices.devices.values.forEach(_checkTakenFrom);
         final remote = _ref.read(playbackProvider).remote;
         if (remote != null) {
@@ -804,17 +883,12 @@ class PlaybackSync {
       case 'device':
         final json = frame['device'];
         if (json is! Json || json['id'] is! String) return;
-        final id = json['id'] as String;
-        final was = _devices.devices[id];
-        final device = RemoteDevice.fromJson(
+        final (:was, :device) = _devicesNow.heard(
           json,
-          previous: was,
           now: now,
           serverAhead: _serverAhead,
         );
-        _devices = _devices.copyWith(
-          devices: {..._devices.devices, id: device},
-        );
+        final id = device.id;
         _forgetAsked(of: id);
         if (_ref.read(playbackProvider).remote?.id == id) {
           _controller.mirror(device);
@@ -824,10 +898,7 @@ class PlaybackSync {
         _checkTakenFrom(device);
       case 'device_removed':
         final id = frame['id'];
-        final gone = _devices.devices[id];
-        _devices = _devices.copyWith(
-          devices: {..._devices.devices}..remove(id),
-        );
+        final gone = _devicesNow.remove(id);
         // Taken off the list while offline, or else signed out.
         final how = frame['reason'] == 'removed' ? 'removed' : 'signed out';
         if (_move case final move? when move.to?.id == id) {
@@ -943,12 +1014,7 @@ class PlaybackSync {
   /// out by the time it took to come.
   void _toldAgain(Duration by) {
     if (by.abs() < const Duration(microseconds: 20)) return;
-    _devices = _devices.copyWith(
-      devices: {
-        for (final MapEntry(:key, :value) in _devices.devices.entries)
-          key: value.toldAgain(by),
-      },
-    );
+    _devicesNow.toldAgain(by);
     final remote = _ref.read(playbackProvider).remote;
     if (remote != null) {
       _controller.mirror(_devices.devices[remote.id] ?? remote.toldAgain(by));
@@ -1444,7 +1510,7 @@ class PlaybackSync {
     }
     if (_devices.handedTo != null &&
         _ref.read(playbackProvider).remote == null) {
-      _devices = _devices.copyWith(handedTo: () => null);
+      _devicesNow.handedTo(null);
     }
     _watchTouch();
     _checkHere();
@@ -1784,7 +1850,7 @@ class PlaybackSync {
     );
     _waiting ??= Timer(waitingShownAfter, () {
       if (_asked.isNotEmpty) {
-        _devices = _devices.copyWith(waitingFor: () => device.name);
+        _devicesNow.waitingFor(device.name);
       }
     });
   }
@@ -1813,7 +1879,7 @@ class PlaybackSync {
       _waiting?.cancel();
       _waiting = null;
       if (_devices.waitingFor != null) {
-        _devices = _devices.copyWith(waitingFor: () => null);
+        _devicesNow.waitingFor(null);
       }
     }
     return asked;
@@ -1953,9 +2019,7 @@ class PlaybackSync {
         }
       }),
     ]);
-    _devices = _devices.copyWith(
-      moving: () => Moving(name: device.name, to: device.id),
-    );
+    _devicesNow.moving(Moving(name: device.name, to: device.id));
   }
 
   /// Starts [items] on [device], or on this device where it is `null`, in
@@ -2020,9 +2084,8 @@ class PlaybackSync {
     );
     _move = move;
     move.timers.add(Timer(startWait, () => _hereTimedOut(move)));
-    _devices = _devices.copyWith(
-      moving: () =>
-          Moving(name: _devices.self?.name ?? _ref.read(deviceNameProvider)),
+    _devicesNow.moving(
+      Moving(name: _devices.self?.name ?? _ref.read(deviceNameProvider)),
     );
     move.inStep = music.playing && from.playing;
     final loaded = move.inStep
@@ -2231,7 +2294,7 @@ class PlaybackSync {
     }
     final fromHere = from == null || move.handed == from.id;
     final controlled = _controller.control(device, pauseHere: from == null);
-    _devices = _devices.copyWith(handedTo: () => fromHere ? device.id : null);
+    _devicesNow.handedTo(fromHere ? device.id : null);
     await controlled;
   }
 
@@ -2283,7 +2346,7 @@ class PlaybackSync {
         // Also where it has yet to say that it plays: it may be about to.
         unawaited(_own.pause());
         unawaited(_controller.control(fromNow, pauseHere: true));
-        _devices = _devices.copyWith(handedTo: () => move.handed);
+        _devicesNow.handedTo(move.handed);
       }
       _say(
         "Couldn't play it on this device. $problem"
@@ -2344,7 +2407,7 @@ class PlaybackSync {
     for (final timer in move.timers) {
       timer.cancel();
     }
-    if (!_disposed) _devices = _devices.copyWith(moving: () => null);
+    if (!_disposed) _devicesNow.moving(null);
   }
 
   /// Has the app control [device]. Nothing stops.
@@ -2379,15 +2442,7 @@ class PlaybackSync {
   /// Renames this device on the server; throws if it cannot be reached.
   Future<void> rename(String name) async {
     final renamed = await _ref.read(serverApiProvider).renameDevice(name);
-    final self = _devices.self;
-    if (self != null) {
-      _devices = _devices.copyWith(
-        devices: {
-          ..._devices.devices,
-          self.id: self.copyWith(name: renamed),
-        },
-      );
-    }
+    _devicesNow.renamed(renamed);
   }
 
   /// Takes [device], offline, off the account's list until it connects
@@ -2397,13 +2452,13 @@ class PlaybackSync {
     final id = device.id;
     final was = _devices.devices[id];
     if (was == null || was.online) return;
-    _devices = _devices.copyWith(devices: {..._devices.devices}..remove(id));
+    _devicesNow.remove(id);
     try {
       await _ref.read(serverApiProvider).removeDevice(id);
     } on Object catch (error) {
       // Heard of since, it stands as the server said.
       if (_disposed || _devices.devices.containsKey(id)) return;
-      _devices = _devices.copyWith(devices: {..._devices.devices, id: was});
+      _devicesNow.putBack(was);
       final name = was.name;
       final said = switch (error) {
         // Online again: that it is shows why.

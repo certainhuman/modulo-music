@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/auth/session.dart';
 import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/logging/log.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/server/server_api.dart';
+import 'package:modulo/server/server_providers.dart';
 
 /// Music on its way from one device to another: it plays on where it was
 /// until the other is heard from.
@@ -120,7 +126,85 @@ class DevicesState {
 /// [PlaybackSync]), and what is under way with them.
 class DevicesNotifier extends Notifier<DevicesState> {
   @override
-  DevicesState build() => const DevicesState();
+  DevicesState build() {
+    ref.onDispose(() => _outOfTouch?.cancel());
+    return const DevicesState();
+  }
+
+  /// A device out of touch this long is no longer said to be reconnecting.
+  static const cantReachAfter = Duration(seconds: 30);
+
+  /// Running while the device controlled is out of touch, until it can no
+  /// longer be expected back any moment.
+  Timer? _outOfTouch;
+
+  /// Says, after a while, that [controlled], the device controlled, being
+  /// out of touch, can't be reached, rather than that it is reconnecting.
+  void watchTouch(RemoteDevice? controlled) {
+    if (controlled == null || controlled.online) {
+      _outOfTouch?.cancel();
+      _outOfTouch = null;
+      if (state.cantReach) cantReach(false);
+      return;
+    }
+    _outOfTouch ??= Timer(cantReachAfter, () {
+      cantReach(true);
+    });
+  }
+
+  /// What the app called a phone before it could ask the phone its name:
+  /// every Android phone's host name is `localhost`. A phone signed in
+  /// then keeps it on the server, as names are given at sign-in.
+  static const standInNames = {'localhost (android)'};
+
+  /// Gives this device its own name in place of a stand-in it was signed in
+  /// with, once the server has said what it calls it. A name its owner gave
+  /// it stays.
+  Future<void> replaceStandInName() async {
+    final known = state.self?.name;
+    final name = ref.read(deviceNameProvider);
+    if (known == null || !standInNames.contains(known) || name == known) {
+      return;
+    }
+    try {
+      await rename(name);
+    } on Object catch (error) {
+      // It is tried again the next time the channel opens.
+      log('Could not rename this device: $error', name: 'modulo.devices');
+    }
+  }
+
+  /// Renames this device on the server; throws if it cannot be reached.
+  Future<void> rename(String name) async {
+    final named = await ref.read(serverApiProvider).renameDevice(name);
+    if (ref.mounted) renamed(named);
+  }
+
+  /// Takes [device], offline, off the account's list until it connects
+  /// again, as of now: should the server not take it, it is back, and
+  /// why is said.
+  Future<void> forget(RemoteDevice device) async {
+    final id = device.id;
+    final was = state.devices[id];
+    if (was == null || was.online) return;
+    remove(id);
+    try {
+      await ref.read(serverApiProvider).removeDevice(id);
+    } on Object catch (error) {
+      // Heard of since, it stands as the server said.
+      if (!ref.mounted || state.devices.containsKey(id)) return;
+      putBack(was);
+      final name = was.name;
+      final said = switch (error) {
+        // Online again: that it is shows why.
+        ServerException(code: 'device_online') => null,
+        ServerException(code: 'not_found') =>
+          "Couldn't remove $name: this server is older than the app.",
+        _ => "Couldn't remove $name. $error",
+      };
+      if (said != null) ref.read(deviceNoticeProvider.notifier).say(said);
+    }
+  }
 
   /// The channel opened, and the server's [welcome], heard at [now], says
   /// which device this is and which devices the account has.

@@ -65,7 +65,7 @@ class _RenameDialogState extends ConsumerState<_RenameDialog> {
       _error = null;
     });
     try {
-      await ref.read(playbackSyncProvider).rename(name);
+      await ref.read(devicesProvider.notifier).rename(name);
       if (mounted) Navigator.of(context).pop();
     } on ServerException catch (error) {
       if (mounted) {

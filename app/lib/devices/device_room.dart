@@ -1390,7 +1390,7 @@ String _at(Duration position) {
   WidgetRef ref,
   RoomDevice device,
 ) {
-  final sync = ref.read(playbackSyncProvider);
+  final listed = ref.read(devicesProvider.notifier);
   final moves = ref.read(deviceMovesProvider);
   final playback = ref.read(playbackProvider);
   final devices = ref.read(devicesProvider);
@@ -1467,7 +1467,7 @@ String _at(Duration position) {
         _Act(
           "Remove until it's back",
           "Take it off the list until it's back",
-          () => sync.forget(other),
+          () => listed.forget(other),
           way: _Way.remove,
           from: other.id,
         ),

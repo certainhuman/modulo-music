@@ -8,7 +8,6 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/devices/commands_from_others.dart';
 import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/devices/device_moves.dart';
-import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/devices_channel.dart';
 import 'package:modulo/devices/devices_state.dart';
 import 'package:modulo/devices/playing_reporter.dart';
@@ -17,8 +16,6 @@ import 'package:modulo/logging/log.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
-import 'package:modulo/server/server_api.dart';
-import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_follow.dart';
 
@@ -73,9 +70,6 @@ class PlaybackSync {
     _lifecycle = AppLifecycleListener(onHide: _reportNow);
   }
 
-  /// A device out of touch this long is no longer said to be reconnecting.
-  static const cantReachAfter = Duration(seconds: 30);
-
   final Ref _ref;
 
   /// Music on its way between devices.
@@ -113,8 +107,6 @@ class PlaybackSync {
 
   PartyNotifier get _partyNow => _ref.read(partyProvider.notifier);
 
-  Timer? _outOfTouch;
-
   DevicesState get _devices => _ref.read(devicesProvider);
 
   DevicesNotifier get _devicesNow => _ref.read(devicesProvider.notifier);
@@ -139,21 +131,6 @@ class PlaybackSync {
     // Listening to a party, this device plays on by itself, and what would
     // be asked of the host waits, as for a device controlled.
     _partyNow.lostTouch();
-  }
-
-  /// Says, after a while, that a device controlled that is out of touch
-  /// can't be reached, rather than that it is reconnecting.
-  void _watchTouch() {
-    final remote = _ref.read(playbackProvider).remote;
-    if (remote == null || remote.online) {
-      _outOfTouch?.cancel();
-      _outOfTouch = null;
-      if (_devices.cantReach) _devicesNow.cantReach(false);
-      return;
-    }
-    _outOfTouch ??= Timer(cantReachAfter, () {
-      _devicesNow.cantReach(true);
-    });
   }
 
   void _say(String message) =>
@@ -193,7 +170,7 @@ class PlaybackSync {
         _reporter.welcomed();
         // A new connection starts out awake.
         _channels.sayAwake();
-        unawaited(_replaceStandInName());
+        unawaited(_devicesNow.replaceStandInName());
       case 'device':
         final json = frame['device'];
         if (json is! Json || json['id'] is! String) return;
@@ -276,8 +253,6 @@ class PlaybackSync {
     _partyNow.toldAgain(by);
   }
 
-  // --- Listen parties -----------------------------------------------------------
-
   // --- What this device plays changed -----------------------------------------
 
   void _playbackChanged() {
@@ -287,7 +262,7 @@ class PlaybackSync {
         _ref.read(playbackProvider).remote == null) {
       _devicesNow.handedTo(null);
     }
-    _watchTouch();
+    _devicesNow.watchTouch(_ref.read(playbackProvider).remote);
     _moves.checkHere();
     reporter.schedule();
   }
@@ -325,65 +300,8 @@ class PlaybackSync {
     _commands.undelivered(id, reason: reason);
   }
 
-  /// What the app called a phone before it could ask the phone its name:
-  /// every Android phone's host name is `localhost`. A phone signed in
-  /// then keeps it on the server, as names are given at sign-in.
-  static const standInNames = {'localhost (android)'};
-
-  /// Gives this device its own name in place of a stand-in it was signed in
-  /// with, once the server has said what it calls it. A name its owner gave
-  /// it stays.
-  Future<void> _replaceStandInName() async {
-    final known = _devices.self?.name;
-    final name = _ref.read(deviceNameProvider);
-    if (known == null || !standInNames.contains(known) || name == known) {
-      return;
-    }
-    try {
-      await rename(name);
-    } on Object catch (error) {
-      // It is tried again the next time the channel opens.
-      log('Could not rename this device: $error', name: 'modulo.devices');
-    }
-  }
-
-  /// Renames this device on the server; throws if it cannot be reached.
-  Future<void> rename(String name) async {
-    final renamed = await _ref.read(serverApiProvider).renameDevice(name);
-    _devicesNow.renamed(renamed);
-  }
-
-  /// Takes [device], offline, off the account's list until it connects
-  /// again, as of now: should the server not take it, it is back, and
-  /// why is said.
-  Future<void> forget(RemoteDevice device) async {
-    final id = device.id;
-    final was = _devices.devices[id];
-    if (was == null || was.online) return;
-    _devicesNow.remove(id);
-    try {
-      await _ref.read(serverApiProvider).removeDevice(id);
-    } on Object catch (error) {
-      // Heard of since, it stands as the server said.
-      if (_disposed || _devices.devices.containsKey(id)) return;
-      _devicesNow.putBack(was);
-      final name = was.name;
-      final said = switch (error) {
-        // Online again: that it is shows why.
-        ServerException(code: 'device_online') => null,
-        ServerException(code: 'not_found') =>
-          "Couldn't remove $name: this server is older than the app.",
-        _ => "Couldn't remove $name. $error",
-      };
-      if (said != null) _say(said);
-    }
-  }
-
   void dispose() {
     _disposed = true;
-    for (final timer in [_outOfTouch]) {
-      timer?.cancel();
-    }
     unawaited(_positions.cancel());
     unawaited(_heard.cancel());
     _lifecycle.dispose();

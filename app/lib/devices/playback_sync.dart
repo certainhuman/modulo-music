@@ -22,18 +22,18 @@ import 'package:modulo/social/party_follow.dart';
 export 'package:modulo/devices/devices_channel.dart' show thisPlatform;
 export 'package:modulo/devices/devices_state.dart';
 
-/// Passes on what comes over the devices channel (see [DevicesChannel]):
-/// tells the server what this device plays, keeps [devicesProvider] up to
-/// date, passes commands to other devices and obeys theirs.
+/// Passes on what comes over the devices channel (see [DevicesChannel]) to
+/// what each part of it is about, in the order it always has: the devices
+/// list ([DevicesNotifier]), the server's time ([ServerTime]), the listen
+/// party ([PartyNotifier]), what other devices ask of this one
+/// ([CommandsFromOthers]) and their answers to what it asked
+/// ([DeviceCommands]), and music on its way between devices
+/// ([DeviceMoves]). It tells them, and [PlayingReporter], when what plays
+/// here changes.
 ///
 /// While the server cannot be reached, the rest of the app goes on as it
 /// would without it. A device controlled is then waited for: what is meant
 /// for it is never done here in its place.
-///
-/// Devices answer the commands that ask them to (with
-/// [DeviceCommands.answerAction], itself a
-/// command): that one came, or what went wrong. A device from before
-/// answers is known to have heard by what it says it plays.
 class PlaybackSync {
   PlaybackSync(this._ref) {
     _ref

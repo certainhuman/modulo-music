@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/device_glyph.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/device_parts.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/drag_drop.dart';
@@ -167,15 +168,15 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
   /// controlled already shows its volume, and one asleep or gone says why
   /// it can't be.
   void _tap(RoomDevice device) {
-    final sync = ref.read(playbackSyncProvider);
+    final moves = ref.read(deviceMovesProvider);
     if (device.controlled || !device.takes) {
       setState(() => _chosen = _chosen == device.key ? null : device.key);
       return;
     }
     if (device.here) {
-      sync.controlThisDevice();
+      moves.controlThisDevice();
     } else {
-      unawaited(sync.control(device.device!));
+      unawaited(moves.control(device.device!));
     }
     setState(() => _chosen = null);
   }
@@ -191,12 +192,12 @@ class _DeviceRoomState extends ConsumerState<DeviceRoom> {
 
   /// Moves [song] to [target], or brings it here.
   void _drop(DeviceSong song, RoomDevice target) {
-    final sync = ref.read(playbackSyncProvider);
+    final moves = ref.read(deviceMovesProvider);
     final from = song.from;
     if (target.here) {
-      if (from.device case final device?) sync.moveHere(device, play: true);
+      if (from.device case final device?) moves.moveHere(device, play: true);
     } else {
-      sync.moveTo(target.device!, from: from.device, fromHere: from.here);
+      moves.moveTo(target.device!, from: from.device, fromHere: from.here);
     }
     setState(() => _chosen = null);
   }
@@ -1390,6 +1391,7 @@ String _at(Duration position) {
   RoomDevice device,
 ) {
   final sync = ref.read(playbackSyncProvider);
+  final moves = ref.read(deviceMovesProvider);
   final playback = ref.read(playbackProvider);
   final devices = ref.read(devicesProvider);
   final now = ref.read(clockProvider)();
@@ -1406,7 +1408,7 @@ String _at(Duration position) {
   _Act stopControlling(String name, {bool named = false}) => _Act(
     named ? 'Stop controlling $name' : 'Stop controlling',
     'Stop controlling $name, leaving its music there',
-    sync.controlThisDevice,
+    moves.controlThisDevice,
     way: _Way.bar,
     from: 'here',
   );
@@ -1417,7 +1419,7 @@ String _at(Duration position) {
       at == null
           ? 'Play "$title" here'
           : 'Play "$title" here from where it stopped',
-      () => sync.moveHere(from, play: true),
+      () => moves.moveHere(from, play: true),
       way: _Way.here,
       from: from.id,
     );
@@ -1428,7 +1430,7 @@ String _at(Duration position) {
       _Act(
         'Cancel moving',
         'Cancel moving',
-        sync.cancelMove,
+        moves.cancelMove,
         way: _Way.cancel,
         from: device.key,
       ),
@@ -1443,7 +1445,7 @@ String _at(Duration position) {
           _Act(
             paused ? 'Bring "$title" here' : 'Play "$title" here',
             paused ? 'Bring "$title" here, paused' : 'Play "$title" here',
-            () => sync.moveHere(remote, play: paused ? null : true),
+            () => moves.moveHere(remote, play: paused ? null : true),
             way: _Way.here,
             from: remote.id,
           ),
@@ -1491,7 +1493,7 @@ String _at(Duration position) {
           theirs == null || same
               ? 'Play "$title" on ${other.name}'
               : 'Play "$title" on ${other.name} instead',
-          () => sync.moveTo(other),
+          () => moves.moveTo(other),
           way: _Way.there,
           from: other.id,
         ),
@@ -1503,7 +1505,7 @@ String _at(Duration position) {
           : _Act(
               'Control',
               'Control ${other.name} from the player',
-              () => sync.control(other),
+              () => moves.control(other),
               way: _Way.bar,
               from: other.id,
             ),

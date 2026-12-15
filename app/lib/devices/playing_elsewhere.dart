@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -135,7 +136,7 @@ class _StopControlling extends ConsumerWidget {
       visualDensity: forThumb ? null : VisualDensity.compact,
       textStyle: Theme.of(context).textTheme.labelMedium,
     ),
-    onPressed: ref.read(playbackSyncProvider).controlThisDevice,
+    onPressed: ref.read(deviceMovesProvider).controlThisDevice,
     child: const Text(
       'Stop controlling',
       maxLines: 2,

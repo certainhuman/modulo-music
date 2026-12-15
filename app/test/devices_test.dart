@@ -9,8 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/devices_list.dart';
-import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -777,7 +777,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     // Once it has held there.
-    await tester.pump(PlaybackSync.holdsFor);
+    await tester.pump(DeviceMoves.holdsFor);
     await tester.pumpAndSettle();
     expect(app.engine.calls, contains('pause'));
     expect(devicesSaying('Playing on studio-pc'), findsWidgets);
@@ -1149,7 +1149,7 @@ void main() {
 
       await tester.pump(const Duration(seconds: 2));
       expect((await off()).inMicroseconds.abs(), lessThan(1000));
-      await tester.pump(PlaybackSync.inStepAfterMove);
+      await tester.pump(DeviceMoves.inStepAfterMove);
       expect(engine.rate, 1);
       expect(_playback(tester).playing, isTrue);
     });

@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
@@ -78,7 +79,7 @@ Future<void> _control(WidgetTester tester) async {
     tester.element(find.byType(ModuloApp)),
   );
   final device = container.read(devicesProvider).devices['pc']!;
-  await container.read(playbackSyncProvider).control(device);
+  await container.read(deviceMovesProvider).control(device);
   await tester.pumpAndSettle();
 }
 

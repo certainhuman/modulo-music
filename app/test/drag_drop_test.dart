@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ListTile, Slider, TextField;
 import 'package:modulo/app.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/devices/playback_sync.dart';
@@ -487,7 +488,7 @@ void main() {
       await pumpApp(tester, const Size(1800, 900), server: server);
       await tester.pumpAndSettle();
       final device = _container(tester).read(devicesProvider).devices['pc']!;
-      await _container(tester).read(playbackSyncProvider).control(device);
+      await _container(tester).read(deviceMovesProvider).control(device);
       await tester.pumpAndSettle();
       final bar = find.byType(NowPlayingBar);
       expect(
@@ -753,7 +754,7 @@ void main() {
         ..setDevice('tab', name: 'Tablet', state: fakePlayerState());
       await pumpApp(tester, phone, server: server);
       final pc = _container(tester).read(devicesProvider).devices['pc']!;
-      await _container(tester).read(playbackSyncProvider).control(pc);
+      await _container(tester).read(deviceMovesProvider).control(pc);
       await tester.pumpAndSettle();
       await _openOkComputer(tester);
 

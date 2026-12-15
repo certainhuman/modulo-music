@@ -6,6 +6,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/playback/playback_controller.dart';
 
@@ -99,7 +100,7 @@ void main() {
     await pumpApp(tester, desktop, server: server);
     final container = _container(tester);
     await container
-        .read(playbackSyncProvider)
+        .read(deviceMovesProvider)
         .control(container.read(devicesProvider).devices['pc']!);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 3));

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art_colors.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/devices/drop_bar.dart';
@@ -343,7 +344,7 @@ class _WaysOut extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sync = ref.read(playbackSyncProvider);
+    final moves = ref.read(deviceMovesProvider);
     final at = remote.positionAt(ref.watch(clockProvider)()).inSeconds;
     final where = '${at ~/ 60}:${(at % 60).toString().padLeft(2, '0')}';
     // As high as the seek bar they stand in for, nearly.
@@ -361,7 +362,7 @@ class _WaysOut extends ConsumerWidget {
                   visualDensity: dense,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                onPressed: () => sync.moveHere(remote, play: true),
+                onPressed: () => moves.moveHere(remote, play: true),
                 icon: const Icon(Icons.download_rounded, size: 18),
                 label: Text(
                   'Play it here from $where',
@@ -378,7 +379,7 @@ class _WaysOut extends ConsumerWidget {
                 visualDensity: dense,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              onPressed: sync.controlThisDevice,
+              onPressed: moves.controlThisDevice,
               child: const Text(
                 'Stop controlling',
                 maxLines: 1,

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/device_glyph.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/device_room.dart';
 import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/devices/device_models.dart';
@@ -129,15 +130,15 @@ class DevicesButton extends ConsumerWidget {
                   : remote?.platform,
               size: 18,
             );
-      final sync = ref.read(playbackSyncProvider);
+      final moves = ref.read(deviceMovesProvider);
       // Its end stops it: the move, or controlling the device.
       final VoidCallback stop;
       final String stopSays;
       if (moving != null) {
-        stop = sync.cancelMove;
+        stop = moves.cancelMove;
         stopSays = 'Cancel moving';
       } else {
-        stop = sync.controlThisDevice;
+        stop = moves.controlThisDevice;
         stopSays = 'Stop controlling $name';
       }
       return Semantics(

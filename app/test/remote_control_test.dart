@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/device_room.dart';
 import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
@@ -189,7 +190,7 @@ Future<void> moveTo(WidgetTester tester, String name) =>
 Future<void> control(WidgetTester tester, [String id = 'pc']) async {
   final container = containerOf(tester);
   final device = container.read(devicesProvider).devices[id]!;
-  await container.read(playbackSyncProvider).control(device);
+  await container.read(deviceMovesProvider).control(device);
   await tester.pumpAndSettle();
 }
 
@@ -579,7 +580,7 @@ void main() {
 
       final container = containerOf(tester);
       await container
-          .read(playbackSyncProvider)
+          .read(deviceMovesProvider)
           .moveTo(container.read(devicesProvider).devices['pc']!);
       // 900 KiB, up and down again, at a megabit or two.
       await tester.pump(const Duration(seconds: 15));
@@ -1073,7 +1074,7 @@ void main() {
       await tester.pumpAndSettle();
       // And has held there.
       expect(app.engine.calls, isNot(contains('pause')));
-      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pump(DeviceMoves.holdsFor);
       await tester.pumpAndSettle();
       expect(app.engine.calls, contains('pause'));
       expect(devicesOf(tester).moving, isNull);
@@ -1208,7 +1209,7 @@ void main() {
       final at = hub.commands.last['position_ms'] as int;
 
       hub.setDevice('pc', state: playingParanoid(positionMs: at));
-      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pump(DeviceMoves.holdsFor);
       await tester.pumpAndSettle();
       expect(hub.commands.map((c) => c['action']), ['play', 'pause', 'play']);
       expect(playbackOf(tester).remote?.id, 'pc');
@@ -1280,7 +1281,7 @@ void main() {
       await tester.pumpAndSettle();
       hub.setDevice('pc', state: playingParanoid());
       await tester.pumpAndSettle();
-      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pump(DeviceMoves.holdsFor);
       await tester.pumpAndSettle();
       expect(hub.commands.last['action'], 'pause');
       expect(hub.commands.last['to'], 'pc');
@@ -1320,7 +1321,7 @@ void main() {
         state: fakePlayerState(positionMs: 30000),
       );
       await tester.pumpAndSettle();
-      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pump(DeviceMoves.holdsFor);
       await tester.pumpAndSettle();
       expect(hub.commands.last['action'], 'pause');
       expect(hub.commands.last['to'], 'pc');
@@ -1337,7 +1338,7 @@ void main() {
       await moveTo(tester, 'studio-pc');
       hub.setDevice('pc', state: playingParanoid());
       await tester.pumpAndSettle();
-      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pump(DeviceMoves.holdsFor);
       await tester.pumpAndSettle();
 
       hub.setDevice(
@@ -1523,7 +1524,7 @@ void main() {
       );
       hub.setDevice('tablet', name: 'Kitchen tablet', state: playingParanoid());
       await tester.pumpAndSettle();
-      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pump(DeviceMoves.holdsFor);
       await tester.pumpAndSettle();
       expect(playbackOf(tester).remote?.id, 'tablet');
     });
@@ -2064,7 +2065,7 @@ void main() {
 
       hub.setDevice('pc', state: playingParanoid());
       await tester.pumpAndSettle();
-      await tester.pump(PlaybackSync.holdsFor);
+      await tester.pump(DeviceMoves.holdsFor);
       await tester.pumpAndSettle();
       expect(playbackOf(tester).remote?.id, 'pc');
       expect(panel, findsOneWidget);
@@ -2385,7 +2386,7 @@ void main() {
       await control(tester);
       hub.setDevice('pc', online: false, state: fakePlayerState());
       await tester.pumpAndSettle();
-      containerOf(tester).read(playbackSyncProvider).controlThisDevice();
+      containerOf(tester).read(deviceMovesProvider).controlThisDevice();
       await tester.pumpAndSettle();
       expect(
         [for (final said in tester.takeAnnouncements()) said.message],

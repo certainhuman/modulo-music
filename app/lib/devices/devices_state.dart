@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 
 /// Music on its way from one device to another: it plays on where it was
@@ -245,4 +247,22 @@ class DeviceNotices extends Notifier<DeviceNotice?> {
 
 final deviceNoticeProvider = NotifierProvider<DeviceNotices, DeviceNotice?>(
   DeviceNotices.new,
+);
+
+/// Whose music is in the player, to move: the device's the app controls,
+/// or this one's (`null`), also while that one has none and this one has.
+RemoteDevice? musicSource(PlaybackState playback) {
+  final remote = playback.remote;
+  if (remote == null) return null;
+  return remote.hasQueue || playback.here?.current == null ? remote : null;
+}
+
+/// What [device] has, to choose by.
+Holding holdingOf(RemoteDevice device) =>
+    (playing: device.playing && device.hasQueue, hasQueue: device.hasQueue);
+
+/// What this device has, as [local] is its own playback.
+Holding holdingHere(PlaybackState local) => (
+  playing: local.playing && local.current != null,
+  hasQueue: local.current != null,
 );

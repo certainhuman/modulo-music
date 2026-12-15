@@ -18,6 +18,7 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/devices/device_glyph.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/device_moves.dart';
 import 'package:modulo/devices/device_room.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/features/library/album_actions.dart';
@@ -1072,14 +1073,14 @@ Future<void> dropOnDevice(
   RoomDevice device, {
   required void Function(String message) say,
 }) async {
-  final sync = read(playbackSyncProvider);
+  final moves = read(deviceMovesProvider);
   final notices = read(dropNoticeProvider.notifier);
   if (playable.current) {
     final remote = read(playbackProvider).remote;
     if (device.here) {
-      if (remote != null) await sync.moveHere(remote, play: true);
+      if (remote != null) await moves.moveHere(remote, play: true);
     } else {
-      await sync.moveTo(device.device!);
+      await moves.moveTo(device.device!);
     }
     return;
   }
@@ -1108,7 +1109,7 @@ Future<void> dropOnDevice(
   }
   // From the first song that has audio, as an album or a playlist plays.
   final first = items.indexWhere((item) => item.track.isPlayable);
-  final undo = await sync.playOn(
+  final undo = await moves.playOn(
     device.device,
     items,
     startAt: first < 0 ? 0 : first,

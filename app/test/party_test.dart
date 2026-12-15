@@ -112,7 +112,7 @@ Future<TestApp> listening(WidgetTester tester, {String mode = 'host'}) async {
   app.server.devices.host(
     FakeDeviceHub.partyView(mode: mode, state: samPlays()),
   );
-  containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+  containerOf(tester).read(partyProvider.notifier).join('K7Q4MD');
   await tester.pumpAndSettle();
   return app;
 }
@@ -203,12 +203,13 @@ void main() {
     testWidgets('the host says when it was where it was, more often, and '
         'does what those listening ask without a word', (tester) async {
       final app = await pumpApp(tester, desktop, server: clocked(tester));
-      final sync = containerOf(tester).read(playbackSyncProvider);
       await tester.tap(find.text('OK Computer'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Paranoid Android'));
       await tester.pumpAndSettle();
-      sync.startParty(PartyMode.everyone);
+      containerOf(tester)
+          .read(partyProvider.notifier)
+          .start(PartyMode.everyone);
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 6));
       final states = app.server.devices.states;
@@ -454,7 +455,7 @@ void main() {
       expect(inList(find.text('Listen together')), findsOneWidget);
 
       // Joined again, Sam ends it.
-      containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+      containerOf(tester).read(partyProvider.notifier).join('K7Q4MD');
       await tester.pumpAndSettle();
       app.server.devices.endParty('party-1', 'ended');
       await tester.pumpAndSettle();
@@ -725,7 +726,7 @@ void main() {
           state: samPlays(),
         ),
       );
-      containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+      containerOf(tester).read(partyProvider.notifier).join('K7Q4MD');
       await tester.pumpAndSettle();
       await openParty(tester);
 
@@ -835,12 +836,11 @@ void main() {
         'as its engine hears it, waiting a moment for it to; only if it '
         "can't, roughly and then exactly", (tester) async {
       final app = await pumpApp(tester, desktop, server: clocked(tester));
-      final sync = containerOf(tester).read(playbackSyncProvider);
       await tester.tap(find.text('OK Computer'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Paranoid Android'));
       await tester.pumpAndSettle();
-      sync.startParty();
+      containerOf(tester).read(partyProvider.notifier).start();
       await tester.pumpAndSettle();
       app.engine.reportPosition(const Duration(seconds: 61));
       // When the engine was asked, by others too, as the player shows it.
@@ -906,7 +906,7 @@ void main() {
       int told() => app.server.devices.states.length;
       final before = told();
 
-      containerOf(tester).read(playbackSyncProvider).startParty();
+      containerOf(tester).read(partyProvider.notifier).start();
       await tester.pump(const Duration(milliseconds: 10));
       expect(told(), before + 1, reason: 'said at once');
       await tester.pump(const Duration(seconds: 2));
@@ -945,7 +945,7 @@ void main() {
       ];
 
       app.server.devices.host(FakeDeviceHub.partyView(state: samSays()));
-      containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+      containerOf(tester).read(partyProvider.notifier).join('K7Q4MD');
       await tester.pumpAndSettle();
 
       // Opened paused where Sam is, then started where Sam will be as its
@@ -1008,7 +1008,7 @@ void main() {
       expect((await off()).inMicroseconds.abs(), lessThan(1000));
 
       // Left, it plays on at its own pace.
-      containerOf(tester).read(playbackSyncProvider).leaveParty();
+      containerOf(tester).read(partyProvider.notifier).leave();
       await tester.pumpAndSettle();
       expect(partyOf(tester).party, isNull);
       expect(engine.rate, 1);
@@ -1043,7 +1043,7 @@ void main() {
           state: {...samPlays(), 'position_at': began.millisecondsSinceEpoch},
         ),
       );
-      containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+      containerOf(tester).read(partyProvider.notifier).join('K7Q4MD');
       await tester.pumpAndSettle();
       for (var beat = 0; beat < 4; beat++) {
         await tester.pump(const Duration(seconds: 5));

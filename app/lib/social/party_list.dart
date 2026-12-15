@@ -183,9 +183,9 @@ class _PartyListState extends ConsumerState<PartyList> {
   /// Whether Share was pressed, so the link is copied once it comes.
   bool _copyWhenShared = false;
 
-  void _share(PlaybackSync sync) {
+  void _share(PartyNotifier party) {
     _copyWhenShared = true;
-    sync.shareParty();
+    party.share();
   }
 
   /// Copies the party's link, and says so.
@@ -199,11 +199,11 @@ class _PartyListState extends ConsumerState<PartyList> {
       );
   }
 
-  void _end(PlaybackSync sync, int listening) {
+  void _end(PartyNotifier party, int listening) {
     if (listening == 0 || _ending) {
       _endingFor?.cancel();
       _ending = false;
-      sync.endParty();
+      party.end();
       return;
     }
     setState(() => _ending = true);
@@ -227,7 +227,7 @@ class _PartyListState extends ConsumerState<PartyList> {
       devicesProvider.select((devices) => devices.connected),
     );
     final state = ref.watch(partyProvider);
-    final sync = ref.read(playbackSyncProvider);
+    final parties = ref.read(partyProvider.notifier);
     final party = state.party;
     // The link asked for has come: copied, as Share promised.
     ref.listen(partyProvider.select((state) => state.party?.link?.url), (
@@ -272,11 +272,11 @@ class _PartyListState extends ConsumerState<PartyList> {
           subtitle: 'Start a party, or join one with its code',
           trailing: FilledButton.tonal(
             style: _compact,
-            onPressed: sync.startParty,
+            onPressed: parties.start,
             child: const Text('Start', semanticsLabel: 'Start a listen party'),
           ),
         ),
-        _JoinWithCode(onJoin: sync.joinParty),
+        _JoinWithCode(onJoin: parties.join),
       ];
     } else if (state.hosting) {
       final guests = party.link?.guests ?? 0;
@@ -301,20 +301,20 @@ class _PartyListState extends ConsumerState<PartyList> {
                       Theme.of(context).colorScheme.onError,
                     ),
                   ),
-                  onPressed: () => _end(sync, listening),
+                  onPressed: () => _end(parties, listening),
                   child: Text('End for $listening?'),
                 )
               : OutlinedButton(
                   style: _compact,
-                  onPressed: () => _end(sync, listening),
+                  onPressed: () => _end(parties, listening),
                   child: const Text('End'),
                 ),
         ),
         _Code(party: party, flush: widget.headed),
-        _linkRow(party, sync),
+        _linkRow(party, parties),
         _Modes(
           chosen: party.mode,
-          onChosen: sync.setPartyMode,
+          onChosen: parties.setMode,
           flush: widget.headed,
         ),
         ..._people(context, [
@@ -353,7 +353,7 @@ class _PartyListState extends ConsumerState<PartyList> {
               : party.mode.forListeners(party.hostName),
           trailing: OutlinedButton(
             style: _compact,
-            onPressed: sync.leaveParty,
+            onPressed: parties.leave,
             child: const Text('Leave'),
           ),
         ),
@@ -429,7 +429,7 @@ extension on _PartyListState {
     ];
   }
 
-  Widget _linkRow(Party party, PlaybackSync sync) {
+  Widget _linkRow(Party party, PartyNotifier parties) {
     final link = party.link;
     if (link == null) {
       return _Row(
@@ -438,7 +438,7 @@ extension on _PartyListState {
         subtitle: 'Anyone with it can listen',
         trailing: FilledButton.tonal(
           style: _compact,
-          onPressed: () => _share(sync),
+          onPressed: () => _share(parties),
           child: const Text('Share', semanticsLabel: 'Share a link'),
         ),
       );
@@ -457,7 +457,7 @@ extension on _PartyListState {
           ),
           OutlinedButton(
             style: _compact,
-            onPressed: sync.unshareParty,
+            onPressed: parties.unshare,
             child: const Text('Stop', semanticsLabel: 'Stop sharing the link'),
           ),
         ],

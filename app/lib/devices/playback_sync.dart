@@ -8,6 +8,7 @@ import 'package:modulo/auth/session.dart';
 import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/devices_channel.dart';
+import 'package:modulo/devices/devices_state.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/devices/server_time.dart';
@@ -26,118 +27,7 @@ import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_follow.dart';
 
 export 'package:modulo/devices/devices_channel.dart' show thisPlatform;
-
-/// Music on its way from one device to another: it plays on where it was
-/// until the other is heard from.
-class Moving {
-  const Moving({required this.name, this.to});
-
-  /// The ID of the device it goes to; `null` for this one.
-  final String? to;
-
-  /// That device's name.
-  final String name;
-}
-
-/// What the app knows of the account's devices.
-class DevicesState {
-  const DevicesState({
-    this.connected = false,
-    this.thisDevice,
-    this.devices = const {},
-    this.moving,
-    this.waitingFor,
-    this.cantReach = false,
-    this.handedTo,
-  });
-
-  /// Whether the devices channel is open. Other devices are only known,
-  /// and can only be controlled, while it is.
-  final bool connected;
-
-  /// This device's ID, once the server has said.
-  final String? thisDevice;
-
-  /// Every device the server told of, this one included.
-  final Map<String, RemoteDevice> devices;
-
-  /// What is on its way to another device, or to this one.
-  final Moving? moving;
-
-  /// The name of a device that is taking its time to answer.
-  final String? waitingFor;
-
-  /// Whether the device controlled has been out of touch too long to be
-  /// expected back any moment.
-  final bool cantReach;
-
-  /// The device controlled, where what it plays went to it from this one.
-  final String? handedTo;
-
-  /// This device as the server knows it: its name, mostly.
-  RemoteDevice? get self => devices[thisDevice];
-
-  /// The others: those online, by name, so each stays where it was, then
-  /// those with something to carry on from, the most recently heard from
-  /// first.
-  ///
-  /// One that is offline and named like this device or one online is left
-  /// out: most likely the same device, signed in again since.
-  List<RemoteDevice> get others => listed(null);
-
-  /// [others], and [controlled] wherever it stands: a device out of touch
-  /// is still the one the player controls.
-  List<RemoteDevice> listed(RemoteDevice? controlled) {
-    final names = {
-      ?self?.name,
-      for (final device in devices.values)
-        if (device.online && device.id != thisDevice) device.name,
-    };
-    final listed = [
-      for (final device in devices.values)
-        if (device.id != thisDevice &&
-            (device.online ||
-                device.id == controlled?.id ||
-                (device.hasQueue && !names.contains(device.name))))
-          device,
-      if (controlled != null && !devices.containsKey(controlled.id)) controlled,
-    ];
-    listed.sort((a, b) {
-      if (a.online != b.online) return a.online ? -1 : 1;
-      if (!a.online) {
-        final heard = b.seenAt.compareTo(a.seenAt);
-        if (heard != 0) return heard;
-      }
-      final named = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      return named != 0 ? named : a.id.compareTo(b.id);
-    });
-    return listed;
-  }
-
-  /// Others that are online.
-  List<RemoteDevice> get online => [
-    for (final device in others)
-      if (device.online) device,
-  ];
-
-  DevicesState copyWith({
-    bool? connected,
-    String? thisDevice,
-    Map<String, RemoteDevice>? devices,
-    Moving? Function()? moving,
-    String? Function()? waitingFor,
-    bool? cantReach,
-    String? Function()? handedTo,
-  }) => DevicesState(
-    connected: connected ?? this.connected,
-    thisDevice: thisDevice ?? this.thisDevice,
-    devices: devices ?? this.devices,
-    moving: moving == null ? this.moving : moving(),
-    waitingFor: waitingFor == null ? this.waitingFor : waitingFor(),
-    cantReach: cantReach ?? this.cantReach,
-    handedTo: handedTo == null ? this.handedTo : handedTo(),
-  );
-}
+export 'package:modulo/devices/devices_state.dart';
 
 /// Whose music is in the player, to move: the device's the app controls,
 /// or this one's (`null`), also while that one has none and this one has.
@@ -155,139 +45,6 @@ Holding holdingOf(RemoteDevice device) =>
 Holding holdingHere(PlaybackState local) => (
   playing: local.playing && local.current != null,
   hasQueue: local.current != null,
-);
-
-/// The account's devices, as the devices channel tells of them (see
-/// [PlaybackSync]), and what is under way with them.
-class DevicesNotifier extends Notifier<DevicesState> {
-  @override
-  DevicesState build() => const DevicesState();
-
-  /// The channel opened, and the server's [welcome], heard at [now], says
-  /// which device this is and which devices the account has.
-  void welcomed(Json welcome, {required DateTime now, Duration? serverAhead}) {
-    final previous = state.devices;
-    state = state.copyWith(
-      connected: true,
-      thisDevice: welcome['device_id'] as String?,
-      devices: {
-        for (final json in welcome['devices'] as List<dynamic>? ?? const [])
-          if (json case final Json json)
-            json['id'] as String: RemoteDevice.fromJson(
-              json,
-              previous: previous[json['id']],
-              now: now,
-              serverAhead: serverAhead,
-            ),
-      },
-    );
-  }
-
-  /// Takes in what the server says of a device, [json], heard at [now]:
-  /// returns it as it was, if known, and as it is now.
-  ({RemoteDevice? was, RemoteDevice device}) heard(
-    Json json, {
-    required DateTime now,
-    Duration? serverAhead,
-  }) {
-    final id = json['id'] as String;
-    final was = state.devices[id];
-    final device = RemoteDevice.fromJson(
-      json,
-      previous: was,
-      now: now,
-      serverAhead: serverAhead,
-    );
-    state = state.copyWith(devices: {...state.devices, id: device});
-    return (was: was, device: device);
-  }
-
-  /// Takes the device with [id] off the list, returning it as it was.
-  RemoteDevice? remove(Object? id) {
-    final gone = state.devices[id];
-    state = state.copyWith(devices: {...state.devices}..remove(id));
-    return gone;
-  }
-
-  /// Puts [device] back on the list, as it was.
-  void putBack(RemoteDevice device) =>
-      state = state.copyWith(devices: {...state.devices, device.id: device});
-
-  /// The channel closed: no device is known to be online any more, those
-  /// that were last seen [now].
-  void lostTouch(DateTime now) {
-    state = state.copyWith(
-      connected: false,
-      devices: {
-        for (final device in state.devices.values)
-          device.id: device.copyWith(
-            online: false,
-            seenAt: device.online ? now : null,
-          ),
-      },
-    );
-  }
-
-  /// Moves what devices said of when they were where they were by [by],
-  /// as the server's clock is now known better.
-  void toldAgain(Duration by) {
-    state = state.copyWith(
-      devices: {
-        for (final MapEntry(:key, :value) in state.devices.entries)
-          key: value.toldAgain(by),
-      },
-    );
-  }
-
-  /// This device's name is [name] now.
-  void renamed(String name) {
-    final self = state.self;
-    if (self == null) return;
-    state = state.copyWith(
-      devices: {
-        ...state.devices,
-        self.id: self.copyWith(name: name),
-      },
-    );
-  }
-
-  /// That the device named [name] takes its time to answer, or with
-  /// `null`, that none does.
-  void waitingFor(String? name) =>
-      state = state.copyWith(waitingFor: () => name);
-
-  /// Whether the device controlled has been out of touch too long to be
-  /// expected back any moment.
-  void cantReach(bool cantReach) =>
-      state = state.copyWith(cantReach: cantReach);
-
-  /// The device controlled, where what it plays went to it from this one.
-  void handedTo(String? id) => state = state.copyWith(handedTo: () => id);
-
-  /// What is on its way to another device, or to this one.
-  void moving(Moving? moving) => state = state.copyWith(moving: () => moving);
-}
-
-final devicesProvider = NotifierProvider<DevicesNotifier, DevicesState>(
-  DevicesNotifier.new,
-);
-
-/// Something about other devices to tell the person in passing.
-class DeviceNotice {
-  const DeviceNotice(this.message);
-
-  final String message;
-}
-
-class DeviceNotices extends Notifier<DeviceNotice?> {
-  @override
-  DeviceNotice? build() => null;
-
-  void say(String message) => state = DeviceNotice(message);
-}
-
-final deviceNoticeProvider = NotifierProvider<DeviceNotices, DeviceNotice?>(
-  DeviceNotices.new,
 );
 
 /// Passes on what comes over the devices channel (see [DevicesChannel]):
@@ -312,8 +69,7 @@ class PlaybackSync {
         // nor their parties to be in.
         _endMove();
         _controller.controlThisDevice();
-        _party = const PartyState();
-        _partyOutOfTouch?.cancel();
+        _partyNow.forget();
         _channels.restart();
       })
       ..listen(partyProvider, (_, party) {
@@ -510,41 +266,7 @@ class PlaybackSync {
 
   PartyState get _partyState => _ref.read(partyProvider);
 
-  set _party(PartyState state) => _ref.read(partyProvider.notifier).set(state);
-
-  /// Running while this device, listening to a party, is out of touch with
-  /// it, until it can no longer be expected back any moment.
-  Timer? _partyOutOfTouch;
-
-  /// The party this device left while out of touch, which the server is
-  /// told of once it is back in touch, if it still has it in that party.
-  ///
-  /// Kept in preferences with whose leaving it is, so that the server is
-  /// told even if the app was closed meanwhile: it would otherwise put
-  /// this device back in the party. Another account's is not this one's.
-  String? get _leaveOwed {
-    final account = _ref.read(sessionProvider).value?.user.id;
-    final kept = _ref
-        .read(sharedPreferencesProvider)
-        .getStringList(leaveOwedPreference);
-    return switch (kept) {
-      [final whose, final party] when whose == account => party,
-      _ => null,
-    };
-  }
-
-  set _leaveOwed(String? party) {
-    final preferences = _ref.read(sharedPreferencesProvider);
-    final account = _ref.read(sessionProvider).value?.user.id;
-    unawaited(
-      party == null || account == null
-          ? preferences.remove(leaveOwedPreference)
-          : preferences.setStringList(leaveOwedPreference, [account, party]),
-    );
-  }
-
-  /// Where [_leaveOwed] is kept: the account's ID, then the party's.
-  static const leaveOwedPreference = 'party.leave_owed';
+  PartyNotifier get _partyNow => _ref.read(partyProvider.notifier);
 
   Timer? _outOfTouch;
   Timer? _outOfTouchSaid;
@@ -601,17 +323,7 @@ class PlaybackSync {
     }
     // Listening to a party, this device plays on by itself, and what would
     // be asked of the host waits, as for a device controlled.
-    final party = _partyState;
-    if (party.following && !party.outOfTouch) {
-      _party = party.copyWith(outOfTouch: true);
-      _partyOutOfTouch?.cancel();
-      _partyOutOfTouch = Timer(cantReachAfter, () {
-        final now = _partyState;
-        if (now.following && now.outOfTouch) {
-          _party = now.copyWith(cantReach: true);
-        }
-      });
-    }
+    _partyNow.lostTouch();
   }
 
   /// Says, after a while, that a device controlled that is out of touch
@@ -666,7 +378,12 @@ class PlaybackSync {
           );
         }
         _time.start();
-        _heardParty(frame['party'], now: now, welcome: true);
+        _partyNow.heard(
+          frame['party'],
+          now: now,
+          serverAhead: _serverAhead,
+          welcome: true,
+        );
         _queueToSend = true;
         // Whatever it was told before may not have reached it.
         _told = null;
@@ -713,19 +430,22 @@ class PlaybackSync {
       case 'clock':
         if (_time.heard(frame, now) case final by?) _toldAgain(by);
       case 'party':
-        _heardParty(frame['party'], now: now);
+        // Hosting now: those listening keep in step by what it says, more
+        // often, from now on.
+        if (_partyNow.heard(
+          frame['party'],
+          now: now,
+          serverAhead: _serverAhead,
+        )) {
+          _quickBeats = 2;
+          _reportNow();
+        }
       case 'party_state':
-        _heardHost(frame, now);
+        _partyNow.heardHost(frame, now, serverAhead: _serverAhead);
       case 'party_ended':
-        _partyEnded('${frame['party']}', frame['reason']);
+        _partyNow.ended('${frame['party']}', frame['reason']);
       case 'party_refused':
-        _say(switch (frame['reason']) {
-          'ended' => 'That listen party has ended.',
-          'no_party' => 'No listen party has that code.',
-          'hosting' => 'End your own listen party first.',
-          'full' => 'That party is full.',
-          _ => "That can't be done in the listen party.",
-        });
+        _partyNow.refused(frame['reason']);
       case 'replaced':
         _channels.replaced();
       case 'error':
@@ -753,169 +473,10 @@ class PlaybackSync {
     if (remote != null) {
       _controller.mirror(_devices.devices[remote.id] ?? remote.toldAgain(by));
     }
-    final state = _partyState;
-    final party = state.party;
-    if (party != null && party.host.toldWhen) {
-      _party = state.copyWith(
-        party: () => party.copyWith(host: party.host.toldAgain(by)),
-      );
-    }
+    _partyNow.toldAgain(by);
   }
 
   // --- Listen parties -----------------------------------------------------------
-
-  /// Takes in what the server says of the party this device is in: on
-  /// connecting, the [welcome] says it.
-  void _heardParty(
-    Object? json, {
-    required DateTime now,
-    bool welcome = false,
-  }) {
-    final before = _partyState;
-    var party = Party.fromJson(
-      json,
-      previous: before.party,
-      now: now,
-      serverAhead: _serverAhead,
-    );
-    if (welcome) {
-      // Left while out of touch, which the server is told now, if it still
-      // has this device in it.
-      final owed = _leaveOwed;
-      _leaveOwed = null;
-      if (owed != null && party?.id == owed) {
-        _channel?.send(jsonEncode({'type': 'party_leave'}));
-        party = null;
-      }
-    }
-    _partyOutOfTouch?.cancel();
-    final was = before.party;
-    // Ended while this device was out of touch, or gone when it came back.
-    final endedAway =
-        before.following && before.outOfTouch && party?.id != was!.id
-        ? "${was.hostName}'s listen party ended while you were away"
-        : null;
-    final hosting = party != null && party.host.id == _devices.thisDevice;
-    // Hosting now: those listening keep in step by what it says, more
-    // often, from now on.
-    final hostingNow = hosting && !before.hosting;
-    _party = PartyState(
-      party: party,
-      hosting: hosting,
-      sittingOut: party != null && party.id == was?.id
-          ? before.sittingOut
-          : false,
-      endedAway: party == null ? endedAway ?? before.endedAway : null,
-    );
-    if (endedAway != null) {
-      _ref.read(partyHintProvider.notifier).say(endedAway);
-    }
-    if (hostingNow && !welcome) {
-      _quickBeats = 2;
-      _reportNow();
-    }
-    // The host hears who has come, by the party's button, which counts them.
-    if (was != null && hosting && was.id == party.id) {
-      for (final person in party.people) {
-        if (!was.people.any((old) => old.accountId == person.accountId)) {
-          _ref
-              .read(partyHintProvider.notifier)
-              .say('${person.username} is listening along');
-        }
-      }
-    }
-  }
-
-  /// Takes in what a party's host now plays.
-  void _heardHost(Json frame, DateTime now) {
-    final state = _partyState;
-    final party = state.party;
-    final json = frame['state'];
-    if (party == null || party.id != frame['party'] || json is! Json) return;
-    final ago = frame['updated_ms_ago'];
-    final host = Party.withHostsWord(
-      party.host.withState(
-        PlayerSnapshot.fromJson(json, queue: party.host.state?.queue),
-        heardAt: now.subtract(
-          Duration(milliseconds: ago is num ? ago.round() : 0),
-        ),
-      ),
-      json,
-      _serverAhead,
-    );
-    _party = state.copyWith(party: () => party.copyWith(host: host));
-  }
-
-  void _partyEnded(String id, Object? reason) {
-    final state = _partyState;
-    final party = state.party?.id == id ? state.party : null;
-    final hosting = state.hosting;
-    _party = PartyState(
-      party: party == null ? state.party : null,
-      hosting: party == null && hosting,
-      sittingOut: party == null && state.sittingOut,
-    );
-    // Another party's, or the host's own doing.
-    if (party == null || hosting) return;
-    final host = party.hostName;
-    final said = switch (reason) {
-      'ended' => '$host ended the listen party.',
-      'host_gone' => "$host's listen party ended: their device went away.",
-      'moved' => 'You listen along on another device now.',
-      _ => null,
-    };
-    if (said != null) _say(said);
-  }
-
-  /// Sends [frame], or says why it can't be.
-  bool _sendFrame(Json frame) {
-    final channel = _channel;
-    if (channel == null || !_devices.connected) {
-      _say("The server can't be reached just now.");
-      return false;
-    }
-    channel.send(jsonEncode(frame));
-    return true;
-  }
-
-  /// Starts a listen party, hosted by this device, in which [mode] says
-  /// what those listening may do.
-  void startParty([PartyMode mode = PartyMode.host]) =>
-      _sendFrame({'type': 'party_start', 'mode': mode.name});
-
-  /// Changes what those listening to this device's party may do.
-  void setPartyMode(PartyMode mode) =>
-      _sendFrame({'type': 'party_mode', 'mode': mode.name});
-
-  /// Ends this device's party.
-  void endParty() => _sendFrame({'type': 'party_end'});
-
-  /// Gives this device's party a link anyone may listen in by, without an
-  /// account; the party then says what it is.
-  void shareParty() => _sendFrame({'type': 'party_share'});
-
-  /// Takes this device's party's link back: it opens nothing from now on.
-  void unshareParty() => _sendFrame({'type': 'party_unshare'});
-
-  /// Listens on this device to the party whose code is [code], as typed.
-  void joinParty(String code) =>
-      _sendFrame({'type': 'party_join', 'code': code});
-
-  /// Stops listening to the party. What plays here plays on.
-  ///
-  /// Out of touch, it is left here at once, and the server is told once
-  /// this device is back in touch.
-  void leaveParty() {
-    final state = _partyState;
-    final party = state.party;
-    if (party != null && state.following && state.outOfTouch) {
-      _partyOutOfTouch?.cancel();
-      _leaveOwed = party.id;
-      _party = const PartyState();
-      return;
-    }
-    _sendFrame({'type': 'party_leave'});
-  }
 
   /// What is done to the player while this device listens to a party: see
   /// [RemoteLink.toParty].
@@ -929,10 +490,10 @@ class PlaybackSync {
         // again, and played, it plays on from where it is, by itself until
         // back in touch.
         case 'pause':
-          _party = state.copyWith(sittingOut: true);
+          _partyNow.sitOut(true);
           return null;
         case 'resume':
-          _party = state.copyWith(sittingOut: false);
+          _partyNow.sitOut(false);
           return null;
         case 'volume':
           return null;
@@ -962,7 +523,7 @@ class PlaybackSync {
       // Played after sitting out, as it may have while out of touch, it
       // keeps up again.
       if (action == 'resume' && state.sittingOut) {
-        _party = state.copyWith(sittingOut: false);
+        _partyNow.sitOut(false);
       }
       // Its volume is this device's own.
       return action == 'volume' ? null : ask();
@@ -970,10 +531,10 @@ class PlaybackSync {
     switch (action) {
       case 'pause':
         // Only here: it sits out until played again.
-        _party = state.copyWith(sittingOut: true);
+        _partyNow.sitOut(true);
         return null;
       case 'resume':
-        _party = state.copyWith(sittingOut: false);
+        _partyNow.sitOut(false);
         return true;
       case 'volume':
         return null;
@@ -2217,7 +1778,6 @@ class PlaybackSync {
     for (final timer in [
       _settling,
       _beat,
-      _partyOutOfTouch,
       _justAsked,
       _exactly,
       _moveStepping,

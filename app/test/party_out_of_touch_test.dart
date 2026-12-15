@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
-import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -60,7 +59,7 @@ Future<TestApp> _listening(WidgetTester tester, {String mode = 'host'}) async {
       state: fakePlayerState(positionMs: 30000),
     ),
   );
-  _container(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+  _container(tester).read(partyProvider.notifier).join('K7Q4MD');
   await tester.pumpAndSettle();
   expect(_party(tester).following, isTrue);
   return app;
@@ -214,7 +213,7 @@ void main() {
       desktop,
       server: server,
       prepare: (app) => app.preferences.setStringList(
-        PlaybackSync.leaveOwedPreference,
+        PartyNotifier.leaveOwedPreference,
         ['user-1', 'party-1'],
       ),
     );
@@ -222,7 +221,7 @@ void main() {
     expect(_sent(app.server, 'party_leave'), hasLength(1));
     expect(_party(tester).party, isNull);
     expect(
-      app.preferences.getStringList(PlaybackSync.leaveOwedPreference),
+      app.preferences.getStringList(PartyNotifier.leaveOwedPreference),
       isNull,
     );
   });
@@ -239,7 +238,7 @@ void main() {
       desktop,
       server: server,
       prepare: (app) => app.preferences.setStringList(
-        PlaybackSync.leaveOwedPreference,
+        PartyNotifier.leaveOwedPreference,
         ['someone-else', 'party-1'],
       ),
     );
@@ -294,7 +293,7 @@ void main() {
     app.server.devices.host(
       FakeDeviceHub.partyView(id: 'party-2', state: fakePlayerState()),
     );
-    _container(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+    _container(tester).read(partyProvider.notifier).join('K7Q4MD');
     await tester.pumpAndSettle();
     expect(_party(tester).following, isTrue);
     expect(_party(tester).endedAway, isNull);

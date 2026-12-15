@@ -1,17 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
-import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/player.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/models.dart';
+import 'package:modulo/social/party.dart';
 
 /// The player while this device listens to a listen party: what is done to
 /// it is asked of the party's host, as far as the host lets those listening,
 /// and otherwise done here, as play and pause are (see
-/// [RemoteLink.toParty]).
+/// [PartyNotifier.askHost]).
 class PartyPlayer implements Player {
   PartyPlayer(this._ref);
 
@@ -24,9 +24,9 @@ class PartyPlayer implements Player {
   /// Asks the host to do [action]; `null` while this device listens to no
   /// party, or where it is to be done here all the same.
   bool? _toParty(String action, [Json arguments = const {}]) =>
-      _ref.read(remoteLinkProvider).toParty?.call(action, arguments);
+      _ref.read(partyProvider.notifier).askHost(action, arguments);
 
-  bool get _following => _ref.read(remoteLinkProvider).toParty != null;
+  bool get _following => _ref.read(partyProvider).following;
 
   /// For commands that name a place in the host's queue: the track that is
   /// there. The host's count of changes to it is put in on the way.

@@ -11,7 +11,6 @@ import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/devices_channel.dart';
 import 'package:modulo/devices/devices_state.dart';
 import 'package:modulo/devices/queue_window.dart';
-import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/devices/server_time.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/logging/log.dart';
@@ -74,19 +73,16 @@ class PlaybackSync {
         _partyNow.forget();
         _channels.restart();
       })
-      ..listen(partyProvider, (_, party) {
-        _link.toParty = party.following ? _toParty : null;
-        _follower.check();
-      })
+      ..listen(
+        partyProvider,
+        (_, _) => _ref.read(partyFollowerProvider).check(),
+      )
       ..listen(playbackProvider, (_, _) => _playbackChanged())
       ..listen(volumeProvider, (_, _) => _playbackChanged());
     _positions = _ref
         .read(playbackEngineProvider)
         .position
         .listen(_positionChanged);
-    _link = _ref.read(remoteLinkProvider)
-      ..send = _commands.command
-      ..outOfTouch = _commands.sayOutOfTouch;
     // Asked to play after all.
     _asks = _commands.asks.listen((asked) {
       if (const {'play', 'resume', 'jump'}.contains(asked.action)) {
@@ -167,7 +163,6 @@ class PlaybackSync {
   static const _longestError = 300;
 
   final Ref _ref;
-  late final RemoteLink _link;
   late final StreamSubscription<({String device, String action})> _asks;
 
   /// What is asked of other devices, and their answers.
@@ -240,8 +235,6 @@ class PlaybackSync {
   /// last said to play, to tell that it changed.
   int _quickBeats = 0;
   ({int index, bool playing, QueueItem? current})? _lastSaid;
-
-  late final PartyFollower _follower = PartyFollower(_ref);
 
   PartyState get _partyState => _ref.read(partyProvider);
 
@@ -431,80 +424,6 @@ class PlaybackSync {
   }
 
   // --- Listen parties -----------------------------------------------------------
-
-  /// What is done to the player while this device listens to a party: see
-  /// [RemoteLink.toParty].
-  bool? _toParty(String action, Json arguments) {
-    final state = _partyState;
-    final party = state.party;
-    if (party == null || state.hosting) return null;
-    if (state.outOfTouch) {
-      switch (action) {
-        // This device's own, as ever: paused, it sits out until played
-        // again, and played, it plays on from where it is, by itself until
-        // back in touch.
-        case 'pause':
-          _partyNow.sitOut(true);
-          return null;
-        case 'resume':
-          _partyNow.sitOut(false);
-          return null;
-        case 'volume':
-          return null;
-      }
-      // The rest waits, as the controls look, and as for a device
-      // controlled: nothing is done here in the host's place.
-      _ref.read(partyHintProvider.notifier).say(partyOutOfTouch(state));
-      return false;
-    }
-    final host = party.host;
-    bool ask() {
-      final version = host.state?.queueVersion;
-      final sent = _link.command(host, action, {
-        ...arguments,
-        if (arguments.containsKey('queue_version') && version != null)
-          'queue_version': version,
-      });
-      // A change to the queue is made here as well, at once: the host's
-      // queue as it was is not to undo it while the change is on its way.
-      if (sent && const {'move', 'remove', 'clear_up_next'}.contains(action)) {
-        _follower.asked();
-      }
-      return sent;
-    }
-
-    if (party.mode == PartyMode.everyone) {
-      // Played after sitting out, as it may have while out of touch, it
-      // keeps up again.
-      if (action == 'resume' && state.sittingOut) {
-        _partyNow.sitOut(false);
-      }
-      // Its volume is this device's own.
-      return action == 'volume' ? null : ask();
-    }
-    switch (action) {
-      case 'pause':
-        // Only here: it sits out until played again.
-        _partyNow.sitOut(true);
-        return null;
-      case 'resume':
-        _partyNow.sitOut(false);
-        return true;
-      case 'volume':
-        return null;
-    }
-    if (party.mode.allows(action)) return ask();
-    // Said where the player says whose music it is, by what was pressed,
-    // rather than over the controls.
-    _ref
-        .read(partyHintProvider.notifier)
-        .say(
-          party.mode == PartyMode.add
-              ? '${party.hostName} controls the music · you can add songs'
-              : '${party.hostName} controls the music',
-        );
-    return false;
-  }
 
   // --- Doing what other devices ask -----------------------------------------
 
@@ -1561,14 +1480,6 @@ class PlaybackSync {
 
   void dispose() {
     _disposed = true;
-    _follower.stop();
-    // Not through _commands: nothing may be read while being disposed.
-    if (_link.send != null) {
-      _link
-        ..send = null
-        ..outOfTouch = null
-        ..toParty = null;
-    }
     for (final timer in [
       _settling,
       _beat,

@@ -105,6 +105,22 @@ class DeviceCommands {
     );
   }
 
+  /// Asks [device] to do [action], unless it is out of touch, which is
+  /// said. Returns whether it was asked: nothing is ever done here in its
+  /// place.
+  bool askIfInTouch(
+    RemoteDevice device,
+    String action, [
+    Json arguments = const {},
+  ]) {
+    if (!device.online) {
+      sayOutOfTouch(device);
+      return false;
+    }
+    command(device, action, arguments);
+    return true;
+  }
+
   /// Asks [device] to do [action], and watches for its answer. Says so if
   /// it cannot be asked.
   void command(

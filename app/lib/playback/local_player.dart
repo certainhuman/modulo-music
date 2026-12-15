@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/devices/device_models.dart';
-import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
@@ -21,6 +20,7 @@ import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/social/party.dart';
 import 'package:modulo/system/system_media_session.dart';
 
 /// This device's own playback, whichever device the app controls.
@@ -1775,5 +1775,5 @@ class LocalPlayer extends Notifier<PlaybackState> implements Player {
   }
 
   /// Whether this device listens to a listen party.
-  bool get _following => ref.read(remoteLinkProvider).toParty != null;
+  bool get _following => ref.read(partyProvider).following;
 }

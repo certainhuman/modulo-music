@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
-import 'package:modulo/devices/remote_link.dart';
+import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -191,6 +191,9 @@ void main() {
           serverUrlProvider.overrideWithBuild(
             (ref, notifier) => Uri.parse('http://server.test:4650'),
           ),
+          deviceCommandsProvider.overrideWith(
+            (ref) => _AskedOf(ref, (action) => asked.add(action)),
+          ),
           serverApiProvider.overrideWithValue(
             ServerApi(
               baseUrl: Uri.parse('http://server.test:4650'),
@@ -202,8 +205,6 @@ void main() {
       );
       addTearDown(container.dispose);
       asked = [];
-      container.read(remoteLinkProvider).send = (device, action, _) =>
-          asked.add(action);
       container.listen(playbackProvider, (_, _) {});
       await controller().playList(tracks(4), startAt: 0);
       await settle();
@@ -274,4 +275,18 @@ void main() {
       expect(asked, isEmpty);
     });
   });
+}
+
+/// Takes down what is asked of other devices, rather than send it.
+class _AskedOf extends DeviceCommands {
+  _AskedOf(super.ref, this._asked);
+
+  final void Function(String action) _asked;
+
+  @override
+  void command(
+    RemoteDevice device,
+    String action, [
+    Map<String, dynamic> arguments = const {},
+  ]) => _asked(action);
 }

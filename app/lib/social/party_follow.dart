@@ -288,3 +288,12 @@ class PartyFollower {
     return true;
   }
 }
+
+/// Keeps this device in step with a party's host while it listens: checked
+/// as the party changes (see [PlaybackSync]), and told by
+/// [PartyNotifier.askHost] of changes to the queue asked of the host.
+final partyFollowerProvider = Provider<PartyFollower>((ref) {
+  final follower = PartyFollower(ref);
+  ref.onDispose(follower.stop);
+  return follower;
+});

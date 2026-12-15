@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:modulo/devices/remote_link.dart';
+import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_providers.dart';
 
@@ -39,9 +39,11 @@ class Volume extends Notifier<double> {
     final clamped = level.clamp(0.0, 1.0);
     final remote = ref.read(playbackProvider).remote;
     if (remote == null) return setHere(clamped);
-    final asked = ref.read(remoteLinkProvider).command(remote, 'volume', {
-      'level': clamped,
-    });
+    final asked = ref.read(deviceCommandsProvider).askIfInTouch(
+      remote,
+      'volume',
+      {'level': clamped},
+    );
     if (!asked) return;
     state = clamped;
     ref.read(playbackProvider.notifier).guessVolume(clamped);

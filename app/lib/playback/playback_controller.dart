@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/remote_control.dart';
-import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
@@ -1091,7 +1090,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   /// Whether this device listens to a listen party.
-  bool get _following => ref.read(remoteLinkProvider).toParty != null;
+  bool get _following => ref.read(partyProvider).following;
 
   /// Takes in what happened here that its state does not show.
   void _happenedHere(PlayedHere what) {

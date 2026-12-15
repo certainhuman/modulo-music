@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
-import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/player.dart';
@@ -113,7 +112,7 @@ class RemoteControl extends Notifier<RemoteDevice?> implements Player {
 
   /// Sends [action] to the device controlled.
   void _ask(String action, [Json arguments = const {}]) =>
-      ref.read(remoteLinkProvider).command(state!, action, arguments);
+      ref.read(deviceCommandsProvider).askIfInTouch(state!, action, arguments);
 
   /// For commands that name a place in the other device's queue: its count
   /// of changes to it, and the track that is there, by which it can still
@@ -206,11 +205,15 @@ class RemoteControl extends Notifier<RemoteDevice?> implements Player {
     int? at,
   }) async {
     if (items.isEmpty) return 0;
-    final asked = ref.read(remoteLinkProvider).command(state!, 'enqueue', {
-      'items': [for (final item in items) queueItemToJson(item)],
-      'next': next,
-      'at': ?at,
-    });
+    final asked = ref.read(deviceCommandsProvider).askIfInTouch(
+      state!,
+      'enqueue',
+      {
+        'items': [for (final item in items) queueItemToJson(item)],
+        'next': next,
+        'at': ?at,
+      },
+    );
     return asked ? items.length : 0;
   }
 

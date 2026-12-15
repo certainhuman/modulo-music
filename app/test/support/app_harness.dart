@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/features/settings/settings_group.dart';
+import 'package:modulo/features/settings/settings_page.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
 import 'package:modulo/core/core_info.dart';
@@ -208,11 +210,35 @@ Destination currentSection(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(AdaptiveShell)))
         .read(selectedDestinationProvider);
 
-/// Opens Settings from the account button.
-Future<void> openSettings(WidgetTester tester) async {
+/// Opens Settings from the account button, at [section] if one is given
+/// (see [showSettingsSection]).
+Future<void> openSettings(WidgetTester tester, {String? section}) async {
   await tester.tap(find.byTooltip('Account').first);
   await tester.pumpAndSettle();
   await tester.tap(find.text('Settings').last);
+  await tester.pumpAndSettle();
+  if (section != null) await showSettingsSection(tester, section);
+}
+
+/// Shows the part of Settings called [section]: chosen from the list of
+/// them where the page is wide enough to have one, and otherwise scrolled to
+/// the top, where the parts follow one another.
+Future<void> showSettingsSection(WidgetTester tester, String section) async {
+  final button = find.descendant(
+    of: find.byKey(SettingsPage.sectionsKey),
+    matching: find.text(section),
+  );
+  if (button.evaluate().isNotEmpty) {
+    await tester.tap(button);
+  } else {
+    // Its heading at the top, with what is in it under it.
+    final heading = find.byWidgetPredicate(
+      (widget) => widget is SettingsGroup && widget.title == section,
+    );
+    await tester.scrollUntilVisible(heading, 200, scrollable: pageList);
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(tester.element(heading));
+  }
   await tester.pumpAndSettle();
 }
 

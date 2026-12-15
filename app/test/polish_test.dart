@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/settings/settings_group.dart';
+import 'package:modulo/features/settings/settings_page.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/skeleton.dart';
@@ -105,21 +106,80 @@ void main() {
   });
 
   group('Settings', () {
-    testWidgets('are in cards, and volume is chosen with chips', (
+    testWidgets('on a phone are in cards, one after another', (tester) async {
+      await pumpApp(tester, phone);
+      await openSettings(tester);
+
+      expect(find.byKey(SettingsPage.sectionsKey), findsNothing);
+      // Each further down than the one before.
+      var above = double.negativeInfinity;
+      for (final title in [
+        'Playback',
+        'Visualizer',
+        'This device',
+        'Account',
+        'Server',
+      ]) {
+        await showSettingsSection(tester, title);
+        final heading = find.byWidgetPredicate(
+          (widget) => widget is SettingsGroup && widget.title == title,
+        );
+        final at =
+            tester.getTopLeft(heading).dy +
+            tester.state<ScrollableState>(pageList).position.pixels;
+        expect(at, greaterThan(above));
+        above = at;
+      }
+    });
+
+    testWidgets('on a computer are listed, one shown beside, the one shown '
+        'last again next time', (tester) async {
+      final app = await pumpApp(tester, desktop);
+      await openSettings(tester);
+
+      final list = find.byKey(SettingsPage.sectionsKey);
+      final labels = tester
+          .widgetList<Text>(
+            find.descendant(of: list, matching: find.byType(Text)),
+          )
+          .map((text) => text.data);
+      expect(labels, [
+        'Settings',
+        'Playback',
+        'Visualizer',
+        'This device',
+        'Account',
+        'Server',
+        'Keyboard',
+      ]);
+      // Playback at first.
+      expect(find.text('Even out volume'), findsOneWidget);
+      expect(find.text('Sign out'), findsNothing);
+
+      await showSettingsSection(tester, 'Account');
+      expect(find.text('Sign out'), findsOneWidget);
+      expect(find.text('Even out volume'), findsNothing);
+      expect(app.preferences.getString('settings_section'), 'account');
+
+      // Away and back: where it was.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await openSettings(tester);
+      expect(find.text('Sign out'), findsOneWidget);
+    });
+
+    testWidgets('on a computer choose the volume beside its name', (
       tester,
     ) async {
       await pumpApp(tester, desktop);
       await openSettings(tester);
-
-      final groups = [
-        for (final group in tester.widgetList<SettingsGroup>(
-          find.byType(SettingsGroup),
-        ))
-          group.title,
-      ];
+      // On the row with its name and switch.
       expect(
-        groups,
-        containsAllInOrder(['Account', 'Server', 'Playback', 'On this device']),
+        tester.getCenter(find.widgetWithText(ChoiceChip, 'Louder')).dy,
+        moreOrLessEquals(
+          tester.getCenter(find.widgetWithText(ListTile, 'Even out volume')).dy,
+          epsilon: 2,
+        ),
       );
 
       // Above the player bar, which covers the end of the page.
@@ -151,8 +211,7 @@ void main() {
       tester,
     ) async {
       await pumpApp(tester, desktop);
-      await openSettings(tester);
-      await scrollTo(tester, find.text('Keyboard shortcuts'));
+      await openSettings(tester, section: 'Keyboard');
       expect(find.text('Play or pause'), findsOneWidget);
       expect(find.text('Space'), findsOneWidget);
       // Only where the window can cover the whole screen.
@@ -162,8 +221,8 @@ void main() {
     testWidgets('with the key for the whole screen where the window can '
         'cover it', (tester) async {
       await pumpApp(tester, desktop, window: windowThatCanCoverTheScreen);
-      await openSettings(tester);
-      await scrollTo(tester, find.text('In the player: the whole screen'));
+      await openSettings(tester, section: 'Keyboard');
+      await scrollTo(tester, find.text('The whole screen'));
       expect(find.text('F11'), findsOneWidget);
     });
 
@@ -171,8 +230,8 @@ void main() {
       tester,
     ) async {
       await pumpApp(tester, desktop, overrides: asOnLinux);
-      await openSettings(tester);
-      await scrollTo(tester, find.text('In the player: the whole screen'));
+      await openSettings(tester, section: 'Keyboard');
+      await scrollTo(tester, find.text('The whole screen'));
       expect(find.text('F11'), findsOneWidget);
     });
 
@@ -180,7 +239,7 @@ void main() {
       await pumpApp(tester, phone);
       await openSettings(tester);
       expect(find.text('Even out volume'), findsOneWidget);
-      expect(find.text('Keyboard shortcuts'), findsNothing);
+      expect(find.text('Play or pause', skipOffstage: false), findsNothing);
     });
   });
 

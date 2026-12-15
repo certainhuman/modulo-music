@@ -225,13 +225,13 @@ void main() {
   group('settings', () {
     testWidgets('show how much is saved and can remove it all', (tester) async {
       final app = await pumpApp(tester, desktop);
-      await openSettings(tester);
+      await openSettings(tester, section: 'This device');
       expect(find.textContaining('None yet.'), findsOneWidget);
 
       await tester.tap(inNavigation('Library'));
       await tester.pumpAndSettle();
       await _downloadOkComputer(tester);
-      await openSettings(tester);
+      await openSettings(tester, section: 'This device');
       expect(
         find.text('1 track, 2.0 KB. Kept 30 days after you sign out.'),
         findsOneWidget,
@@ -258,7 +258,7 @@ void main() {
           ),
         ],
       );
-      await openSettings(tester);
+      await openSettings(tester, section: 'This device');
       // The download limit's, before the songs kept ahead's.
       final off = find.widgetWithText(ChoiceChip, 'Off').first;
       await scrollTo(tester, off);
@@ -282,7 +282,19 @@ void main() {
         findsOneWidget,
       );
 
-      await openSettings(tester);
+      await openSettings(tester, section: 'This device');
+      // The limit, full.
+      expect(
+        tester
+            .widget<FractionallySizedBox>(
+              find.descendant(
+                of: find.widgetWithText(ListTile, 'Downloads'),
+                matching: find.byType(FractionallySizedBox),
+              ),
+            )
+            .widthFactor,
+        1,
+      );
       expect(
         find.text(
           '1 track, 2.0 KB of 2 GB, 1 more waiting for space. Kept 30 days '
@@ -306,7 +318,7 @@ void main() {
     testWidgets('download favorites, once asked to', (tester) async {
       final server = FakeServer()..favorites.add(_paranoidAndroid);
       final app = await pumpApp(tester, desktop, server: server);
-      await openSettings(tester);
+      await openSettings(tester, section: 'This device');
       final setting = find.widgetWithText(SwitchListTile, 'Download favorites');
       await scrollTo(tester, setting);
       expect(tester.widget<SwitchListTile>(setting).value, isFalse);
@@ -329,7 +341,7 @@ void main() {
     ) async {
       final server = FakeServer()..favorites.add(_paranoidAndroid);
       final app = await pumpApp(tester, desktop, server: server);
-      await openSettings(tester);
+      await openSettings(tester, section: 'This device');
       final setting = find.widgetWithText(SwitchListTile, 'Download favorites');
       await scrollTo(tester, setting);
       await tester.tap(setting);
@@ -386,7 +398,7 @@ void main() {
 
         await tester.tap(find.byTooltip('Back'));
         await tester.pumpAndSettle();
-        await openSettings(tester);
+        await openSettings(tester, section: 'This device');
         expect(
           find.text(
             'Nothing yet, 1 waiting for Wi-Fi. Kept 30 days after you sign '
@@ -415,7 +427,7 @@ void main() {
         await _downloadOkComputer(tester);
         await tester.tap(find.byTooltip('Back'));
         await tester.pumpAndSettle();
-        await openSettings(tester);
+        await openSettings(tester, section: 'This device');
         await scrollTo(tester, setting);
 
         await tester.tap(setting);
@@ -428,7 +440,7 @@ void main() {
 
     testWidgets('a computer is not asked to wait for Wi-Fi', (tester) async {
       await pumpApp(tester, desktop);
-      await openSettings(tester);
+      await openSettings(tester, section: 'This device');
       await scrollTo(tester, find.text('Download favorites'));
 
       expect(find.text('Download only on Wi-Fi'), findsNothing);
@@ -437,7 +449,7 @@ void main() {
 
   group('signing out', () {
     Future<void> signOutFromSettings(WidgetTester tester) async {
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
       await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
       await tester.pumpAndSettle();
     }
@@ -554,7 +566,8 @@ void main() {
       // The next person to sign in here finds none of it.
       expect(app.offline.audio, isEmpty);
       expect(app.offline.documents, isEmpty);
-      expect(app.preferences.getKeys(), isEmpty);
+      // Only which part of Settings this device showed last.
+      expect(app.preferences.getKeys(), {'settings_section'});
       expect(find.textContaining("admin's downloaded"), findsNothing);
     });
 

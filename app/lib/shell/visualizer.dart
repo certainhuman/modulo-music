@@ -50,6 +50,25 @@ final visualizerLookProvider =
       VisualizerLookSetting.new,
     );
 
+/// Whether light flashes along the foot on the music's hits, behind the
+/// mini player and the bar and along the foot of the full player. On unless
+/// turned off, remembered between runs.
+class VisualizerFlashSetting extends Notifier<bool> {
+  static const _key = 'visualizer_flash';
+
+  @override
+  bool build() => ref.watch(sharedPreferencesProvider).getBool(_key) ?? true;
+
+  Future<void> set(bool on) async {
+    state = on;
+    await ref.read(sharedPreferencesProvider).setBool(_key, on);
+  }
+}
+
+final visualizerFlashProvider = NotifierProvider<VisualizerFlashSetting, bool>(
+  VisualizerFlashSetting.new,
+);
+
 /// Where a visualizer is drawn.
 enum VisualizerPlace {
   /// Behind the phone's mini player card, whose text is over it.
@@ -182,6 +201,7 @@ class Visualizer extends ConsumerWidget {
             clock: ref.watch(playbackClockProvider),
             now: ref.watch(steadyClockProvider),
             look: ref.watch(visualizerLookProvider),
+            flash: ref.watch(visualizerFlashProvider),
             place: place,
             colors: LookColors.of(
               art?.accent ?? palette.accent,
@@ -206,6 +226,7 @@ class _Live extends StatefulWidget {
     required this.clock,
     required this.now,
     required this.look,
+    required this.flash,
     required this.place,
     required this.colors,
     required this.cover,
@@ -219,6 +240,7 @@ class _Live extends StatefulWidget {
   final PlaybackClock clock;
   final Duration Function() now;
   final VisualizerLook look;
+  final bool flash;
   final VisualizerPlace place;
   final LookColors colors;
   final Rect? cover;
@@ -327,6 +349,7 @@ class _LiveState extends State<_Live> with SingleTickerProviderStateMixin {
                 place: widget.place,
                 colors: widget.colors,
                 cover: widget.cover,
+                flash: widget.flash,
               ),
             ),
     );

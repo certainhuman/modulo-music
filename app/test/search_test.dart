@@ -522,7 +522,7 @@ void main() {
     await pumpApp(tester, desktop);
     await _openSearch(tester);
     await _searchFor(tester, 'radiohead');
-    await openSettings(tester);
+    await openSettings(tester, section: 'Account');
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
 

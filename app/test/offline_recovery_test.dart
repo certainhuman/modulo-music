@@ -354,7 +354,7 @@ void main() {
 
     testWidgets('signing out says nothing of being signed out', (tester) async {
       await pumpApp(tester, desktop);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
       await scrollTo(tester, find.widgetWithText(OutlinedButton, 'Sign out'));
       await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
       await tester.pumpAndSettle();
@@ -460,7 +460,7 @@ void main() {
 
       testWidgets('all of them, from settings, likewise', (tester) async {
         final app = await restartOffline(tester);
-        await openSettings(tester);
+        await openSettings(tester, section: 'This device');
         expect(
           find.text('1 track, 2.0 KB. Kept 30 days after you sign out.'),
           findsOneWidget,
@@ -492,7 +492,7 @@ void main() {
       await tester.tap(find.byTooltip('Download album'));
       await tester.pumpAndSettle();
 
-      await openSettings(tester);
+      await openSettings(tester, section: 'This device');
       expect(find.textContaining('1 paused while offline.'), findsOneWidget);
     });
   });

@@ -137,12 +137,60 @@ void main() {
     });
   });
 
+  testWidgets('Settings say what it does to the song playing here', (
+    tester,
+  ) async {
+    // Paranoid Android's one rendition.
+    final server = FakeServer()
+      ..loudnessOf['01a1e33e-1a88-7148-9dac-88ed33a5a603'] = (
+        lufs: -8,
+        peak: -0.5,
+      );
+    await pumpApp(tester, desktop, server: server);
+    await openSettings(tester);
+    expect(
+      find.text('Every track at about the same loudness.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK Computer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paranoid Android'));
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    // −18 LUFS from −8, which its peaks allow.
+    expect(find.text('This song \u221210.0 dB.'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Louder'));
+    await tester.pumpAndSettle();
+    expect(find.text('This song \u22126.0 dB.'), findsOneWidget);
+
+    // Off, it says what it would do.
+    await tester.tap(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'Even out volume'),
+        matching: find.byType(Switch),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Every track at about the same loudness.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('the setting is in Settings and is remembered', (tester) async {
     final app = await pumpApp(tester, desktop);
     await openSettings(tester);
 
-    final toggle = find.widgetWithText(SwitchListTile, 'Even out volume');
-    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    // Its switch at the end of its row.
+    final toggle = find.descendant(
+      of: find.widgetWithText(ListTile, 'Even out volume'),
+      matching: find.byType(Switch),
+    );
+    expect(tester.widget<Switch>(toggle).value, isTrue);
     expect(find.text('Standard'), findsOneWidget);
 
     // Above the player bar, which covers the end of the page.
@@ -156,7 +204,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
     expect(app.preferences.getBool('leveling_enabled'), isFalse);
     // The choice of loudness goes with it.
     expect(find.text('Louder'), findsNothing);

@@ -584,6 +584,44 @@ final playbackProvider = NotifierProvider<PlaybackController, PlaybackState>(
   PlaybackController.new,
 );
 
+/// The rendition that plays for [track]: the one saved or kept on this
+/// device if there is one, and otherwise the best the server has.
+Rendition? renditionPlayedFor(Ref ref, Track track) {
+  final downloads = ref.read(downloadsProvider);
+  final saved =
+      downloads.renditionFor(track.id) ??
+      ref.read(songCacheProvider).renditionOf(track.id);
+  final listed = track.renditions.where((r) => r.id == saved).firstOrNull;
+  // What the download knows of its audio, kept up to date with it, over
+  // what the list it was queued from says: that may be older, from before
+  // the audio was measured, or not list the rendition saved at all.
+  if (downloads.savedRendition(track.id) case final known?
+      when listed?.loudnessLufs == null) {
+    return known;
+  }
+  return listed ?? track.renditions.firstOrNull;
+}
+
+/// The gain leveling plays the song playing here with, in dB: `null` while
+/// leveling is off, nothing plays here, or the song is not measured yet.
+final playingGainProvider = Provider<double?>((ref) {
+  final leveling = ref.watch(levelingProvider);
+  if (!leveling.enabled) return null;
+  final (track, remote) = ref.watch(
+    playbackProvider.select(
+      (state) => (state.current?.track, state.remote != null),
+    ),
+  );
+  if (track == null || remote) return null;
+  // Again when what is saved or kept here changes.
+  ref
+    ..watch(downloadsProvider)
+    ..watch(songCacheProvider);
+  final rendition = renditionPlayedFor(ref, track);
+  if (rendition?.loudnessLufs == null) return null;
+  return leveling.gainFor(rendition);
+});
+
 /// Owns the play queue. It turns what people do, in the app or through the
 /// operating system's media controls, into engine calls, and keeps the
 /// system informed of what is playing.
@@ -3038,23 +3076,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     _tell(current, startedAt, again: false);
   }
 
-  /// The rendition that plays for [track]: the one saved or kept on this
-  /// device if there is one, and otherwise the best the server has.
-  Rendition? _renditionOf(Track track) {
-    final downloads = ref.read(downloadsProvider);
-    final saved =
-        downloads.renditionFor(track.id) ??
-        ref.read(songCacheProvider).renditionOf(track.id);
-    final listed = track.renditions.where((r) => r.id == saved).firstOrNull;
-    // What the download knows of its audio, kept up to date with it, over
-    // what the list it was queued from says: that may be older, from before
-    // the audio was measured, or not list the rendition saved at all.
-    if (downloads.savedRendition(track.id) case final known?
-        when listed?.loudnessLufs == null) {
-      return known;
-    }
-    return listed ?? track.renditions.firstOrNull;
-  }
+  /// The rendition that plays for [track]: see [renditionPlayedFor].
+  Rendition? _renditionOf(Track track) => renditionPlayedFor(ref, track);
 
   Future<void> _obey(MediaCommand command) async {
     if (command is Refused) {

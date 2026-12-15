@@ -288,17 +288,13 @@ void main() {
   group('settings', () {
     testWidgets('show the account and the server', (tester) async {
       await pumpApp(tester, desktop);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
 
       expect(find.text('Administrator'), findsOneWidget);
+      await showSettingsSection(tester, 'Server');
       expect(find.text('http://127.0.0.1:4650'), findsOneWidget);
       expect(find.text('Connected · version 0.1.0'), findsOneWidget);
-      // At the foot of the page, below what administrators can change.
-      await tester.scrollUntilVisible(
-        find.text('9.9.9-test'),
-        300,
-        scrollable: pageList,
-      );
+      // Under what administrators can change.
       expect(find.text('9.9.9-test'), findsOneWidget);
     });
 
@@ -310,7 +306,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Paranoid Android'));
       await tester.pumpAndSettle();
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
 
       await tester.tap(find.text('Sign out'));
       await tester.pumpAndSettle();
@@ -326,7 +322,7 @@ void main() {
       tester,
     ) async {
       final app = await pumpApp(tester, desktop);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Server');
       await tester.tap(find.widgetWithText(ListTile, 'Administration'));
       await tester.pumpAndSettle();
       expect(find.text('Accounts'), findsOneWidget);
@@ -369,7 +365,7 @@ void main() {
       final server = FakeServer()..addAccount('sam', 'long enough');
       final token = server.startSession('sam');
       await pumpApp(tester, desktop, server: server, token: token);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
 
       expect(find.text('sam'), findsOneWidget);
       expect(find.text('Signed in'), findsOneWidget);

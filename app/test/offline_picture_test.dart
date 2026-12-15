@@ -165,7 +165,7 @@ void main() {
         tester,
       ) async {
         await restartOffline(tester, size);
-        await openSettings(tester);
+        await openSettings(tester, section: 'Server');
         expect(
           find.text("Not connected. It can't be reached just now."),
           findsOneWidget,

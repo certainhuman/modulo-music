@@ -11,7 +11,7 @@ import 'support/app_harness.dart';
 import 'support/fakes.dart';
 
 Future<void> _openPasswordDialog(WidgetTester tester) async {
-  await openSettings(tester);
+  await openSettings(tester, section: 'Account');
   await tester.tap(find.text('Change password'));
   await tester.pumpAndSettle();
 }
@@ -112,7 +112,7 @@ void main() {
 
     testWidgets('needs the server', (tester) async {
       await pumpApp(tester, desktop, server: FakeServer()..unreachable = true);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
 
       final tile = tester.widget<ListTile>(
         find.widgetWithText(ListTile, 'Change password'),

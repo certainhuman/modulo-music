@@ -33,8 +33,9 @@ library instead.
   when the app next runs. Signing out stops them.
 - Everything saved lives under the app's own data folder, in `offline/`:
   `documents/` holds the server's JSON and `audio/` one file per track.
-- Settings shows how many tracks are downloaded and how much room they take
-  up, and can remove them all. It can also set a limit (2, 5, 10, 20 or
+- Settings, under This device, shows how many tracks are downloaded and how
+  much room they take up, with a bar of how full a limit is, and can remove
+  them all. It can also set a limit (2, 5, 10, 20 or
   50 GB; off at first): past it, new downloads wait, and Settings and the
   album say so, until a limit is raised or something is removed. With a
   limit set, a phone hands the system one track at a time, so downloads

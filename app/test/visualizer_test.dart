@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/features/settings/settings_page.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
@@ -56,6 +57,7 @@ Future<TestApp> _play(
   Size size = phone,
   bool motion = true,
   bool visualizer = true,
+  bool flash = true,
   String? look,
   Uint8List? levels,
   bool withLevels = true,
@@ -70,6 +72,7 @@ Future<TestApp> _play(
     motion: motion,
     prepare: (app) async {
       if (!visualizer) await app.preferences.setBool('visualizer', false);
+      if (!flash) await app.preferences.setBool('visualizer_flash', false);
       if (look != null) {
         await app.preferences.setString('visualizer_look', look);
       }
@@ -656,10 +659,120 @@ void main() {
     });
   });
 
+  group('the flash on beats', () {
+    /// The light along the foot of what [visualizer] draws over the next
+    /// second: one rectangle for each frame it showed in.
+    Future<List<Rect>> flashes(WidgetTester tester, Finder visualizer) async {
+      final lights = <Rect>[];
+      for (var frame = 0; frame < 60; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        lights.addAll(_drawn(tester, visualizer).rects);
+      }
+      return lights;
+    }
+
+    testWidgets('moving: lights the foot of the bar, the mini player and the '
+        'full player in a wide window', (tester) async {
+      await _play(tester, size: desktop);
+      expect(await flashes(tester, _in(VisualizerPlace.bar)), isNotEmpty);
+
+      await _open(tester, wide: true);
+      expect(await flashes(tester, _in(VisualizerPlace.wide)), isNotEmpty);
+    });
+
+    testWidgets('moving: lights the foot of the mini player', (tester) async {
+      await _play(tester);
+      expect(await flashes(tester, _in(VisualizerPlace.card)), isNotEmpty);
+    });
+
+    testWidgets('moving: turned off, is drawn nowhere, the bars as they '
+        'were', (tester) async {
+      await _play(tester, size: desktop, flash: false);
+      final bar = _in(VisualizerPlace.bar);
+      expect(_drawn(tester, bar).bars, isNotEmpty);
+      expect(await flashes(tester, bar), isEmpty);
+
+      await _open(tester, wide: true);
+      final wide = _in(VisualizerPlace.wide);
+      expect(_drawn(tester, wide).bars, isNotEmpty);
+      expect(await flashes(tester, wide), isEmpty);
+    });
+
+    testWidgets('moving: turned off, is not drawn behind the mini player', (
+      tester,
+    ) async {
+      await _play(tester, flash: false);
+      final card = _in(VisualizerPlace.card);
+      expect(_drawn(tester, card).bars, isNotEmpty);
+      expect(await flashes(tester, card), isEmpty);
+    });
+
+    testWidgets('moving: turned off, is not drawn behind ridges either', (
+      tester,
+    ) async {
+      await _play(tester, size: desktop, look: 'ridges', flash: false);
+      final bar = _in(VisualizerPlace.bar);
+      expect(_drawn(tester, bar).lines, isNotEmpty);
+      expect(await flashes(tester, bar), isEmpty);
+    });
+
+    testWidgets('moving: turned off in settings, goes from the bar in view '
+        'at once, and is remembered', (tester) async {
+      final app = await _play(tester, size: desktop);
+      // As openSettings does, without waiting for what moves to settle.
+      await tester.tap(find.byTooltip('Account').first);
+      await _run(tester, const Duration(milliseconds: 400));
+      await tester.tap(find.text('Settings').last);
+      await _run(tester, const Duration(milliseconds: 600));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(SettingsPage.sectionsKey),
+          matching: find.text('Visualizer'),
+        ),
+      );
+      await _run(tester, const Duration(milliseconds: 300));
+      final bar = _in(VisualizerPlace.bar);
+      final tile = find.widgetWithText(SwitchListTile, 'Flash on beats');
+      await tester.ensureVisible(tile);
+      await _run(tester, const Duration(milliseconds: 400));
+      expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+      expect(await flashes(tester, bar), isNotEmpty);
+
+      await tester.tap(tile);
+      await _run(tester, const Duration(milliseconds: 100));
+
+      expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+      expect(app.preferences.getBool('visualizer_flash'), isFalse);
+      expect(_drawn(tester, bar).bars, isNotEmpty);
+      expect(await flashes(tester, bar), isEmpty);
+
+      await tester.tap(tile);
+      await _run(tester, const Duration(milliseconds: 100));
+
+      expect(app.preferences.getBool('visualizer_flash'), isTrue);
+      expect(await flashes(tester, bar), isNotEmpty);
+    });
+
+    testWidgets('turned off before, stays off', (tester) async {
+      final app = await pumpApp(
+        tester,
+        desktop,
+        prepare: (app) => app.preferences.setBool('visualizer_flash', false),
+      );
+      await openSettings(tester, section: 'Visualizer');
+      final tile = find.widgetWithText(SwitchListTile, 'Flash on beats');
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+      expect(app.preferences.getBool('visualizer_flash'), isFalse);
+    });
+  });
+
   group('in settings', () {
     testWidgets('it can be turned off', (tester) async {
       final app = await pumpApp(tester, desktop);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Visualizer');
 
       final tile = find.widgetWithText(SwitchListTile, 'Visualizer');
       await tester.ensureVisible(tile);
@@ -671,13 +784,17 @@ void main() {
 
       expect(tester.widget<SwitchListTile>(tile).value, isFalse);
       expect(app.preferences.getBool('visualizer'), isFalse);
-      // With nothing to choose a look for.
+      // With nothing to choose a look for, nor a flash.
       expect(find.widgetWithText(ChoiceChip, 'Ridges'), findsNothing);
+      expect(
+        find.widgetWithText(SwitchListTile, 'Flash on beats'),
+        findsNothing,
+      );
     });
 
     testWidgets('its look is chosen, and remembered', (tester) async {
       final app = await pumpApp(tester, desktop);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Visualizer');
       ChoiceChip chip(String label) =>
           tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
       await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Ridges'));

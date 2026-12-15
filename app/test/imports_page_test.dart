@@ -132,7 +132,7 @@ Future<void> _settle(WidgetTester tester) async {
 
 /// Opens Import from its row in Settings.
 Future<void> _open(WidgetTester tester) async {
-  await openSettings(tester);
+  await openSettings(tester, section: 'Account');
   await tester.tap(find.text('Import'));
   await tester.pumpAndSettle();
 }
@@ -482,7 +482,7 @@ void main() {
           size,
           server: FakeServer()..importsAvailable = false,
         );
-        await openSettings(tester);
+        await openSettings(tester, section: 'Account');
         expect(find.text('Change password'), findsOneWidget);
         expect(find.text('Import'), findsNothing);
       });
@@ -497,6 +497,7 @@ void main() {
         expect(find.text('Import'), findsNothing);
         await tester.tap(find.text('Settings').last);
         await tester.pumpAndSettle();
+        await showSettingsSection(tester, 'Account');
 
         final row = find.widgetWithText(ListTile, 'Import');
         expect(
@@ -531,7 +532,7 @@ void main() {
     tester,
   ) async {
     await _app(tester, desktop);
-    await openSettings(tester);
+    await openSettings(tester, section: 'Account');
     ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
         .read(onlineProvider.notifier)
         .set(online: false);
@@ -579,6 +580,12 @@ void main() {
 
     await click(find.byTooltip('Account').first);
     await click(find.text('Settings').last);
+    await click(
+      find.descendant(
+        of: find.byKey(SettingsPage.sectionsKey),
+        matching: find.text('Account'),
+      ),
+    );
     await click(find.text('Import'));
     await click(find.text('How to get one'));
     await mouse.moveTo(tester.getCenter(find.text('takeout.google.com')));

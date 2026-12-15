@@ -327,7 +327,7 @@ void main() {
     await _play(tester, album);
     expect(_kept(app, album), {1, 2, 3});
 
-    await openSettings(tester);
+    await openSettings(tester, section: 'This device');
     final tile = find.text('Keep upcoming songs');
     await scrollTo(tester, tile);
     expect(tile, findsOneWidget);

@@ -644,7 +644,7 @@ void main() {
 
       await mouse.click(_item('Settings'));
       expect(_item('Sign out'), findsNothing);
-      expect(find.text('Core version'), findsOneWidget);
+      expect(find.text('Even out volume'), findsOneWidget);
     });
 
     testWidgets("a playlist's row has its menu: by its …, or a right click", (

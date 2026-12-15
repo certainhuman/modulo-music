@@ -937,7 +937,7 @@ void main() {
     expect(server.devices.channel, isNotNull);
     expect(server.devices.thisName, 'Galaxy S24 Ultra');
 
-    await openSettings(tester);
+    await openSettings(tester, section: 'This device');
     expect(find.text('Galaxy S24 Ultra'), findsOneWidget);
     expect(find.text('localhost (android)'), findsNothing);
   });
@@ -956,7 +956,7 @@ void main() {
 
   testWidgets('this device can be renamed in Settings', (tester) async {
     final app = await pumpApp(tester, desktop);
-    await openSettings(tester);
+    await openSettings(tester, section: 'This device');
     expect(find.text('Device name'), findsOneWidget);
     expect(find.text('test device'), findsOneWidget);
 

@@ -16,6 +16,7 @@ class LookScene {
     required this.place,
     required this.colors,
     this.cover,
+    this.flash = true,
   });
 
   final Moment moment;
@@ -26,12 +27,16 @@ class LookScene {
   /// Where the cover is, in the phone's full player.
   final Rect? cover;
 
+  /// Whether light flashes along the foot on the music's hits.
+  final bool flash;
+
   bool same(LookScene other) =>
       identical(other.moment, moment) &&
       identical(other.spectrum, spectrum) &&
       other.place == place &&
       other.colors == colors &&
-      other.cover == cover;
+      other.cover == cover &&
+      other.flash == flash;
 }
 
 /// Which way the bands lie across a width.
@@ -118,9 +123,10 @@ abstract class Look extends CustomPainter {
   static double underglowHeight(VisualizerPlace place) =>
       place == VisualizerPlace.card ? 12 : 18;
 
-  /// Light along the foot that swells with the low end.
+  /// Light along the foot that swells with the low end, flashing on its
+  /// hits; none where the flash is turned off.
   void underglow(Canvas canvas, Size size, double strength, double height) {
-    if (strength <= 0.01) return;
+    if (!scene.flash || strength <= 0.01) return;
     final rect = Rect.fromLTWH(0, size.height - height, size.width, height);
     fill
       ..color = const Color(0xFFFFFFFF)

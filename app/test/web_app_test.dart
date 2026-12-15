@@ -109,7 +109,7 @@ void main() {
       tester,
     ) async {
       final app = await pumpApp(tester, desktop, browser: true);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
 
       await tester.tap(find.text('Sign out'));
       await tester.pumpAndSettle();
@@ -123,7 +123,7 @@ void main() {
       tester,
     ) async {
       final app = await pumpApp(tester, desktop, browser: true);
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
       final cookie = app.server.browserCookie;
 
       app.server.unreachable = true;
@@ -207,10 +207,15 @@ void main() {
     ) async {
       await pumpApp(tester, desktop, browser: true);
       await openSettings(tester);
+      expect(find.text('Playback'), findsWidgets);
 
-      expect(find.text('On this device'), findsNothing);
+      // The device is named, but nothing on it is downloaded.
+      await showSettingsSection(tester, 'This device');
+      expect(find.text('Device name'), findsOneWidget);
+      expect(find.text('Downloads'), findsNothing);
+      expect(find.text('Download limit'), findsNothing);
+      await showSettingsSection(tester, 'Server');
       expect(find.text('Core version'), findsNothing);
-      expect(find.text('Playback'), findsOneWidget);
     });
   });
 

@@ -662,7 +662,7 @@ void main() {
       await pumpApp(tester, desktop, server: server);
       await _show(tester, 'Playlists');
       await _open(tester, 'Mix');
-      await openSettings(tester);
+      await openSettings(tester, section: 'Account');
       await tester.tap(find.text('Sign out'));
       await tester.pumpAndSettle();
 

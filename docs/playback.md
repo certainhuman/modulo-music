@@ -216,14 +216,15 @@ keeps its connections open by itself and is left to fetch directly.
 
 ## Even out volume
 
-Settings has **Even out volume**, on by default. It plays each track at a
-gain that brings it to one loudness: Standard is −18 LUFS, the ReplayGain 2.0
-reference, with Quieter (−23) and Louder (−14) to choose from. A quiet track
-is raised only as far as keeps its peaks below −1 dBTP, and no track is
-raised or lowered by more than 12 dB. A track the server has not measured
-yet is assumed to be a typical modern master and lowered by 6 dB. The gain
-changes as each track starts, so the first instant of a track can play at
-the previous one's level.
+Settings has **Even out volume**, on by default, which shows the gain the
+song playing on this device gets once the song is measured. It plays each
+track at a gain that brings it to one loudness: Standard is −18 LUFS, the
+ReplayGain 2.0 reference, with Quieter (−23) and Louder (−14) to choose
+from. A quiet track is raised only as far as keeps its peaks below −1 dBTP,
+and no track is raised or lowered by more than 12 dB. A track the server
+has not measured yet is assumed to be a typical modern master and lowered
+by 6 dB. The gain changes as each track starts, so the first instant of a
+track can play at the previous one's level.
 
 ## Media controls
 

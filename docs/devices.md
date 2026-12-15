@@ -81,7 +81,7 @@ Devices play on their own: two can play at once, and nothing stops one
 because another starts. Only moving playback pauses the device it moves
 from. A device is named when it signs in, after the computer, the phone
 (the name in its settings, or its maker and model), or in a browser, after
-the browser; **Device name**, under Account in Settings, renames it. A
+the browser; **Device name**, under This device in Settings, renames it. A
 phone signed in with an earlier version of the app, as "localhost
 (android)", takes its own name the next time it connects.
 

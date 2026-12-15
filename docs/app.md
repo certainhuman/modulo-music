@@ -44,11 +44,16 @@ sit on the app's own background rather than on a strip of their own.
 The round button with your initial, at the top right of the page in a
 window and at the top of Home, Search and the Library on a phone, opens
 **Settings**, for administrators **Administration** too, or signs you out.
-Settings, in cards: the account (its password can be changed, which signs
-it out on every other device), the server, with a way to Administration
-for administrators, how loud tracks play and what moves with the music in
-the players, and what is saved on the device. On a computer it also lists
-the keyboard shortcuts.
+Settings has six parts: **Playback** (how loud tracks play and how good
+the stream is), **Visualizer** (what moves with the music in the players),
+**This device** (what is saved on it, and its name), **Account** (its
+password can be changed, which signs it out on every other device),
+**Server** (with a way to Administration for administrators) and, on a
+computer, **Keyboard** (the shortcuts). In a window wide enough they are
+listed at the left, with the one chosen beside them, and Settings opens on
+the one shown last; on a phone they follow one another in cards. A
+setting chosen from a few has its choices beside its name where there is
+room, and under it where not.
 
 ## How it looks
 
@@ -177,10 +182,11 @@ phone's full player, and along the foot of the full player in a window.
 Behind the mini player and the bar, where names are over it, it is drawn
 in a deeper shade of the cover's color, never a lighter one, so the names
 stay as readable as anywhere, with light along the foot, under the names,
-that swells on a kick. It moves only while something plays, settles when
-it pauses, and goes with the card as it grows into the player. Under the
-phone's cover it has what room there is to spare, the cover moving up for
-it; on a phone too short to spare any, it is not drawn there.
+that swells on a kick (**Flash on beats** in Settings turns that light off,
+here and in the full player). It moves only while something plays, settles
+when it pauses, and goes with the card as it grows into the player. Under
+the phone's cover it has what room there is to spare, the cover moving up
+for it; on a phone too short to spare any, it is not drawn there.
 
 The levels it follows come from the server (see
 [Loudness](playback.md#loudness-and-levels)): for a song played from the

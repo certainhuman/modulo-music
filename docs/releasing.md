@@ -8,15 +8,15 @@ one tag:
 | `modulo-server-<version>.tar.gz` | The server's Docker image, with the web app, as `docker save` writes it. Load it with `docker load`; see docs/docker.md. |
 | `Modulo-<version>-android-arm64.apk` | The Android app, for phones of the last ten years. |
 | `Modulo-<version>-android-arm32.apk` | The Android app, for older 32-bit phones. |
-| `Modulo-<version>-linux-x64.tar.gz` | The Linux app: run `modulo-<version>/modulo`. It needs GTK 3, libmpv and libsecret installed. Add `--log` to keep a log (see the README's "Logging"). |
+| `Modulo-<version>-linux-x64.tar.gz` | The Linux app: run `modulo-<version>/modulo`. It needs GTK 3, libmpv and libsecret installed. Add `--log` to keep a log (see [Keeping a log](install.md#keeping-a-log)). |
 | `Modulo-<version>-windows-x64.zip` | The Windows app: unpack it anywhere and run `modulo.exe`. |
 | `Modulo-<version>-ios.ipa` | The iOS app, unsigned, for SideStore to sign and install. |
 | `Modulo-<version>-macos.zip` | The macOS app, for Apple silicon and Intel, signed ad hoc. |
 | `sidestore.json` | The source SideStore installs and updates the iOS app from. |
 | `SHA256SUMS` | The SHA-256 of each. |
 
-The README's "Installing a release" says how to install the iOS and macOS
-apps. They are only in releases made while the repository is public (see
+[install.md](install.md) says how to install the apps, the iOS and macOS
+ones among them. They are only in releases made while the repository is public (see
 "The Apple apps" below).
 
 The workflow is `.github/workflows/release.yml`. It runs the server's and the
@@ -131,8 +131,7 @@ The app is kept fit for LiveContainer, which runs unsigned apps inside
 itself without their entitlements or extensions: it has no app extensions
 (each would also cost a free Apple ID an app ID) and asks for no
 entitlements, and if the Keychain refuses the sign-in token, the token goes
-into the app's preferences instead (`app/lib/auth/token_store.dart`). It has
-not been tried in LiveContainer.
+into the app's preferences instead (`app/lib/auth/token_store.dart`).
 
 The release job writes `sidestore.json` with `ci/sidestore_source.py`, in
 [AltStore's source format](https://faq.altstore.io/developers/make-a-source),
@@ -156,7 +155,7 @@ at the release's tag.
 **macOS.** `flutter build macos` makes `modulo.app` for both Apple silicon
 and Intel, which Xcode signs ad hoc (`CODE_SIGN_IDENTITY = "-"`): enough for
 a Mac to run it, but not a developer ID Gatekeeper trusts, so the first
-launch of each version has to be allowed by hand (the README says how).
+launch of each version has to be allowed by hand ([install.md](install.md) says how).
 Notarizing would need a paid Apple Developer account. The job checks the
 signature, renames the app `Modulo.app` and zips it with `ditto`, which
 keeps the frameworks' symbolic links.

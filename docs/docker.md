@@ -99,8 +99,8 @@ Add `--user 568:568` to run as another user.
   nothing: it starts out writable by any user.
 - **The music folder** must be readable by that user, and writable too if
   the server is to save fetched tracks into it, which
-  `MODULO_SAVE_TO_MUSIC_DIR=on` asks of it (see the README's Saving into the
-  music folder). If the server should only
+  `MODULO_SAVE_TO_MUSIC_DIR=on` asks of it (see
+  [Saving into the music folder](server.md#saving-into-the-music-folder)). If the server should only
   ever read it, mount it read-only: `MODULO_MUSIC_MODE=ro`, or `:ro` on the
   mount. Without a mount, `/music` is an empty folder and no local files are
   served.
@@ -162,7 +162,7 @@ The image sets these, so that the server works as it is:
 | `NO_COLOR` | `1` | Plain log lines, without terminal colors. |
 | `XDG_CACHE_HOME` | `/tmp/cache` | Where yt-dlp keeps its cache, whatever the user. |
 
-Every other variable in the README's table can be set in `compose.yaml`'s
+Every other variable in [server.md](server.md#environment) can be set in `compose.yaml`'s
 `environment:` (or with `-e`), and keeps its default otherwise. The ones most
 worth setting:
 

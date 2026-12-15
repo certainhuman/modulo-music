@@ -368,7 +368,7 @@ jobs:
           compression-level: 0
 
   # The macOS app, for Apple silicon and Intel Macs, signed ad hoc: it runs,
-  # but Gatekeeper knows no developer for it (see the README). Like the iOS
+  # but Gatekeeper knows no developer for it (see docs/install.md). Like the iOS
   # app, only while the repository is public.
   macos:
     name: macOS app

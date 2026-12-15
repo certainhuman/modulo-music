@@ -10,7 +10,7 @@ it is done.
 | **Cached** | What can be had again: catalog entries for what was looked at or streamed but not saved, the audio of those, pictures, lyrics, artist pages, discovery | Until unused for a while, or past a size limit, least recently used first |
 | **Passing** | What is under way or soon stale: searches, stream buffers, upgrade progress, rate limits | In memory, for minutes or until a restart |
 
-Four rules follow from that:
+These rules follow from that:
 
 - **Only what is played or saved comes into the catalog.** Looking at an
   album or a page reads it; playing it brings in each song as it starts;

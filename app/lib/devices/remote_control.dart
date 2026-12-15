@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
@@ -24,7 +25,17 @@ final remoteControlProvider = NotifierProvider<RemoteControl, RemoteDevice?>(
 class RemoteControl extends Notifier<RemoteDevice?> implements Player {
   @override
   RemoteDevice? build() {
-    ref.onDispose(() => _guessing?.cancel());
+    // A command refused there, or that could not reach it, undoes what was
+    // shown of it; one that went unanswered, only its own device's.
+    final failures = ref.read(deviceCommandsProvider).failures.listen((
+      failure,
+    ) {
+      if (!failure.unanswered || state?.id == failure.device) undoGuess();
+    });
+    ref.onDispose(() {
+      _guessing?.cancel();
+      unawaited(failures.cancel());
+    });
     return null;
   }
 

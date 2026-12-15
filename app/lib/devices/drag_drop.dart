@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/devices/device_glyph.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/device_room.dart';
@@ -887,7 +888,7 @@ Future<void> dropIntoQueue(
     await read(localPlayerProvider.notifier)
         .enqueue(items, next: false, at: index, fromElsewhere: true);
   } else {
-    read(playbackSyncProvider).command(device.device!, 'enqueue', {
+    read(deviceCommandsProvider).command(device.device!, 'enqueue', {
       'items': [for (final item in items) queueItemToJson(item)],
       'at': index,
     });
@@ -1097,7 +1098,7 @@ Future<void> dropOnDevice(
       await read(localPlayerProvider.notifier)
           .enqueue(items, next: false, fromElsewhere: true);
     } else {
-      sync.command(device.device!, 'enqueue', {
+      read(deviceCommandsProvider).command(device.device!, 'enqueue', {
         'items': [for (final item in items) queueItemToJson(item)],
         'next': false,
       });

@@ -1,22 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart'
-    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
-import 'package:modulo/devices/device_glyph.dart';
-import 'package:modulo/devices/this_device.dart';
 import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
+import 'package:modulo/devices/devices_channel.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
 import 'package:modulo/devices/server_clock.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/logging/log.dart';
-import 'package:modulo/offline/connection.dart';
-import 'package:modulo/playback/kept_queue.dart';
 import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
@@ -28,7 +24,8 @@ import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/social/in_step.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_follow.dart';
-import 'package:modulo/system/background_presence.dart';
+
+export 'package:modulo/devices/devices_channel.dart' show thisPlatform;
 
 /// Music on its way from one device to another: it plays on where it was
 /// until the other is heard from.
@@ -293,20 +290,13 @@ final deviceNoticeProvider = NotifierProvider<DeviceNotices, DeviceNotice?>(
   DeviceNotices.new,
 );
 
-/// What kind of device this is, as other devices are told: its system and
-/// shape, as `windows/laptop`, which pick the icon they show for it (see
-/// [DeviceLook]). Found out once.
-String get thisPlatform => _thisPlatform;
-final String _thisPlatform = describeThisDevice();
-
-/// Keeps the devices channel open while the app is signed in and online:
+/// Passes on what comes over the devices channel (see [DevicesChannel]):
 /// tells the server what this device plays, keeps [devicesProvider] up to
 /// date, passes commands to other devices and obeys theirs.
 ///
-/// When the server cannot be reached it tries again after a while, saying
-/// nothing; the rest of the app goes on as it would without it. A device
-/// controlled is then waited for: what is meant for it is never done here
-/// in its place.
+/// While the server cannot be reached, the rest of the app goes on as it
+/// would without it. A device controlled is then waited for: what is meant
+/// for it is never done here in its place.
 ///
 /// Devices answer the commands that ask them to ([_answerAction], itself a
 /// command): that one came, or what went wrong. A device from before
@@ -314,7 +304,6 @@ final String _thisPlatform = describeThisDevice();
 class PlaybackSync {
   PlaybackSync(this._ref) {
     _ref
-      ..listen(onlineProvider, (_, _) => _reconsider())
       ..listen(sessionProvider.select((session) => session.value?.identity), (
         _,
         _,
@@ -325,13 +314,12 @@ class PlaybackSync {
         _controller.controlThisDevice();
         _party = const PartyState();
         _partyOutOfTouch?.cancel();
-        _restart();
+        _channels.restart();
       })
       ..listen(partyProvider, (_, party) {
         _link.toParty = party.following ? _toParty : null;
         _follower.check();
       })
-      ..listen(serverUrlProvider, (_, _) => _restart())
       ..listen(playbackProvider, (_, _) => _playbackChanged())
       ..listen(volumeProvider, (_, _) => _playbackChanged());
     _positions = _ref
@@ -341,40 +329,17 @@ class PlaybackSync {
     _link = _ref.read(remoteLinkProvider)
       ..send = command
       ..outOfTouch = _sayOutOfTouch;
-    _lifecycle = AppLifecycleListener(
-      onResume: () {
-        // In use again: if another copy of the app took over meanwhile, this
-        // one takes it back.
-        _replaced = false;
-        _attempts = 0;
-        _reconsider();
-      },
-      onShow: () {
-        _hidden = false;
-        unawaited(_sayAsleep());
-      },
-      onHide: () {
-        _hidden = true;
-        _reportNow();
-        unawaited(_sayAsleep());
+    _channels = _ref.read(devicesChannelProvider);
+    _heard = _channels.events.listen(
+      (event) => switch (event) {
+        ChannelFrame(:final text) => _received(text),
+        ChannelLost() => _lostTouch(),
       },
     );
-    _reconsider();
+    // Out of sight, what plays here is told at once: the app may not get
+    // to it later.
+    _lifecycle = AppLifecycleListener(onHide: _reportNow);
   }
-
-  /// How long connecting waits for the queue kept on the device to come
-  /// back: see [KeptQueue].
-  static const restoreWait = Duration(seconds: 10);
-
-  /// The waits between tries to connect, the last repeated for as long as
-  /// it takes.
-  static const waits = [
-    Duration(seconds: 2),
-    Duration(seconds: 5),
-    Duration(seconds: 10),
-    Duration(seconds: 30),
-    Duration(seconds: 60),
-  ];
 
   /// How often a device that is playing says how far in it is.
   static const heartbeat = Duration(seconds: 30);
@@ -414,11 +379,6 @@ class PlaybackSync {
   /// The same for what another device just asked for, which it is waiting
   /// to see.
   static const settleAsked = Duration(milliseconds: 50);
-
-  /// A connection that lasts this long was worth making: the waits between
-  /// tries start again from the first. One ended as soon as it opened does
-  /// not start them again.
-  static const steadyAfter = Duration(seconds: 10);
 
   /// A command older than this when it arrives is not done: the device was
   /// asleep, and whoever sent it has given up.
@@ -486,36 +446,17 @@ class PlaybackSync {
   };
 
   final Ref _ref;
-  late final BackgroundPresence _presence = _ref.read(
-    backgroundPresenceProvider,
-  );
   late final RemoteLink _link;
   late final AppLifecycleListener _lifecycle;
   late final StreamSubscription<Duration> _positions;
 
-  SyncChannel? _channel;
-  StreamSubscription<String>? _messages;
-  bool _connecting = false;
+  /// The channel to the server, and what comes over it.
+  late final DevicesChannel _channels;
+  late final StreamSubscription<ChannelEvent> _heard;
   bool _disposed = false;
-  Timer? _retry;
-  int _attempts = 0;
 
-  /// The server has no devices channel: not asked again until the app
-  /// comes back online.
-  bool _unsupported = false;
-
-  /// Another copy of the app, signed in as this device, took over.
-  bool _replaced = false;
-
-  /// Whether the app is out of sight.
-  bool _hidden = switch (WidgetsBinding.instance.lifecycleState) {
-    AppLifecycleState.hidden || AppLifecycleState.paused => true,
-    _ => false,
-  };
-
-  /// What the server was last told: that music sent here can't start, as
-  /// the app is out of sight where nothing keeps it awake.
-  bool _asleepTold = false;
+  /// The connection while the channel is open.
+  SyncChannel? get _channel => _channels.current;
 
   // What this device has told, to tell only what changed.
   List<QueueItem>? _queue;
@@ -623,7 +564,6 @@ class PlaybackSync {
   /// Where [_leaveOwed] is kept: the account's ID, then the party's.
   static const leaveOwedPreference = 'party.leave_owed';
 
-  Timer? _steady;
   Timer? _outOfTouch;
   Timer? _outOfTouchSaid;
   Timer? _waiting;
@@ -660,129 +600,11 @@ class PlaybackSync {
   /// This device's own playback, whichever device the app controls.
   LocalPlayer get _own => _ref.read(localPlayerProvider.notifier);
 
-  bool get _wanted =>
-      !_disposed &&
-      !_unsupported &&
-      !_replaced &&
-      _ref.read(onlineProvider) &&
-      _ref.read(sessionProvider).value != null;
-
-  void _reconsider() {
-    if (!_ref.read(onlineProvider)) _unsupported = false;
-    if (_wanted) {
-      if (_channel == null && !_connecting) unawaited(_connect());
-    } else {
-      _retry?.cancel();
-      unawaited(_disconnect());
-    }
-  }
-
-  void _restart() {
-    unawaited(_disconnect().then((_) => _reconsider()));
-  }
-
-  Future<void> _connect() async {
-    _retry?.cancel();
-    _connecting = true;
-    // The queue this device kept from when the app last ran comes back
-    // first, so the others are told of it rather than of an empty one.
-    await _ref
-        .read(keptQueueProvider)
-        .restored
-        .timeout(restoreWait, onTimeout: () {});
-    if (_disposed) {
-      _connecting = false;
-      return;
-    }
-    final api = _ref.read(serverApiProvider);
-    final connector = _ref.read(syncConnectorProvider);
-    final identity = _ref.read(sessionProvider).value?.identity;
-    SyncChannel channel;
-    try {
-      channel = await connector(syncUrl(api.baseUrl), api.authHeaders);
-    } on SyncRefused catch (error) {
-      _connecting = false;
-      log('Could not open the devices channel: $error', name: 'modulo.devices');
-      if (error.status == 404) {
-        _unsupported = true;
-      } else {
-        _tryAgainLater();
-      }
-      return;
-    } on Object catch (error) {
-      _connecting = false;
-      log(
-        'Could not open the devices channel',
-        name: 'modulo.devices',
-        error: error,
-      );
-      _tryAgainLater();
-      return;
-    }
-    _connecting = false;
-    // Signed out, or someone else signed in, while it opened.
-    if (!_wanted || _ref.read(sessionProvider).value?.identity != identity) {
-      await channel.close();
-      _reconsider();
-      return;
-    }
-    _channel = channel;
-    _messages = channel.messages.listen(
-      (text) {
-        // What was still to come when it was given up is not heard.
-        if (identical(_channel, channel)) _received(text);
-      },
-      onDone: () => _ended(channel),
-      cancelOnError: true,
-    );
-    channel.send(
-      jsonEncode({'type': 'hello', 'platform': thisPlatform, 'version': 1}),
-    );
-  }
-
-  void _tryAgainLater() {
-    if (!_wanted) return;
-    _retry?.cancel();
-    _retry = Timer(waits[_attempts.clamp(0, waits.length - 1)], () {
-      if (_channel == null && !_connecting && _wanted) unawaited(_connect());
-    });
-    _attempts++;
-  }
-
-  Future<void> _disconnect() async {
-    final channel = _channel;
-    if (channel == null) return;
-    _channel = null;
-    // It stops at once, whenever the canceling is said to be over.
-    unawaited(_messages?.cancel());
-    _messages = null;
-    _lostTouch();
-    await channel.close();
-  }
-
-  void _ended(SyncChannel channel) {
-    if (!identical(_channel, channel)) return;
-    _channel = null;
-    _messages = null;
-    switch (channel.closeCode) {
-      // Replaced by another copy of this device, or signed out: the app
-      // finds out about the latter by itself.
-      case 4000:
-        _replaced = true;
-      case 4001:
-        break;
-      default:
-        _tryAgainLater();
-    }
-    _lostTouch();
-  }
-
   /// Without the channel, other devices can no longer be known or
   /// controlled. One being controlled is waited for.
   void _lostTouch() {
     _beat?.cancel();
     _settling?.cancel();
-    _steady?.cancel();
     _clockBeat?.cancel();
     _clockNext?.cancel();
     _exactly?.cancel();
@@ -851,8 +673,7 @@ class PlaybackSync {
     final now = _ref.read(clockProvider)();
     switch (frame['type']) {
       case 'welcome':
-        _steady?.cancel();
-        _steady = Timer(steadyAfter, () => _attempts = 0);
+        _channels.welcomed();
         // Roughly, until the clocks are compared.
         _serverClock.forget();
         if (frame['now'] case final num serverNow) {
@@ -877,8 +698,7 @@ class PlaybackSync {
         _told = null;
         _reportNow();
         // A new connection starts out awake.
-        _asleepTold = false;
-        unawaited(_sayAsleep());
+        _channels.sayAwake();
         unawaited(_replaceStandInName());
       case 'device':
         final json = frame['device'];
@@ -933,7 +753,7 @@ class PlaybackSync {
           _ => "That can't be done in the listen party.",
         });
       case 'replaced':
-        _replaced = true;
+        _channels.replaced();
       case 'error':
         log(
           'The server refused a frame: ${frame['message']}',
@@ -945,19 +765,6 @@ class PlaybackSync {
         _queueToSend = true;
         _told = null;
     }
-  }
-
-  // --- Out of sight ---------------------------------------------------------
-
-  /// Tells the server, and so the account's other devices, whether music
-  /// sent here can start: not out of sight where nothing keeps the app
-  /// awake, such as in a phone's browser.
-  Future<void> _sayAsleep() async {
-    final asleep = _hidden && !await _presence.canPlayHidden();
-    final channel = _channel;
-    if (_disposed || channel == null || asleep == _asleepTold) return;
-    _asleepTold = asleep;
-    channel.send(jsonEncode({'type': 'asleep', 'asleep': asleep}));
   }
 
   // --- The clocks -------------------------------------------------------------
@@ -1264,7 +1071,7 @@ class PlaybackSync {
       _answer(command, 'It was asleep and missed this.');
       // What else came meanwhile is as old: connected again, none of it is
       // heard, and the clocks are compared afresh.
-      _restart();
+      _channels.restart();
       return;
     }
     _answer(command);
@@ -2481,12 +2288,10 @@ class PlaybackSync {
         ..toParty = null;
     }
     for (final timer in [
-      _retry,
       _settling,
       _beat,
       _partyOutOfTouch,
       _justAsked,
-      _steady,
       _clockBeat,
       _clockNext,
       _exactly,
@@ -2502,11 +2307,8 @@ class PlaybackSync {
       timer?.cancel();
     }
     unawaited(_positions.cancel());
+    unawaited(_heard.cancel());
     _lifecycle.dispose();
-    final channel = _channel;
-    _channel = null;
-    unawaited(_messages?.cancel());
-    if (channel != null) unawaited(channel.close());
   }
 }
 

@@ -138,19 +138,21 @@ class Party {
   }
 
   /// [device] as of when its state says it was where it was, by the
-  /// server's clock, where that is said and the clocks compared.
+  /// server's clock, where that is said and the clocks compared: see
+  /// [saidAt].
   static RemoteDevice withHostsWord(
     RemoteDevice device,
     Object? state,
     Duration? serverAhead,
   ) {
-    final at = state is Json ? state['position_at'] : null;
+    final said = saidAt(state, serverAhead);
     final snapshot = device.state;
-    if (at is! num || serverAhead == null || snapshot == null) return device;
+    if (said == null || snapshot == null) return device;
     return device.withState(
       snapshot,
-      heardAt: DateTime.fromMillisecondsSinceEpoch(at.round())
-          .subtract(serverAhead),
+      heardAt: said.at,
+      exact: said.exact,
+      toldWhen: true,
     );
   }
 

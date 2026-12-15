@@ -350,15 +350,20 @@ async fn handle(
     };
     match frame.get("type").and_then(Value::as_str) {
         // For the device to tell how far the server's clock is from its
-        // own: `t` is its own time as it sent this.
-        Some("clock") => Some(
-            json!({
-                "type": "clock",
-                "t": frame.get("t").cloned().unwrap_or(Value::Null),
-                "now": devices::now_ms(),
-            })
-            .to_string(),
-        ),
+        // own: `t` is its own time as it sent this, given back as it came.
+        // `now_us` is `now` to the microsecond, for an app that can tell.
+        Some("clock") => {
+            let now_us = devices::now_us();
+            Some(
+                json!({
+                    "type": "clock",
+                    "t": frame.get("t").cloned().unwrap_or(Value::Null),
+                    "now": now_us.div_euclid(1000),
+                    "now_us": now_us,
+                })
+                .to_string(),
+            )
+        }
         Some("party_start") => match mode() {
             Ok(mode) => {
                 state

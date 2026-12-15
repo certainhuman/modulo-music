@@ -25,7 +25,9 @@ export 'package:modulo/playback/playback_engine.dart' show Repeat;
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/social/in_step.dart' show hear;
 import 'package:modulo/social/party.dart';
+import 'package:modulo/system/precise_clock.dart';
 import 'package:modulo/system/system_media_session.dart';
 
 /// What [QueueItem.playedFrom] says of a song played from its own album,
@@ -293,8 +295,8 @@ class PlaybackState {
   );
 }
 
-/// The time now. Replaced in tests.
-final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+/// The time now, to the microsecond (see [preciseNow]). Replaced in tests.
+final clockProvider = Provider<DateTime Function()>((ref) => preciseNow);
 
 final playbackEngineProvider = Provider<PlaybackEngine>((ref) {
   final engine = MediaKitEngine(
@@ -313,10 +315,14 @@ final playbackEngineProvider = Provider<PlaybackEngine>((ref) {
 /// Position within the current track. Kept apart from [PlaybackState]
 /// because it changes several times a second.
 ///
-/// While the app controls another device, it is that device's, worked out
-/// from what it last said.
+/// Where the engine can say exactly where the sound heard now is (see
+/// [PlaybackEngine.sounding]), it is that, and what the engine says as it
+/// plays, which lags the sound, only counts where it tells of a jump:
+/// what is shown keeps to what is heard. While the app controls another
+/// device, it is that device's, worked out from what it last said.
 final playbackPositionProvider = StreamProvider<Duration>((ref) {
   final remote = ref.watch(playbackProvider.select((state) => state.remote));
+  final heard = ref.read(heardSoundProvider)..last = null;
   if (remote != null) {
     return _positionOf(remote, ref.watch(clockProvider));
   }
@@ -327,15 +333,94 @@ final playbackPositionProvider = StreamProvider<Duration>((ref) {
   final engine = ref.watch(playbackEngineProvider);
   // Where it was, until the engine next says: coming back from controlling
   // another device, the engine stays quiet until it plays.
-  return _startingWith(
-    ref.read(playbackProvider.notifier).localPosition,
-    engine.position,
+  return _soundOf(
+    engine,
+    first: ref.read(playbackProvider.notifier).localPosition,
+    steady: ref.watch(steadyClockProvider),
+    heard: heard,
   );
 });
 
-Stream<Duration> _startingWith(Duration first, Stream<Duration> rest) async* {
-  yield first;
-  yield* rest;
+/// Where this device's sound was last heard to be exactly, and when by the
+/// [steadyClockProvider]'s time: kept by [playbackPositionProvider] while
+/// something watches it, and drawn by, through [playbackClockProvider].
+/// `null` while the engine can't tell, as while paused or in a web browser.
+class HeardSound {
+  ({Duration position, Duration at})? last;
+}
+
+final heardSoundProvider = Provider<HeardSound>((ref) => HeardSound());
+
+/// How often where the sound is heard exactly is asked, while it plays:
+/// what shows it, as the seek bar's time, is never further behind.
+const _hearEvery = Duration(milliseconds: 50);
+
+/// What the engine says as it plays lags the sound by up to a tenth of a
+/// second: out by more than this, it tells of a jump.
+const _jumpBeyond = Duration(milliseconds: 150);
+
+/// [engine]'s position from [first] on: what it says, and where it can,
+/// where its sound is heard to be exactly, every [_hearEvery].
+Stream<Duration> _soundOf(
+  PlaybackEngine engine, {
+  required Duration first,
+  required Duration Function() steady,
+  required HeardSound heard,
+}) {
+  StreamSubscription<Duration>? said;
+  Timer? asking;
+  var waiting = false;
+  late final StreamController<Duration> out;
+  DateTime steadyTime() =>
+      DateTime.fromMicrosecondsSinceEpoch(steady().inMicroseconds);
+  Future<void> ask() async {
+    if (waiting) return;
+    waiting = true;
+    try {
+      final now = await hear(engine, steadyTime);
+      if (out.isClosed) return;
+      // Before the song's start, the end of the one before still sounds.
+      if (now == null || now.position.isNegative) {
+        heard.last = null;
+        return;
+      }
+      final at = Duration(microseconds: now.at.microsecondsSinceEpoch);
+      heard.last = (position: now.position, at: at);
+      out.add(now.position + (steady() - at));
+    } on Object {
+      heard.last = null;
+    } finally {
+      waiting = false;
+    }
+  }
+
+  out = StreamController<Duration>(
+    onListen: () {
+      out.add(first);
+      said = engine.position.listen((position) {
+        final last = heard.last;
+        if (last != null) {
+          final expected = last.position + (steady() - last.at);
+          // Where it is heard to be now, rather than where it said.
+          if ((position - expected).abs() <= _jumpBeyond) {
+            out.add(expected);
+            return;
+          }
+          // Sought, or on to another song: heard afresh at once.
+          heard.last = null;
+          unawaited(ask());
+        }
+        out.add(position);
+      }, onError: out.addError);
+      asking = Timer.periodic(_hearEvery, (_) => unawaited(ask()));
+    },
+    onCancel: () async {
+      asking?.cancel();
+      heard.last = null;
+      await said?.cancel();
+    },
+  );
+  return out.stream;
 }
 
 Stream<Duration> _positionOf(
@@ -416,19 +501,35 @@ class PlaybackClocks extends Notifier<PlaybackClock> {
     final playing = ref.watch(
       playbackProvider.select((state) => state.playing),
     );
+    final remote = ref.watch(playbackProvider.select((state) => state.remote));
     final said = identical(heard, _heard) ? null : heard.value;
     _heard = heard;
     final at = now();
-    var clock = stateOrNull;
-    if (clock == null) {
+    if (remote != null) {
+      // As that device last said, by when it said it: the same moment of
+      // the song as is heard there.
       return PlaybackClock(
-        position: heard.value ?? Duration.zero,
-        at: at,
-        playing: playing,
+        position: remote.positionAt(ref.read(clockProvider)()),
+        at: now(),
+        playing: remote.playing,
       );
     }
+    // Where the sound was heard exactly, by when it was.
+    final exact = ref.read(heardSoundProvider).last;
+    var clock = stateOrNull;
+    if (clock == null) {
+      return exact != null && playing
+          ? PlaybackClock(position: exact.position, at: exact.at, playing: true)
+          : PlaybackClock(
+              position: heard.value ?? Duration.zero,
+              at: at,
+              playing: playing,
+            );
+    }
     if (said != null) {
-      clock = PlaybackClock(position: said, at: at, playing: clock.playing);
+      clock = exact != null && clock.playing
+          ? PlaybackClock(position: exact.position, at: exact.at, playing: true)
+          : PlaybackClock(position: said, at: at, playing: clock.playing);
     }
     if (playing != clock.playing) {
       // From where it had got to, so that pausing leaves it there.
@@ -2877,6 +2978,9 @@ class PlaybackController extends Notifier<PlaybackState> {
     final current = local.current;
     if (silences == null || current == null || current.isUpcoming) return;
     if (!local.playing || !ref.read(skipSilencesProvider)) return;
+    // Listening to a listen party, it keeps to the host's time, silences
+    // and all.
+    if (_following) return;
     final key = _levelsOf(current);
     final next = local.index + 1 < local.queue.length
         ? local.queue[local.index + 1]

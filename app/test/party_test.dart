@@ -13,6 +13,7 @@ import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/social/in_step.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
@@ -213,6 +214,9 @@ void main() {
       final states = app.server.devices.states;
       expect(states.last['playing'], isTrue);
       expect(states.last['position_at'], isA<int>());
+      // Its engine can't say exactly where its sound is, as a web
+      // browser's can't: it says when only roughly.
+      expect(states.last.containsKey('position_at_us'), isFalse);
 
       app.server.devices.command('sam-laptop', 'pause', {'party': 'party-1'});
       await tester.pumpAndSettle();
@@ -818,6 +822,215 @@ void main() {
       await openParty(tester);
       expect(inList(find.text('Anyone with it can listen')), findsNothing);
       expect(inList(find.bySemanticsLabel('Share a link')), findsNothing);
+    });
+  });
+
+  group('in step', () {
+    setUp(() {
+      InStep.seekTakes = const Duration(milliseconds: 30);
+      InStep.startTakes = const Duration(milliseconds: 30);
+    });
+
+    testWidgets('the host says to the microsecond when it was where it was, '
+        'as its engine hears it; as a song begins, roughly, then exactly', (
+      tester,
+    ) async {
+      final app = await pumpApp(tester, desktop, server: clocked(tester));
+      final sync = containerOf(tester).read(playbackSyncProvider);
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      sync.startParty();
+      await tester.pumpAndSettle();
+      app.engine.reportPosition(const Duration(seconds: 61));
+      // When the engine was asked, by others too, as the player shows it.
+      final asked = <int>[];
+      app.engine.hearing = () async {
+        asked.add(tester.binding.clock.now().microsecondsSinceEpoch);
+        return const Duration(seconds: 61, microseconds: 234567);
+      };
+      await tester.pump(const Duration(seconds: 6));
+      var said = app.server.devices.states.last;
+      // The whole millisecond it was at, and the microsecond it was there.
+      final there = said['position_at_us'] as int;
+      expect(said['position_ms'], 61234);
+      expect(asked, contains(there + 567));
+      expect(said['position_at'], (there / 1000).round());
+
+      // Gone back to the start, where the end of what was heard before
+      // still sounds, as when the next song begins.
+      app.engine.hearing = () async => const Duration(milliseconds: -200);
+      app.engine.reportPosition(Duration.zero);
+      await tester.pump(const Duration(milliseconds: 260));
+      said = app.server.devices.states.last;
+      expect(said['position_ms'], 0);
+      expect(said['position_at'], isA<int>());
+      expect(said.containsKey('position_at_us'), isFalse);
+      asked.clear();
+      app.engine.hearing = () async {
+        asked.add(tester.binding.clock.now().microsecondsSinceEpoch);
+        return const Duration(milliseconds: 120);
+      };
+      await tester.pump(PlaybackSync.exactlyAfter);
+      said = app.server.devices.states.last;
+      expect(said['position_ms'], 120);
+      expect(asked, contains(said['position_at_us']));
+    });
+
+    testWidgets('a device starting a party says where it is at once, and '
+        'every few seconds from then on', (tester) async {
+      final app = await pumpApp(tester, desktop, server: clocked(tester));
+      await tester.tap(find.text('OK Computer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paranoid Android'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      int told() => app.server.devices.states.length;
+      final before = told();
+
+      containerOf(tester).read(playbackSyncProvider).startParty();
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(told(), before + 1, reason: 'said at once');
+      await tester.pump(const Duration(seconds: 2));
+      expect(told(), before + 3, reason: 'each second, twice');
+      await tester.pump(PlaybackSync.hostBeat);
+      expect(told(), before + 4);
+      expect(app.server.devices.states.last['position_at'], isA<int>());
+    });
+
+    testWidgets('listening, it starts in step with the host, keeps in step '
+        'by playing a little faster or slower, and seeks only to follow '
+        'the host', (tester) async {
+      final app = await pumpApp(tester, desktop, server: clocked(tester));
+      final engine = app.engine..soundClock = () => tester.binding.clock.now();
+      final began = tester.binding.clock.now();
+      // Sam's laptop is 30 s into Lucky as the party is joined, and plays
+      // on.
+      var from = const Duration(seconds: 30);
+      var since = began;
+      Duration sam(DateTime at) => from + at.difference(since);
+      Map<String, dynamic> samSays({int index = 0, bool playing = true}) => {
+        ...samPlays(
+          index: index,
+          positionMs: from.inMilliseconds,
+          playing: playing,
+        ),
+        if (playing) 'position_at_us': since.microsecondsSinceEpoch,
+      };
+      Future<Duration> off() async =>
+          (await engine.sounding())! - sam(tester.binding.clock.now());
+      List<String> seeks() => [
+        for (final call in engine.calls)
+          if (call.startsWith('seek ')) call,
+      ];
+
+      app.server.devices.host(FakeDeviceHub.partyView(state: samSays()));
+      containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+      await tester.pumpAndSettle();
+
+      // Opened paused where Sam is, then started where Sam will be as its
+      // sound begins: here at once, so a little ahead.
+      expect(playbackOf(tester).playing, isTrue);
+      expect(engine.calls.last, 'play');
+      expect(seeks(), hasLength(1));
+      expect(
+        (await off()).inMicroseconds,
+        closeTo(InStep.startTakes.inMicroseconds, 2000),
+      );
+
+      await tester.pump(const Duration(seconds: 15));
+      expect((await off()).inMicroseconds.abs(), lessThan(1000));
+      expect(seeks(), hasLength(1), reason: 'no seek to keep in step');
+      expect(engine.rates, isNotEmpty);
+      expect(
+        engine.rates.every(
+          (rate) => (rate - 1).abs() <= InStep.furthest + 1e-9,
+        ),
+        isTrue,
+      );
+
+      // Sam seeks: it seeks too, to where Sam will be.
+      from = const Duration(minutes: 2);
+      since = tester.binding.clock.now();
+      app.server.devices.hostState(samSays());
+      await tester.pump(const Duration(seconds: 10));
+      expect(seeks(), hasLength(2));
+      expect((await off()).inMicroseconds.abs(), lessThan(1000));
+
+      // Sam pauses: so does it, at its own pace again.
+      from = sam(tester.binding.clock.now());
+      app.server.devices.hostState(samSays(playing: false));
+      await tester.pump(const Duration(seconds: 3));
+      expect(playbackOf(tester).playing, isFalse);
+      expect(engine.rate, 1);
+
+      // Sam plays on, then skips to The Tourist.
+      since = tester.binding.clock.now();
+      app.server.devices.hostState(samSays());
+      await tester.pump(const Duration(seconds: 5));
+      expect(playbackOf(tester).playing, isTrue);
+      expect((await off()).inMicroseconds.abs(), lessThan(1000));
+      from = const Duration(milliseconds: 400);
+      since = tester.binding.clock.now().subtract(from);
+      app.server.devices.hostState(samSays(index: 1));
+      await tester.pump(const Duration(seconds: 10));
+      expect(playbackOf(tester).current!.track.title, 'The Tourist');
+      expect((await off()).inMicroseconds.abs(), lessThan(1000));
+
+      // Left, it plays on at its own pace.
+      containerOf(tester).read(playbackSyncProvider).leaveParty();
+      await tester.pumpAndSettle();
+      expect(partyOf(tester).party, isNull);
+      expect(engine.rate, 1);
+      expect(playbackOf(tester).playing, isTrue);
+    });
+
+    testWidgets("on a server from before, the host's word is kept to "
+        'exactly once its words agree; an app\'s from before, only roughly', (
+      tester,
+    ) async {
+      final server = clocked(tester)..devices.clockInMilliseconds = true;
+      final app = await pumpApp(tester, desktop, server: server);
+      final engine = app.engine..soundClock = () => tester.binding.clock.now();
+      final began = tester.binding.clock.now();
+      Duration sam(DateTime at) =>
+          const Duration(seconds: 30) + at.difference(began);
+      // What Sam says every few seconds, the server passing on when only
+      // to the millisecond; an app from before says it up to a tenth of a
+      // second out either way.
+      var said = 0;
+      void samSays({Duration out = Duration.zero}) {
+        final now = tester.binding.clock.now();
+        final either = (said++).isEven ? out : -out;
+        app.server.devices.hostState(
+          samPlays(positionMs: (sam(now) + either).inMilliseconds),
+          positionAt: now.millisecondsSinceEpoch,
+        );
+      }
+
+      app.server.devices.host(
+        FakeDeviceHub.partyView(
+          state: {...samPlays(), 'position_at': began.millisecondsSinceEpoch},
+        ),
+      );
+      containerOf(tester).read(playbackSyncProvider).joinParty('K7Q4MD');
+      await tester.pumpAndSettle();
+      for (var beat = 0; beat < 4; beat++) {
+        await tester.pump(const Duration(seconds: 5));
+        samSays(out: const Duration(milliseconds: 60));
+      }
+      await tester.pump(const Duration(seconds: 2));
+      expect(engine.rates.where((rate) => rate != 1), isEmpty);
+
+      for (var beat = 0; beat < 4; beat++) {
+        await tester.pump(const Duration(seconds: 5));
+        samSays();
+      }
+      await tester.pump(const Duration(seconds: 2));
+      expect(engine.rates.where((rate) => rate != 1), isNotEmpty);
+      final off = (await engine.sounding())! - sam(tester.binding.clock.now());
+      expect(off.inMicroseconds.abs(), lessThan(2000));
     });
   });
 }

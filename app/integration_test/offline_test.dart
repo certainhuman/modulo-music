@@ -125,6 +125,10 @@ class _WatchedEngine implements PlaybackEngine {
   @override
   Future<void> setVolume(double level) => _real.setVolume(level);
   @override
+  Future<Duration?> sounding() => _real.sounding();
+  @override
+  Future<void> setRate(double rate) => _real.setRate(rate);
+  @override
   Future<void> setQuality(StreamQuality quality) => _real.setQuality(quality);
   @override
   Future<void> stop() => _real.stop();

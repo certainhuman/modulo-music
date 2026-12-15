@@ -158,6 +158,53 @@ void main() {
     expect(gone.positionAt(now), const Duration(seconds: 10));
   });
 
+  test("a playing device's own word on when it was where it was is taken, "
+      'to the microsecond where it gives it, once the clocks are compared', () {
+    final now = DateTime.utc(2026, 12, 15, 12);
+    // The server's clock is 2.5 s ahead of this device's.
+    const ahead = Duration(milliseconds: 2500);
+    final there = now.add(ahead);
+    Map<String, dynamic> device(Map<String, dynamic> said) => {
+      'id': 'pc',
+      'name': 'studio-pc',
+      'online': true,
+      'state': {...fakePlayerState(positionMs: 10000), ...said},
+      // The server heard it 2 s ago, but it was there 3 s ago.
+      'updated_ms_ago': 2000,
+    };
+    final saidAt = there.subtract(
+      const Duration(seconds: 3, microseconds: 250),
+    );
+
+    final exact = RemoteDevice.fromJson(
+      device({'position_at_us': saidAt.microsecondsSinceEpoch}),
+      now: now,
+      serverAhead: ahead,
+    );
+    expect(exact.exact, isTrue);
+    expect(
+      exact.positionAt(now),
+      const Duration(seconds: 13, microseconds: 250),
+    );
+
+    // To the millisecond, from an app or server that says no more.
+    final rough = RemoteDevice.fromJson(
+      device({'position_at': saidAt.millisecondsSinceEpoch}),
+      now: now,
+      serverAhead: ahead,
+    );
+    expect(rough.exact, isFalse);
+    expect(rough.positionAt(now).inMicroseconds, closeTo(13000250, 1000));
+
+    // Before the clocks are compared, when the server heard it.
+    final unclocked = RemoteDevice.fromJson(
+      device({'position_at_us': saidAt.microsecondsSinceEpoch}),
+      now: now,
+    );
+    expect(unclocked.exact, isFalse);
+    expect(unclocked.positionAt(now), const Duration(seconds: 12));
+  });
+
   test("a track's length stands in until the device knows it", () {
     final now = DateTime(2026, 11, 22, 12);
     final playing = RemoteDevice.fromJson({

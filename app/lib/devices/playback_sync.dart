@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/widgets.dart'
     show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/devices/device_glyph.dart';
@@ -11,6 +12,7 @@ import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
+import 'package:modulo/devices/server_clock.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
@@ -22,6 +24,7 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/social/in_step.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_follow.dart';
 import 'package:modulo/system/background_presence.dart';
@@ -276,9 +279,23 @@ class PlaybackSync {
   /// step by it.
   static const hostBeat = Duration(seconds: 5);
 
-  /// How many times the clocks are compared on connecting: the quickest
-  /// round trip is the one trusted.
-  static const clockSamples = 3;
+  /// The same just after what a party's host plays has changed, a few
+  /// times: those listening find sooner that its word holds.
+  static const hostBeatAfterChange = Duration(seconds: 1);
+
+  /// How many times the clocks are compared on connecting, [clockGap]
+  /// apart: the quickest round trips are the ones trusted.
+  static const clockSamples = 5;
+  static const clockGap = Duration(milliseconds: 100);
+
+  /// How often the clocks are compared again while in a listen party, as
+  /// two clocks drift apart by some milliseconds a minute; and otherwise.
+  static const clockEvery = Duration(seconds: 5);
+  static const clockEveryAlone = Duration(minutes: 1);
+
+  /// Where a report could only roughly say when this device was where it
+  /// says, as when a song begins, it says it again exactly after this long.
+  static const exactlyAfter = Duration(milliseconds: 300);
 
   /// Changes coming together are told together, after this long.
   static const settle = Duration(milliseconds: 250);
@@ -420,13 +437,40 @@ class PlaybackSync {
   /// Commands from other devices, one after another.
   Future<void> _turns = Future<void>.value();
 
-  /// How far the server's clock is ahead of this device's, where it says.
-  Duration? _serverAhead;
+  /// The server's clock, as far as it is known here.
+  final _serverClock = ServerClock();
 
-  /// The quickest round trip of the clock frames since connecting, by which
-  /// [_serverAhead] was last worked out, and how many have come back.
-  Duration? _quickestTrip;
-  int _clocked = 0;
+  /// How far the server's clock is ahead of this device's, where it says.
+  Duration? get _serverAhead => _serverClock.ahead;
+
+  /// The same, and the quickest round trip it was found by, for tests and
+  /// live checks.
+  @visibleForTesting
+  ({Duration? ahead, Duration? trip}) get serverClock =>
+      (ahead: _serverClock.ahead, trip: _serverClock.quickestTrip);
+
+  /// Compares the clocks again now and then, and how often it has.
+  Timer? _clockBeat;
+  int _clockBeats = 0;
+
+  /// The next comparison of the clocks on connecting.
+  Timer? _clockNext;
+
+  /// Reports, one after another: one that says when this device was where
+  /// it says waits a moment to ask the engine.
+  Future<void> _sending = Future<void>.value();
+
+  /// Running while a report has said only roughly when this device was
+  /// where it says: one that says it exactly follows, a few times at most,
+  /// where the engine can tell at all, as a web browser's can't.
+  Timer? _exactly;
+  int _roughly = 0;
+  bool _engineTells = false;
+
+  /// How many of a party host's next beats come quicker, and what was
+  /// last said to play, to tell that it changed.
+  int _quickBeats = 0;
+  ({int index, bool playing, QueueItem? current})? _lastSaid;
 
   late final PartyFollower _follower = PartyFollower(_ref);
 
@@ -626,6 +670,9 @@ class PlaybackSync {
     _beat?.cancel();
     _settling?.cancel();
     _steady?.cancel();
+    _clockBeat?.cancel();
+    _clockNext?.cancel();
+    _exactly?.cancel();
     if (_disposed) return;
     final now = _ref.read(clockProvider)();
     _forgetAsked();
@@ -702,12 +749,14 @@ class PlaybackSync {
       case 'welcome':
         _steady?.cancel();
         _steady = Timer(steadyAfter, () => _attempts = 0);
-        _serverAhead = switch (frame['now']) {
-          final num serverNow => DateTime.fromMillisecondsSinceEpoch(
-            serverNow.round(),
-          ).difference(now),
-          _ => null,
-        };
+        // Roughly, until the clocks are compared.
+        _serverClock.forget();
+        if (frame['now'] case final num serverNow) {
+          _serverClock.roughly(
+            server: DateTime.fromMillisecondsSinceEpoch(serverNow.round()),
+            heard: now,
+          );
+        }
         final previous = _devices.devices;
         _devices = _devices.copyWith(
           connected: true,
@@ -719,6 +768,7 @@ class PlaybackSync {
                   json,
                   previous: previous[json['id']],
                   now: now,
+                  serverAhead: _serverAhead,
                 ),
           },
         );
@@ -730,9 +780,7 @@ class PlaybackSync {
             _devices.devices[remote.id] ?? remote.copyWith(online: false),
           );
         }
-        _quickestTrip = null;
-        _clocked = 0;
-        _sendClock();
+        _startClock();
         _heardParty(frame['party'], now: now, welcome: true);
         _queueToSend = true;
         // Whatever it was told before may not have reached it.
@@ -747,7 +795,12 @@ class PlaybackSync {
         if (json is! Json || json['id'] is! String) return;
         final id = json['id'] as String;
         final was = _devices.devices[id];
-        final device = RemoteDevice.fromJson(json, previous: was, now: now);
+        final device = RemoteDevice.fromJson(
+          json,
+          previous: was,
+          now: now,
+          serverAhead: _serverAhead,
+        );
         _devices = _devices.copyWith(
           devices: {..._devices.devices, id: device},
         );
@@ -827,31 +880,75 @@ class PlaybackSync {
 
   // --- The clocks -------------------------------------------------------------
 
+  /// Compares the clocks [clockSamples] times now, and again every
+  /// [clockEvery] while in a listen party, or [clockEveryAlone] otherwise.
+  void _startClock() {
+    _clockNext?.cancel();
+    _clockBeat?.cancel();
+    _clockBeats = 0;
+    _sendClock();
+    _clockBeat = Timer.periodic(clockEvery, (_) {
+      final often = clockEveryAlone.inMicroseconds ~/ clockEvery.inMicroseconds;
+      if (_partyState.party != null || ++_clockBeats % often == 0) {
+        _sendClock();
+      }
+    });
+  }
+
+  /// Asks the server its time, saying this device's own to the
+  /// microsecond, which comes back as it went.
   void _sendClock() {
     final now = _ref.read(clockProvider)();
     _channel?.send(
-      jsonEncode({'type': 'clock', 't': now.millisecondsSinceEpoch}),
+      jsonEncode({'type': 'clock', 't': now.microsecondsSinceEpoch}),
     );
   }
 
-  /// Works out how far the server's clock is ahead from a clock frame come
-  /// back: halfway through the round trip, the server's time was what it
-  /// says.
+  /// Takes a clock frame come back: see [ServerClock]. A server that says
+  /// its time only to the millisecond was somewhere in it.
   void _heardClock(Json frame, DateTime now) {
     final sent = frame['t'];
-    final server = frame['now'];
-    if (sent is! num || server is! num) return;
-    final trip = now.difference(
-      DateTime.fromMillisecondsSinceEpoch(sent.round()),
+    final server = switch ((frame['now_us'], frame['now'])) {
+      (final num micros, _) => micros.round(),
+      (_, final num millis) => millis.round() * 1000 + 500,
+      _ => null,
+    };
+    if (sent is! num || server == null) return;
+    final before = _serverAhead;
+    _serverClock.take(
+      sent: DateTime.fromMicrosecondsSinceEpoch(sent.round()),
+      heard: now,
+      serverMicros: server,
     );
-    if (trip.isNegative) return;
-    final quickest = _quickestTrip;
-    if (quickest == null || trip < quickest) {
-      _quickestTrip = trip;
-      _serverAhead = DateTime.fromMillisecondsSinceEpoch(server.round())
-          .difference(now.subtract(trip ~/ 2));
+    final after = _serverAhead;
+    if (before != null && after != null) _toldAgain(before - after);
+    if (_serverClock.trips < clockSamples && _clockNext?.isActive != true) {
+      _clockNext = Timer(clockGap, _sendClock);
     }
-    if (++_clocked < clockSamples) _sendClock();
+  }
+
+  /// Moves what devices said of when they were where they were by [by], as
+  /// the server's clock is now known better: the welcome's word on it is
+  /// out by the time it took to come.
+  void _toldAgain(Duration by) {
+    if (by.abs() < const Duration(microseconds: 20)) return;
+    _devices = _devices.copyWith(
+      devices: {
+        for (final MapEntry(:key, :value) in _devices.devices.entries)
+          key: value.toldAgain(by),
+      },
+    );
+    final remote = _ref.read(playbackProvider).remote;
+    if (remote != null) {
+      _controller.mirror(_devices.devices[remote.id] ?? remote.toldAgain(by));
+    }
+    final state = _partyState;
+    final party = state.party;
+    if (party != null && party.host.toldWhen) {
+      _party = state.copyWith(
+        party: () => party.copyWith(host: party.host.toldAgain(by)),
+      );
+    }
   }
 
   // --- Listen parties -----------------------------------------------------------
@@ -888,6 +985,9 @@ class PlaybackSync {
         ? "${was.hostName}'s listen party ended while you were away"
         : null;
     final hosting = party != null && party.host.id == _devices.thisDevice;
+    // Hosting now: those listening keep in step by what it says, more
+    // often, from now on.
+    final hostingNow = hosting && !before.hosting;
     _party = PartyState(
       party: party,
       hosting: hosting,
@@ -898,6 +998,10 @@ class PlaybackSync {
     );
     if (endedAway != null) {
       _ref.read(partyHintProvider.notifier).say(endedAway);
+    }
+    if (hostingNow && !welcome) {
+      _quickBeats = 2;
+      _reportNow();
     }
     // The host hears who has come, by the party's button, which counts them.
     if (was != null && hosting && was.id == party.id) {
@@ -1167,7 +1271,17 @@ class PlaybackSync {
           wanted: wanted,
           at: _ref.read(clockProvider)(),
         );
-        if (!await controller.playSnapshot(snapshot, startedBy: by)) {
+        // Moved here as it plays on where it was: in step with it.
+        final said = snapshot.playing ? saidAt(command, _serverAhead) : null;
+        final played = said == null
+            ? await controller.playSnapshot(snapshot, startedBy: by)
+            : await _playInStep(
+                snapshot,
+                (at) => snapshot.position + at.difference(said.at),
+                exact: said.exact,
+                startedBy: by,
+              );
+        if (!played) {
           return 'It can\'t play "${wanted.track.title}" just now.';
         }
       case 'resume':
@@ -1358,6 +1472,7 @@ class PlaybackSync {
       _awaitingSound = false;
     }
     // Otherwise a jump, from seeking: worth saying at once.
+    _quickBeats = 2;
     _scheduleReport();
   }
 
@@ -1430,26 +1545,141 @@ class PlaybackSync {
     _settling?.cancel();
     final snapshot = _snapshot();
     final json = snapshot.toJson(withQueue: _queueToSend);
-    // A party's host says when it was where it was, by the server's clock:
-    // those listening keep in step by it.
     final hosting = _partyState.hosting;
-    final ahead = _serverAhead;
-    if (hosting && snapshot.playing && ahead != null) {
-      json['position_at'] = _ref
-          .read(clockProvider)()
-          .add(ahead)
-          .millisecondsSinceEpoch;
-    }
-    final told = jsonEncode(json);
+    final said = (
+      index: snapshot.index,
+      playing: snapshot.playing,
+      current: snapshot.current,
+    );
+    if (said != _lastSaid) _quickBeats = 2;
+    _lastSaid = said;
     _beat?.cancel();
     if (snapshot.playing) {
-      _beat = Timer(hosting ? hostBeat : heartbeat, _report);
+      final beat = !hosting
+          ? heartbeat
+          : _quickBeats-- > 0
+          ? hostBeatAfterChange
+          : hostBeat;
+      _beat = Timer(beat, _report);
     }
+    if (snapshot.playing && _serverAhead != null) {
+      // Playing, it says when it was where it was, by the server's clock:
+      // those listening to its party keep in step by it, and a device
+      // controlling it shows how far in it is.
+      _queueToSend = false;
+      _sending = _sending
+          .then((_) => _sendWhenItWas(channel, json, snapshot.position))
+          // One that failed holds up none after it.
+          .catchError((Object error) {
+            log(
+              'Could not say what this device plays',
+              name: 'modulo.devices',
+              error: error,
+            );
+          });
+      return;
+    }
+    final told = jsonEncode(json);
     // Nothing new, and not playing on.
     if (told == _told && !snapshot.playing) return;
     _told = told;
     _queueToSend = false;
     channel.send('{"type":"state","state":$told}');
+  }
+
+  /// Sends [json], what this device plays at [position] as the player last
+  /// heard, saying when it was where it says: as exactly as the engine can
+  /// tell, to the microsecond, or else roughly, and exactly soon after.
+  Future<void> _sendWhenItWas(
+    SyncChannel channel,
+    Json json,
+    Duration position,
+  ) async {
+    final clock = _ref.read(clockProvider);
+    Heard? heard;
+    try {
+      heard = await hear(_ref.read(playbackEngineProvider), clock);
+    } on Object catch (error) {
+      log(
+        'Could not hear where the sound is',
+        name: 'modulo.devices',
+        error: error,
+      );
+    }
+    final ahead = _serverAhead;
+    if (_disposed || !identical(_channel, channel) || ahead == null) return;
+    // As the engine says, unless that is of another moment than the
+    // player's, as just as the next song begins.
+    final exact =
+        heard != null &&
+        !heard.position.isNegative &&
+        (heard.position - position).abs() < const Duration(seconds: 2);
+    if (exact) position = heard.position;
+    json.addAll(
+      _whenItWas(position, exact ? heard.at : clock(), ahead, exact: exact),
+    );
+    if (heard != null) _engineTells = true;
+    if (exact) {
+      _exactly?.cancel();
+      _roughly = 0;
+    } else if (_engineTells && _exactly?.isActive != true && _roughly++ < 5) {
+      _exactly = Timer(exactlyAfter, _report);
+    }
+    final told = jsonEncode(json);
+    _told = told;
+    channel.send('{"type":"state","state":$told}');
+  }
+
+  /// What says that music was at [position] at [at] by this device's
+  /// clock, the server's being [ahead]: the whole millisecond it was at,
+  /// and when it was there by the server's clock, to the microsecond where
+  /// that is known [exact]ly.
+  static Json _whenItWas(
+    Duration position,
+    DateTime at,
+    Duration ahead, {
+    required bool exact,
+  }) {
+    final whole = Duration(
+      milliseconds: position.isNegative ? 0 : position.inMilliseconds,
+    );
+    final then = at.subtract(position - whole).add(ahead);
+    return {
+      'position_ms': whole.inMilliseconds,
+      'position_at': (then.microsecondsSinceEpoch / 1000).round(),
+      if (exact) 'position_at_us': then.microsecondsSinceEpoch,
+    };
+  }
+
+  /// Where music moving from this device or [source] is, and when, for the
+  /// device it goes to to start in step with it while it plays on here or
+  /// there: see [_playInStep].
+  Future<Json> _whereItIs(RemoteDevice? source, PlayerSnapshot music) async {
+    final ahead = _serverAhead;
+    if (!music.playing || ahead == null) return const {};
+    final clock = _ref.read(clockProvider);
+    if (source != null) {
+      final now = clock();
+      return _whenItWas(
+        source.positionAt(now),
+        now,
+        ahead,
+        exact: source.exact,
+      );
+    }
+    Heard? heard;
+    try {
+      heard = await hear(_ref.read(playbackEngineProvider), clock);
+    } on Object {
+      // Said roughly, then.
+    }
+    final exact =
+        heard != null &&
+        !heard.position.isNegative &&
+        (heard.position - music.position).abs() < const Duration(seconds: 2);
+    return exact
+        ? _whenItWas(heard.position, heard.at, ahead, exact: true)
+        : _whenItWas(music.position, clock(), ahead, exact: false);
   }
 
   // --- Asking other devices ----------------------------------------------------
@@ -1678,9 +1908,10 @@ class PlaybackSync {
     }
     if (music.current == null) return;
     final fitted = QueueWindow.fit(music.copyWith(clearError: true));
+    final when = await _whereItIs(source, fitted);
     cancelMove(except: device.id);
     _calledOff.remove(device.id);
-    final sent = _send(device, 'play', fitted.toJson());
+    final sent = _send(device, 'play', {...fitted.toJson(), ...when});
     if (sent == null) return _sayOutOfTouch(device);
     final move = _Move(
       music: fitted,
@@ -1779,14 +2010,94 @@ class PlaybackSync {
       moving: () =>
           Moving(name: _devices.self?.name ?? _ref.read(deviceNameProvider)),
     );
-    final loaded = await _controller.playSnapshot(music);
+    move.inStep = music.playing && from.playing;
+    final loaded = move.inStep
+        ? await _playInStep(music, from.positionAt, exact: from.exact)
+        : await _controller.playSnapshot(music);
     if (!identical(_move, move)) return;
     if (!loaded) {
       _failed(move, '"${music.current!.track.title}" can\'t be played here.');
       return;
     }
+    if (move.inStep) move.startedAt = _controller.localPosition;
     move.heard = true;
     _checkHere();
+  }
+
+  /// How long music moved here is kept in step with where it was, which
+  /// plays on until it hears that it plays here, and a moment more.
+  static const inStepAfterMove = Duration(seconds: 4);
+
+  /// Keeps music moved here in step with where it was, for a while.
+  Timer? _moveStepping;
+  InStep? _moveStep;
+
+  /// Plays [snapshot] here in step with where it plays on, [other] saying
+  /// where that is at a moment of this device's clock: opened paused, and
+  /// started where the other will be as its sound begins, then kept in
+  /// step for [inStepAfterMove], unless something else is played or
+  /// sought meanwhile. [exact] as the other's word is. Returns whether it
+  /// could be played.
+  Future<bool> _playInStep(
+    PlayerSnapshot snapshot,
+    Duration Function(DateTime at) other, {
+    required bool exact,
+    String? startedBy,
+  }) async {
+    final controller = _controller;
+    final clock = _ref.read(clockProvider);
+    final at = other(clock());
+    final opened = await controller.playSnapshot(
+      // A moment in, it waits until it is open, ready to start.
+      snapshot.copyWith(
+        position: at > Duration.zero ? at : const Duration(milliseconds: 1),
+      ),
+      play: false,
+      startedBy: startedBy,
+    );
+    if (!opened || _disposed) return opened;
+    _stopMoveStep();
+    final inStep = _moveStep = InStep(
+      engine: _ref.read(playbackEngineProvider),
+      clock: clock,
+      seek: (to) => controller.seek(to, here: true),
+      play: () => controller.resume(here: true, startedBy: startedBy),
+    );
+    await inStep.start(other);
+    final item = controller.localState.current;
+    final until = clock().add(inStepAfterMove);
+    var stepping = false;
+    _moveStepping = Timer.periodic(PartyFollower.stepEvery, (_) async {
+      final local = controller.localState;
+      final now = clock();
+      if (now.isAfter(until) ||
+          !identical(local.current, item) ||
+          !local.playing ||
+          // The party's host is followed instead.
+          _partyState.following ||
+          // Sought by the person meanwhile.
+          (controller.localPosition - other(now)).abs() >
+              const Duration(seconds: 2)) {
+        _stopMoveStep();
+        return;
+      }
+      if (stepping) return;
+      stepping = true;
+      try {
+        await inStep.step(other, exact: exact);
+      } finally {
+        stepping = false;
+      }
+    });
+    return true;
+  }
+
+  void _stopMoveStep() {
+    _moveStepping?.cancel();
+    _moveStepping = null;
+    final inStep = _moveStep;
+    _moveStep = null;
+    if (inStep != null && !_disposed) unawaited(inStep.stop());
   }
 
   static bool _sameSong(QueueItem? a, QueueItem? b) =>
@@ -1854,9 +2165,14 @@ class PlaybackSync {
       return;
     }
     if (!local.playing) return;
-    final along = _controller.localPosition - music.position;
+    // Started in step, it was sought on from where it was sent: under way
+    // from there.
+    final from = move.inStep ? move.startedAt : music.position;
+    final along = from == null ? null : _controller.localPosition - from;
     if (local.duration > Duration.zero ||
-        along > Duration.zero && along < const Duration(seconds: 10)) {
+        along != null &&
+            along > Duration.zero &&
+            along < const Duration(seconds: 10)) {
       _arrivedHere(move);
     }
   }
@@ -2101,6 +2417,10 @@ class PlaybackSync {
       _partyOutOfTouch,
       _justAsked,
       _steady,
+      _clockBeat,
+      _clockNext,
+      _exactly,
+      _moveStepping,
       _outOfTouch,
       _outOfTouchSaid,
       _waiting,
@@ -2179,6 +2499,11 @@ class _Move {
 
   /// Whether it has said it has the music open.
   bool opened = false;
+
+  /// Whether it comes here in step with where it plays on, and where it
+  /// started here, once it has.
+  bool inStep = false;
+  Duration? startedAt;
 
   /// Running while it has begun playing there and has yet to hold.
   Timer? holding;

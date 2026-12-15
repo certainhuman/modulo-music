@@ -502,4 +502,56 @@ async fn the_clock_says_the_servers_time() {
     let now = modulo_server::devices::now_ms();
     let said = clock["now"].as_i64().unwrap();
     assert!((now - said).abs() < 5000, "{said} against {now}");
+    // To the microsecond too, for devices lining up their sound; the same
+    // moment as `now`.
+    let exact = clock["now_us"].as_i64().unwrap();
+    assert_eq!(exact.div_euclid(1000), said);
+    let now = modulo_server::devices::now_us();
+    assert!(
+        exact <= now && now - exact < 5_000_000,
+        "{exact} against {now}"
+    );
+}
+
+#[tokio::test]
+async fn the_moment_to_the_microsecond_reaches_everyone_listening() {
+    let h = Harness::start().await;
+    let (mut pc, _, _, _, mut sam, _) = party_with_sam(&h, "host").await;
+    let (mut phone, _, _) = h.connect(PHONE_TOKEN).await;
+    send(&mut pc, json!({"type": "party_share"})).await;
+    let shared = receive_a(&mut pc, "party").await;
+    let url = shared["party"]["link"]["url"].as_str().unwrap().to_owned();
+    let token = url.rsplit('/').next().unwrap().to_owned();
+
+    send(
+        &mut pc,
+        json!({"type": "state", "state": {
+            "queue": [queue_entry("Airbag")], "queue_version": 1,
+            "position_ms": 61000, "position_at": 1_765_000_000_123_i64,
+            "position_at_us": 1_765_000_000_123_456_i64, "playing": true,
+        }}),
+    )
+    .await;
+    // Those in the party, the host's own other devices, and those
+    // listening by its link.
+    let heard = receive_a(&mut sam, "party_state").await;
+    assert_eq!(heard["state"]["position_at_us"], 1_765_000_000_123_456_i64);
+    assert_eq!(heard["state"]["position_at"], 1_765_000_000_123_i64);
+    let told = receive_a(&mut phone, "device").await;
+    assert_eq!(
+        told["device"]["state"]["position_at_us"],
+        1_765_000_000_123_456_i64
+    );
+    let live: Value =
+        serde_json::from_str(&h.state.devices.shared_party(&token).unwrap().frame).unwrap();
+    assert_eq!(live["position_at_us"], 1_765_000_000_123_456_i64);
+
+    // An app from before sends none, and none is made up.
+    send(
+        &mut pc,
+        json!({"type": "state", "state": {"queue_version": 1, "position_ms": 9000, "playing": true}}),
+    )
+    .await;
+    let heard = receive_a(&mut sam, "party_state").await;
+    assert!(heard["state"].get("position_at_us").is_none(), "{heard}");
 }

@@ -83,6 +83,11 @@ pub struct PlayerState {
     /// party it hosts keep in step by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_at: Option<i64>,
+    /// The same to the microsecond, from an app that can tell it so
+    /// closely: what devices playing together line up by. `position_at`
+    /// is kept for apps from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_at_us: Option<i64>,
     #[serde(default, deserialize_with = "milliseconds")]
     pub duration_ms: u64,
     #[serde(default)]
@@ -1034,6 +1039,14 @@ pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// The same in microseconds, for devices to line up their clocks by.
+pub fn now_us() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| i64::try_from(since.as_micros()).unwrap_or(i64::MAX))
         .unwrap_or(0)
 }
 

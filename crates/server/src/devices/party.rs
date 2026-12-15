@@ -303,6 +303,7 @@ impl Hub {
                 "index": index,
                 "position_ms": state.map_or(0, |state| state.position_ms),
                 "position_at": state.and_then(|state| state.position_at),
+                "position_at_us": state.and_then(|state| state.position_at_us),
                 "updated_ms_ago": host.and_then(|device| device.updated_at).map(|at| ago(now, at)),
                 "tracks": tracks,
             })

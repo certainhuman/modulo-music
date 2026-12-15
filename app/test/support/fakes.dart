@@ -3969,6 +3969,7 @@ class FakeEngine implements PlaybackEngine {
     _index.add(startAt);
     if (at > Duration.zero) _position.add(at);
     _playing.add(play && !blocked && !noOutput);
+    _soundAt(at, playing: play && !blocked && !noOutput);
     if (play) _letOut();
   }
 
@@ -4041,6 +4042,7 @@ class FakeEngine implements PlaybackEngine {
     calls.add('jump $index');
     _index.add(_current = index);
     _playing.add(true);
+    _soundAt(Duration.zero, playing: true);
   }
 
   Repeat repeat = Repeat.off;
@@ -4056,18 +4058,61 @@ class FakeEngine implements PlaybackEngine {
     _letOut();
     calls.add('play');
     _playing.add(true);
+    _soundAt(_soundNow() ?? _soundFrom, playing: true);
   }
 
   @override
   Future<void> pause() async {
     calls.add('pause');
     _playing.add(false);
+    _soundAt(_soundNow() ?? _soundFrom, playing: false);
   }
 
   @override
   Future<void> seek(Duration position) async {
     calls.add('seek ${position.inMilliseconds}');
     _position.add(position);
+    _soundAt(position, playing: _soundSince != null);
+  }
+
+  /// Says where the engine's sound is, exactly: `null`, as a web
+  /// browser's engine says, unless given, or [soundClock] is.
+  Future<Duration?> Function()? hearing;
+
+  /// With a clock, its sound goes on by itself while it plays, as time
+  /// passes by that clock, at [rate], from where it was opened, sought or
+  /// jumped to, and [sounding] says where it is.
+  DateTime Function()? soundClock;
+  Duration _soundFrom = Duration.zero;
+  DateTime? _soundSince;
+
+  void _soundAt(Duration at, {required bool playing}) {
+    final clock = soundClock;
+    if (clock == null) return;
+    _soundFrom = at;
+    _soundSince = playing ? clock() : null;
+  }
+
+  Duration? _soundNow() {
+    final clock = soundClock;
+    final since = _soundSince;
+    if (clock == null || since == null) return null;
+    final micros = clock().difference(since).inMicroseconds * rate;
+    return _soundFrom + Duration(microseconds: micros.round());
+  }
+
+  @override
+  Future<Duration?> sounding() async => hearing?.call() ?? _soundNow();
+
+  /// The rate it plays at, as last set, and each set in turn.
+  double rate = 1;
+  final rates = <double>[];
+
+  @override
+  Future<void> setRate(double rate) async {
+    _soundAt(_soundNow() ?? _soundFrom, playing: _soundSince != null);
+    this.rate = rate;
+    rates.add(rate);
   }
 
   @override
@@ -4079,13 +4124,17 @@ class FakeEngine implements PlaybackEngine {
         ? 0
         : _current + 1;
     _index.add(_current);
+    _soundAt(Duration.zero, playing: _soundSince != null);
   }
 
   /// Where the engine is in [queue].
   int get current => _current;
 
   /// The track playing comes to its end, and the one after it starts.
-  void finishTrack() => _index.add(++_current);
+  void finishTrack() {
+    _index.add(++_current);
+    _soundAt(Duration.zero, playing: _soundSince != null);
+  }
 
   @override
   Future<void> previous() async {
@@ -4180,6 +4229,14 @@ class FakeDeviceHub {
 
   /// When set, connecting is refused with this HTTP status.
   int? refuse;
+
+  /// How long the welcome takes to arrive, as over a slow connection: the
+  /// time it says is that much behind by the time it is read.
+  Duration welcomeTakes = Duration.zero;
+
+  /// Whether the server says its time only to the millisecond, as one from
+  /// before devices lined up their sound did.
+  bool clockInMilliseconds = false;
 
   /// The server's clock, told in the welcome, which commands are dated by.
   /// Without one it is a server from before commands were dated.
@@ -4462,7 +4519,10 @@ class FakeSyncChannel implements SyncChannel {
       case 'hello':
         receive({
           'type': 'welcome',
-          'now': ?_hub.clock?.call().millisecondsSinceEpoch,
+          'now': ?_hub.clock
+              ?.call()
+              .subtract(_hub.welcomeTakes)
+              .millisecondsSinceEpoch,
           'device_id': FakeDeviceHub.thisDevice,
           'devices': [
             {
@@ -4499,10 +4559,13 @@ class FakeSyncChannel implements SyncChannel {
       case 'clock':
         // A server from before dated commands has no clock to compare.
         if (_hub.clock case final clock?) {
+          final now = clock();
           receive({
             'type': 'clock',
             't': decoded['t'],
-            'now': clock().millisecondsSinceEpoch,
+            'now': now.millisecondsSinceEpoch,
+            // A server from before says it only to the millisecond.
+            if (!_hub.clockInMilliseconds) 'now_us': now.microsecondsSinceEpoch,
           });
         }
       case 'party_start':

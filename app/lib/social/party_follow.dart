@@ -3,32 +3,46 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/social/in_step.dart';
 import 'package:modulo/social/party.dart';
 
 /// Has this device play what a party's host plays, in step: the same queue,
-/// the same track, as far in, playing or paused alike.
+/// the same track, the same moment of it, playing or paused alike.
 ///
-/// It checks whenever the host says what it plays, and every [checkEvery]
-/// while it plays, and seeks when this device has drifted further than
-/// [drift] from where the host is.
+/// It checks whenever the host says what it plays, and every [stepEvery]
+/// while it plays. Where the host's word on when it was where it was is
+/// exact, and this device's engine can tell where its own sound is, it
+/// keeps to within a millisecond or so of the host (see [InStep]);
+/// otherwise, as in a web browser, it seeks when it has drifted further
+/// than [drift].
 class PartyFollower {
   PartyFollower(this._ref);
 
   final Ref _ref;
 
-  /// How far from the host this device may drift before it seeks.
+  /// How far from the host this device may drift before it seeks, where it
+  /// can't tell exactly where its sound is.
   static const drift = Duration(seconds: 1);
 
   /// How often it checks while the host plays.
-  static const checkEvery = Duration(seconds: 2);
+  static const stepEvery = Duration(milliseconds: 500);
 
   /// How near the end of the host's track this device may already be on
   /// the next one: it got there first.
   static const aheadAtEnd = Duration(seconds: 3);
 
+  /// Near the end of the host's track, it is left to play on to the next
+  /// by itself, as the host does, rather than be put in step.
+  static const leftAtEnd = Duration(seconds: 1);
+
   /// How long a change to the queue asked of the host, and made here
   /// already, is waited for before this device's queue is the host's again.
   static const answerWithin = Duration(seconds: 3);
+
+  /// The host's words on where it was agree, one with the next, within
+  /// this when they are exact. An app's from before can be a tenth of a
+  /// second out either way, and is only roughly kept to.
+  static const agreeWithin = Duration(milliseconds: 3);
 
   Timer? _ticking;
   bool _aligning = false;
@@ -39,6 +53,20 @@ class PartyFollower {
   int? _askedOf;
   DateTime? _askedUntil;
   Timer? _waiting;
+
+  /// The host's last word on where it was, and how many of its words in a
+  /// row have agreed with the one before.
+  ({int index, Duration position, DateTime at})? _lastWord;
+  int _agreeing = 0;
+
+  InStep? _made;
+
+  InStep get _inStep => _made ??= InStep(
+    engine: _ref.read(playbackEngineProvider),
+    clock: _ref.read(clockProvider),
+    seek: (to) => _controller.seek(to, here: true),
+    play: () => _controller.resume(here: true),
+  );
 
   /// This device asked the host to change the queue, and made the change
   /// itself: until the host's queue changes, or [answerWithin] passes, its
@@ -71,7 +99,7 @@ class PartyFollower {
       return;
     }
     if (party.party!.host.playing) {
-      _ticking ??= Timer.periodic(checkEvery, (_) => check());
+      _ticking ??= Timer.periodic(stepEvery, (_) => check());
     } else {
       _ticking?.cancel();
       _ticking = null;
@@ -85,11 +113,45 @@ class PartyFollower {
     _waiting?.cancel();
     _waiting = null;
     _askedUntil = null;
+    _lastWord = null;
+    _agreeing = 0;
+    // At its own pace again.
+    final inStep = _made;
+    if (inStep != null && _ref.mounted) unawaited(inStep.stop());
   }
 
   /// Where the host is in its track at [now].
   static Duration hostPosition(RemoteDevice host, DateTime now) =>
       host.positionAt(now);
+
+  /// Whether the host's word on where it was is to be kept to exactly: it
+  /// says it is, or its words have agreed closely, as an app's that lines
+  /// up its sound does when the server passes on less than it says.
+  bool _exact(RemoteDevice host) => host.exact || _agreeing >= 2;
+
+  /// Takes in the host's word on where it was, if it is a new one.
+  void _judge(RemoteDevice host) {
+    final state = host.state;
+    if (state == null || !host.playing) {
+      _lastWord = null;
+      _agreeing = 0;
+      return;
+    }
+    final word = (
+      index: state.index,
+      position: state.position,
+      at: host.heardAt,
+    );
+    final last = _lastWord;
+    if (last == word) return;
+    _lastWord = word;
+    if (last == null || last.index != word.index) {
+      _agreeing = 0;
+      return;
+    }
+    final apart = (word.position - last.position) - word.at.difference(last.at);
+    _agreeing = apart.abs() <= agreeWithin ? _agreeing + 1 : 0;
+  }
 
   Future<void> _align() async {
     if (_aligning) {
@@ -116,11 +178,15 @@ class PartyFollower {
     final wanted = snapshot?.current;
     final local = controller.localState;
     if (snapshot == null || wanted == null) {
+      await _inStep.stop();
       if (local.playing) await controller.pause(here: true);
       return;
     }
-    final now = _ref.read(clockProvider)();
+    _judge(host);
+    final clock = _ref.read(clockProvider);
+    final now = clock();
     var at = hostPosition(host, now);
+    Duration hostAt(DateTime when) => hostPosition(host, when);
 
     final until = _askedUntil;
     final waiting =
@@ -141,25 +207,37 @@ class PartyFollower {
         snapshot.length - at < aheadAtEnd) {
       // On to the next track a moment before the host said it was.
       return;
+    } else if (sameQueue &&
+        local.index + 1 == snapshot.index &&
+        host.playing &&
+        local.playing &&
+        local.duration > Duration.zero &&
+        local.duration - controller.localPosition < leftAtEnd &&
+        at < aheadAtEnd) {
+      // The host has gone on to the next track a moment before this one:
+      // it does too, by itself, in a moment.
+      return;
     } else if (sameQueue) {
+      _inStep.changed();
       await controller.jumpTo(snapshot.index, here: true);
     } else if (local.index == snapshot.index &&
         local.current?.track.id == wanted.track.id &&
         await controller.adoptUpNext(snapshot.queue, snapshot.index)) {
       // What comes next changed; what plays plays on.
     } else {
-      // Not the radio: what it adds comes from the host.
+      _inStep.changed();
+      // Not the radio: what it adds comes from the host. Opened paused
+      // where the host is, it starts in step below, once it is ready.
       final played = await controller.playSnapshot(
         PlayerSnapshot(
           queue: snapshot.queue,
           index: snapshot.index,
-          position: at,
-          playing: host.playing,
+          position: at > Duration.zero ? at : const Duration(milliseconds: 1),
           repeat: snapshot.repeat,
         ),
       );
       if (!played) return;
-      at = hostPosition(host, _ref.read(clockProvider)());
+      at = hostPosition(host, clock());
     }
     if (!_ref.mounted) return;
     if (controller.localState.repeat != snapshot.repeat) {
@@ -167,13 +245,30 @@ class PartyFollower {
     }
     final playing = controller.localState.playing;
     if (host.playing && !playing) {
-      await controller.seek(at, here: true);
-      await controller.resume(here: true);
+      await _inStep.start(hostAt);
       return;
     }
-    if (!host.playing && playing) await controller.pause(here: true);
-    final off = controller.localPosition - at;
-    if (off.abs() > drift) await controller.seek(at, here: true);
+    if (!host.playing) {
+      await _inStep.stop();
+      if (playing) await controller.pause(here: true);
+      final off = controller.localPosition - at;
+      if (off.abs() > drift) await controller.seek(at, here: true);
+      return;
+    }
+    // Both play. Near the end of its track, each goes on to the next by
+    // itself; on another track meanwhile, the next check puts it right.
+    if (controller.localState.index != snapshot.index ||
+        snapshot.length > Duration.zero && snapshot.length - at < leftAtEnd) {
+      return;
+    }
+    final off = await _inStep.step(hostAt, exact: _exact(host));
+    if (off != null || !_ref.mounted) return;
+    // It can't tell exactly where its sound is, as in a web browser, or not
+    // yet: by where the engine last said it was.
+    at = hostPosition(host, clock());
+    if ((controller.localPosition - at).abs() > drift) {
+      await controller.seek(at, here: true);
+    }
   }
 
   /// Whether [a] and [b] are the same tracks in the same order.

@@ -161,6 +161,25 @@ class PlayerSnapshot {
   );
 }
 
+/// When a playing device was where [state] says, by this device's clock:
+/// its own word on it, `position_at`, by the server's clock, which is
+/// [serverAhead] of this device's. `exact` where it gave it to the
+/// microsecond, as an app does that lines its sound up with others; `null`
+/// where it gave none, or the clocks have yet to be compared.
+({DateTime at, bool exact})? saidAt(Object? state, Duration? serverAhead) {
+  if (state is! Json || serverAhead == null) return null;
+  final (at, exact) = switch ((state['position_at_us'], state['position_at'])) {
+    (final num micros, _) => (micros.round(), true),
+    (_, final num millis) => (millis.round() * 1000, false),
+    _ => (null, false),
+  };
+  if (at == null) return null;
+  return (
+    at: DateTime.fromMicrosecondsSinceEpoch(at).subtract(serverAhead),
+    exact: exact,
+  );
+}
+
 /// Another of the account's devices, or this one, as the server says.
 class RemoteDevice {
   const RemoteDevice({
@@ -172,17 +191,23 @@ class RemoteDevice {
     this.state,
     required this.heardAt,
     required this.seenAt,
+    this.exact = false,
+    this.toldWhen = false,
   });
 
   /// [previous] is what was known of it before, whose queue is kept if
-  /// this does not bring one. [now] is when this came.
+  /// this does not bring one. [now] is when this came. With [serverAhead],
+  /// how far the server's clock is ahead of this device's, its own word on
+  /// when it was where it says is taken: see [saidAt].
   factory RemoteDevice.fromJson(
     Json json, {
     RemoteDevice? previous,
     required DateTime now,
+    Duration? serverAhead,
   }) {
     final state = json['state'];
     final updatedAgo = _ms(json['updated_ms_ago']);
+    final said = saidAt(state, serverAhead);
     return RemoteDevice(
       id: json['id'] as String,
       name: json['name'] as String? ?? 'A device',
@@ -192,8 +217,11 @@ class RemoteDevice {
       state: state is Json
           ? PlayerSnapshot.fromJson(state, queue: previous?.state?.queue)
           : null,
-      // When the state was true, by this device's clock.
-      heardAt: now.subtract(updatedAgo),
+      // When the state was true, by this device's clock: as the device
+      // said, or else when the server heard it.
+      heardAt: said?.at ?? now.subtract(updatedAgo),
+      exact: said?.exact ?? false,
+      toldWhen: said != null,
       seenAt: now.subtract(_ms(json['seen_ms_ago'])),
     );
   }
@@ -212,6 +240,26 @@ class RemoteDevice {
 
   /// When [state] was true, by this device's clock.
   final DateTime heardAt;
+
+  /// Whether [heardAt] is the device's own word on it, to the microsecond,
+  /// as devices playing together line up by: see [saidAt].
+  final bool exact;
+
+  /// Whether [heardAt] is the device's own word on it, by the server's
+  /// clock, to the millisecond at least: it moves with what is known of
+  /// that clock (see [toldAgain]).
+  final bool toldWhen;
+
+  /// The same, the server's clock now known to be [by] further behind this
+  /// device's than when its word was taken.
+  RemoteDevice toldAgain(Duration by) => !toldWhen || state == null
+      ? this
+      : withState(
+          state!,
+          heardAt: heardAt.add(by),
+          exact: exact,
+          toldWhen: true,
+        );
 
   /// When it was last connected, by this device's clock.
   final DateTime seenAt;
@@ -232,18 +280,24 @@ class RemoteDevice {
     return length > Duration.zero && position > length ? length : position;
   }
 
-  /// The same device, playing [state] as of [heardAt].
-  RemoteDevice withState(PlayerSnapshot state, {required DateTime heardAt}) =>
-      RemoteDevice(
-        id: id,
-        name: name,
-        platform: platform,
-        online: online,
-        asleep: asleep,
-        state: state,
-        heardAt: heardAt,
-        seenAt: seenAt,
-      );
+  /// The same device, playing [state] as of [heardAt], [exact] as that is.
+  RemoteDevice withState(
+    PlayerSnapshot state, {
+    required DateTime heardAt,
+    bool exact = false,
+    bool toldWhen = false,
+  }) => RemoteDevice(
+    id: id,
+    name: name,
+    platform: platform,
+    online: online,
+    asleep: asleep,
+    state: state,
+    heardAt: heardAt,
+    seenAt: seenAt,
+    exact: exact,
+    toldWhen: toldWhen,
+  );
 
   RemoteDevice copyWith({String? name, bool? online, DateTime? seenAt}) =>
       RemoteDevice(
@@ -255,5 +309,7 @@ class RemoteDevice {
         state: state,
         heardAt: heardAt,
         seenAt: seenAt ?? this.seenAt,
+        exact: exact,
+        toldWhen: toldWhen,
       );
 }

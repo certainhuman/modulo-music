@@ -275,7 +275,7 @@ under `/api/v1`:
 | `PUT /devices/this` | Rename the device asking. Body: `{"name"}`. |
 | `GET /devices/connect` | The WebSocket each app keeps open: it says what it plays, hears what your other devices play, and passes commands between them, each dated (`sent_at`) by the server, whose time the welcome gives (`now`), both in Unix milliseconds. A frame may be up to 1 MiB, and a queue up to 2000 tracks. An app out of sight where nothing keeps it awake sends `{"type": "asleep", "asleep": true}`, and `false` once back; each new connection starts awake. See Playing on other devices. A browser signed in by cookie may open it only from a page of this server. It also carries listen parties (see Listen parties). |
 | `DELETE /devices/{id}` | Take one of your devices that is offline off the list until it connects again: what it last played is forgotten, and it stays signed in. Your other devices are told (`device_removed`, with `"reason": "removed"`), and a party it hosted ends. 409 `device_online` for a device that is online, the one asking included; 404 for one that is not yours. |
-| Listen party frames | On the same WebSocket. `clock {t}` is answered `clock {t, now}`, to compare clocks. A device starts a party with `party_start {mode}` (`host`, `add` or `everyone`: who besides the host may change the music), and as its host sends `party_mode {mode}` and `party_end`; any device on the server joins one with `party_join {code}` (its six letters and digits, in either case, spaces and dashes left out) and leaves with `party_leave`. The server sends `party` (the party: its `code`, host, mode, those listening as `people`, and what the host plays) to the host and those listening whenever it changes, `party_state` to those listening whenever the host says what it plays (its `position_at` is when, by the server's clock), `party_ended {reason}` and `party_refused {reason}` (`no_party` for a code no party has). The host sends `party_share` to give the party a link and `party_unshare` to take it back (`not_host` from anyone else); the party the host is sent then has `link` (`{url, guests}`, `guests` being how many listen by it), and what those listening are sent never has. A listener's commands reach the host's device as far as the mode allows (`command_failed` `not_allowed` otherwise); the host's answers reach them back. The welcome carries the device's `party`. Parties are kept in memory only. |
+| Listen party frames | On the same WebSocket. `clock {t}` is answered `clock {t, now, now_us}`, to compare clocks, `now_us` being `now` to the microsecond. A device starts a party with `party_start {mode}` (`host`, `add` or `everyone`: who besides the host may change the music), and as its host sends `party_mode {mode}` and `party_end`; any device on the server joins one with `party_join {code}` (its six letters and digits, in either case, spaces and dashes left out) and leaves with `party_leave`. The server sends `party` (the party: its `code`, host, mode, those listening as `people`, and what the host plays) to the host and those listening whenever it changes, `party_state` to those listening whenever the host says what it plays (its `position_at` is when, by the server's clock, and `position_at_us` the same to the microsecond, from an app that can tell; a device controlling another shows how far in it is by them too), `party_ended {reason}` and `party_refused {reason}` (`no_party` for a code no party has). The host sends `party_share` to give the party a link and `party_unshare` to take it back (`not_host` from anyone else); the party the host is sent then has `link` (`{url, guests}`, `guests` being how many listen by it), and what those listening are sent never has. A listener's commands reach the host's device as far as the mode allows (`command_failed` `not_allowed` otherwise); the host's answers reach them back. The welcome carries the device's `party`. Parties are kept in memory only. |
 | `GET /users`, `POST /users`, `DELETE /users/{id}` | List, add and delete accounts. Each listed is `{"id", "username", "is_admin", "disabled", "created_at", "last_seen_at", "devices"}`: when a signed-in device of it was last heard from, to within five minutes, and how many there are. Your own cannot be deleted (409 `cannot_delete_self`). Administrators only. |
 | `PATCH /users/{id}` | Make an account an administrator or no longer one, and disable or enable it. Body: `{"is_admin", "disabled"}`, either or both; what is left out stays. Disabling signs it out everywhere. Answers the account as `GET /users` lists it. Not your own (409 `cannot_change_self`). Administrators only. |
 | `PUT /users/{id}/username` | Rename an account, your own included. Body: `{"username"}`, trimmed, as for a new account. It stays signed in everywhere and keeps everything it has. Answers the account as `GET /users` lists it. A name another account has, in any case, is refused (409 `username_taken`). Administrators only. |
@@ -1286,7 +1286,7 @@ as it connects again.
 | Route | |
 |---|---|
 | `GET /s/{token}` | The party's page: what plays, large, and up next. |
-| `GET /s/{token}/live` | A WebSocket. First `hello {key}`; then `live` whenever the host plays something else, pauses, seeks or goes away: `now` (the server's clock), `host_online`, `playing`, `position_ms` as of `position_at`, and up to six `tracks` from the one playing, each `n` (its place in the queue), `id`, `title`, `artist`, `album`, `duration_ms`. `ended` when the party or its link does, then it closes with code 4000; `full` when 20 already listen (4002). Closed with 4001, it is to be opened again: whoever fell behind is let go. Anything sent to it is ignored. |
+| `GET /s/{token}/live` | A WebSocket. First `hello {key}`; then `live` whenever the host plays something else, pauses, seeks or goes away: `now` (the server's clock), `host_online`, `playing`, `position_ms` as of `position_at` (and `position_at_us`, to the microsecond, where the host's app says), and up to six `tracks` from the one playing, each `n` (its place in the queue), `id`, `title`, `artist`, `album`, `duration_ms`. `ended` when the party or its link does, then it closes with code 4000; `full` when 20 already listen (4002). Closed with 4001, it is to be opened again: whoever fell behind is let go. Anything sent to it is ignored. |
 | `GET /s/{token}/now/audio?id={track}&g={key}` | A song of the party's as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked, with `Range`: 403 without a key, 404 for a song not playing now or next. |
 | `GET /s/{token}/cover.jpg`, `/s/{token}/now/cover.jpg?id={track}` | The cover of what plays, or of a song playing or up next; `?size=small` as above. |
 | `GET /s/{token}/now/lyrics?id={track}&g={key}` | The lyrics of a song playing or up next, as for a shared song: 403 without a key, 503 for a song not yet added. The page asks again after either, at once with a new key. |
@@ -1838,7 +1838,9 @@ when pointed at.
 - **Move to it**: tapping a device moves the music to it, from where it
   is, and the player becomes its remote. The music plays on where it was
   until it has played for a second on the other device, and only then
-  pauses there. If it never does, as on a phone that is asleep or a browser
+  pauses there; the other device starts at the very moment of the song
+  heard where it was, and keeps in step with it until then, so nothing is
+  heard twice or missed. If it never does, as on a phone that is asleep or a browser
   page not clicked since it loaded, nothing stops, and a message says why.
   While it is on its way, **Cancel** calls it off. Called off, it is paused
   where it was sent, and again if it starts there late, as an older app
@@ -1860,7 +1862,9 @@ when pointed at.
   nothing in it, lists.
 
 While the app controls another device, the player shows what that device
-plays, and everything in it acts there: play and pause, next and previous,
+plays, at the moment heard there (its seek bar and time, the lyrics and the
+visualizer all go by when that device said it was where), and everything
+in it acts there: play and pause, next and previous,
 seeking, the volume, the queue, shuffle and repeat. So does playing an
 album, a playlist, a song or radio, or putting something next. Each shows
 at once, and is put back, saying why, if the device cannot do it. Where
@@ -1956,10 +1960,19 @@ links). The party's panel says how many listen by it, copies it again,
 and **Stop** takes it back. It ends with the party.
 
 Joined, this device plays what the host plays: the same queue and track,
-as far in, playing or paused as the host is, and it seeks back into step
-when it drifts more than a second from the host. Songs the host adds
-come in without stopping what plays. Someone coming lights up the host's
-button for a moment, and is counted on it.
+the same moment of it, playing or paused as the host is; on each device
+the seek bar, the lyrics and the visualizer keep to what is heard there,
+the delay of its own audio output allowed for. Each device
+compares its clock with the server's every few seconds, the host says
+exactly when its sound was where it was, and the others keep within a
+millisecond or so of it: a little out, a device plays up to a hundredth
+faster or slower until it is in step, which isn't heard as a jump; further
+out, as after the host seeks or skips, it seeks to where the host will be
+once the seek is done. Joining, or the host playing on after a pause, it
+starts there too. A web browser, which can't say exactly where its sound
+is, and an app from before, keep within a second. Songs the host adds come
+in without stopping what plays. Someone coming lights up the host's button
+for a moment, and is counted on it.
 
 What a listener does to the player goes to the host's device as far as
 the host allows. With **Only me**, nothing does: previous, next, shuffle,

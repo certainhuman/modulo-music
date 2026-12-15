@@ -140,6 +140,21 @@ abstract interface class PlaybackEngine {
 
   Future<void> seek(Duration position);
 
+  /// Where in its track the sound heard just now is, as exactly as the
+  /// engine can tell: on a computer or phone to a fraction of a
+  /// millisecond, allowing for what the audio output holds yet to play.
+  /// `null` while it can't tell, as while paused, opening or seeking, and
+  /// in a web browser. Below zero as the next track is about to be heard,
+  /// the end of the one before still sounding.
+  ///
+  /// Devices playing together line up by it: see `InStep`.
+  Future<Duration?> sounding();
+
+  /// Plays [rate] times as fast as it should, pitch and all, until set
+  /// back to 1: a little faster or slower brings it in step with another
+  /// device without a jump to be heard.
+  Future<void> setRate(double rate);
+
   /// Goes on to the next item. Where it may not play, throws as [play]
   /// does, and stays where it was.
   Future<void> next();

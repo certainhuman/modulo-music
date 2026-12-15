@@ -15,6 +15,7 @@ import 'package:modulo/devices/playing_elsewhere.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/social/in_step.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/widgets/track_row.dart';
@@ -1087,5 +1088,84 @@ void main() {
     }
     await mouse.moveTo(const Offset(640, 400));
     await tester.pumpAndSettle();
+  });
+
+  group('in step as it moves', () {
+    setUp(() {
+      // The fake engine starts and seeks at once.
+      InStep.startTakes = Duration.zero;
+      InStep.seekTakes = Duration.zero;
+    });
+
+    testWidgets('music moved on says exactly where it is as it goes', (
+      tester,
+    ) async {
+      final server = FakeServer()
+        ..devices.clock = (() => tester.binding.clock.now());
+      final hub = server.devices..setDevice('pc', name: 'studio-pc');
+      final app = await pumpApp(tester, desktop, server: server);
+      await _playOkComputer(tester);
+      app.engine.reportPosition(const Duration(seconds: 12));
+      final asked = <int>[];
+      app.engine.hearing = () async {
+        asked.add(tester.binding.clock.now().microsecondsSinceEpoch);
+        return const Duration(seconds: 12, microseconds: 345678);
+      };
+
+      await _openMenu(tester, 'studio-pc');
+      await tester.tap(_entry('Play "Paranoid Android" on it'));
+      await tester.pumpAndSettle();
+      final play = hub.commands.last;
+      expect(play['action'], 'play');
+      expect(play['position_ms'], 12345);
+      expect(asked, contains((play['position_at_us'] as int) + 678));
+    });
+
+    testWidgets('music moved here as it plays on where it was starts where '
+        'that is as its sound begins, and keeps in step until it has moved', (
+      tester,
+    ) async {
+      final server = FakeServer()
+        ..devices.clock = (() => tester.binding.clock.now());
+      final hub = server.devices
+        ..setDevice('phone', name: 'Galaxy S24', platform: 'android');
+      final app = await pumpApp(tester, desktop, server: server);
+      final engine = app.engine..soundClock = () => tester.binding.clock.now();
+      final began = tester.binding.clock.now();
+      Duration phone(DateTime at) =>
+          const Duration(seconds: 5) + at.difference(began);
+      Future<Duration> off() async =>
+          (await engine.sounding())! - phone(tester.binding.clock.now());
+
+      hub.command('phone', 'play', {
+        ...fakePlayerState(index: 1, positionMs: 5000),
+        'position_at_us': began.microsecondsSinceEpoch,
+      });
+      await tester.pumpAndSettle();
+      expect(_playback(tester).current!.track.title, 'The Tourist');
+      expect(_playback(tester).playing, isTrue);
+      expect(engine.calls.last, 'play');
+      expect((await off()).inMicroseconds.abs(), lessThan(1000));
+
+      await tester.pump(const Duration(seconds: 2));
+      expect((await off()).inMicroseconds.abs(), lessThan(1000));
+      await tester.pump(PlaybackSync.inStepAfterMove);
+      expect(engine.rate, 1);
+      expect(_playback(tester).playing, isTrue);
+    });
+
+    testWidgets('music moved here from an app from before starts where it '
+        'was sent from, as ever', (tester) async {
+      final app = await pumpApp(tester, desktop);
+      app.server.devices.setDevice('phone', name: 'Galaxy S24');
+      app.server.devices.command(
+        'phone',
+        'play',
+        fakePlayerState(index: 1, positionMs: 5000),
+      );
+      await tester.pumpAndSettle();
+      expect(app.engine.openedAt, const Duration(seconds: 5));
+      expect(app.engine.calls, isNot(contains('seek 5000')));
+    });
   });
 }

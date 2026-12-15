@@ -46,6 +46,10 @@ class MediaKitEngine implements PlaybackEngine {
       // which [_onOutput] hears of, and pauses.
       unawaited(mpv.setProperty('audio-fallback-to-null', 'yes'));
       unawaited(mpv.observe('current-ao', _onOutput));
+      // A small change of speed, to keep in step with another device, is
+      // made by resampling, smoothly as the speed changes, rather than by
+      // stretching the sound, which has to be set up afresh.
+      unawaited(mpv.setProperty('audio-pitch-correction', 'no'));
       // Opens the next track before the current one ends, so one that has
       // to be streamed from a source is ready when it is reached.
       unawaited(mpv.setProperty('prefetch-playlist', 'yes'));
@@ -593,6 +597,30 @@ class MediaKitEngine implements PlaybackEngine {
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
+
+  @override
+  Future<Duration?> sounding() async {
+    final mpv = _mpv;
+    if (mpv == null || _disposed || _awaitingOutput) return null;
+    // libmpv's own reckoning as it is asked, from what it has sent to the
+    // audio output less what that has yet to play; `time-pos` lags it by
+    // up to a tenth of a second.
+    final seconds = double.tryParse(await mpv.getProperty('audio-pts'));
+    // Only while sound comes out: not paused, waiting or seeking.
+    if (seconds == null || await mpv.getProperty('core-idle') != 'no') {
+      return null;
+    }
+    return Duration(microseconds: (seconds * 1e6).round());
+  }
+
+  @override
+  Future<void> setRate(double rate) async {
+    if (_mpv case final mpv?) {
+      await mpv.setProperty('speed', rate.toStringAsFixed(6));
+    } else {
+      await _player.setRate(rate);
+    }
+  }
 
   // A browser's player plays the track it skips to, paused or not, and
   // would say it plays while the page holds the sound back.

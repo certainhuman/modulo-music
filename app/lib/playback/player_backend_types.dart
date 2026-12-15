@@ -8,6 +8,10 @@ abstract interface class Mpv {
 
   /// Runs one of libmpv's commands, as `playlist-play-index current`.
   Future<void> command(List<String> words);
+
+  /// Tells [onChange] the property's value each time libmpv says it may
+  /// have changed, which can be to the same value; not while it has none.
+  Future<void> observe(String name, void Function(String value) onChange);
 }
 
 /// How loud a web browser's media element plays. The element itself can

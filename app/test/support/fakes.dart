@@ -3895,8 +3895,21 @@ class FakeEngine implements PlaybackEngine {
   /// been clicked: what would start it throws [PlaybackBlocked].
   bool blocked = false;
 
+  /// Whether the sound has nowhere to go, as with no audio output to open:
+  /// what would start it throws [NoAudioOutput], and it stays where it is.
+  bool noOutput = false;
+
   void _letOut() {
     if (blocked) throw const PlaybackBlocked();
+    if (noOutput) throw const NoAudioOutput();
+  }
+
+  /// The sound loses its way out as it plays, and no output opens again:
+  /// it pauses where it is and says so, as the real engine does.
+  void loseOutput() {
+    noOutput = true;
+    _playing.add(false);
+    _errors.add(NoAudioOutput.message);
   }
 
   /// Everything asked of the engine after [open], e.g. `pause`, `seek 1500`.
@@ -3955,7 +3968,7 @@ class FakeEngine implements PlaybackEngine {
     openedAt = at;
     _index.add(startAt);
     if (at > Duration.zero) _position.add(at);
-    _playing.add(play && !blocked);
+    _playing.add(play && !blocked && !noOutput);
     if (play) _letOut();
   }
 

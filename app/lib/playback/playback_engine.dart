@@ -24,6 +24,21 @@ class PlaybackBlocked implements Exception {
   String toString() => message;
 }
 
+/// Thrown on being asked to play where the sound has nowhere to go: no
+/// audio output could be opened, as on a computer whose Remote Desktop
+/// session was disconnected. What was to play waits there, paused, rather
+/// than be passed over, and plays once there is an output and Play is
+/// pressed. [PlaybackEngine.errors] says [message] when an output goes as
+/// it plays.
+class NoAudioOutput implements Exception {
+  const NoAudioOutput();
+
+  static const message = 'Paused: no sound output to play on.';
+
+  @override
+  String toString() => message;
+}
+
 /// What the app needs from an audio backend.
 ///
 /// The rest of the app only talks to this interface, so the backend
@@ -40,7 +55,9 @@ abstract interface class PlaybackEngine {
   /// Index of the current item in the queue passed to [open].
   Stream<int> get index;
 
-  /// Messages for failures such as an unreachable or undecodable stream.
+  /// Messages for failures such as an unreachable or undecodable stream,
+  /// and [NoAudioOutput.message] when the sound lost its way out as it
+  /// played, and the engine paused where it was.
   Stream<String> get errors;
 
   /// Whether what plays has stopped to wait for more of it to arrive.
@@ -55,7 +72,8 @@ abstract interface class PlaybackEngine {
   /// ahead of being played without costing the server a source's time.
   ///
   /// A [pause], or another [open], asked for while this is under way wins.
-  /// Throws [PlaybackBlocked] where it may not play yet, as [play] does.
+  /// Throws [PlaybackBlocked] or [NoAudioOutput] where it may not play
+  /// yet, as [play] does, with the queue opened there, paused.
   Future<void> open(
     List<Uri> queue, {
     required int startAt,
@@ -102,7 +120,8 @@ abstract interface class PlaybackEngine {
   /// Takes the item at [index] out of the queue. Not the one playing.
   Future<void> remove(int index);
 
-  /// Plays the item at [index] from its start.
+  /// Plays the item at [index] from its start. Where it may not play,
+  /// throws as [play] does, and stays where it was.
   Future<void> jump(int index);
 
   /// What happens at the end of a track, until changed.
@@ -112,14 +131,21 @@ abstract interface class PlaybackEngine {
   /// song that starts.
   Future<void> setQuality(StreamQuality quality);
 
+  /// Plays on. Throws [PlaybackBlocked] where a web browser holds the
+  /// sound back, and [NoAudioOutput] where it has nowhere to go, having
+  /// looked for an audio output afresh; it stays paused.
   Future<void> play();
 
   Future<void> pause();
 
   Future<void> seek(Duration position);
 
+  /// Goes on to the next item. Where it may not play, throws as [play]
+  /// does, and stays where it was.
   Future<void> next();
 
+  /// Goes back to the item before. Where it may not play, throws as [play]
+  /// does, and stays where it was.
   Future<void> previous();
 
   /// Plays everything [decibels] louder (or, below zero, quieter) than it

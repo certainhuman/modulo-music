@@ -29,4 +29,8 @@ class _NativeMpv implements Mpv {
 
   @override
   Future<void> command(List<String> words) => _player.command(words);
+
+  @override
+  Future<void> observe(String name, void Function(String value) onChange) =>
+      _player.observeProperty(name, (value) async => onChange(value));
 }

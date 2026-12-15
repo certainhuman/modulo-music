@@ -6,6 +6,7 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -434,6 +435,64 @@ void main() {
 
     await controller().playAlbum(_album, startTrackId: 'b');
     expect(state().error, isNull);
+  });
+
+  group('with no sound output', () {
+    test('lost as it plays, it waits paused where it was and says so, '
+        'passing over nothing, and plays on once Play finds one', () async {
+      await controller().playAlbum(_album, startTrackId: 'a');
+      engine.reportDuration(const Duration(minutes: 3));
+      engine.reportPosition(const Duration(seconds: 40));
+      await settle();
+
+      engine.loseOutput();
+      await settle();
+      expect(state().playing, isFalse);
+      expect(state().index, 0);
+      expect(state().error, NoAudioOutput.message);
+      expect(engine.current, 0);
+
+      // Still none: Play leaves it there, saying so still.
+      await controller().resume();
+      await settle();
+      expect(state().playing, isFalse);
+      expect(state().index, 0);
+      expect(state().error, NoAudioOutput.message);
+
+      engine.noOutput = false;
+      await controller().resume();
+      await settle();
+      expect(state().playing, isTrue);
+      expect(state().index, 0);
+      expect(state().error, isNull);
+      expect(engine.calls, ['play']);
+    });
+
+    test('an album played waits paused at its first track, saying so; Next '
+        'stays there too', () async {
+      engine.noOutput = true;
+      await controller().playAlbum(_album, startTrackId: 'a');
+      await settle();
+      expect(state().playing, isFalse);
+      expect(state().index, 0);
+      expect(state().error, NoAudioOutput.message);
+
+      await controller().next();
+      await settle();
+      expect(state().index, 0);
+      expect(engine.current, 0);
+      expect(state().error, NoAudioOutput.message);
+    });
+
+    test('is no failure of the track: one that fails to open is still '
+        'shown as its own failure', () async {
+      await controller().playAlbum(_album, startTrackId: 'a');
+      engine.loseOutput();
+      await settle();
+      engine.reportError('stream unavailable');
+      await settle();
+      expect(state().error, 'stream unavailable');
+    });
   });
 
   group('recording plays', () {

@@ -344,6 +344,40 @@ void main() {
       expect(playbackOf(tester).error, isNull);
     });
 
+    testWidgets('a computer with no sound output says so rather than claim '
+        'to play, or skip', (tester) async {
+      final app = await pumpApp(tester, desktop);
+      app.engine.noOutput = true;
+      final hub = app.server.devices..setDevice('phone', name: 'Galaxy S24');
+
+      hub.command('phone', 'play', {...fakePlayerState(), 'answers': true});
+      await tester.pumpAndSettle();
+      await tester.pump(told);
+
+      expect(playbackOf(tester).playing, isFalse);
+      expect(hub.answers.last['problem'], NoAudioOutput.message);
+      expect(hub.states.last['error'], NoAudioOutput.message);
+      expect(find.textContaining(NoAudioOutput.message), findsWidgets);
+
+      hub.command('phone', 'next', {'answers': true});
+      await tester.pumpAndSettle();
+      expect(app.engine.calls, isNot(contains('next')));
+      expect(playbackOf(tester).index, 0);
+      expect(hub.answers.last['problem'], NoAudioOutput.message);
+
+      hub.command('phone', 'resume', {'answers': true});
+      await tester.pumpAndSettle();
+      expect(hub.answers.last['problem'], NoAudioOutput.message);
+
+      // Once there is one, Play plays.
+      app.engine.noOutput = false;
+      hub.command('phone', 'resume', {'answers': true});
+      await tester.pumpAndSettle();
+      expect(playbackOf(tester).playing, isTrue);
+      expect(playbackOf(tester).error, isNull);
+      expect(hub.answers.last.containsKey('problem'), isFalse);
+    });
+
     testWidgets('what fails just after it began is answered too', (
       tester,
     ) async {

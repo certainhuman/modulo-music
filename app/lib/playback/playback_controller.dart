@@ -563,7 +563,11 @@ class PlaybackController extends Notifier<PlaybackState> {
   bool _seeking = false;
 
   /// The failures that are over as soon as it plays.
-  static const _heldBackBy = {PlaybackBlocked.message, Refused.message};
+  static const _overOnPlaying = {
+    PlaybackBlocked.message,
+    Refused.message,
+    NoAudioOutput.message,
+  };
 
   /// The place in the queue of the track the failure shown is about.
   int? _errorIndex;
@@ -586,7 +590,7 @@ class PlaybackController extends Notifier<PlaybackState> {
         // Playing, the browser or the system lets it now.
         _local = _local.copyWith(
           playing: playing,
-          clearError: playing && _heldBackBy.contains(_local.error),
+          clearError: playing && _overOnPlaying.contains(_local.error),
         );
         // In case it never plays on.
         if (!playing) _tellMore();
@@ -646,6 +650,12 @@ class PlaybackController extends Notifier<PlaybackState> {
       _engine.errors.listen((error) {
         // Trying to open what it cannot have while it waits for the server.
         if (_heldAt != null) return;
+        // The sound lost its way out, and the engine paused where it was:
+        // no failure of the track's, which stays.
+        if (error == NoAudioOutput.message) {
+          _heldBackBy(error);
+          return;
+        }
         // A song kept on the device whose file cannot be opened, as one
         // removed from the disk meanwhile, streams again instead.
         if (_keptNamedIn(error) case final trackId?) {
@@ -933,15 +943,22 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   /// Does [start], which starts sound, saying so if the browser holds the
-  /// sound back.
+  /// sound back, or the sound has nowhere to go.
   Future<void> _orHeldBack(Future<void> Function() start) async {
     try {
       await start();
     } on PlaybackBlocked {
-      if (!ref.mounted) return;
-      _errorIndex = _local.index;
-      _local = _local.copyWith(error: PlaybackBlocked.message);
+      _heldBackBy(PlaybackBlocked.message);
+    } on NoAudioOutput {
+      _heldBackBy(NoAudioOutput.message);
     }
+  }
+
+  /// Shows [why] sound did not start, until it does.
+  void _heldBackBy(String why) {
+    if (!ref.mounted) return;
+    _errorIndex = _local.index;
+    _local = _local.copyWith(error: why);
   }
 
   // --- The queue -------------------------------------------------------------

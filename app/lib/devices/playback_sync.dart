@@ -1283,10 +1283,13 @@ class PlaybackSync {
     return null;
   }
 
-  String? get _heldBack =>
-      _controller.localState.error == PlaybackBlocked.message
-      ? PlaybackBlocked.message
-      : null;
+  String? get _heldBack => switch (_controller.localState.error) {
+    final error? when _heldBackBy.contains(error) => error,
+    _ => null,
+  };
+
+  /// Why this device may not start sound when told to, as it says.
+  static const _heldBackBy = {PlaybackBlocked.message, NoAudioOutput.message};
 
   /// Where in the queue a place another device named is. A place in a queue
   /// that has changed since is `null`, rather than the wrong track's,

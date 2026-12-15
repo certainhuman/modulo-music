@@ -16,21 +16,38 @@ import 'package:modulo/server/server_api.dart' show ServerUnreachableException;
 /// [onUnreachable] when the server could not be reached for one, as any
 /// request does. What libmpv says goes to [onLog] too, if given, as to the
 /// app's log when it keeps one.
+///
+/// With [silent] (as [MediaKitEngine.silent] by default) libmpv plays into
+/// nothing.
 class MediaKitEngine implements PlaybackEngine {
-  MediaKitEngine({QualityPolicy? quality, this.onUnreachable, this.onLog})
-    : quality = quality ?? QualityPolicy(),
-      _player = Player(
-        // libmpv says more about what it does when someone reads it.
-        configuration: LaunchLog.current == null && onLog == null
-            ? const PlayerConfiguration()
-            : const PlayerConfiguration(logLevel: MPVLogLevel.info),
-      ) {
+  MediaKitEngine({
+    QualityPolicy? quality,
+    this.onUnreachable,
+    this.onLog,
+    bool? silent,
+  }) : quality = quality ?? QualityPolicy(),
+       _silent = silent ?? MediaKitEngine.silent,
+       _player = Player(
+         // libmpv says more about what it does when someone reads it.
+         configuration: LaunchLog.current == null && onLog == null
+             ? const PlayerConfiguration()
+             : const PlayerConfiguration(logLevel: MPVLogLevel.info),
+       ) {
     // Skipping or pausing before the sound starts is no error.
     allowInterruptedPlay(_player);
-    // Opens the next track before the current one ends, so one that has to
-    // be streamed from a source is ready when it is reached.
+    _failures = _player.stream.error.listen((error) {
+      if (!_errors.isClosed) _errors.add(_addresses.restore(error));
+    });
     if (_mpv case final mpv?) {
-      if (silent) unawaited(mpv.setProperty('ao', 'null'));
+      if (_silent) unawaited(mpv.setProperty('ao', 'null'));
+      // With no audio output that opens, as in a Remote Desktop session
+      // that was disconnected, libmpv fails each song in turn and so passes
+      // over the whole queue in a moment. It plays into nothing instead,
+      // which [_onOutput] hears of, and pauses.
+      unawaited(mpv.setProperty('audio-fallback-to-null', 'yes'));
+      unawaited(mpv.observe('current-ao', _onOutput));
+      // Opens the next track before the current one ends, so one that has
+      // to be streamed from a source is ready when it is reached.
       unawaited(mpv.setProperty('prefetch-playlist', 'yes'));
       // media_kit gives up on an address after 5 seconds. A track the server
       // streams from a source can take longer than that to start, while the
@@ -71,6 +88,40 @@ class MediaKitEngine implements PlaybackEngine {
   /// may be listening ask with `--dart-define=MODULO_SILENT=true`. libmpv
   /// plays as ever, in real time, into nothing.
   static const silent = bool.fromEnvironment('MODULO_SILENT');
+
+  /// Whether this one plays into nothing, by choice.
+  final bool _silent;
+
+  /// The failures libmpv reports, and those of the engine's own.
+  final _errors = StreamController<String>.broadcast();
+
+  late final StreamSubscription<String> _failures;
+
+  bool _disposed = false;
+
+  /// Whether the sound goes nowhere: libmpv found no audio output it could
+  /// open, and plays into its stand-in for one.
+  bool _noOutput = false;
+
+  /// Whether it paused for want of an audio output as it played, and plays
+  /// on by itself if one opens within moments.
+  bool _awaitingOutput = false;
+
+  /// Counts the waits for an output to come back, so that one can tell it
+  /// is over: the output came back, or something else was asked.
+  int _outputWaits = 0;
+
+  /// Completed when libmpv next says which audio output it has.
+  Completer<void>? _outputSaid;
+
+  /// How long after the output went it is opened afresh, each time, before
+  /// the sound is taken to have nowhere to go: when the system's default
+  /// output changes, the one it had can go a moment before the next comes.
+  static const outputRetries = [
+    Duration(milliseconds: 300),
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+  ];
 
   /// Told what libmpv says, line by line.
   final void Function(String line)? onLog;
@@ -220,7 +271,95 @@ class MediaKitEngine implements PlaybackEngine {
   Stream<bool> get buffering => _player.stream.buffering;
 
   @override
-  Stream<String> get errors => _player.stream.error.map(_addresses.restore);
+  Stream<String> get errors => _errors.stream;
+
+  /// libmpv says which audio output it has, as it opens one: [output] is
+  /// `null` for its stand-in that plays into nothing.
+  void _onOutput(String output) {
+    if (_disposed) return;
+    final none = output == 'null' && !_silent;
+    _noOutput = none;
+    _outputSaid?.complete();
+    _outputSaid = null;
+    if (none) {
+      unawaited(_lostOutput());
+    } else if (_awaitingOutput) {
+      // Back, as once the system has chosen another default output.
+      _stopAwaitingOutput();
+      LaunchLog.current?.write(
+        'The sound has a way out again: $output',
+        name: 'playback',
+        level: 800,
+      );
+      unawaited(_player.play());
+    }
+  }
+
+  /// The sound went nowhere as it played: it pauses there, and plays on if
+  /// an output opens again within moments. If none does, it says so, and
+  /// waits for Play.
+  Future<void> _lostOutput() async {
+    final mpv = _mpv;
+    if (mpv == null || _awaitingOutput || _disposed) return;
+    // Paused already, it waits for Play, which looks for an output first.
+    if (await mpv.getProperty('pause') != 'no' || _awaitingOutput) return;
+    final waiting = ++_outputWaits;
+    _awaitingOutput = true;
+    await _player.pause();
+    LaunchLog.current?.write(
+      'The sound has nowhere to go: paused',
+      name: 'playback',
+      level: 900,
+    );
+    for (final wait in outputRetries) {
+      await Future<void>.delayed(wait);
+      if (waiting != _outputWaits) return;
+      // Opened, it plays on as libmpv says so.
+      if (await _reopenOutput() || waiting != _outputWaits) return;
+    }
+    _stopAwaitingOutput();
+    _paused = true;
+    if (!_errors.isClosed) _errors.add(NoAudioOutput.message);
+  }
+
+  /// No longer plays on by itself once an output opens again: the person
+  /// has asked for something else.
+  void _stopAwaitingOutput() {
+    _awaitingOutput = false;
+    _outputWaits++;
+  }
+
+  /// Opens libmpv's audio output afresh where its sound goes nowhere, and
+  /// returns whether it has a way out.
+  Future<bool> _reopenOutput() async {
+    final mpv = _mpv;
+    if (mpv == null || _disposed || _silent) return true;
+    // Only the stand-in is opened afresh. With no output open at all,
+    // libmpv looks for one as it next plays.
+    if (await mpv.getProperty('current-ao') != 'null') {
+      _noOutput = false;
+      return true;
+    }
+    // Paused, as it is whenever its sound goes nowhere: what was heard last.
+    final at = _player.state.position;
+    final said = _outputSaid = Completer<void>();
+    await mpv.command(['ao-reload']);
+    await said.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+    // libmpv goes on from what it had read of the song, which passes over
+    // what the output before still held: a moment, each time. (It may not
+    // say so yet.)
+    if (!_disposed && at > Duration.zero) await _player.seek(at);
+    return !_noOutput;
+  }
+
+  /// Makes sure the sound has somewhere to go before it is started, and if
+  /// it cannot have, pauses and throws [NoAudioOutput].
+  Future<void> _toOutput() async {
+    if (!_noOutput || await _reopenOutput()) return;
+    _paused = true;
+    await _player.pause();
+    throw const NoAudioOutput();
+  }
 
   @override
   Future<void> open(
@@ -233,13 +372,17 @@ class MediaKitEngine implements PlaybackEngine {
   }) async {
     final opening = ++_opening;
     _paused = false;
+    _stopAwaitingOutput();
     final later = at > Duration.zero;
     var blocked = false;
+    var nowhere = false;
     var jumps = _jumps;
     // In its turn, taken now: what is asked of the queue from here on is
     // done to this one, once it is in libmpv.
     final opened = await _inTurn(() async {
       blocked = play && !await _mayPlay();
+      // Where the sound went nowhere, it opens paused unless it can now.
+      nowhere = play && !blocked && _noOutput && !await _reopenOutput();
       Future<Media> media(Uri url) =>
           _media(url, headers, stored: stored.contains(url));
       // What libmpv reads first of the first track is on its way before it
@@ -260,11 +403,13 @@ class MediaKitEngine implements PlaybackEngine {
         Playlist(medias, index: startAt),
         // Started part way in, it waits until it is there, so the start of
         // the track is not heard first.
-        play: play && !later && !blocked && !_paused,
+        play: play && !later && !blocked && !nowhere && !_paused,
       );
       return true;
     });
     if (!opened) return;
+    // It waits, as if paused, for Play.
+    if (nowhere && opening == _opening) _paused = true;
     if (later && opening == _opening) {
       // A track can only be sought once it is open, which its length shows.
       if (_player.state.duration <= Duration.zero) {
@@ -280,11 +425,17 @@ class MediaKitEngine implements PlaybackEngine {
       // paused.
       if (opening != _opening || jumps != _jumps) return;
       await _player.seek(at);
-      if (play && !blocked && !_paused && opening == _opening) {
+      if (play &&
+          !blocked &&
+          !nowhere &&
+          !_paused &&
+          !_awaitingOutput &&
+          opening == _opening) {
         await _player.play();
       }
     }
     if (blocked && opening == _opening) throw const PlaybackBlocked();
+    if (nowhere && opening == _opening) throw const NoAudioOutput();
   }
 
   @override
@@ -351,7 +502,9 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Future<void> jump(int index) async {
     _paused = false;
+    _stopAwaitingOutput();
     if (!await _mayPlay()) throw const PlaybackBlocked();
+    await _toOutput();
     await _inTurn(() async {
       final to = _player.state.playlist.medias.elementAtOrNull(index);
       if (to != null) _addresses.prefetch(to.uri);
@@ -425,13 +578,16 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Future<void> play() async {
     _paused = false;
+    _stopAwaitingOutput();
     if (!await _mayPlay()) throw const PlaybackBlocked();
+    await _toOutput();
     await _player.play();
   }
 
   @override
   Future<void> pause() {
     _paused = true;
+    _stopAwaitingOutput();
     return _player.pause();
   }
 
@@ -441,15 +597,20 @@ class MediaKitEngine implements PlaybackEngine {
   // A browser's player plays the track it skips to, paused or not, and
   // would say it plays while the page holds the sound back.
   @override
-  Future<void> next() async {
-    if (!await _mayPlay()) throw const PlaybackBlocked();
-    await _inTurn(_player.next);
-  }
+  Future<void> next() => _skip(_player.next);
 
   @override
-  Future<void> previous() async {
+  Future<void> previous() => _skip(_player.previous);
+
+  /// Goes on to another track with [skip], playing if it was, or if only
+  /// paused while it waited for an output to come back.
+  Future<void> _skip(Future<void> Function() skip) async {
+    final waited = _awaitingOutput;
+    _stopAwaitingOutput();
     if (!await _mayPlay()) throw const PlaybackBlocked();
-    await _inTurn(_player.previous);
+    await _toOutput();
+    await _inTurn(skip);
+    if (waited && !_paused) await _player.play();
   }
 
   /// The gain and volume set last, which share mpv's `volume` where it
@@ -542,17 +703,28 @@ class MediaKitEngine implements PlaybackEngine {
   Future<String> mpvVersion() async =>
       await _mpv?.getProperty('mpv-version') ?? '';
 
+  /// Sends the sound to [device], as libmpv names it (`wasapi/{…}` on
+  /// Windows), or `auto` for the system's default, for tests: one that is
+  /// not there is an output that cannot be opened.
+  Future<void> useAudioDevice(String device) async =>
+      _mpv?.setProperty('audio-device', device);
+
   @override
   Future<void> stop() {
     _opening++;
+    _stopAwaitingOutput();
     return _player.stop();
   }
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
+    _stopAwaitingOutput();
     _stalling?.cancel();
     await _buffering.cancel();
     await _logged?.cancel();
+    await _failures.cancel();
+    await _errors.close();
     await _player.dispose();
     await _addresses.close();
   }

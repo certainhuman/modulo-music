@@ -14,6 +14,10 @@
 //     --dart-define=MODULO_SILENT=true
 //
 // Each test prints what happened when, for reading what libmpv did.
+//
+// One more is of a computer whose sound has nowhere to go, as in a Remote
+// Desktop session that was disconnected: there it plays into the
+// computer's own audio output, on Windows, at no volume.
 
 import 'dart:async';
 import 'dart:convert';
@@ -32,6 +36,7 @@ import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
 import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
@@ -253,6 +258,7 @@ class _App {
     bool keepAhead = false,
     Map<String, Uint8List> onDevice = const {},
     StreamQuality quality = StreamQuality.auto,
+    bool silent = true,
   }) async {
     final server = await _Server.start();
     final folder = await Directory.systemTemp.createTemp('modulo-without');
@@ -268,6 +274,8 @@ class _App {
     SharedPreferences.setMockInitialValues({
       SongCacheLimit.preference: keepAhead ? 1 : 0,
       'stream_quality': quality.name,
+      // Into the computer's own output, someone may be listening.
+      if (!silent) 'volume': 0.0,
     });
     final preferences = await SharedPreferences.getInstance();
     final mpv = <String>[];
@@ -287,7 +295,9 @@ class _App {
               }
             },
             onLog: mpv.add,
+            silent: silent,
           );
+          if (!silent) unawaited(engine.setVolume(0));
           ref.onDispose(engine.dispose);
           return engine;
         }),
@@ -985,4 +995,65 @@ void main() {
       }
     });
   });
+  testWidgets(
+    'with no audio output, it waits paused at the song it was on and says '
+    'so, rather than pass over the queue; Play plays on once there is one',
+    (tester) async {
+      await tester.runAsync(() async {
+        final app = await _App.start(silent: false);
+        try {
+          for (final id in ['a', 'b', 'c']) {
+            app.server.songs[id] = _silence(30);
+          }
+          await app.play([_track('a', 30), _track('b', 30), _track('c', 30)]);
+          await app.until(
+            'three seconds in',
+            () => app.position > const Duration(seconds: 3),
+          );
+          expect(await app.engine.audioOutput(), isNot('null'));
+
+          // As the computer's output goes, as a disconnected Remote Desktop
+          // session's does.
+          await app.engine.useAudioDevice(
+            'wasapi/{00000000-0000-0000-0000-000000000000}',
+          );
+          app.say('output gone at ${app.position}');
+          await app.until(
+            'it to say so',
+            () => app.playback.error == NoAudioOutput.message,
+          );
+          final at = app.position;
+          await app.wait(const Duration(seconds: 3));
+          expect(app.playback.playing, isFalse);
+          expect(app.playback.index, 0);
+          expect(app.playback.error, NoAudioOutput.message);
+          expect(app.indexes, {0});
+          expect(app.position - at, lessThan(const Duration(seconds: 1)));
+
+          // Still none: Play leaves it there.
+          await app.controller.resume();
+          await app.wait(const Duration(seconds: 1));
+          expect(app.playback.playing, isFalse);
+          expect(app.playback.index, 0);
+          expect(app.playback.error, NoAudioOutput.message);
+
+          await app.engine.useAudioDevice('auto');
+          await app.wait(const Duration(milliseconds: 500));
+          await app.controller.resume();
+          await app.until(
+            'a to play on from where it paused',
+            () =>
+                app.playback.playing &&
+                app.position > at + const Duration(seconds: 1),
+          );
+          expect(app.playback.index, 0);
+          expect(app.playback.error, isNull);
+          expect(app.wentBack(0), isFalse);
+        } finally {
+          await app.close();
+        }
+      });
+    },
+    skip: !Platform.isWindows,
+  );
 }

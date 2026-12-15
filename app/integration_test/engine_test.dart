@@ -1,9 +1,16 @@
 // What the real audio engine does when asked one thing while it still does
-// another: opens a queue as another is jumped in, or paused; and how much of
-// a song it waits for as it opens one from a slow server. It plays files
-// that it makes itself, and needs no Modulo server.
+// another: opens a queue as another is jumped in, or paused; how much of a
+// song it waits for as it opens one from a slow server; and what it does
+// when its sound has nowhere to go, as in a Remote Desktop session that
+// was disconnected. It plays files that it makes itself, and needs no
+// Modulo server.
 //
-//   flutter test integration_test/engine_test.dart -d windows
+//   flutter test integration_test/engine_test.dart -d windows \
+//     --dart-define=MODULO_SILENT=true
+//
+// The tests of an audio output that goes use the computer's own, on
+// Windows, at no volume: one that is not there stands in for an output
+// that cannot be opened.
 
 import 'dart:async';
 import 'dart:io';
@@ -14,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
+import 'package:modulo/playback/playback_engine.dart';
 
 /// A WAV file of [seconds] of silence.
 Uint8List _silence(int seconds) {
@@ -326,4 +334,190 @@ void main() {
       expect(timer.elapsed, lessThan(const Duration(seconds: 6)));
     });
   });
+
+  group('with no audio output', () {
+    /// An output libmpv cannot open, as none can be in a Remote Desktop
+    /// session that was disconnected.
+    const missing = 'wasapi/{00000000-0000-0000-0000-000000000000}';
+
+    /// An engine that plays into the computer's own audio output, as the
+    /// app does, but at no volume; and what it says.
+    Future<_Heard> loud(WidgetTester tester) async {
+      final heard = _Heard(MediaKitEngine(silent: false));
+      await heard.engine.setVolume(0);
+      addTearDown(heard.close);
+      return heard;
+    }
+
+    testWidgets('to open, a queue waits paused at its first song and says so, '
+        'rather than pass over every song; Play and Next leave it there, '
+        'and Play plays once there is one', (tester) async {
+      await tester.runAsync(() async {
+        final heard = await loud(tester);
+        final engine = heard.engine;
+        await engine.useAudioDevice(missing);
+        await engine.open([...first, ...second], startAt: 0);
+        await heard.until('a word of it', () => heard.errors.isNotEmpty);
+        expect(heard.errors, [NoAudioOutput.message]);
+        expect(heard.playing, isFalse);
+        expect(engine.playingUrl, contains('first-0'));
+        expect(heard.indexes, {0});
+        expect(await engine.audioOutput(), 'null');
+
+        await expectLater(engine.play(), throwsA(isA<NoAudioOutput>()));
+        await expectLater(engine.next(), throwsA(isA<NoAudioOutput>()));
+        await moment();
+        expect(heard.playing, isFalse);
+        expect(engine.playingUrl, contains('first-0'));
+        expect(heard.indexes, {0});
+
+        await engine.useAudioDevice('auto');
+        await moment(500);
+        await engine.play();
+        await heard.until(
+          'it to play on',
+          () => heard.playing && heard.position > Duration.zero,
+        );
+        expect(engine.playingUrl, contains('first-0'));
+        expect(await engine.audioOutput(), isNot('null'));
+        expect(heard.errors, [NoAudioOutput.message]);
+      });
+    }, skip: !Platform.isWindows);
+
+    testWidgets(
+      'gone as a song plays, it pauses there and says so, passing over '
+      'nothing; Play plays on from there once there is one',
+      (tester) async {
+        await tester.runAsync(() async {
+          final heard = await loud(tester);
+          final engine = heard.engine;
+          await engine.open(first, startAt: 0);
+          await heard.until(
+            'two seconds in',
+            () => heard.position > const Duration(seconds: 2),
+          );
+          expect(await engine.audioOutput(), isNot('null'));
+
+          await engine.useAudioDevice(missing);
+          await heard.until('it to pause', () => !heard.playing);
+          final at = heard.position;
+          await heard.until('a word of it', () => heard.errors.isNotEmpty);
+          await moment();
+          expect(heard.errors, [NoAudioOutput.message]);
+          expect(heard.playing, isFalse);
+          expect(engine.playingUrl, contains('first-0'));
+          expect(heard.indexes, {0});
+          expect(heard.position - at, lessThan(const Duration(seconds: 1)));
+
+          await engine.useAudioDevice('auto');
+          await moment(500);
+          await engine.play();
+          await heard.until(
+            'it to play on',
+            () => heard.playing && heard.position > at,
+          );
+          expect(engine.playingUrl, contains('first-0'));
+          expect(heard.indexes, {0});
+        });
+      },
+      skip: !Platform.isWindows,
+    );
+
+    testWidgets(
+      'gone for a moment as a song plays, as when the system changes its '
+      'default output, it plays on by itself, saying nothing',
+      (tester) async {
+        await tester.runAsync(() async {
+          final heard = await loud(tester);
+          final engine = heard.engine;
+          await engine.open(first, startAt: 0);
+          await heard.until(
+            'two seconds in',
+            () => heard.position > const Duration(seconds: 2),
+          );
+
+          await engine.useAudioDevice(missing);
+          await heard.until('it to pause', () => !heard.playing);
+          final at = heard.position;
+          await moment(150);
+          await engine.useAudioDevice('auto');
+          await heard.until(
+            'it to play on',
+            () => heard.playing && heard.position > at,
+          );
+          await moment(4000);
+          expect(heard.playing, isTrue);
+          expect(heard.errors, isEmpty);
+          expect(engine.playingUrl, contains('first-0'));
+          expect(heard.indexes, {0});
+        });
+      },
+      skip: !Platform.isWindows,
+    );
+
+    testWidgets(
+      'a song that cannot be opened is still passed over for the next',
+      (tester) async {
+        await tester.runAsync(() async {
+          final heard = await loud(tester);
+          final engine = heard.engine;
+          final broken = File('${folder.path}/broken.wav');
+          await broken.writeAsString('<html>Not a song</html>');
+          await engine.open([broken.uri, first[0]], startAt: 0);
+          await heard.until(
+            'the next song to play',
+            () => heard.playing && heard.position > const Duration(seconds: 1),
+          );
+          expect(engine.playingUrl, contains('first-0'));
+          expect(heard.errors, isNot(contains(NoAudioOutput.message)));
+        });
+      },
+      skip: !Platform.isWindows,
+    );
+  });
+}
+
+/// What [engine] says: whether it plays, where, at which song, and its
+/// failures.
+class _Heard {
+  _Heard(this.engine) {
+    _listening = [
+      engine.playing.listen((value) => playing = value),
+      engine.position.listen((value) => position = value),
+      engine.index.listen(indexes.add),
+      engine.errors.listen(errors.add),
+    ];
+  }
+
+  final MediaKitEngine engine;
+  late final List<StreamSubscription<void>> _listening;
+
+  var playing = false;
+  var position = Duration.zero;
+  final indexes = <int>{};
+  final errors = <String>[];
+
+  Future<void> until(
+    String what,
+    bool Function() condition, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (!condition()) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail(
+          'Timed out waiting for $what: playing $playing at $position, '
+          'songs $indexes, errors $errors',
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+
+  Future<void> close() async {
+    for (final subscription in _listening) {
+      await subscription.cancel();
+    }
+    await engine.dispose();
+  }
 }

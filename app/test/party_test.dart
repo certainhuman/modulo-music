@@ -832,9 +832,8 @@ void main() {
     });
 
     testWidgets('the host says to the microsecond when it was where it was, '
-        'as its engine hears it; as a song begins, roughly, then exactly', (
-      tester,
-    ) async {
+        'as its engine hears it, waiting a moment for it to; only if it '
+        "can't, roughly and then exactly", (tester) async {
       final app = await pumpApp(tester, desktop, server: clocked(tester));
       final sync = containerOf(tester).read(playbackSyncProvider);
       await tester.tap(find.text('OK Computer'));
@@ -858,24 +857,42 @@ void main() {
       expect(asked, contains(there + 567));
       expect(said['position_at'], (there / 1000).round());
 
+      int told() => app.server.devices.states.length;
+
       // Gone back to the start, where the end of what was heard before
-      // still sounds, as when the next song begins.
+      // still sounds, as when the next song begins: it waits to say.
       app.engine.hearing = () async => const Duration(milliseconds: -200);
       app.engine.reportPosition(Duration.zero);
+      var before = told();
       await tester.pump(const Duration(milliseconds: 260));
-      said = app.server.devices.states.last;
-      expect(said['position_ms'], 0);
-      expect(said['position_at'], isA<int>());
-      expect(said.containsKey('position_at_us'), isFalse);
+      expect(told(), before, reason: 'not said roughly');
       asked.clear();
       app.engine.hearing = () async {
         asked.add(tester.binding.clock.now().microsecondsSinceEpoch);
         return const Duration(milliseconds: 120);
       };
-      await tester.pump(PlaybackSync.exactlyAfter);
+      await tester.pump(PlaybackSync.askAgainEvery);
+      expect(told(), before + 1, reason: 'said exactly, once it could');
       said = app.server.devices.states.last;
       expect(said['position_ms'], 120);
       expect(asked, contains(said['position_at_us']));
+
+      // An engine that can't say for longer: roughly, then exactly.
+      app.engine.hearing = () async => const Duration(milliseconds: -200);
+      app.engine.reportPosition(const Duration(seconds: 30));
+      before = told();
+      await tester.pump(
+        PlaybackSync.settle +
+            PlaybackSync.exactlyWithin +
+            const Duration(milliseconds: 50),
+      );
+      expect(told(), before + 1);
+      said = app.server.devices.states.last;
+      expect(said['position_at'], isA<int>());
+      expect(said.containsKey('position_at_us'), isFalse);
+      app.engine.hearing = () async => const Duration(seconds: 30);
+      await tester.pump(PlaybackSync.exactlyAfter);
+      expect(app.server.devices.states.last['position_at_us'], isA<int>());
     });
 
     testWidgets('a device starting a party says where it is at once, and '
@@ -904,6 +921,8 @@ void main() {
         'the host', (tester) async {
       final app = await pumpApp(tester, desktop, server: clocked(tester));
       final engine = app.engine..soundClock = () => tester.binding.clock.now();
+      // The fake engine seeks at once; it is thought to start in 30 ms.
+      InStep.seekTakes = Duration.zero;
       final began = tester.binding.clock.now();
       // Sam's laptop is 30 s into Lucky as the party is joined, and plays
       // on.
@@ -930,19 +949,28 @@ void main() {
       await tester.pumpAndSettle();
 
       // Opened paused where Sam is, then started where Sam will be as its
-      // sound begins: here at once, so a little ahead.
+      // sound begins: here at once, so a little ahead, which one more seek
+      // just after makes up for.
       expect(playbackOf(tester).playing, isTrue);
       expect(engine.calls.last, 'play');
       expect(seeks(), hasLength(1));
-      expect(
-        (await off()).inMicroseconds,
-        closeTo(InStep.startTakes.inMicroseconds, 2000),
-      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(seeks(), hasLength(2));
+      expect((await off()).inMicroseconds.abs(), lessThan(1000));
 
       await tester.pump(const Duration(seconds: 15));
       expect((await off()).inMicroseconds.abs(), lessThan(1000));
-      expect(seeks(), hasLength(1), reason: 'no seek to keep in step');
-      expect(engine.rates, isNotEmpty);
+      expect(seeks(), hasLength(2), reason: 'no seek to keep in step');
+
+      // Sam's next word has it 5 ms further on: it catches up by playing a
+      // little faster, without a seek.
+      from = sam(tester.binding.clock.now()) + const Duration(milliseconds: 5);
+      since = tester.binding.clock.now();
+      app.server.devices.hostState(samSays());
+      await tester.pump(const Duration(seconds: 5));
+      expect((await off()).inMicroseconds.abs(), lessThan(1000));
+      expect(seeks(), hasLength(2));
+      expect(engine.rates.where((rate) => rate > 1), isNotEmpty);
       expect(
         engine.rates.every(
           (rate) => (rate - 1).abs() <= InStep.furthest + 1e-9,
@@ -955,7 +983,8 @@ void main() {
       since = tester.binding.clock.now();
       app.server.devices.hostState(samSays());
       await tester.pump(const Duration(seconds: 10));
-      expect(seeks(), hasLength(2));
+      // And perhaps once more, just after, to land.
+      expect(seeks().length, inInclusiveRange(3, 4));
       expect((await off()).inMicroseconds.abs(), lessThan(1000));
 
       // Sam pauses: so does it, at its own pace again.

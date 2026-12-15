@@ -297,6 +297,13 @@ class PlaybackSync {
   /// says, as when a song begins, it says it again exactly after this long.
   static const exactlyAfter = Duration(milliseconds: 300);
 
+  /// Just after a change, the engine may not say where its sound is for a
+  /// moment: a report waits this long at most for it to, rather than say
+  /// roughly and then exactly, as those keeping in step would go by the
+  /// rough word first. It asks every [askAgainEvery].
+  static const exactlyWithin = Duration(milliseconds: 400);
+  static const askAgainEvery = Duration(milliseconds: 25);
+
   /// Changes coming together are told together, after this long.
   static const settle = Duration(milliseconds: 250);
 
@@ -1596,9 +1603,23 @@ class PlaybackSync {
     Duration position,
   ) async {
     final clock = _ref.read(clockProvider);
+    final engine = _ref.read(playbackEngineProvider);
+    bool exactly(Heard? heard) =>
+        heard != null &&
+        !heard.position.isNegative &&
+        (heard.position - position).abs() < const Duration(seconds: 2);
     Heard? heard;
     try {
-      heard = await hear(_ref.read(playbackEngineProvider), clock);
+      heard = await hear(engine, clock);
+      final until = clock().add(exactlyWithin);
+      while (!exactly(heard) &&
+          _engineTells &&
+          clock().isBefore(until) &&
+          !_disposed &&
+          identical(_channel, channel)) {
+        await Future<void>.delayed(askAgainEvery);
+        heard = await hear(engine, clock);
+      }
     } on Object catch (error) {
       log(
         'Could not hear where the sound is',
@@ -1610,13 +1631,10 @@ class PlaybackSync {
     if (_disposed || !identical(_channel, channel) || ahead == null) return;
     // As the engine says, unless that is of another moment than the
     // player's, as just as the next song begins.
-    final exact =
-        heard != null &&
-        !heard.position.isNegative &&
-        (heard.position - position).abs() < const Duration(seconds: 2);
-    if (exact) position = heard.position;
+    final exact = exactly(heard);
+    if (exact) position = heard!.position;
     json.addAll(
-      _whenItWas(position, exact ? heard.at : clock(), ahead, exact: exact),
+      _whenItWas(position, exact ? heard!.at : clock(), ahead, exact: exact),
     );
     if (heard != null) _engineTells = true;
     if (exact) {

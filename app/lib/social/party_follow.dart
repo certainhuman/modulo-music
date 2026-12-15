@@ -25,7 +25,7 @@ class PartyFollower {
   static const drift = Duration(seconds: 1);
 
   /// How often it checks while the host plays.
-  static const stepEvery = Duration(milliseconds: 500);
+  static const stepEvery = Duration(milliseconds: 250);
 
   /// How near the end of the host's track this device may already be on
   /// the next one: it got there first.
@@ -151,6 +151,9 @@ class PartyFollower {
     }
     final apart = (word.position - last.position) - word.at.difference(last.at);
     _agreeing = apart.abs() <= agreeWithin ? _agreeing + 1 : 0;
+    // As from a rough word to an exact one: landed by the one before, it
+    // may land by this one.
+    if (apart.abs() > InStep.reaimBeyond) _inStep.wordMoved();
   }
 
   Future<void> _align() async {

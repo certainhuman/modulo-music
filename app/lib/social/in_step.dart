@@ -51,13 +51,19 @@ class InStep {
   /// The same, when only roughly told where the other is.
   static const roughlyBeyond = Duration(milliseconds: 250);
 
+  /// Just after the music moved, or the other's word on where it is did,
+  /// it seeks once more if it is out by more than this: making up for a
+  /// few tens of milliseconds a hundredth faster takes seconds, and a seek
+  /// then is hardly heard.
+  static const reaimBeyond = Duration(milliseconds: 15);
+
   /// Out by less than this, it is in step: closer than the engine and the
   /// clocks can tell.
   static const closeEnough = Duration(microseconds: 300);
 
   /// How long being out is made up over: the further out, the faster or
   /// slower it plays, up to [furthest].
-  static const makeUpOver = Duration(milliseconds: 1500);
+  static const makeUpOver = Duration(milliseconds: 750);
 
   /// Two devices' audio clocks never run quite alike: what this one's
   /// runs slow or fast by is learned over this long, once within
@@ -141,6 +147,10 @@ class InStep {
   /// it is heard says how long that took.
   _Aim? _aimed;
 
+  /// Whether it may seek again on being out by more than [reaimBeyond], the
+  /// next time it is heard: see [wordMoved].
+  bool _mayReaim = false;
+
   /// How far out it was last heard to be, for tests and the log.
   Duration? lastOff;
 
@@ -171,9 +181,15 @@ class InStep {
     _offs.add(off);
     if (_offs.length > heardTimes) _offs.removeAt(0);
     final middle = ([..._offs]..sort())[_offs.length ~/ 2];
+    final reaim = exact && _mayReaim;
+    if (exact) _mayReaim = false;
     if (middle.abs() > (exact ? seekBeyond : roughlyBeyond) && _maySeek) {
       _trimmedAt = null;
       await _seekTo(other);
+    } else if (reaim && off.abs() > reaimBeyond && _maySeek) {
+      // Just moved, it lands where it is told at once.
+      _trimmedAt = null;
+      await _seekTo(other, again: true);
     } else if (!exact) {
       _trimmedAt = null;
       await _setRate(1);
@@ -212,13 +228,19 @@ class InStep {
     await _play();
   }
 
-  Future<void> _seekTo(Duration Function(DateTime at) other) async {
+  /// Seeks to where the other will be once the seek is heard; [again] as
+  /// it lands just after another move, which is the last of them.
+  Future<void> _seekTo(
+    Duration Function(DateTime at) other, {
+    bool again = false,
+  }) async {
     await _setRate(1);
     final now = _clock();
     final to = _nonNegative(other(now.add(seekTakes)));
     _sought.add(now);
     _aimed = _Aim.seek;
     _moved();
+    if (again) _mayReaim = false;
     await _seek(to);
   }
 
@@ -229,9 +251,14 @@ class InStep {
     _moved();
   }
 
+  /// The other's word on where it is moved, as from rough to exact: it may
+  /// land where it now is with a seek, as after a move of its own.
+  void wordMoved() => _mayReaim = true;
+
   void _moved() {
     _offs.clear();
     _quietUntil = _clock().add(settles);
+    _mayReaim = true;
   }
 
   /// Learns how long the seek or start just made took, by how far out it
@@ -272,6 +299,7 @@ class InStep {
   Future<void> stop() async {
     _offs.clear();
     _aimed = null;
+    _mayReaim = false;
     _quietUntil = null;
     _trimmedAt = null;
     if (_rate != 1) await _setRate(1);

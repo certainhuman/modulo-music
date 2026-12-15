@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/social/in_step.dart';
+import 'package:modulo/social/party_follow.dart';
 
 /// An engine playing one long track as time passes, by [now].
 class _Sound implements PlaybackEngine {
@@ -126,7 +127,7 @@ Duration Function(DateTime) _host(
   return (at) => const Duration(seconds: 30) + ahead + at.difference(start);
 }
 
-/// Steps every half second for [span], returning the furthest out heard
+/// Steps as a follower does for [span], returning the furthest out heard
 /// over the last [settled] of it, in microseconds.
 Future<int> _run(
   InStep inStep,
@@ -139,7 +140,7 @@ Future<int> _run(
   final end = sound.now.add(span);
   var worst = 0;
   while (sound.now.isBefore(end)) {
-    sound.now = sound.now.add(const Duration(milliseconds: 500));
+    sound.now = sound.now.add(PartyFollower.stepEvery);
     await inStep.step(host, exact: exact);
     if (end.difference(sound.now) <= settled) {
       final off = (sound.truly(sound.now) - host(sound.now)).inMicroseconds;
@@ -208,7 +209,8 @@ void main() {
 
     final worst = await _run(inStep, sound, host, const Duration(seconds: 25));
 
-    expect(sound.seeks.length, inInclusiveRange(1, 2));
+    // The last lands where it is told just after the one before.
+    expect(sound.seeks.length, inInclusiveRange(1, 3));
     expect(worst, lessThan(500));
     expect(
       InStep.seekTakes.inMilliseconds,
@@ -225,7 +227,7 @@ void main() {
       const Duration(seconds: 20),
       settled: const Duration(seconds: 10),
     );
-    expect(sound.seeks.length, lessThanOrEqualTo(3));
+    expect(sound.seeks.length, lessThanOrEqualTo(4));
     expect(again, lessThan(500));
   });
 
@@ -242,6 +244,57 @@ void main() {
     final worst = await _run(inStep, sound, host, const Duration(seconds: 25));
     expect(worst, lessThan(500));
     expect(InStep.startTakes.inMilliseconds, closeTo(80, 30));
+  });
+
+  test('landing a few tens of milliseconds out just after it moved, it '
+      'seeks once more rather than take seconds to make it up', () async {
+    final sound = _Sound(startTakes: const Duration(milliseconds: 70))
+      ..sounds = false;
+    final inStep = _inStep(sound);
+    final host = _host(sound, ahead: const Duration(seconds: 5));
+
+    // It lands 40 ms behind, aimed by the 30 ms it thought starts take.
+    await inStep.start(host);
+    final worst = await _run(
+      inStep,
+      sound,
+      host,
+      const Duration(seconds: 4),
+      settled: const Duration(seconds: 2),
+    );
+    expect(sound.seeks, hasLength(2));
+    expect(worst, lessThan(1000));
+  });
+
+  test("the other's word moving, as from rough to exact, lands it again "
+      'at once, and only once', () async {
+    final sound = _Sound();
+    final inStep = _inStep(sound);
+    // In step by a word 40 ms out.
+    final rough = _host(sound);
+    await _run(inStep, sound, rough, const Duration(seconds: 10));
+    Duration exact(DateTime at) => rough(at) + const Duration(milliseconds: 40);
+    expect(sound.seeks, isEmpty);
+
+    inStep.wordMoved();
+    final worst = await _run(
+      inStep,
+      sound,
+      exact,
+      const Duration(seconds: 4),
+      settled: const Duration(seconds: 2),
+    );
+    expect(sound.seeks, hasLength(1));
+    expect(worst, lessThan(1000));
+
+    // Without its word moving, a few milliseconds are made up as ever.
+    await _run(
+      inStep,
+      sound,
+      (at) => exact(at) + const Duration(milliseconds: 10),
+      const Duration(seconds: 2),
+    );
+    expect(sound.seeks, hasLength(1));
   });
 
   test('heard far out once, at a bad moment, it does not seek', () async {

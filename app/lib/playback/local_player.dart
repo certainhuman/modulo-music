@@ -14,6 +14,7 @@ import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/play_recorder.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
+import 'package:modulo/playback/player.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/silences.dart';
 import 'package:modulo/playback/stream_quality.dart';
@@ -47,7 +48,7 @@ enum PlayedHere {
 /// What another device asks of this one, what keeps its music going, and
 /// what the person does here while the app controls no other device all
 /// end up here (see [PlaybackController], which picks).
-class LocalPlayer extends Notifier<PlaybackState> {
+class LocalPlayer extends Notifier<PlaybackState> implements Player {
   /// Pressing "previous" this far into a track restarts it instead of going
   /// to the track before, as music players conventionally do.
   static const restartThreshold = Duration(seconds: 3);
@@ -272,6 +273,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   ///
   /// It starts [at] that far into the first track, and paused unless
   /// [play]. Another device that asked for it is [startedBy].
+  @override
   Future<void> playList(
     List<QueueItem> items, {
     required int startAt,
@@ -391,6 +393,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   /// [at] puts them at that place in the queue instead, as where they were
   /// dropped in it. [fromElsewhere], they were put in by another device, or
   /// for this one while the app controls another.
+  @override
   Future<int> enqueue(
     List<QueueItem> items, {
     required bool next,
@@ -450,6 +453,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   /// Moves the track at [from] in the queue to [to], as
   /// `queue.insert(to, queue.removeAt(from))` would. What is playing keeps
   /// playing.
+  @override
   Future<void> moveInQueue(int from, int to) async {
     final local = _local;
     final length = local.queue.length;
@@ -465,6 +469,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   }
 
   /// Takes the track at [index] out of the queue. Not the one playing.
+  @override
   Future<void> removeFromQueue(int index) async {
     final local = _local;
     if (index == local.index || index < 0 || index >= local.queue.length) {
@@ -488,8 +493,10 @@ class LocalPlayer extends Notifier<PlaybackState> {
   }
 
   /// Takes everything after what is playing out of the queue, and stops a
-  /// station that would fill it again.
-  Future<void> clearUpNext() async {
+  /// station that would fill it again. Autoplay is turned off here by
+  /// [clear], not by [autoplayToo], which is for another device.
+  @override
+  Future<void> clearUpNext({bool autoplayToo = false}) async {
     if (_local.radio != null) _local = _local.copyWith(clearRadio: true);
     final local = _local;
     final last = local.queue.length - 1;
@@ -535,11 +542,13 @@ class LocalPlayer extends Notifier<PlaybackState> {
     return true;
   }
 
-  /// Plays the track at [index] in the queue from its start. [startedHere],
-  /// the person here chose it, rather than another device.
-  Future<void> jumpTo(int index, {bool startedHere = false}) async {
+  /// Plays the track at [index] in the queue from its start. Unless
+  /// [askedElsewhere], by another device or for a party's host, the person
+  /// here chose it: no other device started what plays.
+  @override
+  Future<void> jumpTo(int index, {bool askedElsewhere = false}) async {
     if (index < 0 || index >= _local.queue.length) return;
-    if (startedHere) _local = _local.copyWith(clearStartedBy: true);
+    if (!askedElsewhere) _local = _local.copyWith(clearStartedBy: true);
     // Without the server, one that needs it cannot be played.
     if (!_playableNow(_local.queue[index])) return;
     if (index == _local.index && _heldAt == null) {
@@ -551,6 +560,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   }
 
   /// Puts what is up next in a random order, or back in the order it was.
+  @override
   Future<void> toggleShuffle() async {
     final local = _local;
     final upNext = local.upNext;
@@ -586,6 +596,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   }
 
   /// What happens at the end of a track, from now on.
+  @override
   Future<void> setRepeat(Repeat repeat) async {
     _local = _local.copyWith(repeat: repeat);
     await _engine.setRepeat(repeat);
@@ -707,6 +718,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   }
 
   /// Adds [items] to the end of the queue.
+  @override
   Future<void> append(List<QueueItem> items) async {
     if (items.isEmpty || _local.queue.isEmpty) return;
     _local = _local.copyWith(queue: [..._local.queue, ...items]);
@@ -808,6 +820,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   /// [first] already playing, it plays on and the station follows it.
   ///
   /// Throws, saying why, if nothing like it could be found.
+  @override
   Future<void> startRadio(
     RadioSeed seed, {
     required String title,
@@ -856,6 +869,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
 
   /// Stops adding songs from the station. What it queued stays, unless
   /// [dropSongs]: then the songs it added that have not played go too.
+  @override
   Future<void> stopRadio({bool dropSongs = false}) async {
     if (_local.radio == null) return;
     _local = _local.copyWith(clearRadio: true);
@@ -1078,6 +1092,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
     state = PlaybackState(repeat: state.repeat);
   }
 
+  @override
   Future<void> pause() async {
     // Waiting for the server, it then stays paused.
     _playOnReturn = false;
@@ -1089,6 +1104,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   ///
   /// Without the server, a track that needs it is passed over for the next
   /// that this device has, or with none, waits for the server.
+  @override
   Future<void> resume({String? startedBy}) async {
     final current = _local.current;
     if (current == null) return;
@@ -1111,6 +1127,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
     unawaited(_settleUpcoming(_local.index));
   }
 
+  @override
   Future<void> next() async {
     final local = _local;
     if (!ref.read(onlineProvider)) {
@@ -1129,6 +1146,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
     }
   }
 
+  @override
   Future<void> previous() async {
     final local = _local;
     if (!ref.read(onlineProvider)) {
@@ -1161,6 +1179,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
   /// Goes to the track before this one however far into this one it is:
   /// what swiping back to its cover does. [previous], the button, first
   /// starts this one again.
+  @override
   Future<void> stepBack() async {
     if (!_local.hasPrevious) return;
     final index = _local.index - 1;
@@ -1173,6 +1192,7 @@ class LocalPlayer extends Notifier<PlaybackState> {
     await _orHeldBack(_engine.previous);
   }
 
+  @override
   Future<void> seek(Duration position) async {
     _reachedEnd = false;
     if (_heldAt != null) {

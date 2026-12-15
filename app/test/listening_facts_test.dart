@@ -223,8 +223,8 @@ void main() {
   });
 
   group('a song', () {
-    testWidgets('says how often it was played and when first, under its '
-        'credits in the full player on a desktop', (tester) async {
+    testWidgets('says nothing of how often it was played in the full player '
+        'on a desktop, only its names', (tester) async {
       await pumpApp(tester, desktop, server: _played(), now: _now);
       await _openInRainbows(tester);
       await tester.tap(find.text('Weird Fishes / Arpeggi'));
@@ -232,38 +232,30 @@ void main() {
       await _openPlayer(tester);
 
       final player = find.byType(FullPlayer);
-      final line = find.descendant(
-        of: player,
-        matching: find.text('92 plays · first heard 14 Nov'),
-      );
-      expect(line, findsOneWidget);
-      final title = find.descendant(
-        of: player,
-        matching: find.text('Weird Fishes / Arpeggi'),
-      );
-      expect(
-        tester.getTopLeft(line).dy,
-        greaterThan(tester.getBottomLeft(title.first).dy),
-      );
-      // Who made it, over that.
-      expect(_says(player, 'Radiohead'), findsAny);
-      expect(tester.takeException(), isNull);
-
-      // And the next song its own.
-      await tester.tap(
-        find.descendant(of: player, matching: find.byTooltip('Next')).first,
-      );
-      await tester.pumpAndSettle();
       expect(
         find.descendant(
           of: player,
-          matching: find.textContaining('31 plays · first heard'),
+          matching: find.text('Weird Fishes / Arpeggi'),
         ),
-        findsOneWidget,
+        findsAny,
       );
+      expect(_says(player, 'Radiohead'), findsAny);
+      expect(
+        find.descendant(of: player, matching: find.textContaining('plays ·')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: player,
+          matching: find.textContaining('first heard'),
+        ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets('never played says nothing where it plays', (tester) async {
+    testWidgets('never played says nothing where it plays, which no longer '
+        'asks', (tester) async {
       final server = _unplayed();
       await pumpApp(tester, desktop, server: server, now: _now);
       await _openInRainbows(tester);
@@ -283,7 +275,9 @@ void main() {
       expect(find.textContaining('plays ·'), findsNothing);
       expect(
         _heardAsked(server),
-        contains('/api/v1/catalog/tracks/$inRainbowsAlbumId-song-10/heard'),
+        isNot(
+          contains('/api/v1/catalog/tracks/$inRainbowsAlbumId-song-10/heard'),
+        ),
       );
     });
 

@@ -142,10 +142,11 @@ abstract interface class PlaybackEngine {
 
   /// Where in its track the sound heard just now is, as exactly as the
   /// engine can tell: on a computer or phone to a fraction of a
-  /// millisecond, allowing for what the audio output holds yet to play.
-  /// `null` while it can't tell, as while paused, opening or seeking, and
-  /// in a web browser. Below zero as the next track is about to be heard,
-  /// the end of the one before still sounding.
+  /// millisecond, allowing for what the audio output holds yet to play,
+  /// and in a web browser to a millisecond or two, where it says when its
+  /// output is heard. `null` while it can't tell, as while paused, opening
+  /// or seeking. Below zero as the next track is about to be heard, the
+  /// end of the one before still sounding.
   ///
   /// Devices playing together line up by it: see `InStep`.
   Future<Duration?> sounding();

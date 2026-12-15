@@ -145,7 +145,11 @@ impl Harness {
 }
 
 async fn send(socket: &mut Socket, frame: Value) {
-    socket.send(Message::text(frame.to_string())).await.unwrap();
+    socket_text(socket, &frame.to_string()).await;
+}
+
+async fn socket_text(socket: &mut Socket, text: &str) {
+    socket.send(Message::text(text)).await.unwrap();
 }
 
 /// The next text frame, or `null` once the connection closes.
@@ -314,6 +318,37 @@ async fn guests_hear_what_plays_and_where_and_nothing_of_who_is_there() {
             break;
         }
     }
+}
+
+#[tokio::test]
+async fn guests_are_told_the_time_and_nothing_else() {
+    let h = Harness::start().await;
+    let (mut host, url) = h.sharing().await;
+    h.plays(&mut host, 0).await;
+    let (mut guest, _) = h.guest(&url).await;
+    // The page's own time comes back as it went, fractions and all, with
+    // the server's to the microsecond: how far apart their clocks are.
+    let before = modulo_server::devices::now_us();
+    send(&mut guest, json!({"type": "clock", "t": 1234.5625})).await;
+    let clock = receive_a(&mut guest, "clock").await;
+    let after = modulo_server::devices::now_us();
+    assert_eq!(clock["t"], 1234.5625);
+    let exact = clock["now_us"].as_i64().unwrap();
+    assert!(
+        before <= exact && exact <= after,
+        "{exact} not in {before}..{after}"
+    );
+    assert_eq!(clock["now"].as_i64().unwrap(), exact.div_euclid(1000));
+
+    // Anything else is not answered, and the connection carries on.
+    send(&mut guest, json!({"type": "party_end"})).await;
+    socket_text(&mut guest, "not json").await;
+    send(&mut guest, json!({"type": "clock"})).await;
+    let clock = receive_a(&mut guest, "clock").await;
+    assert!(clock["t"].is_null());
+    h.plays(&mut host, 1).await;
+    let live = receive_a(&mut guest, "live").await;
+    assert_eq!(live["playing"], true, "the party goes on: {live}");
 }
 
 #[tokio::test]

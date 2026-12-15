@@ -344,7 +344,7 @@ final playbackPositionProvider = StreamProvider<Duration>((ref) {
 /// Where this device's sound was last heard to be exactly, and when by the
 /// [steadyClockProvider]'s time: kept by [playbackPositionProvider] while
 /// something watches it, and drawn by, through [playbackClockProvider].
-/// `null` while the engine can't tell, as while paused or in a web browser.
+/// `null` while the engine can't tell, as while paused.
 class HeardSound {
   ({Duration position, Duration at})? last;
 }

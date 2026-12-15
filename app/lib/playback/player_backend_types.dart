@@ -14,10 +14,11 @@ abstract interface class Mpv {
   Future<void> observe(String name, void Function(String value) onChange);
 }
 
-/// How loud a web browser's media element plays. The element itself can
+/// How a web browser's media element is heard. The element itself can
 /// only be made quieter than the audio is, never louder, so the web app
-/// plays it through the Web Audio API instead, which can do both.
-abstract interface class WebGain {
+/// plays it through the Web Audio API instead, which can do both, and
+/// which says when what it plays is heard.
+abstract interface class WebOutput {
   /// Multiplies the audio by [amplitude]: 1 leaves it as it is.
   void set(double amplitude);
 
@@ -25,4 +26,14 @@ abstract interface class WebGain {
   /// until the person has done something on the page, so this is called on
   /// the way to playing.
   Future<bool> resume();
+
+  /// Where in the song the sound heard now is, as near as the browser can
+  /// say (see `BrowserHearing`); `null` while none is heard, as while
+  /// paused, seeking or waiting for more of the song, or held back.
+  Duration? heard();
+
+  /// Plays [rate] times as fast, pitch and all: a small change is heard as
+  /// none, where a browser keeping the pitch would stretch the sound,
+  /// skipping or repeating a little of it now and then.
+  void setRate(double rate);
 }

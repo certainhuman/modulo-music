@@ -9,9 +9,28 @@
   const VOL_OFF = "M16.5 12A4.5 4.5 0 0 0 14 8v2.18l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12a9 9 0 0 0-7-8.77v2.06A7 7 0 0 1 19 12zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z";
   // Where this browser keeps how loud, for this party and the next.
   const VOLUME_KEY = "modulo.volume";
-  // Further from the host than this, and the song is moved to where the
-  // host is.
+  // Further from the host than this, and what is shown is the host's
+  // place rather than what is heard here, which is moved to the host's.
   const DRIFT_MS = 1500;
+  // Kept in step with the host (see step()): further out than this, the
+  // song is moved to where the host will be; nearer, played a little
+  // faster or slower, at most by FURTHEST, to make up for it over
+  // MAKE_UP_MS. Where the host's word on where it was is only rough, as
+  // from an older app, it is only moved, when further out than ROUGHLY_MS.
+  const SEEK_BEYOND_MS = 100;
+  const ROUGHLY_MS = 250;
+  const CLOSE_ENOUGH_MS = 0.5;
+  const MAKE_UP_MS = 1500;
+  const FURTHEST = 0.01;
+  const STEP_MS = 250;
+  // Moved no more than this often: what moving doesn't put right, playing
+  // faster or slower does.
+  const SEEKS_AT_MOST = 3;
+  const SEEKS_WITHIN_MS = 10000;
+  // How long after the song moves until where it is heard is believed:
+  // then only once it is seen to move, as it holds still until the sound
+  // is out of the speakers.
+  const SETTLES_MS = 150;
   // How long a change of song waits for its cover before it shows a
   // smaller one meanwhile.
   const COVER_WAIT_MS = 1500;
@@ -28,7 +47,6 @@
   let key = null;        // what the audio is asked for with
   let frame = null;      // what the host plays, as last told
   let heardAt = 0;       // this page's clock when it was told
-  let offset = 0;        // the server's clock less this page's
   let listening = false; // whether Join was pressed, and not paused since
   let playingId = null;  // the song loaded here
   let over = false;      // the party or its link has ended
@@ -45,32 +63,165 @@
   function hush() {
     ours = Date.now() + 1000;
     audio.pause();
+    unsteer();
   }
 
   const current = () => frame && frame.tracks && frame.tracks[0];
 
-  /// Where the host is in the song playing, in milliseconds, now.
-  function hostPosition() {
+  /// This page's time, in milliseconds, to a fraction of one.
+  const pageNow = () => performance.timeOrigin + performance.now();
+
+  // How far the server's clock is ahead of this page's, from clock frames
+  // that went there and back, as NTP does: halfway through the round trip,
+  // the server's time was what it said. A trip held up on the way is
+  // lopsided, so only the quickest count; of those, the latest. Until one
+  // comes back, roughly, from what the server last said in passing.
+  const trips = [];
+  let roughly = 0;
+  function serverAhead() {
+    if (!trips.length) return roughly;
+    const quickest = Math.min(...trips.map(trip => trip.took));
+    const allowed = quickest + Math.max(1, quickest / 4);
+    for (let i = trips.length - 1; ; i--) if (trips[i].took <= allowed) return trips[i].ahead;
+  }
+
+  /// Asks the server the time, `times` times one after another.
+  let asking = 0;
+  function askTime(times) {
+    asking = times;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "clock", t: pageNow() }));
+    }
+  }
+
+  function told(answer) {
+    const heard = pageNow();
+    const took = heard - answer.t;
+    if (typeof answer.t !== "number" || !(took >= 0) || answer.now_us == null) return;
+    trips.push({ took, ahead: answer.now_us / 1000 - (answer.t + took / 2) });
+    if (trips.length > 16) trips.shift();
+    if (--asking > 0) askTime(asking);
+  }
+
+  /// Whether the host's word on where it was says to the microsecond when
+  /// it was there, by a clock this page knows to the millisecond or so.
+  const exact = () => Boolean(frame && frame.position_at_us != null && trips.length);
+
+  /// Where the host is in the song playing, in milliseconds, at this
+  /// page's time `at`.
+  function hostAt(at) {
     if (!frame) return 0;
-    let at = frame.position_ms || 0;
+    let where = frame.position_ms || 0;
     if (frame.playing) {
-      if (frame.position_at != null) at += Date.now() + offset - frame.position_at;
-      else at += (frame.updated_ms_ago || 0) + (Date.now() - heardAt);
+      if (frame.position_at_us != null) where += at + serverAhead() - frame.position_at_us / 1000;
+      else if (frame.position_at != null) where += at + serverAhead() - frame.position_at;
+      else where += (frame.updated_ms_ago || 0) + (at - heardAt);
     }
     const song = current();
-    return song && song.duration_ms ? Math.min(at, song.duration_ms) : at;
+    return song && song.duration_ms ? Math.min(where, song.duration_ms) : where;
+  }
+
+  /// Where the host is now.
+  const hostPosition = () => hostAt(pageNow());
+
+  /// Where in the song the sound heard here is, in milliseconds: the
+  /// audio's own time, which allows for how long the sound takes to come
+  /// out of the speakers, as browsers say it. Not while it waits, seeks or
+  /// is not this song.
+  function heardHere() {
+    const song = current();
+    const playable = listening && song && playingId === song.id && !audio.paused
+      && !audio.seeking && audio.readyState >= 3;
+    return playable ? audio.currentTime * 1000 : null;
   }
 
   /// Where the song is as heard here: the audio's own time once it plays
   /// where the host is, else the host's. Listening starts at 0:00 until
   /// the audio has moved to the host, which is not to be shown.
   function position() {
-    const song = current();
     const host = hostPosition();
-    const heard = audio.currentTime * 1000;
-    const inStep = listening && song && playingId === song.id && !audio.paused
-      && !audio.seeking && audio.readyState >= 3 && Math.abs(heard - host) < DRIFT_MS;
-    return inStep ? heard : host;
+    const heard = heardHere();
+    return heard != null && Math.abs(heard - host) < DRIFT_MS ? heard : host;
+  }
+
+  // Keeping in step: the rate played at, how far out it was heard to be
+  // lately, when it last moved, how long moving was found to take (what it
+  // aims ahead by: a seek as it plays, and a start, of a song loaded or from
+  // paused), kept while the page is open, and which was last made.
+  let rate = 1;
+  let offs = [];
+  const sought = [];
+  const takes = { seek: 100, start: 100 };
+  let aimed = null;
+  let aimedBy = null;    // the host's exact word it was aimed by, if any
+  let quietUntil = 0;
+  let lastHeard = null;
+
+  function setRate(to) {
+    if (Math.abs(to - rate) < 0.00002 && (to !== 1 || rate === 1)) return;
+    rate = to;
+    // Kept, the pitch is kept by stretching the sound, which skips or
+    // repeats a little of it now and then; a small change of pitch is
+    // heard as none.
+    audio.preservesPitch = false;
+    audio.playbackRate = to;
+  }
+
+  /// Plays at its own pace, forgetting how far out it was.
+  function unsteer() {
+    offs = [];
+    aimed = null;
+    lastHeard = null;
+    setRate(1);
+  }
+
+  /// Moves the song to where the host will be once it has moved, as it
+  /// plays (`seek`) or about to start (`start`).
+  function moveToHost(kind) {
+    setRate(1);
+    const now = performance.now();
+    if (kind === "seek") sought.push(now);
+    offs = [];
+    aimed = kind;
+    aimedBy = exact() ? frame.position_at_us : null;
+    lastHeard = null;
+    quietUntil = now + SETTLES_MS;
+    audio.currentTime = Math.max(0, hostAt(pageNow() + takes[kind])) / 1000;
+  }
+
+  /// Hears where the song is here against the host, and makes up for it.
+  function step() {
+    if (!frame || !frame.playing || over) return;
+    const now = performance.now();
+    if (now < quietUntil) return;
+    const heard = heardHere();
+    const before = lastHeard;
+    lastHeard = heard == null ? null : { heard, now };
+    // Only once it is seen to move at about the pace it plays at.
+    if (heard == null || !before || now - before.now > 1000
+      || heard - before.heard < (now - before.now) * rate / 2) return;
+    const off = heard - hostPosition();
+    if (aimed) {
+      // Aimed too far ahead, moving was quicker than thought: only as told
+      // exactly where the host was, and still, as the host's first word
+      // after a change is only rough.
+      if (aimedBy != null && aimedBy === frame.position_at_us && Math.abs(off) < 1000) {
+        takes[aimed] = Math.min(2000, Math.max(0, takes[aimed] - 0.6 * off));
+      }
+      aimed = null;
+    }
+    offs.push(off);
+    if (offs.length > 3) offs.shift();
+    const middle = [...offs].sort((a, b) => a - b)[offs.length >> 1];
+    while (sought.length && now - sought[0] > SEEKS_WITHIN_MS) sought.shift();
+    if (Math.abs(middle) > (exact() ? SEEK_BEYOND_MS : ROUGHLY_MS) && sought.length < SEEKS_AT_MOST) {
+      moveToHost("seek");
+    } else if (!exact() || Math.abs(off) < CLOSE_ENOUGH_MS) {
+      setRate(1);
+    } else {
+      // Slower ahead, faster behind.
+      setRate(1 - Math.min(FURTHEST, Math.max(-FURTHEST, off / MAKE_UP_MS)));
+    }
   }
 
   const coverOf = (id, small) =>
@@ -206,15 +357,22 @@
     if (playingId !== song.id) {
       playingId = song.id;
       ours = Date.now() + 1000;
+      // A new song plays at its own pace until it is heard where it is.
+      unsteer();
+      rate = audio.defaultPlaybackRate = 1;
       audio.src = data.audio + "?id=" + encodeURIComponent(song.id) + "&g=" + encodeURIComponent(key);
-      audio.addEventListener("loadedmetadata", () => { audio.currentTime = hostPosition() / 1000; }, { once: true });
+      audio.addEventListener("loadedmetadata", () => moveToHost("start"), { once: true });
       audio.play().catch(() => {});
       return;
     }
-    if (audio.readyState >= 1 && Math.abs(audio.currentTime * 1000 - hostPosition()) > DRIFT_MS) {
-      audio.currentTime = hostPosition() / 1000;
+    if (audio.paused) {
+      // Started where the host will be as its sound comes out.
+      if (audio.readyState >= 1) moveToHost("start");
+      audio.play().catch(() => {});
+    } else if (audio.readyState >= 1 && !audio.seeking
+      && Math.abs(audio.currentTime * 1000 - hostPosition()) > DRIFT_MS) {
+      moveToHost("seek");
     }
-    if (audio.paused) audio.play().catch(() => {});
   }
 
   /// The party ended, or has no room: the player gives way to saying so,
@@ -249,10 +407,16 @@
       if (message.type === "hello") {
         key = message.key;
         join.disabled = false;
+        // What the clocks are apart by, a few times over to find a quick
+        // trip; again every so often, as they drift.
+        trips.length = 0;
+        askTime(5);
+      } else if (message.type === "clock") {
+        told(message);
       } else if (message.type === "live") {
         frame = message;
-        heardAt = Date.now();
-        offset = message.now - heardAt;
+        heardAt = pageNow();
+        roughly = message.now - heardAt;
         render();
         follow();
       } else if (message.type === "ended") {
@@ -340,6 +504,9 @@
   }
 
   join.addEventListener("click", () => listen(!listening));
+  // Where it is heard is believed again once a move has settled.
+  audio.addEventListener("seeked", () => { quietUntil = performance.now() + SETTLES_MS; });
+  audio.addEventListener("playing", () => { quietUntil = performance.now() + SETTLES_MS; });
   audio.addEventListener("ended", () => { playingId = null; });
   // Paused from elsewhere (headphones, the lock screen, the browser's own
   // controls): no longer listening along, until played again.
@@ -364,6 +531,8 @@
     fill.style.width = song && song.duration_ms ? Math.min(100, at / song.duration_ms * 100) + "%" : "0";
   }, 250);
   setInterval(follow, 2000);
+  setInterval(step, STEP_MS);
+  setInterval(() => askTime(1), 5000);
 
   setButton(false);
   volume();

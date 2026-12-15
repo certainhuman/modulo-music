@@ -241,7 +241,14 @@ async fn listen(state: AppState, token: String, mut socket: WebSocket) {
             tokio::select! {
                 incoming = socket.recv() => match incoming {
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                    // A guest has nothing to say.
+                    // A guest only asks the time, to play in step.
+                    Some(Ok(Message::Text(text))) => {
+                        if let Some(answer) = clock_answer(&text)
+                            && socket.send(Message::Text(answer.into())).await.is_err()
+                        {
+                            break;
+                        }
+                    }
                     Some(Ok(_)) => {}
                 },
                 outgoing = outbox.recv() => match outgoing {
@@ -275,6 +282,27 @@ async fn listen(state: AppState, token: String, mut socket: WebSocket) {
         }
     }
     state.devices.guest_leave(&token, &key);
+}
+
+/// The answer to a guest's `clock` frame, as a device's is answered: `t`,
+/// its own time as it sent it, given back as it came, and the server's
+/// time, so that the page can tell how far its clock is from the server's
+/// by the round trip. Anything else a guest sends is not answered.
+fn clock_answer(text: &str) -> Option<String> {
+    let frame: Value = serde_json::from_str(text).ok()?;
+    if frame.get("type").and_then(Value::as_str) != Some("clock") {
+        return None;
+    }
+    let now_us = crate::devices::now_us();
+    Some(
+        json!({
+            "type": "clock",
+            "t": frame.get("t").cloned().unwrap_or(Value::Null),
+            "now": now_us.div_euclid(1000),
+            "now_us": now_us,
+        })
+        .to_string(),
+    )
 }
 
 #[derive(Debug, Deserialize)]

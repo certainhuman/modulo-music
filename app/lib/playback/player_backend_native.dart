@@ -9,8 +9,8 @@ Mpv? mpvOf(Player player) {
   return platform is NativePlayer ? _NativeMpv(platform) : null;
 }
 
-/// Only a web browser's player has a [WebGain].
-WebGain? webGainFor(Player player) => null;
+/// Only a web browser's player has a [WebOutput].
+WebOutput? webOutputFor(Player player) => null;
 
 /// Only a web browser calls cutting the start of a track short a failure.
 void allowInterruptedPlay(Player player) {}

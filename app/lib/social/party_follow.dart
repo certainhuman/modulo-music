@@ -12,8 +12,8 @@ import 'package:modulo/social/party.dart';
 /// It checks whenever the host says what it plays, and every [stepEvery]
 /// while it plays. Where the host's word on when it was where it was is
 /// exact, and this device's engine can tell where its own sound is, it
-/// keeps to within a millisecond or so of the host (see [InStep]);
-/// otherwise, as in a web browser, it seeks when it has drifted further
+/// keeps to within a millisecond or so of the host (see [InStep]), or a
+/// few in a web browser; otherwise it seeks when it has drifted further
 /// than [drift].
 class PartyFollower {
   PartyFollower(this._ref);
@@ -263,8 +263,8 @@ class PartyFollower {
     }
     final off = await _inStep.step(hostAt, exact: _exact(host));
     if (off != null || !_ref.mounted) return;
-    // It can't tell exactly where its sound is, as in a web browser, or not
-    // yet: by where the engine last said it was.
+    // It can't tell exactly where its sound is, or not yet: by where the
+    // engine last said it was.
     at = hostPosition(host, clock());
     if ((controller.localPosition - at).abs() > drift) {
       await controller.seek(at, here: true);

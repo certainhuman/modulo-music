@@ -155,8 +155,9 @@ class MediaKitEngine implements PlaybackEngine {
   /// libmpv, on a computer or phone; `null` in a web browser.
   late final Mpv? _mpv = mpvOf(_player);
 
-  /// In a web browser, what sets how loud the player is; `null` elsewhere.
-  late final WebGain? _webGain = webGainFor(_player);
+  /// In a web browser, how the player is heard: how loud, and where its
+  /// sound is; `null` elsewhere.
+  late final WebOutput? _webOutput = webOutputFor(_player);
 
   /// Counts what was asked to play in place of what was, so that an [open]
   /// still on its way can tell it has been overtaken.
@@ -200,7 +201,7 @@ class MediaKitEngine implements PlaybackEngine {
   }
 
   /// Whether sound may come out: always, but in a web browser.
-  Future<bool> _mayPlay() async => await _webGain?.resume() ?? true;
+  Future<bool> _mayPlay() async => await _webOutput?.resume() ?? true;
 
   /// How long a track may take to start sending, or stall, before it fails.
   static const networkTimeout = Duration(seconds: 30);
@@ -600,8 +601,11 @@ class MediaKitEngine implements PlaybackEngine {
 
   @override
   Future<Duration?> sounding() async {
+    if (_disposed || _awaitingOutput) return null;
+    // In a web browser, as near as it says, a millisecond or two out.
+    if (_webOutput case final web?) return web.heard();
     final mpv = _mpv;
-    if (mpv == null || _disposed || _awaitingOutput) return null;
+    if (mpv == null) return null;
     // libmpv's own reckoning as it is asked, from what it has sent to the
     // audio output less what that has yet to play; `time-pos` lags it by
     // up to a tenth of a second.
@@ -617,6 +621,8 @@ class MediaKitEngine implements PlaybackEngine {
   Future<void> setRate(double rate) async {
     if (_mpv case final mpv?) {
       await mpv.setProperty('speed', rate.toStringAsFixed(6));
+    } else if (_webOutput case final web?) {
+      web.setRate(rate);
     } else {
       await _player.setRate(rate);
     }
@@ -660,7 +666,7 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Future<void> setGain(double decibels) async {
     _gain = decibels;
-    if (_webGain case final web?) {
+    if (_webOutput case final web?) {
       web.set(amplitudeFor(level: _level, decibels: _gain));
       return;
     }
@@ -676,7 +682,7 @@ class MediaKitEngine implements PlaybackEngine {
   @override
   Future<void> setVolume(double level) async {
     _level = level.clamp(0.0, 1.0);
-    if (_webGain case final web?) {
+    if (_webOutput case final web?) {
       web.set(amplitudeFor(level: _level, decibels: _gain));
       return;
     }

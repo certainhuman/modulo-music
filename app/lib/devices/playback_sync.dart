@@ -462,7 +462,7 @@ class PlaybackSync {
 
   /// Running while a report has said only roughly when this device was
   /// where it says: one that says it exactly follows, a few times at most,
-  /// where the engine can tell at all, as a web browser's can't.
+  /// where the engine can tell at all.
   Timer? _exactly;
   int _roughly = 0;
   bool _engineTells = false;

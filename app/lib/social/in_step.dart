@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:modulo/playback/playback_engine.dart';
 
 /// Where this device's sound was in its track, and when, by its clock.
@@ -77,8 +78,9 @@ class InStep {
   /// How much the engine's audio output holds, as it says where its sound
   /// is: after a change of rate, what it held was played at the rate
   /// before, but is reckoned at the new one, until it has played. libmpv
-  /// holds some 0.3 to 0.5 s.
-  static const held = Duration(milliseconds: 400);
+  /// holds some 0.3 to 0.5 s. A web browser's engine reckons what it holds
+  /// at the rates it was played at (see `BrowserHearing`).
+  static const held = kIsWeb ? Duration.zero : Duration(milliseconds: 400);
 
   /// How many times it is heard before it seeks, the middle one counting:
   /// one heard at a bad moment does not move the music.

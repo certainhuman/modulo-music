@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart' show Player;
 // tools outside a web build resolve to a stub without the media element.
 // ignore: implementation_imports
 import 'package:media_kit/src/player/web/player/real.dart' show WebPlayer;
+import 'package:modulo/playback/browser_hearing.dart';
 import 'package:modulo/playback/player_backend_types.dart';
 import 'package:web/web.dart' as web;
 
@@ -15,11 +16,11 @@ export 'package:modulo/playback/player_backend_types.dart';
 /// A web browser's player has no libmpv under it.
 Mpv? mpvOf(Player player) => null;
 
-/// The gain of [player], routing its media element through the Web Audio
-/// API.
-WebGain? webGainFor(Player player) {
+/// How [player]'s media element is heard, routing it through the Web
+/// Audio API.
+WebOutput? webOutputFor(Player player) {
   final platform = player.platform;
-  return platform is WebPlayer ? _ElementGain(platform.element) : null;
+  return platform is WebPlayer ? _ElementOutput(platform.element) : null;
 }
 
 /// Stops [player] calling it a failure when starting a track is cut short.
@@ -54,10 +55,12 @@ void allowInterruptedPlay(Player player) {
   );
 }
 
-class _ElementGain implements WebGain {
-  _ElementGain(this._element);
+class _ElementOutput implements WebOutput {
+  _ElementOutput(this._element);
 
   final web.HTMLMediaElement _element;
+
+  final _hearing = BrowserHearing();
 
   /// Made on the way to playing the first time, after the person has done
   /// something on the page: made any sooner, browsers start it held back
@@ -106,5 +109,48 @@ class _ElementGain implements WebGain {
       // Held back until the page is clicked.
     }
     return context.state == 'running';
+  }
+
+  @override
+  Duration? heard() {
+    final context = _context;
+    final element = _element;
+    if (context == null ||
+        context.state != 'running' ||
+        element.paused ||
+        element.seeking ||
+        element.ended ||
+        element.readyState < web.HTMLMediaElement.HAVE_FUTURE_DATA) {
+      return null;
+    }
+    // Not every browser says when its output is heard, nor how long it
+    // takes; those that don't are taken to take no time.
+    final stamp = (context as JSObject).has('getOutputTimestamp')
+        ? context.getOutputTimestamp()
+        : null;
+    return _hearing.heard((
+      elementSeconds: element.currentTime,
+      contextSeconds: context.currentTime,
+      stampContextSeconds: stamp?.contextTime ?? 0,
+      stampMilliseconds: stamp?.performanceTime ?? 0,
+      nowMilliseconds: web.window.performance.now(),
+      rate: element.playbackRate,
+      outputLatencySeconds: (context as JSObject).has('outputLatency')
+          ? context.outputLatency
+          : null,
+    ));
+  }
+
+  @override
+  void setRate(double rate) {
+    // Kept as it is, the pitch is kept by stretching the sound.
+    _element.preservesPitch = false;
+    // A song loaded next plays at the rate too, as on a computer or phone:
+    // a browser sets the rate back to this as it loads one.
+    _element.defaultPlaybackRate = rate;
+    _element.playbackRate = rate;
+    if (_context case final context?) {
+      _hearing.rateChanged(rate, contextSeconds: context.currentTime);
+    }
   }
 }

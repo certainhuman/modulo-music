@@ -1275,7 +1275,10 @@ in memory with its party, and under the same allowance. Its page says
 says whose party it is. The page keeps a live connection, which gives it
 a key, and only with that key is any audio sent, once **Listen** is
 pressed: the song playing, the one before it and the next two, nothing else
-of the host's queue. Beside **Listen**, how loud: a slider and mute, kept
+of the host's queue. It plays in step with the host as a device in the
+party does (see Listen parties), comparing its clock with the server's over
+that connection: within a millisecond or so, as near as the browser can
+tell. Beside **Listen**, how loud: a slider and mute, kept
 in the browser for the next party. A phone has none: its own buttons do
 it, and an iPhone lets no page set it. Up to 20 listen by one link at
 once; the 21st is told it is full. When the link ends, whether the host
@@ -1286,7 +1289,7 @@ as it connects again.
 | Route | |
 |---|---|
 | `GET /s/{token}` | The party's page: what plays, large, and up next. |
-| `GET /s/{token}/live` | A WebSocket. First `hello {key}`; then `live` whenever the host plays something else, pauses, seeks or goes away: `now` (the server's clock), `host_online`, `playing`, `position_ms` as of `position_at` (and `position_at_us`, to the microsecond, where the host's app says), and up to six `tracks` from the one playing, each `n` (its place in the queue), `id`, `title`, `artist`, `album`, `duration_ms`. `ended` when the party or its link does, then it closes with code 4000; `full` when 20 already listen (4002). Closed with 4001, it is to be opened again: whoever fell behind is let go. Anything sent to it is ignored. |
+| `GET /s/{token}/live` | A WebSocket. First `hello {key}`; then `live` whenever the host plays something else, pauses, seeks or goes away: `now` (the server's clock), `host_online`, `playing`, `position_ms` as of `position_at` (and `position_at_us`, to the microsecond, where the host's app says), and up to six `tracks` from the one playing, each `n` (its place in the queue), `id`, `title`, `artist`, `album`, `duration_ms`. `ended` when the party or its link does, then it closes with code 4000; `full` when 20 already listen (4002). Closed with 4001, it is to be opened again: whoever fell behind is let go. `clock {t}` sent to it is answered `clock {t, now, now_us}`, as on the devices' WebSocket, for the page to compare its clock with the server's; anything else sent to it is ignored. |
 | `GET /s/{token}/now/audio?id={track}&g={key}` | A song of the party's as `GET /catalog/tracks/{id}/stream` sends it with `?max_kbps=192`, whatever is asked, with `Range`: 403 without a key, 404 for a song not playing now or next. |
 | `GET /s/{token}/cover.jpg`, `/s/{token}/now/cover.jpg?id={track}` | The cover of what plays, or of a song playing or up next; `?size=small` as above. |
 | `GET /s/{token}/now/lyrics?id={track}&g={key}` | The lyrics of a song playing or up next, as for a shared song: 403 without a key, 503 for a song not yet added. The page asks again after either, at once with a new key. |
@@ -1969,9 +1972,10 @@ millisecond or so of it: a little out, a device plays up to a hundredth
 faster or slower until it is in step, which isn't heard as a jump; further
 out, as after the host seeks or skips, it seeks to where the host will be
 once the seek is done. Joining, or the host playing on after a pause, it
-starts there too. A web browser, which can't say exactly where its sound
-is, and an app from before, keep within a second. Songs the host adds come
-in without stopping what plays. Someone coming lights up the host's button
+starts there too. The web app does the same, as nearly as the browser says
+when its sound comes out: in Chrome, within a millisecond. An app from
+before keeps within a second. Songs the host adds come in without stopping
+what plays. Someone coming lights up the host's button
 for a moment, and is counted on it.
 
 What a listener does to the player goes to the host's device as far as

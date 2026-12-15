@@ -10,7 +10,7 @@ import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/devices_channel.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/remote_link.dart';
-import 'package:modulo/devices/server_clock.dart';
+import 'package:modulo/devices/server_time.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/playback/local_player.dart';
@@ -352,16 +352,6 @@ class PlaybackSync {
   /// times: those listening find sooner that its word holds.
   static const hostBeatAfterChange = Duration(seconds: 1);
 
-  /// How many times the clocks are compared on connecting, [clockGap]
-  /// apart: the quickest round trips are the ones trusted.
-  static const clockSamples = 5;
-  static const clockGap = Duration(milliseconds: 100);
-
-  /// How often the clocks are compared again while in a listen party, as
-  /// two clocks drift apart by some milliseconds a minute; and otherwise.
-  static const clockEvery = Duration(seconds: 5);
-  static const clockEveryAlone = Duration(minutes: 1);
-
   /// Where a report could only roughly say when this device was where it
   /// says, as when a song begins, it says it again exactly after this long.
   static const exactlyAfter = Duration(milliseconds: 300);
@@ -490,23 +480,15 @@ class PlaybackSync {
   Future<void> _turns = Future<void>.value();
 
   /// The server's clock, as far as it is known here.
-  final _serverClock = ServerClock();
+  ServerTime get _time => _ref.read(serverTimeProvider);
 
   /// How far the server's clock is ahead of this device's, where it says.
-  Duration? get _serverAhead => _serverClock.ahead;
+  Duration? get _serverAhead => _time.ahead;
 
   /// The same, and the quickest round trip it was found by, for tests and
   /// live checks.
   @visibleForTesting
-  ({Duration? ahead, Duration? trip}) get serverClock =>
-      (ahead: _serverClock.ahead, trip: _serverClock.quickestTrip);
-
-  /// Compares the clocks again now and then, and how often it has.
-  Timer? _clockBeat;
-  int _clockBeats = 0;
-
-  /// The next comparison of the clocks on connecting.
-  Timer? _clockNext;
+  ({Duration? ahead, Duration? trip}) get serverClock => _time.compared;
 
   /// Reports, one after another: one that says when this device was where
   /// it says waits a moment to ask the engine.
@@ -605,8 +587,7 @@ class PlaybackSync {
   void _lostTouch() {
     _beat?.cancel();
     _settling?.cancel();
-    _clockBeat?.cancel();
-    _clockNext?.cancel();
+    _time.stop();
     _exactly?.cancel();
     if (_disposed) return;
     final now = _ref.read(clockProvider)();
@@ -674,14 +655,7 @@ class PlaybackSync {
     switch (frame['type']) {
       case 'welcome':
         _channels.welcomed();
-        // Roughly, until the clocks are compared.
-        _serverClock.forget();
-        if (frame['now'] case final num serverNow) {
-          _serverClock.roughly(
-            server: DateTime.fromMillisecondsSinceEpoch(serverNow.round()),
-            heard: now,
-          );
-        }
+        _time.welcomed(frame['now'], now);
         _devicesNow.welcomed(frame, now: now, serverAhead: _serverAhead);
         _devices.devices.values.forEach(_checkTakenFrom);
         final remote = _ref.read(playbackProvider).remote;
@@ -691,7 +665,7 @@ class PlaybackSync {
             _devices.devices[remote.id] ?? remote.copyWith(online: false),
           );
         }
-        _startClock();
+        _time.start();
         _heardParty(frame['party'], now: now, welcome: true);
         _queueToSend = true;
         // Whatever it was told before may not have reached it.
@@ -737,7 +711,7 @@ class PlaybackSync {
       case 'command_failed':
         _undelivered('${frame['id']}', reason: frame['reason'] as String?);
       case 'clock':
-        _heardClock(frame, now);
+        if (_time.heard(frame, now) case final by?) _toldAgain(by);
       case 'party':
         _heardParty(frame['party'], now: now);
       case 'party_state':
@@ -768,53 +742,6 @@ class PlaybackSync {
   }
 
   // --- The clocks -------------------------------------------------------------
-
-  /// Compares the clocks [clockSamples] times now, and again every
-  /// [clockEvery] while in a listen party, or [clockEveryAlone] otherwise.
-  void _startClock() {
-    _clockNext?.cancel();
-    _clockBeat?.cancel();
-    _clockBeats = 0;
-    _sendClock();
-    _clockBeat = Timer.periodic(clockEvery, (_) {
-      final often = clockEveryAlone.inMicroseconds ~/ clockEvery.inMicroseconds;
-      if (_partyState.party != null || ++_clockBeats % often == 0) {
-        _sendClock();
-      }
-    });
-  }
-
-  /// Asks the server its time, saying this device's own to the
-  /// microsecond, which comes back as it went.
-  void _sendClock() {
-    final now = _ref.read(clockProvider)();
-    _channel?.send(
-      jsonEncode({'type': 'clock', 't': now.microsecondsSinceEpoch}),
-    );
-  }
-
-  /// Takes a clock frame come back: see [ServerClock]. A server that says
-  /// its time only to the millisecond was somewhere in it.
-  void _heardClock(Json frame, DateTime now) {
-    final sent = frame['t'];
-    final server = switch ((frame['now_us'], frame['now'])) {
-      (final num micros, _) => micros.round(),
-      (_, final num millis) => millis.round() * 1000 + 500,
-      _ => null,
-    };
-    if (sent is! num || server == null) return;
-    final before = _serverAhead;
-    _serverClock.take(
-      sent: DateTime.fromMicrosecondsSinceEpoch(sent.round()),
-      heard: now,
-      serverMicros: server,
-    );
-    final after = _serverAhead;
-    if (before != null && after != null) _toldAgain(before - after);
-    if (_serverClock.trips < clockSamples && _clockNext?.isActive != true) {
-      _clockNext = Timer(clockGap, _sendClock);
-    }
-  }
 
   /// Moves what devices said of when they were where they were by [by], as
   /// the server's clock is now known better: the welcome's word on it is
@@ -2292,8 +2219,6 @@ class PlaybackSync {
       _beat,
       _partyOutOfTouch,
       _justAsked,
-      _clockBeat,
-      _clockNext,
       _exactly,
       _moveStepping,
       _outOfTouch,

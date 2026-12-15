@@ -96,7 +96,12 @@ bool _isPage(String? contentType, List<int> body) {
 /// The server is still working out how loud a track's audio is from moment
 /// to moment: asked again in a few seconds, it may know.
 class LevelsPendingException extends ServerException {
-  const LevelsPendingException(super.message) : super(code: 'levels_pending');
+  const LevelsPendingException(super.message, {this.soFar})
+    : super(code: 'levels_pending');
+
+  /// Meanwhile, as `Levels.fromBytes` reads them, those of what has arrived
+  /// of a song still downloading, if they were asked for and there are any.
+  final Uint8List? soFar;
 }
 
 /// A picture, and whom its license asks to be credited, if anyone.
@@ -911,15 +916,25 @@ class ServerApi {
   /// server sends it (see `Levels.fromBytes`): of [rendition], or of the
   /// audio the track streams from when none is named. `null` when there can
   /// be none. Throws [LevelsPendingException] while the server works them
-  /// out, which for a song streamed from a source takes a few seconds.
+  /// out, which for a song streamed from a source takes a few seconds: with
+  /// [soFar], it holds those of what has arrived of the song meanwhile, if
+  /// there are any.
   ///
   /// Asked for in the richer format; a server made before it sends the one
   /// it has, which is read as well.
-  Future<Uint8List?> levels(String trackId, {String? rendition}) async {
+  Future<Uint8List?> levels(
+    String trackId, {
+    String? rendition,
+    bool soFar = false,
+  }) async {
     final url = _url(
       ['api', 'v1', 'catalog', 'tracks', trackId, 'levels'],
       // `Levels.richFormat`.
-      query: {'rendition': ?rendition, 'format': '2'},
+      query: {
+        'rendition': ?rendition,
+        'format': '2',
+        if (soFar) 'partial': 'true',
+      },
     );
     final http.Response response;
     try {
@@ -941,7 +956,15 @@ class ServerApi {
     )) {
       throw _standIn(response.statusCode);
     }
-    if (response.statusCode == 200) return response.bodyBytes;
+    if (response.statusCode == 200) {
+      if (response.headers['x-modulo-levels-partial'] == 'true') {
+        throw LevelsPendingException(
+          'Only some of the song has arrived yet.',
+          soFar: response.bodyBytes,
+        );
+      }
+      return response.bodyBytes;
+    }
 
     String? code;
     String? message;

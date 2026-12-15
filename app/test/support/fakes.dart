@@ -1552,6 +1552,13 @@ class FakeServer {
   /// Tracks whose levels the server is still working out.
   final levelsPending = <String>{};
 
+  /// Meanwhile, the levels of what has arrived of a track still
+  /// downloading, by track ID, sent to a player that asks for them.
+  final levelsSoFar = <String, Uint8List>{};
+
+  /// Whether each levels request asked for those of what has arrived.
+  final levelsAskedSoFar = <bool>[];
+
   /// The levels asked for, in order: which track's, and which rendition's
   /// if one was named.
   final levelsRequests = <({String track, String? rendition})>[];
@@ -3582,7 +3589,21 @@ class FakeServer {
         final rendition = request.url.queryParameters['rendition'];
         levelsRequests.add((track: trackId, rendition: rendition));
         levelsFormats.add(request.url.queryParameters['format']);
-        if (levelsPending.contains(trackId)) {
+        final asksSoFar = request.url.queryParameters['partial'] == 'true';
+        levelsAskedSoFar.add(asksSoFar);
+        if (levelsSoFar[trackId] case final soFar? when asksSoFar) {
+          return http.Response.bytes(
+            soFar,
+            200,
+            headers: {
+              'content-type': 'application/octet-stream',
+              'cache-control': 'no-store',
+              'x-modulo-levels-partial': 'true',
+            },
+          );
+        }
+        if (levelsPending.contains(trackId) ||
+            levelsSoFar.containsKey(trackId)) {
           return _error(
             404,
             'levels_pending',

@@ -25,6 +25,12 @@ final _song = levelsBytes(
   value: (frame, band) => 60 + (frame * 37 + band * 11) % 190,
 );
 
+/// Those of its first minute, as of a song still downloading.
+final _firstMinute = levelsBytes(
+  frames: 60000 ~/ 50,
+  value: (frame, band) => 60 + (frame * 37 + band * 11) % 190,
+);
+
 ServerApi _api(FakeServer server) => ServerApi(
   baseUrl: _server,
   client: server.client,
@@ -182,6 +188,31 @@ void main() {
       );
     });
 
+    test('sends those of what has arrived of a song still downloading, to '
+        'draw from meanwhile, when they are asked for', () async {
+      final server = FakeServer()
+        ..levelsSoFar[paranoidAndroidTrackId] = _firstMinute;
+
+      await expectLater(
+        _api(server).levels(paranoidAndroidTrackId, soFar: true),
+        throwsA(
+          isA<LevelsPendingException>().having(
+            (e) => e.soFar,
+            'soFar',
+            _firstMinute,
+          ),
+        ),
+      );
+      // Not when they are not: they are to be kept, say.
+      await expectLater(
+        _api(server).levels(paranoidAndroidTrackId),
+        throwsA(
+          isA<LevelsPendingException>().having((e) => e.soFar, 'soFar', isNull),
+        ),
+      );
+      expect(server.levelsAskedSoFar, [true, false]);
+    });
+
     test('says when there are none', () async {
       expect(await _api(FakeServer()).levels(paranoidAndroidTrackId), isNull);
     });
@@ -231,6 +262,48 @@ void main() {
       // Streamed, so only kept in memory.
       expect(store.documents.keys, isNot(contains(startsWith('levels-'))));
       watching.close();
+      container.dispose();
+    });
+
+    testWidgets('are drawn from what has arrived of a song still downloading, '
+        'until all of them are there', (tester) async {
+      final server = FakeServer()
+        ..levelsSoFar[paranoidAndroidTrackId] = _firstMinute;
+      final container = _container(server, MemoryOfflineStore());
+      final watching = container.listen(levelsProvider(streamed), (_, _) {});
+      await _settle(tester);
+      expect(watching.read().value?.frames, 60000 ~/ 50);
+
+      server.levelsSoFar.remove(paranoidAndroidTrackId);
+      server.levelsOf[paranoidAndroidTrackId] = _song;
+      await tester.pump(levelsRetry);
+      await _settle(tester);
+      expect(watching.read().value?.frames, 384000 ~/ 50);
+
+      await tester.pump(levelsRetry * 3);
+      await _settle(tester);
+      expect(server.levelsAskedSoFar, [true, true]);
+      watching.close();
+      container.dispose();
+    });
+
+    testWidgets('kept with a download are all of them, never some', (
+      tester,
+    ) async {
+      final server = FakeServer()
+        ..levelsSoFar[paranoidAndroidTrackId] = _firstMinute;
+      final store = MemoryOfflineStore();
+      final container = _container(server, store);
+      final library = container.read(levelsLibraryProvider);
+
+      final kept = await library.keep(
+        paranoidAndroidTrackId,
+        _paranoidAndroidRendition,
+      );
+
+      expect(kept, isFalse);
+      expect(server.levelsAskedSoFar, [false]);
+      expect(store.documents, isEmpty);
       container.dispose();
     });
 

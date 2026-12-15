@@ -363,6 +363,11 @@ pub struct LevelsQuery {
     /// The format the player reads: 2, or the one before it when not said,
     /// as players made before format 2 do not say.
     format: Option<u8>,
+    /// Whether the player can draw from the levels of what has arrived of
+    /// a song still downloading from its source, and asks again for the
+    /// rest: players made before take any levels sent for all of them.
+    #[serde(default)]
+    partial: bool,
 }
 
 /// How the levels asked for are to be sent.
@@ -395,7 +400,9 @@ impl LevelsFormat {
 /// How loud the track is from moment to moment, band by band, for drawing
 /// what moves with it: the levels of the rendition asked for, or of the
 /// best one, or of the source it streams from. 404 `levels_pending` while
-/// they are being worked out, and `no_levels` when they cannot be.
+/// they are being worked out, and `no_levels` when they cannot be. A player
+/// that asks for `partial` is sent, meanwhile, those of what has arrived of
+/// a song still downloading from its source, marked as such.
 ///
 /// With `format=2` they are as [`modulo_core::levels::Levels::to_bytes`]
 /// writes them; without, as players made before read them. Levels kept from
@@ -449,6 +456,11 @@ pub async fn track_levels(
             if let SourceLevelsState::Ready(levels) = state.source_fetches.levels().get(&name) {
                 return Ok(source_answer(&headers, format, &levels, &name));
             }
+            if query.partial
+                && let Some(levels) = state.source_fetches.levels_so_far(&name).await
+            {
+                return Ok(partial_answer(format, &levels, &name));
+            }
         }
         return Err(
             if store::rendition_levels_failed(&state.db, rendition.id).await? {
@@ -480,7 +492,13 @@ pub async fn track_levels(
     let name = SourceLevels::key_of(&found);
     match state.source_fetches.levels().get(&name) {
         SourceLevelsState::Ready(levels) => Ok(source_answer(&headers, format, &levels, &name)),
-        SourceLevelsState::Working => Err(ApiError::LevelsPending),
+        SourceLevelsState::Working => match query.partial {
+            true => match state.source_fetches.levels_so_far(&name).await {
+                Some(levels) => Ok(partial_answer(format, &levels, &name)),
+                None => Err(ApiError::LevelsPending),
+            },
+            false => Err(ApiError::LevelsPending),
+        },
         // A copy the server is keeping brings levels of its own.
         SourceLevelsState::Failed if state.streams.is_kept(track.id) => {
             Err(ApiError::LevelsPending)
@@ -515,6 +533,38 @@ fn source_answer(
         (LEVELS_SOURCE_HEADER, name),
         || format.bytes(levels),
     )
+}
+
+/// Says that levels are of only what has arrived of a song so far: the
+/// player draws from them and asks again for the rest.
+pub const LEVELS_PARTIAL_HEADER: HeaderName = HeaderName::from_static("x-modulo-levels-partial");
+
+/// The levels of what has arrived of the stream called `name`, which change
+/// as more does: never kept by a cache, nor tagged.
+fn partial_answer(
+    format: LevelsFormat,
+    levels: &modulo_core::levels::Levels,
+    name: &str,
+) -> Response {
+    let mut response = (
+        [(
+            CONTENT_TYPE,
+            HeaderValue::from_static(if format.rich {
+                LEVELS_CONTENT_TYPE
+            } else {
+                "application/octet-stream"
+            }),
+        )],
+        format.bytes(levels),
+    )
+        .into_response();
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(LEVELS_PARTIAL_HEADER, HeaderValue::from_static("true"));
+    if let Ok(value) = HeaderValue::from_str(name) {
+        headers.insert(LEVELS_SOURCE_HEADER, value);
+    }
+    response
 }
 
 /// The levels as `bytes` makes them, or 304 if the client has them already.

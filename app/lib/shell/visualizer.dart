@@ -174,6 +174,7 @@ class Visualizer extends ConsumerWidget {
       child: IgnorePointer(
         child: ExcludeSemantics(
           child: _Live(
+            track: key?.track,
             spectrum: key == null ? null : ref.watch(spectrumProvider(key)),
             playing: ref.watch(
               playbackProvider.select((state) => state.playing),
@@ -199,6 +200,7 @@ class Visualizer extends ConsumerWidget {
 
 class _Live extends StatefulWidget {
   const _Live({
+    required this.track,
     required this.spectrum,
     required this.playing,
     required this.clock,
@@ -208,6 +210,9 @@ class _Live extends StatefulWidget {
     required this.colors,
     required this.cover,
   });
+
+  /// The track the levels are of.
+  final String? track;
 
   final Spectrum? spectrum;
   final bool playing;
@@ -233,7 +238,17 @@ class _LiveState extends State<_Live> with SingleTickerProviderStateMixin {
   /// The ticker's time at the frame before.
   Duration? _then;
 
-  bool get _live => widget.playing && widget.spectrum != null;
+  /// The levels drawn last, and the track they are of. Its levels are asked
+  /// for again when the song comes to play from the device, kept there as it
+  /// played: meanwhile they are drawn on, rather than nothing for a moment.
+  Spectrum? _drawn;
+  String? _drawnTrack;
+
+  Spectrum? get _spectrum =>
+      widget.spectrum ??
+      (widget.track != null && widget.track == _drawnTrack ? _drawn : null);
+
+  bool get _live => widget.playing && _spectrum != null;
 
   @override
   void initState() {
@@ -258,6 +273,10 @@ class _LiveState extends State<_Live> with SingleTickerProviderStateMixin {
   /// Starts the ticker while there is anything to move, and stops it once
   /// all is at rest.
   void _update() {
+    if (widget.spectrum case final spectrum?) {
+      _drawn = spectrum;
+      _drawnTrack = widget.track;
+    }
     final resting = !_live && _up == 0;
     if (!resting && !_ticker.isActive) {
       // A new ticker counts from zero.
@@ -295,7 +314,7 @@ class _LiveState extends State<_Live> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final spectrum = widget.spectrum;
+    final spectrum = _spectrum;
     return CustomPaint(
       size: Size.infinite,
       painter: spectrum == null

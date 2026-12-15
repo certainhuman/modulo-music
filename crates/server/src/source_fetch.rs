@@ -31,6 +31,7 @@ use axum::body::Body;
 use axum::http::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
+use modulo_core::levels::Levels;
 use modulo_core::loudness::Analysis;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
@@ -58,6 +59,9 @@ const IDLE: Duration = Duration::from_secs(10 * 60);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// How long the copy kept of a song waits for its loudness and levels.
 const ANALYSIS_WAIT: Duration = Duration::from_secs(60);
+/// How much more of a song has to arrive before its levels so far are
+/// worked out again: several seconds of it, at the rates sources send.
+const MORE_FOR_LEVELS: u64 = 128 * 1024;
 /// The header that says a response is streamed from a source.
 const STREAMED: &str = "x-modulo-streamed";
 
@@ -108,6 +112,10 @@ pub struct SourceFetch {
     progress: watch::Sender<Progress>,
     /// Its loudness and levels, once decoded.
     analysis: watch::Sender<Option<Result<Arc<Analysis>, String>>>,
+    /// The levels of what had arrived when last asked for, and how much
+    /// that was. Held while they are worked out, so that once is enough
+    /// for everyone asking.
+    so_far: tokio::sync::Mutex<Option<(u64, Arc<Levels>)>>,
     users: AtomicUsize,
     used: Mutex<Instant>,
 }
@@ -227,6 +235,46 @@ impl SourceFetches {
             .cloned()
     }
 
+    /// The levels of as much of the download called `name` as has arrived,
+    /// for drawing while the rest comes: worked out again only once a good
+    /// deal more has. `None` if there is no such download, it failed, or
+    /// too little of it has come to decode.
+    pub async fn levels_so_far(&self, name: &str) -> Option<Arc<Levels>> {
+        let fetch = self.fetches().get(name).cloned()?;
+        let mut so_far = fetch.so_far.lock().await;
+        let written = {
+            let progress = fetch.progress.borrow();
+            if matches!(progress.state, Fetching::Failed(_)) {
+                return None;
+            }
+            progress.written
+        };
+        if written == 0 {
+            return None;
+        }
+        if let Some((at, levels)) = so_far.as_ref()
+            && written < at + MORE_FOR_LEVELS
+        {
+            return Some(Arc::clone(levels));
+        }
+        let _holding = fetch.hold();
+        let analyzer = Arc::clone(&self.analyzer);
+        let file = fetch.file.clone();
+        let levels = tokio::task::spawn_blocking(move || analyzer.levels_so_far(&file))
+            .await
+            .ok()
+            .flatten()
+            .map(Arc::new);
+        match levels {
+            Some(levels) => {
+                *so_far = Some((written, Arc::clone(&levels)));
+                Some(levels)
+            }
+            // What was worked out before, if anything.
+            None => so_far.as_ref().map(|(_, levels)| Arc::clone(levels)),
+        }
+    }
+
     fn fetches(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<SourceFetch>>> {
         self.fetches
             .lock()
@@ -298,6 +346,7 @@ impl SourceFetch {
             file,
             progress,
             analysis,
+            so_far: tokio::sync::Mutex::new(None),
             users: AtomicUsize::new(0),
             used: Mutex::new(Instant::now()),
         }

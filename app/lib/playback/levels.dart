@@ -193,7 +193,9 @@ const _levelsRetryUnreachable = Duration(seconds: 20);
 /// Those of audio saved on the device are kept beside it, and read from
 /// there. The server is asked for the rest, and asked again every
 /// [levelsRetry] while it works them out, as long as something watches.
-/// Those of songs that stream are only kept in memory.
+/// Meanwhile, for a song still downloading to the server from its source,
+/// they are those of what has arrived of it. Those of songs that stream are
+/// only kept in memory.
 final levelsProvider = FutureProvider.autoDispose.family<Levels?, LevelsKey>((
   ref,
   key,
@@ -209,6 +211,7 @@ final levelsProvider = FutureProvider.autoDispose.family<Levels?, LevelsKey>((
   try {
     return await library.load(
       key,
+      soFar: true,
       keep: () => switch (key.rendition) {
         final rendition? =>
           ref.mounted &&
@@ -220,8 +223,15 @@ final levelsProvider = FutureProvider.autoDispose.family<Levels?, LevelsKey>((
         if (ref.mounted) ref.invalidateSelf();
       },
     );
-  } on LevelsPendingException {
+  } on LevelsPendingException catch (pending) {
     askAgainIn(levelsRetry);
+    if (pending.soFar case final soFar?) {
+      try {
+        return Levels.fromBytes(soFar);
+      } on FormatException {
+        // Not to be drawn from: the rest is asked for all the same.
+      }
+    }
   } on ServerUnreachableException {
     askAgainIn(_levelsRetryUnreachable);
   } on ServerException catch (error) {
@@ -328,12 +338,14 @@ class LevelsLibrary {
   /// [onBetter] is called, for whoever asked to ask again.
   ///
   /// `null` if there are none. Throws [LevelsPendingException] while the
-  /// server works them out, and [FormatException] if what it sent cannot
-  /// be read.
+  /// server works them out, holding those of what has arrived of the song
+  /// meanwhile if [soFar] asks for them, and [FormatException] if what it
+  /// sent cannot be read.
   Future<Levels?> load(
     LevelsKey key, {
     bool Function()? keep,
     void Function()? onBetter,
+    bool soFar = false,
   }) async {
     final rendition = key.rendition;
     final kept = rendition == null ? null : await _saved(rendition);
@@ -343,7 +355,11 @@ class LevelsLibrary {
       }
       return kept.levels;
     }
-    final bytes = await _api.levels(key.track, rendition: rendition);
+    final bytes = await _api.levels(
+      key.track,
+      rendition: rendition,
+      soFar: soFar,
+    );
     if (bytes == null) return null;
     final levels = Levels.fromBytes(bytes);
     if (rendition != null && (keep?.call() ?? false)) {

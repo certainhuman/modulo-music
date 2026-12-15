@@ -8,6 +8,9 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/app.dart';
+import 'package:modulo/offline/downloads.dart';
+import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -253,6 +256,28 @@ void main() {
       await tester.tap(_inCard('Play'));
       await _run(tester, const Duration(milliseconds: 500));
       expect(_drawn(tester, card).bars, isNotEmpty);
+    });
+
+    testWidgets('moving: goes on as the song comes to play from the device, '
+        'while its levels are asked for again', (tester) async {
+      final app = await _play(tester);
+      expect(_drawn(tester, card).bars, isNotEmpty);
+
+      // Saved on the device as it plays, while the server is busy.
+      app.server.levelsPending.add(paranoidAndroidTrackId);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ModuloApp)),
+      );
+      final listed = container.read(playbackProvider).current!.listed;
+      await container.read(downloadsProvider.notifier).keepSong(listed);
+      await _run(tester, const Duration(milliseconds: 500));
+      expect(
+        container.read(downloadsProvider).renditionFor(paranoidAndroidTrackId),
+        isNotNull,
+      );
+
+      expect(_drawn(tester, card).bars, isNotEmpty);
+      expect(app.server.levelsRequests.last.rendition, isNotNull);
     });
 
     testWidgets('moving: is not drawn until there are levels', (tester) async {

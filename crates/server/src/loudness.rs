@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use modulo_core::levels::Levels;
 use modulo_core::loudness::{Analysis, LoudnessError, Meters, analyze_file};
 use serde::Serialize;
 use sqlx::SqlitePool;
@@ -80,7 +81,13 @@ impl Analyzer {
         // tried, which shows in what is drawn. Where ffmpeg is there, it
         // decodes these.
         if is_primed(path)
-            && let Ok(analysis) = analyze_with_ffmpeg(&self.ffmpeg, path, channels, sample_rate_hz)
+            && let Ok(analysis) = analyze_with_ffmpeg(
+                &self.ffmpeg,
+                path,
+                channels,
+                sample_rate_hz,
+                Decoding::Whole,
+            )
         {
             return Outcome::Measured(analysis);
         }
@@ -93,7 +100,13 @@ impl Analyzer {
             }
             Err(error) => error,
         };
-        match analyze_with_ffmpeg(&self.ffmpeg, path, channels, sample_rate_hz) {
+        match analyze_with_ffmpeg(
+            &self.ffmpeg,
+            path,
+            channels,
+            sample_rate_hz,
+            Decoding::Whole,
+        ) {
             Ok(analysis) => Outcome::Measured(analysis),
             Err(FfmpegError::Missing) => Outcome::Skipped(format!(
                 "{own}, and ffmpeg ({}) is not there to try",
@@ -102,6 +115,26 @@ impl Analyzer {
             Err(FfmpegError::Failed(reason)) => Outcome::Failed(reason),
         }
     }
+
+    /// The levels of as much of the file at `path` as has arrived, for one
+    /// still being downloaded: ffmpeg decodes it up to where it stops. `None`
+    /// without ffmpeg, or while too little has come to decode. This blocks
+    /// for as long as decoding takes.
+    pub fn levels_so_far(&self, path: &Path) -> Option<Levels> {
+        analyze_with_ffmpeg(&self.ffmpeg, path, None, None, Decoding::Arriving)
+            .ok()
+            .map(|analysis| analysis.levels)
+    }
+}
+
+/// How much of a file there is to decode.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Decoding {
+    /// All of it: ffmpeg's complaints are the file's.
+    Whole,
+    /// What has arrived of it so far, which ends part way through. ffmpeg
+    /// may call that an error; what it decoded before stands.
+    Arriving,
 }
 
 /// Whether the file at `path` is one that holds AAC, by its name.
@@ -159,6 +192,7 @@ fn analyze_with_ffmpeg(
     path: &Path,
     channels: Option<u32>,
     sample_rate_hz: Option<u32>,
+    decoding: Decoding,
 ) -> Result<Analysis, FfmpegError> {
     let channels = channels.filter(|&channels| channels > 0).unwrap_or(2);
     let rate = sample_rate_hz.filter(|&rate| rate > 0).unwrap_or(48_000);
@@ -220,6 +254,9 @@ fn analyze_with_ffmpeg(
     let complaints = complaints.join().unwrap_or_default();
     match status {
         Ok(status) if status.success() => result.map_err(FfmpegError::Failed),
+        Ok(_) if decoding == Decoding::Arriving && result.is_ok() => {
+            result.map_err(FfmpegError::Failed)
+        }
         Ok(_) | Err(_) => {
             let said = complaints
                 .lines()

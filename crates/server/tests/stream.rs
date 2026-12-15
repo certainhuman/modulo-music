@@ -596,6 +596,95 @@ async fn a_streamed_track_has_levels_once_worked_out() {
 }
 
 #[tokio::test]
+async fn a_player_that_asks_draws_from_what_has_arrived_while_the_rest_comes() {
+    if !ffmpeg_is_there() {
+        return;
+    }
+    let setup = setup().await;
+    // The source sends the first half of the song at once, and the rest a
+    // while later.
+    let tone = std::fs::read(audio_fixture("tone.opus")).unwrap();
+    let (length, half) = (tone.len(), tone.len() / 2);
+    let part = 4 * 1024 * 1024;
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header(
+            "range",
+            format!("bytes=0-{}", part - 1).as_str(),
+        ))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/ogg")
+                .insert_header("content-range", format!("bytes 0-{}/{length}", half - 1))
+                .set_body_bytes(tone[..half].to_vec()),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/videoplayback"))
+        .and(has_header(
+            "range",
+            format!("bytes={half}-{}", half + part - 1).as_str(),
+        ))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/ogg")
+                .insert_header(
+                    "content-range",
+                    format!("bytes {half}-{}/{length}", length - 1),
+                )
+                .set_body_bytes(tone[half..].to_vec())
+                .set_delay(std::time::Duration::from_secs(3)),
+        )
+        .mount(&setup.audio_server)
+        .await;
+    let app = setup.app.clone();
+    let uri = format!("/api/v1/catalog/tracks/{}/stream", setup.airbag);
+    let playing = tokio::spawn(async move {
+        send_raw(&app, Request::get(uri).body(Body::empty()).unwrap()).await
+    });
+    let so_far = || async {
+        let request = Request::get(format!(
+            "/api/v1/catalog/tracks/{}/levels?format=2&partial=true",
+            setup.airbag
+        ));
+        send_raw(&setup.app, request.body(Body::empty()).unwrap()).await
+    };
+
+    // While the rest is on its way: the levels of the first half, for a
+    // player that asks for them, and no more than that for others.
+    let mut answer = so_far().await;
+    for _ in 0..20 {
+        if answer.0 == StatusCode::OK {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        answer = so_far().await;
+    }
+    let (status, headers, body) = answer;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(headers["x-modulo-levels-partial"], "true");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(!headers.contains_key("etag"));
+    let first = Levels::from_bytes(&body).unwrap();
+    assert!((20..140).contains(&first.frames()), "{}", first.frames());
+    let (status, _, body) = setup.levels().await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["code"], "levels_pending");
+
+    // Once all of it has come: all its levels, as for anyone.
+    playing.await.unwrap();
+    let (status, headers, body) = setup.levels_once_ready().await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("x-modulo-levels-partial"));
+    let all = Levels::from_bytes(&body).unwrap();
+    assert!((149..=151).contains(&all.frames()), "{}", all.frames());
+    let (_, headers, _) = so_far().await;
+    assert!(!headers.contains_key("x-modulo-levels-partial"));
+}
+
+#[tokio::test]
 async fn levels_of_a_track_not_streaming_yet_wait_without_a_lookup() {
     let setup = setup_with_levels().await;
 

@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use crate::locks::lock;
+
 /// Failures for one username at one address before attempts are slowed.
 pub const FREE_PER_ACCOUNT: u32 = 5;
 /// Failures for any usernames at one address before attempts are slowed.
@@ -53,7 +55,7 @@ impl SignInLimiter {
     /// Whether a password may be checked for `username` from `address` now.
     /// If not, how long until it may.
     pub fn check(&self, address: IpAddr, username: &str) -> Result<(), Duration> {
-        wait_in(&self.lock(), address, username, Instant::now())
+        wait_in(&lock(&self.failures), address, username, Instant::now())
     }
 
     /// Starts checking a password for `username` from `address`, if one may
@@ -64,7 +66,7 @@ impl SignInLimiter {
     /// The right password takes it back: see [`Attempt::succeeded`].
     pub fn attempt(&self, address: IpAddr, username: &str) -> Result<Attempt<'_>, Duration> {
         let now = Instant::now();
-        let mut failures = self.lock();
+        let mut failures = lock(&self.failures);
         wait_in(&failures, address, username, now)?;
         count_failure(&mut failures, address, username, now);
         Ok(Attempt {
@@ -76,21 +78,14 @@ impl SignInLimiter {
 
     /// Counts a wrong password for `username` from `address`.
     pub fn failed(&self, address: IpAddr, username: &str) {
-        count_failure(&mut self.lock(), address, username, Instant::now());
+        count_failure(&mut lock(&self.failures), address, username, Instant::now());
     }
 
     /// Forgets the failures for `username` from `address` after the right
     /// password. The address's own count stays: knowing one password must
     /// not buy more guesses at others.
     pub fn succeeded(&self, address: IpAddr, username: &str) {
-        self.lock()
-            .remove(&Key::Account(address, normalized(username)));
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Failures>> {
-        self.failures
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.failures).remove(&Key::Account(address, normalized(username)));
     }
 }
 
@@ -107,7 +102,7 @@ impl Attempt<'_> {
     /// are forgotten, and this attempt no longer counts against the
     /// address. Its earlier failures still do.
     pub fn succeeded(self) {
-        let mut failures = self.limiter.lock();
+        let mut failures = lock(&self.limiter.failures);
         failures.remove(&Key::Account(self.address, self.username));
         if let Some(entry) = failures.get_mut(&Key::Address(self.address)) {
             entry.count = entry.count.saturating_sub(1);
@@ -117,7 +112,7 @@ impl Attempt<'_> {
     /// The password could not be checked, as when the server was too busy:
     /// the attempt is taken back.
     pub fn unchecked(self) {
-        let mut failures = self.limiter.lock();
+        let mut failures = lock(&self.limiter.failures);
         for key in [
             Key::Address(self.address),
             Key::Account(self.address, self.username),

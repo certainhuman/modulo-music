@@ -4,7 +4,7 @@
 //! by its renditions, which providers add and remove.
 
 pub mod import;
-pub mod resolve;
+pub(crate) mod resolve;
 pub mod store;
 
 use std::cmp::Reverse;

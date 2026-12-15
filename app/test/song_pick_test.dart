@@ -14,9 +14,9 @@ import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/features/library/album_page.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
-import 'package:modulo/shell/full_player.dart' show QueueView;
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';

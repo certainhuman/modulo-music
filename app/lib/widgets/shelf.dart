@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/theme/tokens.dart';
 
 /// The title over a part of a page: a shelf of covers, a list of songs.
@@ -96,7 +97,7 @@ class _ShelfState extends State<Shelf> {
   @override
   Widget build(BuildContext context) {
     final text = MediaQuery.textScalerOf(context);
-    final wide = MediaQuery.sizeOf(context).width >= 840;
+    final wide = MediaQuery.sizeOf(context).width >= desktopBreakpoint;
     // The tile's own padding, the cover, a line of title and one of detail.
     final height =
         widget.tileHeight ??

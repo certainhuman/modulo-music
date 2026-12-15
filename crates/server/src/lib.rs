@@ -1,5 +1,5 @@
-//! The Modulo server: catalog, metadata search and (later) providers, sync
-//! and streaming.
+//! The Modulo server: the library and its catalog, metadata, fetching and
+//! streaming audio, devices and parties, and share links.
 
 pub mod admin;
 pub mod api;
@@ -14,8 +14,8 @@ pub mod db;
 pub mod devices;
 pub mod discover;
 pub mod fetch;
-pub mod filing;
-pub mod groups;
+pub(crate) mod filing;
+pub(crate) mod groups;
 pub mod housekeeping;
 pub mod imports;
 pub mod library;
@@ -23,24 +23,26 @@ pub mod limits;
 pub mod links;
 pub mod listen;
 pub mod listenbrainz;
-pub mod listening;
+pub(crate) mod listening;
 pub mod local;
+pub(crate) mod locks;
 pub mod loudness;
 pub mod lyrics;
 pub mod metadata_sources;
-pub mod music_search;
+pub(crate) mod music_search;
 pub mod musicbrainz;
-pub mod names;
-pub mod pins;
+pub(crate) mod names;
+pub(crate) mod pins;
 pub mod plays;
 pub mod proxy;
 pub mod radio;
 pub mod share;
 pub mod source_fetch;
-pub mod source_levels;
+pub(crate) mod source_levels;
 pub mod sources;
 pub mod storage;
 pub mod stream;
+pub mod time;
 pub mod transcode;
 pub mod web;
 

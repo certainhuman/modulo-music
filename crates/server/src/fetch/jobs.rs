@@ -1,12 +1,11 @@
 //! SQL for the queue of requests to fetch audio.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use super::Lane;
+use crate::time::unix_secs;
 
 /// A request the worker has taken on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
@@ -27,13 +26,6 @@ pub struct TrackFetch {
     /// Unix seconds, once it failed: whether an upgrade of the track is
     /// newer can be told by this.
     pub finished_at: Option<i64>,
-}
-
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
 }
 
 /// Queues a request for every track of the album that has no audio and is
@@ -101,7 +93,7 @@ async fn enqueue_fills(
     tracks: Vec<Uuid>,
     requested_by: Option<Uuid>,
 ) -> sqlx::Result<u32> {
-    let now = unix_now();
+    let now = unix_secs();
     let mut queued = 0;
     for track_id in tracks {
         // The same track can be on an album or a playlist twice; the index
@@ -138,7 +130,7 @@ pub async fn enqueue_track(
     .bind(Uuid::now_v7())
     .bind(track_id)
     .bind(requested_by)
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(chosen)
     .bind(track_id)
     .execute(db)
@@ -167,7 +159,7 @@ pub async fn finish(db: &SqlitePool, job: Uuid, error: Option<&str>) -> sqlx::Re
     sqlx::query("UPDATE fetch_job SET state = ?, error = ?, finished_at = ? WHERE id = ?")
         .bind(if error.is_some() { "failed" } else { "done" })
         .bind(error)
-        .bind(unix_now())
+        .bind(unix_secs())
         .bind(job)
         .execute(db)
         .await?;
@@ -303,7 +295,7 @@ pub async fn enqueue_upgrade(
     .bind(Uuid::now_v7())
     .bind(track_id)
     .bind(requested_by)
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(candidates)
     .bind(chosen)
     .execute(db)
@@ -445,7 +437,7 @@ pub async fn finish_upgrade(
     .bind(&ending.tries)
     .bind(&ending.replaced)
     .bind(ending.stopped)
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(job)
     .execute(db)
     .await?;
@@ -459,7 +451,7 @@ pub async fn stop_waiting(db: &SqlitePool, job: Uuid) -> sqlx::Result<bool> {
         "UPDATE fetch_job SET state = 'failed', error = 'Stopped.', stopped = 1, finished_at = ?
          WHERE id = ? AND state = 'queued'",
     )
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(job)
     .execute(db)
     .await?;

@@ -19,11 +19,11 @@ import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
-import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/system/precise_clock.dart';
 
 /// How often a download whose audio the server is getting is looked at
 /// again, while it is: see [Downloads.followFetch].
@@ -578,9 +578,6 @@ class Downloads extends Notifier<DownloadsState> {
 
   /// What [removeUndoably] calls an album's download.
   static String albumKey(String albumId) => 'album:$albumId';
-
-  /// What [removeUndoably] calls a song's download, of one kept on its own.
-  static String songKey(String trackId) => 'song:$trackId';
 
   /// What [removeUndoably] calls all the downloads.
   static const everything = 'all';

@@ -15,6 +15,7 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/social/in_step.dart';
 import 'package:modulo/social/party.dart';
+import 'package:modulo/system/precise_clock.dart';
 
 /// Tells the server, and so the account's other devices, what this device
 /// itself plays: soon after it changes, and while it plays, every

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
-import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/logging/log.dart';
 import 'package:modulo/playback/playback_controller.dart';
@@ -340,13 +339,3 @@ RemoteDevice? musicSource(PlaybackState playback) {
   if (remote == null) return null;
   return remote.hasQueue || playback.here?.current == null ? remote : null;
 }
-
-/// What [device] has, to choose by.
-Holding holdingOf(RemoteDevice device) =>
-    (playing: device.playing && device.hasQueue, hasQueue: device.hasQueue);
-
-/// What this device has, as [local] is its own playback.
-Holding holdingHere(PlaybackState local) => (
-  playing: local.playing && local.current != null,
-  hasQueue: local.current != null,
-);

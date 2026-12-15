@@ -1,12 +1,11 @@
 //! What each person has listened to.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::collections::{ListedTrack, listed};
+use crate::time::unix_ms;
 
 /// Plays accepted in one request, and as many skips. An app that was
 /// offline a long time sends what it saved in several.
@@ -122,7 +121,7 @@ pub async fn record_from(
     if plays.len() > MOST_PER_REQUEST || skips.len() > MOST_PER_REQUEST {
         return Err(PlayError::TooMany);
     }
-    let latest = unix_now_ms() + FUTURE_SLACK_MS;
+    let latest = unix_ms() + FUTURE_SLACK_MS;
     let possible = |at: i64, listened_ms: i64| listened_ms >= 0 && (0..=latest).contains(&at);
     let (device_name, platform) = match session {
         Some(session) => device(db, session).await?,
@@ -294,12 +293,6 @@ pub async fn recent(db: &SqlitePool, account: Uuid, limit: u32) -> sqlx::Result<
             })
         })
         .collect())
-}
-
-fn unix_now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@ import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/widgets/art_image.dart';
 

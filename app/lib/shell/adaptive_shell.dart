@@ -21,11 +21,11 @@ import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/mobile_shell.dart';
 import 'package:modulo/shell/offline_banner.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/theme/tokens.dart';
 
-/// Window width at which the desktop-first shell replaces the mobile-first
-/// one. Matches the start of Material's "expanded" window size class.
-const double desktopBreakpoint = 840;
+// For the pages that still take it from the shell.
+export 'package:modulo/theme/breakpoints.dart' show desktopBreakpoint;
 
 /// Whether the window is on its side, as a phone turned over is: wider than
 /// high and too short to stack a title, the page's chips and fields, and

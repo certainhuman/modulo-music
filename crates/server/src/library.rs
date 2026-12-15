@@ -19,12 +19,7 @@ use crate::collections::{self, ListedTrack};
 use crate::listening::facts;
 use crate::local;
 use crate::musicbrainz::{self, MusicBrainz};
-
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
-}
+use crate::time::unix_secs;
 
 /// An album in someone's library.
 #[derive(Debug, Clone, Serialize)]
@@ -134,7 +129,7 @@ pub async fn add_album(db: &SqlitePool, account: Uuid, album: Uuid) -> sqlx::Res
          ON CONFLICT (account_id, album_id) DO NOTHING",
     )
     .bind(account)
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(album)
     .execute(db)
     .await?
@@ -142,10 +137,7 @@ pub async fn add_album(db: &SqlitePool, account: Uuid, album: Uuid) -> sqlx::Res
     if added == 1 {
         return Ok(true);
     }
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM album WHERE id = ?)")
-        .bind(album)
-        .fetch_one(db)
-        .await
+    store::album_exists(db, album).await
 }
 
 /// Takes the album out of the account's library, whether or not it was
@@ -495,7 +487,7 @@ pub async fn follow(db: &SqlitePool, account: Uuid, artist: Uuid) -> sqlx::Resul
          ON CONFLICT (account_id, artist_id) DO NOTHING",
     )
     .bind(account)
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(artist)
     .execute(db)
     .await?
@@ -518,10 +510,7 @@ pub async fn follow_musicbrainz(
     account: Uuid,
     mbid: Uuid,
 ) -> Result<Uuid, FollowError> {
-    let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM artist WHERE mb_artist_id = ?")
-        .bind(mbid)
-        .fetch_optional(db)
-        .await?;
+    let known = store::artist_id_by_musicbrainz_id(db, mbid).await?;
     let id = match known {
         Some(id) => id,
         None => {
@@ -575,7 +564,7 @@ pub async fn welcome(db: &SqlitePool, account: Uuid) -> sqlx::Result<()> {
          ON CONFLICT (account_id, album_id) DO NOTHING",
     )
     .bind(account)
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(local::PROVIDER)
     .execute(db)
     .await?;
@@ -592,7 +581,7 @@ pub async fn share_albums_of(conn: &mut SqliteConnection, track: Uuid) -> sqlx::
          WHERE at.track_id = ?
          ON CONFLICT (account_id, album_id) DO NOTHING",
     )
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(track)
     .execute(conn)
     .await?;

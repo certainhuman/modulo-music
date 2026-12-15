@@ -213,8 +213,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         modulo_server::share::address::PublicAddress::load(db.clone(), config.public_url.clone())
             .await?,
     ));
-    // Shared songs' cards once played videos; those made then are let go.
-    let _ = tokio::fs::remove_dir_all(config.share_video_dir()).await;
     let transcodes = Arc::new(modulo_server::transcode::Transcodes::new(
         config.transcode_dir(),
         config.ffmpeg.clone(),

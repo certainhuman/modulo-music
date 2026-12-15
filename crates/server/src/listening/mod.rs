@@ -28,13 +28,13 @@ pub mod window;
 pub mod year;
 
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::collections::{self, ListedTrack};
+use crate::time::unix_ms;
 
 /// Whether an imported play counts, in SQL, of an `imported_play p` on an
 /// `imported_song s`, given the expression for its catalog track's length
@@ -879,16 +879,10 @@ pub(crate) fn weekday(days: i64) -> usize {
     (days + 3).rem_euclid(7) as usize
 }
 
-pub(crate) fn unix_now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
-}
-
 /// The listener's day it is now, counted from 1970, by a clock `offset_min`
 /// from UTC.
 pub(crate) fn today(offset_min: i64) -> i64 {
-    (unix_now_ms() + offset_min * MINUTE_MS).div_euclid(DAY_MS)
+    (unix_ms() + offset_min * MINUTE_MS).div_euclid(DAY_MS)
 }
 
 /// An offset from UTC a request gives, kept to what a clock can be set to.

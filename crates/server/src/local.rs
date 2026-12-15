@@ -10,7 +10,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use modulo_core::file::{AudioFile, read_audio_file};
 use serde::Serialize;
@@ -22,7 +21,9 @@ use crate::catalog::resolve::{
     AlbumDescription, TrackDescription, resolve_retagged, resolve_track,
 };
 use crate::catalog::store::{self, RenditionInput};
+use crate::locks::lock;
 use crate::storage::path_under;
+use crate::time::{ms_of, unix_secs};
 
 /// Provider key of renditions that are files in the music folder.
 pub const PROVIDER: &str = "local";
@@ -137,10 +138,7 @@ impl LocalLibrary {
     }
 
     pub fn status(&self) -> ScanStatus {
-        let last = self
-            .last
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let last = lock(&self.last);
         ScanStatus {
             running: self.running.load(Ordering::SeqCst),
             last_scan: last.report.clone(),
@@ -175,10 +173,7 @@ impl LocalLibrary {
         tracing::info!(folder = %self.root.display(), "scanning music folder");
         let result = self.run().await;
 
-        let mut last = self
-            .last
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut last = lock(&self.last);
         match &result {
             Ok(report) => {
                 tracing::info!(
@@ -207,7 +202,7 @@ impl LocalLibrary {
 
     async fn run(&self) -> Result<ScanReport, ScanError> {
         let mut report = ScanReport {
-            started_at: unix_now(),
+            started_at: unix_secs(),
             ..ScanReport::default()
         };
 
@@ -272,7 +267,7 @@ impl LocalLibrary {
         store::prune_unanchored(&mut tx).await?;
         tx.commit().await?;
 
-        report.finished_at = unix_now();
+        report.finished_at = unix_secs();
         Ok(report)
     }
 
@@ -289,7 +284,7 @@ impl LocalLibrary {
         }
         let _claim = Claim(&self.running);
         let mut report = ScanReport {
-            started_at: unix_now(),
+            started_at: unix_secs(),
             ..ScanReport::default()
         };
         let known = store::stored_files(&self.db, PROVIDER).await?;
@@ -310,7 +305,7 @@ impl LocalLibrary {
                 path: path.clone(),
                 provider_ref: provider_ref.clone(),
                 size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
-                modified_at: metadata.modified().map(unix_millis).unwrap_or(0),
+                modified_at: metadata.modified().map(ms_of).unwrap_or(0),
             };
             let previous = known.get(&file.provider_ref);
             if previous == Some(&(Some(file.size), Some(file.modified_at))) {
@@ -341,7 +336,7 @@ impl LocalLibrary {
         {
             changed.notify_one();
         }
-        report.finished_at = unix_now();
+        report.finished_at = unix_secs();
         Ok(report)
     }
 
@@ -431,10 +426,7 @@ impl LocalLibrary {
     }
 
     fn arriving(&self) -> HashSet<String> {
-        self.arriving
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        lock(&self.arriving).clone()
     }
 
     /// Moves `file` into the folder at `wanted`, a relative path with
@@ -456,17 +448,14 @@ impl LocalLibrary {
         move_into_place(file, &destination).await?;
         let metadata = tokio::fs::metadata(&destination).await?;
         arrival.size = i64::try_from(metadata.len()).unwrap_or(i64::MAX);
-        arrival.modified_at = metadata.modified().map(unix_millis).unwrap_or(0);
+        arrival.modified_at = metadata.modified().map(ms_of).unwrap_or(0);
         Ok(arrival)
     }
 
     fn claim_free_name(&self, wanted: &str) -> std::io::Result<(String, PathBuf)> {
         let (folder, name) = wanted.rsplit_once('/').unwrap_or(("", wanted));
         let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
-        let mut arriving = self
-            .arriving
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut arriving = lock(&self.arriving);
         for n in 1..100 {
             let name = match (n, extension) {
                 (1, _) => name.to_owned(),
@@ -539,11 +528,7 @@ pub struct Arrival<'a> {
 
 impl Drop for Arrival<'_> {
     fn drop(&mut self) {
-        self.library
-            .arriving
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.provider_ref);
+        lock(&self.library.arriving).remove(&self.provider_ref);
     }
 }
 
@@ -635,7 +620,7 @@ fn walk(root: &Path) -> Result<(Vec<FoundFile>, Vec<ScanFailure>), ScanError> {
                 path: entry.path().to_owned(),
                 provider_ref,
                 size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
-                modified_at: metadata.modified().map(unix_millis).unwrap_or(0),
+                modified_at: metadata.modified().map(ms_of).unwrap_or(0),
             }),
             Err(error) => failures.push(ScanFailure {
                 path: entry.path().to_string_lossy().into_owned(),
@@ -669,17 +654,6 @@ fn relative_ref(root: &Path, path: &Path) -> Option<String> {
         .map(|component| component.as_os_str().to_str())
         .collect();
     Some(parts?.join("/"))
-}
-
-fn unix_millis(time: SystemTime) -> i64 {
-    time.duration_since(UNIX_EPOCH)
-        .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
-/// The current time in Unix seconds.
-fn unix_now() -> i64 {
-    unix_millis(SystemTime::now()) / 1000
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/library_search.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
-import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/queue_view.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';

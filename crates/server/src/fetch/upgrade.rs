@@ -38,12 +38,14 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::jobs::{self, Job, UpgradeEnding, UpgradeJob};
-use super::progress::{CopyView, Live, Report, Step, Tried, unix_now};
+use super::progress::{CopyView, Live, Report, Step, Tried};
 use super::{
     Candidate, Fetcher, Lane, PAUSE_AFTER_TROUBLE, Quality, Wanted, adds_a_take, lengths_match,
 };
 use crate::catalog::store;
 use crate::catalog::{Rendition, Track};
+use crate::locks::lock;
+use crate::time::unix_secs;
 
 /// How many offers are fetched before the server gives up on a request.
 const MOST_TRIES: usize = 3;
@@ -421,18 +423,12 @@ impl Fetcher {
     }
 
     fn stop_for(&self, job: Uuid) -> Arc<Stop> {
-        let mut stops = self
-            .stops
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut stops = lock(&self.stops);
         Arc::clone(stops.entry(job).or_default())
     }
 
     fn forget_stop(&self, job: Uuid) {
-        self.stops
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&job);
+        lock(&self.stops).remove(&job);
     }
 
     /// Stops the track's upgrade if one is waiting or under way: a download
@@ -871,7 +867,7 @@ impl Fetcher {
                 .await
                 .map_err(|error| internal(&error))?;
 
-            let started = unix_now();
+            let started = unix_secs();
             self.board.set(
                 job.id,
                 Live {
@@ -918,7 +914,7 @@ impl Fetcher {
 
             self.board.change(job.id, |live| {
                 live.step = Step::Checking;
-                live.since = unix_now();
+                live.since = unix_secs();
                 live.transfer = None;
             });
             let reading = file.clone();

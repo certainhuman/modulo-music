@@ -7,7 +7,7 @@ import 'package:modulo/features/year/year.dart';
 import 'package:modulo/features/year/year_story.dart';
 import 'package:modulo/features/year/year_words.dart';
 import 'package:modulo/server/models.dart';
-import 'package:modulo/shell/adaptive_shell.dart' show desktopBreakpoint;
+import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/theme/typography.dart';

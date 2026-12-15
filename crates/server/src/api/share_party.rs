@@ -28,6 +28,7 @@ use crate::devices::{GUEST_SONGS, GuestRefused, Outgoing, SharedParty};
 use crate::share::art::Colors;
 use crate::share::page::{self, PartyContext, PartySong};
 use crate::share::{Cover, Picture};
+use crate::time::unix_us;
 
 /// How the live connection closes when the party or its link has ended:
 /// the page says so, and does not try again.
@@ -170,7 +171,7 @@ pub(super) async fn page_of(
     let songs = songs(&party);
     let (colors, has_cover) = colors(state, &party).await;
     let base = base_url(state, headers);
-    let nonce = nonce();
+    let nonce = nonce()?;
     let html = page::party_page(&PartyContext {
         base: &base,
         token,
@@ -293,7 +294,7 @@ fn clock_answer(text: &str) -> Option<String> {
     if frame.get("type").and_then(Value::as_str) != Some("clock") {
         return None;
     }
-    let now_us = crate::devices::now_us();
+    let now_us = unix_us();
     Some(
         json!({
             "type": "clock",
@@ -448,7 +449,6 @@ mod tests {
 
     fn playing(index: u64) -> SharedParty {
         SharedParty {
-            id: Uuid::nil(),
             state: Some(PlayerState {
                 queue: Some(
                     (0..10)
@@ -458,7 +458,6 @@ mod tests {
                 index,
                 ..PlayerState::default()
             }),
-            host_online: true,
             frame: String::new(),
         }
     }

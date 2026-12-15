@@ -17,10 +17,10 @@ use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use crate::auth::unix_now;
 use crate::catalog::Track;
 use crate::catalog::store;
 use crate::groups::through_a_collection;
+use crate::time::unix_secs;
 
 /// The longest name a playlist can have, in characters.
 pub const LONGEST_NAME: usize = 200;
@@ -250,7 +250,7 @@ pub async fn add_favorite(db: &SqlitePool, account: Uuid, track: Uuid) -> sqlx::
     )
     .bind(account)
     .bind(track)
-    .bind(unix_now())
+    .bind(unix_secs())
     .execute(db)
     .await?;
     Ok(true)
@@ -463,18 +463,28 @@ pub async fn create_playlist(
     name: &str,
 ) -> Result<Playlist, NameError> {
     let name = checked_name(name)?;
-    let id = Uuid::now_v7();
     let mut conn = db.acquire().await?;
+    let id = insert_playlist(&mut conn, account, name).await?;
+    Ok(summary(&mut conn, account, id)
+        .await?
+        .expect("a playlist just made is there"))
+}
+
+/// Adds an empty playlist of the account's called `name`: its ID.
+async fn insert_playlist(
+    conn: &mut SqliteConnection,
+    account: Uuid,
+    name: &str,
+) -> sqlx::Result<Uuid> {
+    let id = Uuid::now_v7();
     sqlx::query("INSERT INTO playlist (id, account_id, name, created_at) VALUES (?, ?, ?, ?)")
         .bind(id)
         .bind(account)
         .bind(name)
-        .bind(unix_now())
-        .execute(&mut *conn)
+        .bind(unix_secs())
+        .execute(conn)
         .await?;
-    Ok(summary(&mut conn, account, id)
-        .await?
-        .expect("a playlist just made is there"))
+    Ok(id)
 }
 
 /// Makes a playlist for the account named `name`, or, where it has one of
@@ -645,7 +655,7 @@ pub async fn share(
     .bind(playlist)
     .bind(with)
     .bind(can_edit)
-    .bind(unix_now())
+    .bind(unix_secs())
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -702,7 +712,7 @@ pub async fn follow(
          ON CONFLICT (playlist_id, account_id) DO NOTHING",
     )
     .bind(account)
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(playlist)
     .execute(&mut *conn)
     .await?;
@@ -722,14 +732,7 @@ pub async fn copy_playlist(
         .await?
         .ok_or(PlaylistError::NotFound)?;
     let name = checked_name(name.unwrap_or(&original.name))?;
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO playlist (id, account_id, name, created_at) VALUES (?, ?, ?, ?)")
-        .bind(id)
-        .bind(account)
-        .bind(name)
-        .bind(unix_now())
-        .execute(&mut *tx)
-        .await?;
+    let id = insert_playlist(&mut tx, account, name).await?;
     for (position, (_, track)) in entries(&mut tx, playlist).await?.into_iter().enumerate() {
         sqlx::query(
             "INSERT INTO playlist_entry (id, playlist_id, track_id, position, added_at)
@@ -739,7 +742,7 @@ pub async fn copy_playlist(
         .bind(id)
         .bind(track)
         .bind(position as i64)
-        .bind(unix_now())
+        .bind(unix_secs())
         .execute(&mut *tx)
         .await?;
     }
@@ -803,7 +806,7 @@ pub async fn add_to_playlist(
     .bind(playlist)
     .bind(track)
     .bind(playlist)
-    .bind(unix_now())
+    .bind(unix_secs())
     .execute(&mut *tx)
     .await?;
     let after = summary(&mut tx, account, playlist).await?;

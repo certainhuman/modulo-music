@@ -4,7 +4,7 @@ pub mod model;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::RwLock;
 use std::time::Duration;
 
 use reqwest::header::{RETRY_AFTER, USER_AGENT};
@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::contact::UserAgent;
+use crate::locks::{lock, read, write};
 
 use model::{
     Artist, ArtistLookup, ArtistSearch, Recording, RecordingSearch, Release, ReleaseBrowse,
@@ -409,7 +410,7 @@ impl MusicBrainz {
     /// for a while.
     pub async fn artist(&self, artist_id: Uuid) -> Result<ArtistLookup, Error> {
         let remembered = {
-            let artists = self.artists.lock().unwrap_or_else(|p| p.into_inner());
+            let artists = lock(&self.artists);
             artists
                 .get(&artist_id)
                 .filter(|(_, at)| at.elapsed() < KEEP_ARTISTS_FOR)
@@ -424,7 +425,7 @@ impl MusicBrainz {
                 &[("inc", "url-rels".to_owned())],
             )
             .await?;
-        let mut artists = self.artists.lock().unwrap_or_else(|p| p.into_inner());
+        let mut artists = lock(&self.artists);
         artists.retain(|_, (_, at)| at.elapsed() < KEEP_ARTISTS_FOR);
         if artists.len() >= KEPT_ARTISTS {
             // The one looked up longest ago makes room.
@@ -577,14 +578,6 @@ impl MusicBrainz {
         tokio::time::sleep_until(*next_slot).await;
         *next_slot = Instant::now() + self.min_interval();
     }
-}
-
-fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-    lock.read().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-    lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The wait a "busy" answer asks for, when it gives one in seconds.

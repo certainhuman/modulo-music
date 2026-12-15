@@ -13,10 +13,11 @@ use crate::auth::CurrentSession;
 use crate::catalog::{Rendition, store};
 use crate::collections::{self, ListedTrack};
 use crate::fetch::jobs::{self, UpgradeJob};
-use crate::fetch::progress::{CopyView, Step, Transfer, Tried, unix_now};
+use crate::fetch::progress::{CopyView, Step, Transfer, Tried};
 use crate::fetch::upgrade::{Choice, Offer, is_better};
 use crate::fetch::{Fetcher, Quality};
 use crate::sources::SOURCES;
+use crate::time::unix_secs;
 
 /// How long upgrades that ended stay in someone's list.
 const ENDED_LISTED_FOR: i64 = 7 * 24 * 60 * 60;
@@ -519,7 +520,7 @@ pub async fn mine(
     let jobs = jobs::upgrades_of(
         &state.db,
         session.user.id,
-        unix_now() - ENDED_LISTED_FOR,
+        unix_secs() - ENDED_LISTED_FOR,
         MOST_LISTED,
     )
     .await?;

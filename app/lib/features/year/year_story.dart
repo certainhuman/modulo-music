@@ -7,12 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/year/year.dart';
 import 'package:modulo/features/year/year_cards.dart';
 import 'package:modulo/features/year/year_pieces.dart';
-import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
-import 'package:modulo/shell/adaptive_shell.dart' show desktopBreakpoint;
 import 'package:modulo/shell/window_frame.dart';
+import 'package:modulo/system/precise_clock.dart';
+import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/theme/tokens.dart';
 
 /// Opens the look back at [year] over everything else, as the full player

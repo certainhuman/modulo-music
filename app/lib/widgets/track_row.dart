@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/devices/song_pick.dart';
 import 'package:modulo/art/art.dart';
+import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/typography.dart';
 import 'package:modulo/widgets/actions_menu.dart';
@@ -107,7 +108,7 @@ class _RevealOnRowHoverState extends State<RevealOnRowHover> {
   Widget build(BuildContext context) {
     final hovered = RowHover.of(context);
     // Narrow windows are usually touch screens, with nothing to hover.
-    final narrow = MediaQuery.sizeOf(context).width < 840;
+    final narrow = MediaQuery.sizeOf(context).width < desktopBreakpoint;
     final shown =
         widget.always || _focused || hovered == null || hovered || narrow;
     // Still there when hidden: a keyboard or screen reader can reach it.

@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::error::ApiError;
 use crate::AppState;
-use crate::auth::{CurrentSession, unix_now};
+use crate::auth::CurrentSession;
 use crate::catalog::store;
 use crate::collections::{self, Added as AddedToPlaylist, AlbumRef, Cover, ListedTrack, Playlist};
 use crate::fetch::upgrade::Offer;
@@ -26,6 +26,7 @@ use crate::fetch::ytdlp;
 use crate::library;
 use crate::links::{self, LinkError, LinkPreview, LinkTrack};
 use crate::share::{self, Kind};
+use crate::time::unix_secs;
 
 #[derive(Debug, Deserialize)]
 pub struct LinkRequest {
@@ -375,7 +376,7 @@ async fn shared_link(
     if state.devices.shared_party(&token).is_some() {
         return Err(LinkError::ShareParty);
     }
-    let Some(link) = share::find_live(&state.db, &token, unix_now()).await? else {
+    let Some(link) = share::find_live(&state.db, &token, unix_secs()).await? else {
         // A token none of this server's links has: one that ended here, or
         // another server's.
         return Err(if is_ours(state, headers, &host) {

@@ -4,10 +4,10 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/outbox.dart';
-import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/system/precise_clock.dart';
 
 /// Changes to the library made on this device lately, by catalog album ID:
 /// whether each is in it now. They count at once, before the library is

@@ -15,6 +15,8 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::auth::store::{Outcome, why_not};
+use crate::db;
+use crate::locks::{read, write};
 
 /// The key of the address in `server_setting`.
 const KEY: &str = "public_url";
@@ -89,11 +91,7 @@ impl PublicAddress {
     /// back on `environment`, which is `MODULO_PUBLIC_URL` as [`tidy`] made
     /// it.
     pub async fn load(db: SqlitePool, environment: Option<String>) -> sqlx::Result<Self> {
-        let stored: Option<String> =
-            sqlx::query_scalar("SELECT value FROM server_setting WHERE key = ?")
-                .bind(KEY)
-                .fetch_optional(&db)
-                .await?;
+        let stored = db::server_setting(&db, KEY).await?;
         Ok(Self {
             db,
             environment,
@@ -104,19 +102,13 @@ impl PublicAddress {
 
     /// The address in use, if one is set anywhere.
     pub fn get(&self) -> Option<String> {
-        self.stored
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        read(&self.stored)
             .clone()
             .or_else(|| self.environment.clone())
     }
 
     pub fn show(&self) -> AddressView {
-        let stored = self
-            .stored
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
+        let stored = read(&self.stored).clone();
         let from = match (&stored, &self.environment) {
             (Some(_), _) => Some(AddressFrom::Administration),
             (None, Some(_)) => Some(AddressFrom::Environment),
@@ -145,26 +137,14 @@ impl PublicAddress {
         };
         let _changing = self.changing.lock().await;
         let mut tx = self.db.begin().await?;
-        let changed = sqlx::query(
-            "INSERT INTO server_setting (key, value)
-             SELECT ?1, ?2
-             WHERE EXISTS (SELECT 1 FROM account WHERE id = ?3 AND is_admin AND NOT disabled)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        )
-        .bind(KEY)
-        .bind(address.as_deref().unwrap_or_default())
-        .bind(caller)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if changed == 0 {
+        let set =
+            db::set_server_setting_as(&mut tx, caller, KEY, address.as_deref().unwrap_or_default())
+                .await?;
+        if !set {
             return Err(AddressError::Refused(why_not(&mut tx, caller).await?));
         }
         tx.commit().await?;
-        *self
-            .stored
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = address;
+        *write(&self.stored) = address;
         Ok(self.show())
     }
 }

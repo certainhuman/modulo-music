@@ -19,6 +19,7 @@ import 'package:modulo/devices/devices_list.dart';
 import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/devices/playing_reporter.dart';
 import 'package:modulo/devices/playing_elsewhere.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/widgets/bits.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/features/library/favorite_button.dart';

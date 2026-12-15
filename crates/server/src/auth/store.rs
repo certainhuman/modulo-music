@@ -4,7 +4,8 @@ use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::{CurrentSession, User, unix_now};
+use super::{CurrentSession, User};
+use crate::time::unix_secs;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CreateUserError {
@@ -75,7 +76,7 @@ pub async fn create_user(
     .bind(username)
     .bind(password_hash)
     .bind(is_admin)
-    .bind(unix_now())
+    .bind(unix_secs())
     .execute(db)
     .await?;
     Ok(User {
@@ -104,7 +105,7 @@ pub async fn create_first_user(
     .bind(id)
     .bind(username)
     .bind(password_hash)
-    .bind(unix_now())
+    .bind(unix_secs())
     .execute(db)
     .await?
     .rows_affected();
@@ -288,7 +289,7 @@ pub async fn create_user_as(
     .bind(username)
     .bind(password_hash)
     .bind(is_admin)
-    .bind(unix_now())
+    .bind(unix_secs())
     .bind(caller)
     .execute(&mut *tx)
     .await?
@@ -429,7 +430,7 @@ pub async fn create_session(
     device_name: &str,
 ) -> sqlx::Result<Uuid> {
     let id = Uuid::now_v7();
-    let now = unix_now();
+    let now = unix_secs();
     sqlx::query(
         "INSERT INTO session (id, account_id, token_hash, device_name, created_at, last_used_at)
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -456,7 +457,7 @@ pub async fn start_session(
     token_hash: &[u8; 32],
     device_name: &str,
 ) -> sqlx::Result<bool> {
-    let now = unix_now();
+    let now = unix_secs();
     let started = sqlx::query(
         "INSERT INTO session (id, account_id, token_hash, device_name, created_at, last_used_at)
          SELECT ?, id, ?, ?, ?, ?
@@ -498,7 +499,7 @@ pub async fn find_session(
         return Ok(None);
     };
 
-    let now = unix_now();
+    let now = unix_secs();
     if now - last_used_at >= TOUCH_INTERVAL_SECONDS {
         sqlx::query("UPDATE session SET last_used_at = ? WHERE id = ?")
             .bind(now)

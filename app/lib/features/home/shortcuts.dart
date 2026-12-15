@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/devices/drag_drop.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/art_flight.dart';
@@ -123,7 +124,7 @@ class _ShortcutTile extends ConsumerStatefulWidget {
   const _ShortcutTile({required this.shortcut});
 
   static bool narrowIn(BuildContext context) =>
-      MediaQuery.sizeOf(context).width < 840;
+      MediaQuery.sizeOf(context).width < desktopBreakpoint;
 
   /// Lower in a narrow window.
   static double heightIn(BuildContext context) => narrowIn(context) ? 56 : 64;

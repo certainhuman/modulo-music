@@ -5,12 +5,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::{SqliteConnection, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use super::{
     Album, AlbumDetail, AlbumTrack, Artist, ArtistCredit, ArtistDetail, Page, Rendition, Track,
 };
+use crate::time::unix_ms;
 
 pub struct ArtistInput<'a> {
     pub musicbrainz_id: Uuid,
@@ -88,6 +89,17 @@ pub async fn ensure_artist(
     .bind(artist.disambiguation)
     .fetch_one(conn)
     .await
+}
+
+/// The catalog's artist with this MusicBrainz ID, if it has one.
+pub async fn artist_id_by_musicbrainz_id(
+    db: impl SqliteExecutor<'_>,
+    mbid: Uuid,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar("SELECT id FROM artist WHERE mb_artist_id = ?")
+        .bind(mbid)
+        .fetch_optional(db)
+        .await
 }
 
 pub async fn upsert_album(
@@ -951,7 +963,7 @@ pub async fn record_levels(
     .bind(frame_ms)
     .bind(bands)
     .bind(error)
-    .bind(now_ms())
+    .bind(unix_ms())
     .bind(data)
     .bind(rendition.size_bytes)
     .bind(rendition.modified_at)
@@ -1041,12 +1053,6 @@ pub async fn levels_counts(db: &SqlitePool) -> sqlx::Result<(u32, u32, u32)> {
     .await
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
-}
-
 /// How many renditions are measured, waiting to be, and unmeasurable.
 pub async fn loudness_counts(db: &SqlitePool) -> sqlx::Result<(u32, u32, u32)> {
     sqlx::query_as(
@@ -1065,13 +1071,6 @@ pub async fn loudness_counts(db: &SqlitePool) -> sqlx::Result<(u32, u32, u32)> {
 pub struct Source {
     pub provider: String,
     pub provider_ref: String,
-}
-
-/// The source of the track's best rendition, if it has any.
-pub async fn best_source(db: &SqlitePool, track_id: Uuid) -> sqlx::Result<Option<Source>> {
-    Ok(best_rendition(db, track_id)
-        .await?
-        .map(|(_, source)| source))
 }
 
 /// The track's best rendition and where its audio is, if it has any.
@@ -1392,7 +1391,7 @@ pub async fn is_saved(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
     .await
 }
 
-pub async fn album_exists(db: &SqlitePool, id: Uuid) -> sqlx::Result<bool> {
+pub async fn album_exists(db: impl SqliteExecutor<'_>, id: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM album WHERE id = ?)")
         .bind(id)
         .fetch_one(db)

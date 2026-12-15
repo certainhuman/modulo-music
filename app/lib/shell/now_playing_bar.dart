@@ -26,6 +26,7 @@ import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/shell/transport_controls.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_list.dart';
+import 'package:modulo/system/precise_clock.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/shades.dart';
 import 'package:modulo/theme/tokens.dart';

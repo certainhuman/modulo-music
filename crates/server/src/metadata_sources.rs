@@ -27,6 +27,7 @@ use crate::art::Art;
 use crate::auth::store::why_not;
 use crate::config::Config;
 use crate::contact::UserAgent;
+use crate::db;
 use crate::discover::Discovery;
 use crate::listenbrainz::{ListenBrainz, ListenBrainzApi};
 use crate::lyrics::Lyrics;
@@ -303,11 +304,7 @@ impl MetadataSources {
     }
 
     async fn stored(&self, key: &str) -> sqlx::Result<Stored> {
-        let value: Option<String> =
-            sqlx::query_scalar("SELECT value FROM server_setting WHERE key = ?")
-                .bind(format!("{ROW_PREFIX}{key}"))
-                .fetch_optional(&self.db)
-                .await?;
+        let value = db::server_setting(&self.db, &format!("{ROW_PREFIX}{key}")).await?;
         Ok(value
             .and_then(|value| serde_json::from_str(&value).ok())
             .unwrap_or_default())
@@ -434,19 +431,14 @@ impl MetadataSources {
             stored.enabled = enabled;
         }
         let mut tx = self.db.begin().await?;
-        let changed = sqlx::query(
-            "INSERT INTO server_setting (key, value)
-             SELECT ?1, ?2
-             WHERE EXISTS (SELECT 1 FROM account WHERE id = ?3 AND is_admin AND NOT disabled)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        let set = db::set_server_setting_as(
+            &mut tx,
+            caller,
+            &format!("{ROW_PREFIX}{key}"),
+            &serde_json::to_string(&stored).expect("settings serialize"),
         )
-        .bind(format!("{ROW_PREFIX}{key}"))
-        .bind(serde_json::to_string(&stored).expect("settings serialize"))
-        .bind(caller)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if changed == 0 {
+        .await?;
+        if !set {
             return Err(SettingsError::Refused(why_not(&mut tx, caller).await?));
         }
         tx.commit().await?;

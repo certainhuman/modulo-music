@@ -499,14 +499,14 @@ async fn the_clock_says_the_servers_time() {
     send(&mut pc, json!({"type": "clock", "t": 123})).await;
     let clock = receive_a(&mut pc, "clock").await;
     assert_eq!(clock["t"], 123);
-    let now = modulo_server::devices::now_ms();
+    let now = modulo_server::time::unix_ms();
     let said = clock["now"].as_i64().unwrap();
     assert!((now - said).abs() < 5000, "{said} against {now}");
     // To the microsecond too, for devices lining up their sound; the same
     // moment as `now`.
     let exact = clock["now_us"].as_i64().unwrap();
     assert_eq!(exact.div_euclid(1000), said);
-    let now = modulo_server::devices::now_us();
+    let now = modulo_server::time::unix_us();
     assert!(
         exact <= now && now - exact < 5_000_000,
         "{exact} against {now}"

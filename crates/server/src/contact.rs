@@ -18,6 +18,8 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::auth::store::{Outcome, why_not};
+use crate::db;
+use crate::locks::{read, write};
 
 /// The longest contact taken, in characters.
 pub const MAX_LENGTH: usize = 200;
@@ -64,17 +66,11 @@ impl UserAgent {
 
     /// The header to send with a request.
     pub fn header(&self) -> HeaderValue {
-        self.0
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        read(&self.0).clone()
     }
 
     fn set(&self, contact: Option<&str>) {
-        *self
-            .0
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = header_for(contact);
+        *write(&self.0) = header_for(contact);
     }
 }
 
@@ -163,11 +159,7 @@ impl Contact {
     }
 
     async fn stored(&self) -> sqlx::Result<Option<String>> {
-        let value: Option<String> =
-            sqlx::query_scalar("SELECT value FROM server_setting WHERE key = ?")
-                .bind(KEY)
-                .fetch_optional(&self.db)
-                .await?;
+        let value = db::server_setting(&self.db, KEY).await?;
         Ok(value.filter(|value| !value.is_empty()))
     }
 
@@ -217,19 +209,10 @@ impl Contact {
         let mut tx = self.db.begin().await?;
         // Cleared, it is kept empty: written all the same, so that the same
         // statement says whether the caller may.
-        let changed = sqlx::query(
-            "INSERT INTO server_setting (key, value)
-             SELECT ?1, ?2
-             WHERE EXISTS (SELECT 1 FROM account WHERE id = ?3 AND is_admin AND NOT disabled)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        )
-        .bind(KEY)
-        .bind(contact.as_deref().unwrap_or_default())
-        .bind(caller)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if changed == 0 {
+        let set =
+            db::set_server_setting_as(&mut tx, caller, KEY, contact.as_deref().unwrap_or_default())
+                .await?;
+        if !set {
             return Err(ContactError::Refused(why_not(&mut tx, caller).await?));
         }
         tx.commit().await?;

@@ -14,11 +14,11 @@ import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/wifi_only.dart';
 import 'package:modulo/playback/levels.dart';
-import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 import 'package:modulo/playback/stream_quality.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/system/precise_clock.dart';
 
 /// The most the songs kept to play next and played lately may take up on
 /// this device, in gigabytes of 1,024³ bytes: 0 for none kept, and

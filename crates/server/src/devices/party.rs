@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::{Hub, Outgoing, ago, now_ms};
+use super::{Hub, Outgoing, ago};
+use crate::time::unix_ms;
 
 /// The most accounts that may listen to one party.
 pub const MAX_LISTENING: usize = 50;
@@ -240,7 +241,7 @@ impl Hub {
                 .get(&party.host_account)
                 .and_then(|found| found.devices.get(&party.host_device))
         {
-            let now = now_ms();
+            let now = unix_ms();
             view["state"] = json!(host.state);
             view["updated_ms_ago"] = json!(host.updated_at.map(|at| ago(now, at)));
         }
@@ -279,7 +280,7 @@ impl Hub {
             .get(&party.host_account)
             .and_then(|found| found.devices.get(&party.host_device));
         let state = host.and_then(|device| device.state.as_ref());
-        let now = now_ms();
+        let now = unix_ms();
         let index = usize::try_from(state.map_or(0, |state| state.index)).unwrap_or(0);
         let tracks: Vec<Value> = state
             .and_then(|state| state.queue.as_ref())

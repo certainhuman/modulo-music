@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use modulo_core::levels::Levels;
 
+use crate::locks::lock;
 use crate::stream::Found;
 
 /// How many songs' levels are kept: about 12 MB.
@@ -121,17 +122,12 @@ impl SourceLevels {
     }
 
     fn tick(&self) -> u64 {
-        let mut clock = self
-            .clock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut clock = lock(&self.clock);
         *clock += 1;
         *clock
     }
 
     fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Entry, u64)>> {
-        self.entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.entries)
     }
 }

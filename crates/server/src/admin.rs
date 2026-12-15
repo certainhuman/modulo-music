@@ -21,9 +21,9 @@ use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use crate::auth::unix_now;
 use crate::fetch::Lane;
 use crate::fetch::ytdlp::{Program, RunError, Runner};
+use crate::time::unix_secs;
 
 /// How long what the programs said of themselves stands before they are run
 /// again.
@@ -220,7 +220,7 @@ impl Overview {
         let tools = Tools {
             ytdlp,
             ffmpeg,
-            checked_at: unix_now(),
+            checked_at: unix_secs(),
         };
         *kept = Some((Instant::now(), tools.clone()));
         tools

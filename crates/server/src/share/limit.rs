@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use crate::locks::lock;
+
 /// Requests an address may make at once, and how many come back a second.
 const REQUESTS: Allowance = Allowance {
     burst: 300.0,
@@ -85,7 +87,7 @@ impl ShareLimiter {
     /// that opened nothing, says how long until it may.
     pub fn may_try(&self, address: IpAddr) -> Result<(), Duration> {
         let now = Instant::now();
-        let buckets = self.lock();
+        let buckets = lock(&self.buckets);
         match buckets.get(&(address, Pool::Misses)) {
             Some(bucket) => wait_for(bucket.refilled(MISSES, now), MISSES),
             None => Ok(()),
@@ -100,7 +102,7 @@ impl ShareLimiter {
     fn take(&self, address: IpAddr, pool: Pool) -> Result<(), Duration> {
         let allowance = pool.allowance();
         let now = Instant::now();
-        let mut buckets = self.lock();
+        let mut buckets = lock(&self.buckets);
         if buckets.len() >= MOST_ADDRESSES && !buckets.contains_key(&(address, pool)) {
             buckets.retain(|(_, pool), bucket| {
                 bucket.refilled(pool.allowance(), now) < pool.allowance().burst
@@ -124,12 +126,6 @@ impl ShareLimiter {
             at: now,
         };
         Ok(())
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(IpAddr, Pool), Bucket>> {
-        self.buckets
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 

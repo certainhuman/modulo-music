@@ -1,3 +1,5 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 /// The time now, to the microsecond, where the system's clock says it only
 /// in steps: Windows gives Dart its time a millisecond at a time, too
 /// coarse for devices lining up their sound. A stopwatch carries it on
@@ -5,6 +7,9 @@
 /// may be set meanwhile.
 DateTime preciseNow() =>
     DateTime.fromMicrosecondsSinceEpoch(PreciseClock.micros());
+
+/// The time now, to the microsecond (see [preciseNow]). Replaced in tests.
+final clockProvider = Provider<DateTime Function()>((ref) => preciseNow);
 
 /// See [preciseNow].
 abstract final class PreciseClock {

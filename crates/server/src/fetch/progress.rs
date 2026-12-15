@@ -7,13 +7,15 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::Quality;
+use crate::locks::lock;
+use crate::time::unix_secs;
 
 /// Where a source says a download stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,7 +135,7 @@ impl Patience {
     /// When it runs out, in Unix seconds, unless more arrives first.
     pub fn gives_up_at(&self) -> i64 {
         let left = self.limit.saturating_sub(self.since.elapsed());
-        unix_now().saturating_add(i64::try_from(left.as_secs()).unwrap_or(i64::MAX))
+        unix_secs().saturating_add(i64::try_from(left.as_secs()).unwrap_or(i64::MAX))
     }
 }
 
@@ -190,7 +192,7 @@ impl Live {
     pub fn searching() -> Self {
         Self {
             step: Step::Searching,
-            since: unix_now(),
+            since: unix_secs(),
             copy: None,
             try_number: 0,
             tries_planned: 0,
@@ -201,48 +203,35 @@ impl Live {
     }
 }
 
-pub(crate) fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
 /// Where each upgrade under way has got to, by request.
 #[derive(Debug, Default)]
 pub struct Board(Mutex<HashMap<Uuid, Live>>);
 
 impl Board {
     pub fn get(&self, job: Uuid) -> Option<Live> {
-        self.lock().get(&job).cloned()
+        lock(&self.0).get(&job).cloned()
     }
 
     pub fn set(&self, job: Uuid, live: Live) {
-        self.lock().insert(job, live);
+        lock(&self.0).insert(job, live);
     }
 
     pub fn change(&self, job: Uuid, change: impl FnOnce(&mut Live)) {
-        if let Some(live) = self.lock().get_mut(&job) {
+        if let Some(live) = lock(&self.0).get_mut(&job) {
             change(live);
         }
     }
 
     pub fn remove(&self, job: Uuid) -> Option<Live> {
-        self.lock().remove(&job)
+        lock(&self.0).remove(&job)
     }
 
     /// Which requests are being searched for now.
     pub fn searching(&self) -> Vec<Uuid> {
-        self.lock()
+        lock(&self.0)
             .iter()
             .filter(|(_, live)| live.step == Step::Searching)
             .map(|(job, _)| *job)
             .collect()
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Live>> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }

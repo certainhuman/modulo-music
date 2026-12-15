@@ -22,6 +22,7 @@ use crate::collections::{self, ListedTrack};
 use crate::fetch::youtube_music::{Direct, DirectError, ListKind, Release};
 use crate::fetch::ytdlp::is_video_id;
 use crate::library;
+use crate::locks::lock;
 use crate::musicbrainz::model::{ArtistLookup, ReleaseGroup};
 use crate::musicbrainz::{self, MusicBrainz};
 use crate::names;
@@ -169,7 +170,7 @@ impl ArtistPages {
             .release_groups_by_artist(mbid, MOST_RELEASES)
             .await?;
         let kept = Kept { artist, releases };
-        let mut all = self.kept.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = lock(&self.kept);
         all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
         all.insert(mbid, (kept.clone(), Instant::now()));
         Ok(kept)
@@ -187,11 +188,7 @@ impl ArtistPages {
 
         let ids: Vec<Uuid> = kept.releases.iter().map(|release| release.id).collect();
         let in_catalog = store::albums_by_musicbrainz_id(db, &ids).await?;
-        let catalog_id: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM artist WHERE mb_artist_id = ?")
-                .bind(mbid)
-                .fetch_optional(db)
-                .await?;
+        let catalog_id = store::artist_id_by_musicbrainz_id(db, mbid).await?;
         let popular = match catalog_id {
             Some(id) => popular(db, id).await?,
             None => Vec::new(),
@@ -243,7 +240,7 @@ impl ArtistPages {
     }
 
     fn kept(&self, mbid: Uuid) -> Option<Kept> {
-        let all = self.kept.lock().unwrap_or_else(|p| p.into_inner());
+        let all = lock(&self.kept);
         all.get(&mbid)
             .filter(|(_, at)| at.elapsed() < KEEP_FOR)
             .map(|(kept, _)| kept.clone())
@@ -347,20 +344,14 @@ impl ArtistPages {
             return Ok(found);
         }
         let found = on_youtube_music(db, direct, artist, name).await?;
-        let mut all = self
-            .on_youtube_music
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut all = lock(&self.on_youtube_music);
         all.retain(|_, (_, at)| at.elapsed() < KEEP_FOR);
         all.insert(artist, (found.clone(), Instant::now()));
         Ok(found)
     }
 
     fn kept_on_youtube_music(&self, artist: Uuid) -> Option<OnYoutubeMusic> {
-        let all = self
-            .on_youtube_music
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let all = lock(&self.on_youtube_music);
         all.get(&artist)
             .filter(|(_, at)| at.elapsed() < KEEP_FOR)
             .map(|(found, _)| found.clone())

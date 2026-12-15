@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::catalog::import::{self, ImportError};
 use crate::catalog::store;
 use crate::fetch::Wanted;
+use crate::locks::lock;
 use crate::musicbrainz::MusicBrainz;
 use crate::musicbrainz::model::{Credit, Recording, Release, credits, display_credit};
 use crate::stream::{StreamKey, StreamResolver};
@@ -81,15 +82,9 @@ impl ListenCache {
         Self::default()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Kept> {
-        self.kept
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// Keeps recordings a search or album list found, newest kept longest.
     pub fn remember<'a>(&self, recordings: impl IntoIterator<Item = &'a Recording>) {
-        let mut kept = self.lock();
+        let mut kept = lock(&self.kept);
         for recording in recordings {
             if kept
                 .recordings
@@ -107,7 +102,7 @@ impl ListenCache {
     }
 
     pub fn recording(&self, id: Uuid) -> Option<Recording> {
-        self.lock().recordings.get(&id).cloned()
+        lock(&self.kept).recordings.get(&id).cloned()
     }
 
     /// The edition of an album that adding it brings in: kept, or asked of
@@ -118,14 +113,14 @@ impl ListenCache {
         musicbrainz: &MusicBrainz,
         release_group: Uuid,
     ) -> Result<Release, ImportError> {
-        if let Some((release, at)) = self.lock().albums.get(&release_group)
+        if let Some((release, at)) = lock(&self.kept).albums.get(&release_group)
             && at.elapsed() < KEEP_ALBUMS_FOR
         {
             return Ok(release.clone());
         }
         let release = import::chosen_release(musicbrainz, release_group).await?;
         self.remember(&import::recordings_of(&release));
-        let mut kept = self.lock();
+        let mut kept = lock(&self.kept);
         kept.albums
             .retain(|_, (_, at)| at.elapsed() < KEEP_ALBUMS_FOR);
         kept.albums

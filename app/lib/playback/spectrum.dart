@@ -103,16 +103,15 @@ class Spectrum {
       heights: heights,
       // Its frames each look 46 ms either side of their middle, so a hit
       // is partly in the frame before it too. Shown from near the frame's
-      // start, a bar is half way up as the hit sounds (measured: it starts
-      // 15 ms before, and is up 26 ms after); any later and it trails the
-      // sound, which looks worse than leading it.
+      // start, a bar is half way up as the hit sounds; any later and it
+      // trails the sound, which looks worse than leading it.
       shownAfterMs: levels.frameMs * 0.1,
     );
   }
 
-  /// How many decibels fill the height, in each kind of levels. Measured
-  /// on a dozen songs: over 30 dB of the richer kind a bar sits a little
-  /// under half way up, and reaches four fifths in the loudest tenth.
+  /// How many decibels fill the height, in each kind of levels: over 30 dB
+  /// of the richer kind, a bar sits a little under half way up, and reaches
+  /// four fifths in a song's loudest tenth.
   static const _richRange = 30.0;
   static const _scaledRange = 26.0;
 

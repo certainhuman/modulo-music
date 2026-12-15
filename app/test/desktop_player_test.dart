@@ -19,6 +19,7 @@ import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/desktop_player.dart';
 import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/shell/visualizer.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';

@@ -23,9 +23,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use crate::auth::unix_now;
 use crate::catalog::{Album, store};
 use crate::collections::{self, Cover, Playlist};
+use crate::time::unix_secs;
 
 /// The longest name a collection can have, in characters.
 pub const LONGEST_NAME: usize = 200;
@@ -560,7 +560,7 @@ pub async fn create(db: &SqlitePool, account: Uuid, name: &str) -> Result<Group,
         .bind(id)
         .bind(account)
         .bind(name)
-        .bind(unix_now())
+        .bind(unix_secs())
         .execute(db)
         .await
         .map_err(NameError::from)?;
@@ -630,12 +630,7 @@ pub async fn add(
     allowed(&mut tx, account, group, Need::Change).await?;
     let (album, playlist) = match what {
         What::Album(album) => {
-            let known: bool =
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM album WHERE id = ?)")
-                    .bind(album)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            if !known {
+            if !store::album_exists(&mut *tx, album).await? {
                 return Err(GroupError::NoSuchAlbum);
             }
             (Some(album), None)
@@ -679,7 +674,7 @@ pub async fn add(
             .bind(album)
             .bind(playlist)
             .bind(account)
-            .bind(unix_now())
+            .bind(unix_secs())
             .execute(&mut *tx)
             .await?;
             id
@@ -806,7 +801,7 @@ pub async fn share(
     .bind(group)
     .bind(with)
     .bind(level.stored())
-    .bind(unix_now())
+    .bind(unix_secs())
     .execute(&mut *conn)
     .await?;
     Ok(())

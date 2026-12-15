@@ -11,8 +11,8 @@
 //! being tried for everything.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use reqwest::header::USER_AGENT;
 use reqwest::{StatusCode, Url};
@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 
 use super::ytdlp::{expiry, is_video_id};
 use super::{Candidate, StreamTarget, Wanted};
+use crate::locks::lock;
+use crate::time::unix_secs;
 
 /// YouTube Music's web client, as yt-dlp describes it.
 const MUSIC_CLIENT: &str = "WEB_REMIX";
@@ -132,12 +134,6 @@ impl Default for Direct {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Direct {
@@ -1176,7 +1172,7 @@ fn audio_in(answer: &Value) -> Result<StreamTarget, DirectError> {
             .as_str()?
             .parse()
             .ok()?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+        let now = unix_secs();
         Some(now + seconds)
     });
     Ok(StreamTarget {

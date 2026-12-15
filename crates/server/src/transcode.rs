@@ -14,6 +14,7 @@
 //! experimental and poor at these bitrates. Without one, songs are sent as
 //! they are, whatever is asked.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -24,6 +25,7 @@ use tokio::sync::{OnceCell, Semaphore, watch};
 use uuid::Uuid;
 
 use crate::catalog::Rendition;
+use crate::locks::lock;
 
 /// The bitrates songs are converted to, highest first: what the app calls
 /// High and Low.
@@ -95,12 +97,6 @@ pub struct Transcodes {
     /// file from another by it.
     sent: Mutex<HashMap<Key, SystemTime>>,
     wait: Duration,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Transcodes {
@@ -350,7 +346,7 @@ impl Transcodes {
             }
         }
         // Most lately sent first, keeping what fits.
-        kept.sort_by(|a, b| b.2.cmp(&a.2));
+        kept.sort_by_key(|&(_, _, last)| Reverse(last));
         let mut total = 0u64;
         for (path, size, _) in kept {
             total += size;

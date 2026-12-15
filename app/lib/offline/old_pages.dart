@@ -6,7 +6,7 @@ import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/song_cache.dart';
-import 'package:modulo/playback/playback_controller.dart' show clockProvider;
+import 'package:modulo/system/precise_clock.dart';
 
 /// How long the copy of a page looked at but not saved stays on the
 /// device. Online, every page is asked for again when it opens, so the

@@ -279,9 +279,6 @@ class PlaybackState {
   );
 }
 
-/// The time now, to the microsecond (see [preciseNow]). Replaced in tests.
-final clockProvider = Provider<DateTime Function()>((ref) => preciseNow);
-
 final playbackEngineProvider = Provider<PlaybackEngine>((ref) {
   final engine = MediaKitEngine(
     quality: ref.read(qualityPolicyProvider),

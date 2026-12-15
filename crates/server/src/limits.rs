@@ -13,6 +13,8 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::auth::store::{Outcome, why_not};
+use crate::db;
+use crate::locks::{read, write};
 
 /// How many plays in [`POPULAR_WITHIN`] make a song often played, keeping
 /// its streamed audio for [`Settings::popular_keep_days`].
@@ -153,10 +155,7 @@ impl Limits {
     }
 
     pub fn get(&self) -> Settings {
-        *self
-            .current
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        *read(&self.current)
     }
 
     /// Sets the limits as `caller` asks. The statements that write check
@@ -172,27 +171,12 @@ impl Limits {
             settings.picture_budget_gb,
         ];
         for (key, value) in KEYS.into_iter().zip(values) {
-            let changed = sqlx::query(
-                "INSERT INTO server_setting (key, value)
-                 SELECT ?1, ?2
-                 WHERE EXISTS (SELECT 1 FROM account WHERE id = ?3 AND is_admin AND NOT disabled)
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            )
-            .bind(key)
-            .bind(value.to_string())
-            .bind(caller)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            if changed == 0 {
+            if !db::set_server_setting_as(&mut tx, caller, key, &value.to_string()).await? {
                 return Err(LimitsError::Refused(why_not(&mut tx, caller).await?));
             }
         }
         tx.commit().await?;
-        *self
-            .current
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        *write(&self.current) = settings;
         tracing::info!(?settings, "the limits on what is cached changed");
         Ok(settings)
     }

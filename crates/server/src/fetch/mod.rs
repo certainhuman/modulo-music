@@ -13,11 +13,11 @@
 //! what order, is up to the administrator and can change while the server
 //! runs.
 
-pub mod downloaded;
+pub(crate) mod downloaded;
 pub mod jobs;
 pub mod progress;
 pub mod prowlarr;
-pub mod qbittorrent;
+pub(crate) mod qbittorrent;
 pub mod slskd;
 pub mod torrent;
 pub mod upgrade;
@@ -37,6 +37,7 @@ use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use crate::locks::{read, write};
 use crate::names;
 
 use crate::catalog::store::{self, RenditionInput};
@@ -530,10 +531,7 @@ impl Fetcher {
     /// request already being worked on finishes with the sources it began
     /// with.
     pub fn set_sources(&self, sources: Vec<Arc<dyn Source>>) {
-        *self
-            .sources
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = sources;
+        *write(&self.sources) = sources;
         self.wake.notify_one();
         self.wake_upgrade.notify_one();
         self.wake_downloads.notify_one();
@@ -541,9 +539,7 @@ impl Fetcher {
 
     /// The enabled sources that work in `lane`, in order.
     pub fn sources_in(&self, lane: Lane) -> Vec<Arc<dyn Source>> {
-        self.sources
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        read(&self.sources)
             .iter()
             .filter(|source| source.lane() == lane)
             .cloned()

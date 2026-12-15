@@ -18,6 +18,7 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_follow.dart';
+import 'package:modulo/system/precise_clock.dart';
 
 export 'package:modulo/devices/devices_channel.dart' show thisPlatform;
 export 'package:modulo/devices/devices_state.dart';

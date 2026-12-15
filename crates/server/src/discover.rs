@@ -10,15 +10,18 @@
 //! little at a time as MusicBrainz asks, and kept for a week.
 
 use std::collections::HashSet;
-use std::sync::{Arc, PoisonError, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use serde::Serialize;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
+use crate::catalog::store;
 use crate::listenbrainz::ListenBrainz;
+use crate::locks::{read, write};
 use crate::musicbrainz::MusicBrainz;
+use crate::time::{since_epoch, unix_ms, unix_secs};
 
 /// How long what was fetched is trusted before it is fetched again.
 const KEEP_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -51,16 +54,6 @@ const RELEASES_KEPT_FOR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 const NEW_FOR: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// The most of an artist's releases looked at.
 const MOST_RELEASES: u32 = 300;
-
-fn now() -> Duration {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-}
-
-fn unix_seconds() -> i64 {
-    now().as_secs() as i64
-}
 
 /// An album to suggest: from the catalog, or from MusicBrainz to be added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -128,7 +121,7 @@ struct Seed {
 /// The artists `account` listens to most, by recent plays and favorites.
 /// With no account, everyone's.
 async fn seeds(db: &SqlitePool, account: Option<Uuid>, limit: u32) -> sqlx::Result<Vec<Seed>> {
-    let now_ms = now().as_millis() as i64;
+    let now_ms = unix_ms();
     let since = now_ms - PLAYS_SINCE.as_millis() as i64;
     sqlx::query_as(
         "WITH heard AS (
@@ -200,8 +193,7 @@ async fn catalog_albums(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<Vec<Sugge
 }
 
 fn year(date: Option<&str>) -> Option<String> {
-    date.filter(|date| date.len() >= 4)
-        .map(|date| date[..4].to_owned())
+    date.and_then(|date| date.get(..4)).map(str::to_owned)
 }
 
 /// Albums by `artists` that `account` has not played any of.
@@ -238,7 +230,7 @@ async fn more_from(
 
 /// Albums other people here have played lately and `account` has not.
 async fn others_playing(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Suggestion>> {
-    let since = (now() - OTHERS_SINCE).as_millis() as i64;
+    let since = unix_ms() - OTHERS_SINCE.as_millis() as i64;
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT at.album_id
          FROM play p JOIN album_track at ON at.track_id = p.track_id
@@ -334,7 +326,7 @@ async fn jump_back_in(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Sugges
 
 /// The date, as MusicBrainz writes them, from which a release is new.
 fn new_since() -> String {
-    date_of(now().saturating_sub(NEW_FOR))
+    date_of(since_epoch().saturating_sub(NEW_FOR))
 }
 
 /// `YYYY-MM-DD` of a time since the Unix epoch, in UTC.
@@ -445,11 +437,7 @@ async fn artists_to_try(
     scores.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
     let mut artists = Vec::new();
     for (musicbrainz_id, name, _) in scores.into_iter().take(SECTION_SIZE) {
-        let catalog_id: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM artist WHERE mb_artist_id = ?")
-                .bind(musicbrainz_id)
-                .fetch_optional(db)
-                .await?;
+        let catalog_id = store::artist_id_by_musicbrainz_id(db, musicbrainz_id).await?;
         artists.push(ArtistSuggestion {
             musicbrainz_id,
             name,
@@ -539,17 +527,11 @@ impl Discovery {
     /// Asks `listenbrainz` for similar artists from the next round on, or,
     /// with `None`, nobody.
     pub fn set_listenbrainz(&self, listenbrainz: Option<ListenBrainz>) {
-        *self
-            .listenbrainz
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = listenbrainz.map(Arc::new);
+        *write(&self.listenbrainz) = listenbrainz.map(Arc::new);
     }
 
     fn listenbrainz(&self) -> Option<Arc<ListenBrainz>> {
-        self.listenbrainz
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        read(&self.listenbrainz).clone()
     }
 
     pub fn start(self: Arc<Self>) {
@@ -575,7 +557,7 @@ impl Discovery {
         .bind(artist)
         .fetch_optional(&self.db)
         .await?;
-        Ok(fetched.is_none_or(|at| unix_seconds() - at > KEEP_FOR.as_secs() as i64))
+        Ok(fetched.is_none_or(|at| unix_secs() - at > KEEP_FOR.as_secs() as i64))
     }
 
     async fn note(&self, kind: &str, artist: Uuid, error: Option<String>) -> sqlx::Result<()> {
@@ -586,7 +568,7 @@ impl Discovery {
         )
         .bind(kind)
         .bind(artist)
-        .bind(unix_seconds())
+        .bind(unix_secs())
         .bind(error)
         .execute(&self.db)
         .await?;
@@ -668,7 +650,7 @@ impl Discovery {
                AND (f.fetched_at IS NULL OR f.fetched_at < ?)
              ORDER BY f.fetched_at",
         )
-        .bind(unix_seconds() - RELEASES_EVERY.as_secs() as i64)
+        .bind(unix_secs() - RELEASES_EVERY.as_secs() as i64)
         .fetch_all(&self.db)
         .await?;
         for artist in followed {
@@ -682,7 +664,7 @@ impl Discovery {
                 .await;
             let error = match fetched {
                 Ok(releases) => {
-                    let since = date_of(now().saturating_sub(RELEASES_KEPT_FOR));
+                    let since = date_of(since_epoch().saturating_sub(RELEASES_KEPT_FOR));
                     let mut tx = self.db.begin().await?;
                     sqlx::query("DELETE FROM artist_release WHERE artist_mbid = ?")
                         .bind(artist)
@@ -723,7 +705,7 @@ impl Discovery {
                      fetched_at = excluded.fetched_at, error = excluded.error",
             )
             .bind(artist)
-            .bind(unix_seconds())
+            .bind(unix_secs())
             .bind(error)
             .execute(&self.db)
             .await?;

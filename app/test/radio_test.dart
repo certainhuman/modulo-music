@@ -12,6 +12,7 @@ import 'package:modulo/playback/radio.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/widgets/track_row.dart';
 
 import 'support/app_harness.dart';

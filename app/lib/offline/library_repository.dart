@@ -7,11 +7,11 @@ import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/offline_store.dart';
 import 'package:modulo/offline/outbox.dart';
-import 'package:modulo/playback/playback_controller.dart' show clockProvider;
 import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/system/precise_clock.dart';
 
 /// The library, from the server when it can be reached and from the copy
 /// saved on this device when it cannot.

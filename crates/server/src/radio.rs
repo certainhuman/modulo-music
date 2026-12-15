@@ -16,8 +16,8 @@
 //! its own when it starts to play, as songs from a search do.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -28,10 +28,12 @@ use crate::catalog::store;
 use crate::collections::{self, ListedTrack};
 use crate::listen::{self, Upcoming};
 use crate::listenbrainz::{ListenBrainzApi, Mode, RadioRecording, RecordingMetadata};
+use crate::locks::{lock, read, write};
 use crate::musicbrainz::model::{
     Artist, ArtistCredit, Recording, RecordingRelease, RecordingReleaseGroup,
 };
 use crate::stream::StreamKey;
+use crate::time::unix_ms;
 
 /// Various Artists and [unknown]: credited on compilations and orphans,
 /// and like nothing in particular.
@@ -183,14 +185,11 @@ impl Radio {
 
     /// Asks `api` from now on, or, with `None`, draws on the library alone.
     pub fn set_api(&self, api: Option<ListenBrainzApi>) {
-        *self.api.write().unwrap_or_else(PoisonError::into_inner) = api.map(Arc::new);
+        *write(&self.api) = api.map(Arc::new);
     }
 
     fn api(&self) -> Option<Arc<ListenBrainzApi>> {
-        self.api
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        read(&self.api).clone()
     }
 
     /// Asks ListenBrainz anew once an answer is `fresh_for` old: for tests.
@@ -201,7 +200,7 @@ impl Radio {
 
     /// What ListenBrainz said within `within`.
     fn kept(&self, key: (Uuid, Reach), within: Duration) -> Option<Vec<RadioRecording>> {
-        let answers = self.answers.lock().unwrap_or_else(|p| p.into_inner());
+        let answers = lock(&self.answers);
         answers
             .get(&key)
             .filter(|(_, at)| at.elapsed() < within)
@@ -209,7 +208,7 @@ impl Radio {
     }
 
     fn keep(&self, key: (Uuid, Reach), songs: &[RadioRecording]) {
-        let mut answers = self.answers.lock().unwrap_or_else(|p| p.into_inner());
+        let mut answers = lock(&self.answers);
         if answers.len() >= KEPT_ANSWERS {
             let oldest = answers
                 .iter()
@@ -904,7 +903,7 @@ fn round_robin<T, K>(lists: &[(Uuid, Vec<T>)], key: impl Fn(&T) -> K) -> Vec<K> 
 
 /// Tracks the account played in the last few hours, and their recordings.
 async fn played_lately(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Uuid>> {
-    let since = now_ms() - NOT_AGAIN_WITHIN_MS;
+    let since = unix_ms() - NOT_AGAIN_WITHIN_MS;
     let rows: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "SELECT DISTINCT p.track_id, t.mb_recording_id FROM play p
          JOIN track t ON t.id = p.track_id
@@ -1082,14 +1081,6 @@ async fn library_songs(
         .collect())
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
-        })
-}
-
 /// Shuffles cheaply, seeded from the system's randomness, so each batch of
 /// a station comes out differently.
 struct Shuffler(u64);
@@ -1098,7 +1089,7 @@ impl Shuffler {
     fn new() -> Self {
         let mut seed = [0u8; 8];
         if getrandom::fill(&mut seed).is_err() {
-            seed = now_ms().to_le_bytes();
+            seed = unix_ms().to_le_bytes();
         }
         Self(u64::from_le_bytes(seed) | 1)
     }

@@ -13,10 +13,10 @@
 //! how often anyone may ask in [`limit`].
 
 pub mod address;
-pub mod art;
-pub mod download;
-pub mod limit;
-pub mod page;
+pub(crate) mod art;
+pub(crate) mod download;
+pub(crate) mod limit;
+pub(crate) mod page;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -30,6 +30,7 @@ use uuid::Uuid;
 use crate::auth::User;
 use crate::catalog::{ArtistCredit, store};
 use crate::collections;
+use crate::locks::lock;
 
 /// What serving share links keeps between requests.
 pub struct Shares {
@@ -39,8 +40,10 @@ pub struct Shares {
     /// Shared songs converted for download.
     pub downloads: download::Downloads,
     /// Covers lately made into JPEGs, by cover and size.
-    pictures: Mutex<HashMap<(Cover, Picture), Arc<Vec<u8>>>>,
+    pictures: Mutex<Pictures>,
 }
+
+type Pictures = HashMap<(Cover, Picture), Arc<Vec<u8>>>;
 
 /// How large a cover is made into a JPEG.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,7 +106,7 @@ impl Shares {
         size: Picture,
     ) -> Option<Arc<Vec<u8>>> {
         let key = (cover.clone(), size);
-        if let Some(bytes) = self.lock_pictures().get(&key) {
+        if let Some(bytes) = lock(&self.pictures).get(&key) {
             return Some(Arc::clone(bytes));
         }
         let image = art::load(art, cover, size.art()).await?;
@@ -113,7 +116,7 @@ impl Shares {
                 .await
                 .ok()?,
         );
-        let mut pictures = self.lock_pictures();
+        let mut pictures = lock(&self.pictures);
         if pictures.len() >= MOST_PICTURES {
             pictures.clear();
         }
@@ -135,12 +138,6 @@ impl Shares {
         };
         self.colors.put(cover.clone(), colors.clone());
         colors
-    }
-
-    fn lock_pictures(&self) -> std::sync::MutexGuard<'_, HashMap<(Cover, Picture), Arc<Vec<u8>>>> {
-        self.pictures
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -417,7 +414,7 @@ pub async fn opened(db: &SqlitePool, id: Uuid, now: i64) -> sqlx::Result<()> {
 /// The links that work as of `now`: `owner`'s, or everyone's for `None`,
 /// newest first, with whose each is when they are everyone's.
 pub async fn list(db: &SqlitePool, owner: Option<Uuid>, now: i64) -> sqlx::Result<Vec<LinkView>> {
-    let rows: Vec<(
+    type Row = (
         Uuid,
         Uuid,
         Option<Uuid>,
@@ -428,7 +425,8 @@ pub async fn list(db: &SqlitePool, owner: Option<Uuid>, now: i64) -> sqlx::Resul
         i64,
         Option<i64>,
         String,
-    )> = sqlx::query_as(concat!(
+    );
+    let rows: Vec<Row> = sqlx::query_as(concat!(
         "SELECT l.id, l.account_id, l.track_id, l.album_id, l.playlist_id, l.created_at,
                     l.expires_at, l.opened_count, l.last_opened_at, a.username
              FROM share_link l JOIN account a ON a.id = l.account_id

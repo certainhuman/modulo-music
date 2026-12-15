@@ -228,8 +228,6 @@ pub struct LifeSpan {
     pub begin: Option<String>,
     #[serde(default, deserialize_with = "empty_as_none")]
     pub end: Option<String>,
-    #[serde(default)]
-    pub ended: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

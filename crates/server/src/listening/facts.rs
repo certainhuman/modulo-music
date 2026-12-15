@@ -158,14 +158,8 @@ pub async fn album(
     .bind(album)
     .fetch_all(db)
     .await?;
-    if order.is_empty() {
-        let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM album WHERE id = ?)")
-            .bind(album)
-            .fetch_one(db)
-            .await?;
-        if !known {
-            return Ok(None);
-        }
+    if order.is_empty() && !store::album_exists(db, album).await? {
+        return Ok(None);
     }
     let counts = per_track(db, account, Of::Album(album)).await?;
     let mut seen = std::collections::HashSet::new();

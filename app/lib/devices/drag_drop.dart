@@ -876,32 +876,6 @@ Future<List<QueueItem>?> _itemsOf(
   }
 }
 
-/// Puts [playable] at [index] in [device]'s queue.
-Future<void> dropIntoQueue(
-  ProviderReader read,
-  Playable playable,
-  RoomDevice device,
-  int index,
-) async {
-  final items = await _itemsOf(read, playable, queue: true);
-  if (items == null) return;
-  if (device.here) {
-    await read(localPlayerProvider.notifier)
-        .enqueue(items, next: false, at: index, fromElsewhere: true);
-  } else {
-    read(deviceCommandsProvider).command(device.device!, 'enqueue', {
-      'items': [for (final item in items) queueItemToJson(item)],
-      'at': index,
-    });
-  }
-  sayDropped(
-    read,
-    device.here
-        ? 'Put ${playable.named} in the queue'
-        : 'Put ${playable.named} in ${device.name}\'s queue',
-  );
-}
-
 /// Puts [playable] at [index] in the player's queue: this device's, or
 /// that of the one it controls.
 Future<void> dropIntoPlayerQueue(

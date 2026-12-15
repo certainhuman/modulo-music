@@ -1291,7 +1291,7 @@ mod tests {
             .iter()
             .filter(|part| part["accessory"]["type"] == 2)
             .count();
-        assert!(rows >= 1 && rows <= MOST_CARD_ROWS);
+        assert!((1..=MOST_CARD_ROWS).contains(&rows));
         let more = parts
             .iter()
             .find_map(|part| {

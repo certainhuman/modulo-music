@@ -16,7 +16,6 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::matching::{self, Named, Rule};
-use crate::auth::unix_now;
 use crate::catalog::import::{self, ImportError};
 use crate::catalog::store;
 use crate::collections::{self, NameError};
@@ -26,6 +25,7 @@ use crate::links::{self, LinkError, LinkPreview, LinkTrack, Links};
 use crate::musicbrainz::model::Recording;
 use crate::musicbrainz::{self, MusicBrainz};
 use crate::names;
+use crate::time::unix_secs;
 
 /// How long the work rests after it could not go on, as when MusicBrainz
 /// cannot be reached.
@@ -185,7 +185,7 @@ impl Importer {
             "UPDATE account_import SET state = 'matching'
              WHERE state = 'receiving' AND created_at < ?",
         )
-        .bind(unix_now() - STALE_AFTER)
+        .bind(unix_secs() - STALE_AFTER)
         .execute(&self.db)
         .await?;
         while let Some((song, listed)) = self.next_song().await? {
@@ -323,7 +323,7 @@ impl Importer {
         .bind(found.artist)
         .bind(found.track.is_some() || found.recording.is_some())
         .bind(listed)
-        .bind(unix_now())
+        .bind(unix_secs())
         .bind(found.title)
         .bind(found.by)
         .bind(song.id)
@@ -552,7 +552,7 @@ impl Importer {
                 _ => {}
             }
             sqlx::query("UPDATE imported_list SET made_at = ? WHERE id = ?")
-                .bind(unix_now())
+                .bind(unix_secs())
                 .bind(list)
                 .execute(&self.db)
                 .await?;
@@ -699,7 +699,7 @@ impl Importer {
         .bind(playlist)
         .fetch_one(&mut *tx)
         .await?;
-        let now = unix_now();
+        let now = unix_secs();
         for (track, added_at) in songs {
             // What an earlier bringing-in put there is not put there again;
             // a new playlist has nothing in it, so a song listed twice is
@@ -730,7 +730,7 @@ impl Importer {
     /// everything else asked for. Each gets its copy when it is first
     /// played.
     async fn make_favorites(&self, list: Uuid, account: Uuid) -> Result<(), WorkError> {
-        let now = unix_now();
+        let now = unix_secs();
         let songs = self.found_songs(list).await?;
         let mut tx = self.db.begin().await?;
         for (track, added_at) in songs {
@@ -828,11 +828,7 @@ impl Importer {
     /// The catalog's artist for a MusicBrainz artist, brought in from
     /// MusicBrainz if the catalog lacks them.
     async fn artist_of(&self, mbid: Uuid) -> Result<Option<Uuid>, WorkError> {
-        let known: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM artist WHERE mb_artist_id = ?")
-                .bind(mbid)
-                .fetch_optional(&self.db)
-                .await?;
+        let known = store::artist_id_by_musicbrainz_id(&self.db, mbid).await?;
         if known.is_some() {
             return Ok(known);
         }

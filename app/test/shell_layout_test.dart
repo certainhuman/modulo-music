@@ -16,6 +16,7 @@ import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/tokens.dart';

@@ -11,6 +11,7 @@ use image::{DynamicImage, ImageFormat, RgbImage};
 
 use super::Cover;
 use crate::art::{Art, Size};
+use crate::locks::lock;
 
 /// The colors a page and a card take from a cover, as CSS hex colors.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,21 +184,15 @@ const MOST_COLORS: usize = 2_000;
 
 impl ColorCache {
     pub fn get(&self, cover: &Cover) -> Option<Option<Colors>> {
-        self.lock().get(cover).cloned()
+        lock(&self.0).get(cover).cloned()
     }
 
     pub fn put(&self, cover: Cover, colors: Option<Colors>) {
-        let mut cache = self.lock();
+        let mut cache = lock(&self.0);
         if cache.len() >= MOST_COLORS {
             cache.clear();
         }
         cache.insert(cover, colors);
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Cover, Option<Colors>>> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 

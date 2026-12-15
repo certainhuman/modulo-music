@@ -1,12 +1,11 @@
-// What is worked out without a screen: what a tap on a device does, how
-// much of a long queue devices tell each other of, and this device's own
-// music going on while the app is another's remote.
+// What is worked out without a screen: how much of a long queue devices
+// tell each other of, and this device's own music going on while the app is
+// another's remote.
 
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:modulo/devices/device_choice.dart';
 import 'package:modulo/devices/device_models.dart';
 import 'package:modulo/devices/queue_window.dart';
 import 'package:modulo/devices/device_commands.dart';
@@ -15,14 +14,11 @@ import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/system/precise_clock.dart';
 import 'package:modulo/system/system_media_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
-
-const nothing = (playing: false, hasQueue: false);
-const paused = (playing: false, hasQueue: true);
-const playing = (playing: true, hasQueue: true);
 
 /// [count] tracks, each with an album title [padding] long.
 List<QueueItem> tracks(int count, {int padding = 10, String letter = 'x'}) => [
@@ -37,55 +33,6 @@ int bytesOf(List<QueueItem> items) => utf8
     .length;
 
 void main() {
-  group('tapping a device', () {
-    for (final (source, target, does) in [
-      (playing, nothing, TapDoes.move),
-      (playing, paused, TapDoes.move),
-      (playing, playing, TapDoes.control),
-      (paused, nothing, TapDoes.move),
-      (paused, paused, TapDoes.control),
-      (paused, playing, TapDoes.control),
-      (nothing, nothing, TapDoes.control),
-      (nothing, paused, TapDoes.control),
-      (nothing, playing, TapDoes.control),
-    ]) {
-      test('with $source in the player, onto $target: ${does.name}', () {
-        expect(tapDoes(source: source, target: target), does);
-      });
-    }
-
-    test('takes back what came from it, paused or not', () {
-      expect(
-        tapDoes(source: paused, target: paused, handedOver: true),
-        TapDoes.move,
-      );
-    });
-
-    test('never takes the place of what plays, handed over or not', () {
-      for (final source in [nothing, paused, playing]) {
-        expect(
-          tapDoes(source: source, target: playing, handedOver: true),
-          TapDoes.control,
-        );
-      }
-    });
-
-    for (final (source, target, offers) in [
-      (playing, nothing, RowOffers.nothing),
-      (playing, paused, RowOffers.controlOnly),
-      (playing, playing, RowOffers.replace),
-      (paused, paused, RowOffers.replace),
-      (paused, playing, RowOffers.playHere),
-      (nothing, nothing, RowOffers.nothing),
-      (nothing, paused, RowOffers.playHere),
-      (nothing, playing, RowOffers.playHere),
-    ]) {
-      test('a row with $target, beside $source, offers ${offers.name}', () {
-        expect(rowOffers(source: source, target: target), offers);
-      });
-    }
-  });
-
   group('the part of a queue told', () {
     test('is all of it, the same list, where that fits', () {
       final queue = tracks(300);

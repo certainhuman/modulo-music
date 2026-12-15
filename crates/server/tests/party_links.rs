@@ -328,10 +328,10 @@ async fn guests_are_told_the_time_and_nothing_else() {
     let (mut guest, _) = h.guest(&url).await;
     // The page's own time comes back as it went, fractions and all, with
     // the server's to the microsecond: how far apart their clocks are.
-    let before = modulo_server::devices::now_us();
+    let before = modulo_server::time::unix_us();
     send(&mut guest, json!({"type": "clock", "t": 1234.5625})).await;
     let clock = receive_a(&mut guest, "clock").await;
-    let after = modulo_server::devices::now_us();
+    let after = modulo_server::time::unix_us();
     assert_eq!(clock["t"], 1234.5625);
     let exact = clock["now_us"].as_i64().unwrap();
     assert!(

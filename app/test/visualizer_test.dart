@@ -17,6 +17,7 @@ import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_morph.dart';
 import 'package:modulo/shell/player_showing.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/shell/visualizer.dart';
 import 'package:modulo/shell/visualizer_looks.dart';
 import 'package:modulo/widgets/art_image.dart';

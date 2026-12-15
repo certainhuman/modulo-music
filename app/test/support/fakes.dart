@@ -2415,7 +2415,6 @@ class FakeServer {
         ],
       });
     }
-    switch ((request.method, path)) {}
     if (path.length < 3 ||
         path[0] != 'api' ||
         path[1] != 'v1' ||

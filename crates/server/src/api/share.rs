@@ -25,7 +25,7 @@ use super::auth::{Admin, ClientAddress, refusal};
 use super::error::ApiError;
 use super::library::{Keeping, stream_by_id};
 use crate::AppState;
-use crate::auth::{CurrentSession, unix_now};
+use crate::auth::CurrentSession;
 use crate::catalog::store;
 use crate::share::address::{AddressError, AddressView};
 use crate::share::download::{Format, Tags};
@@ -34,6 +34,7 @@ use crate::share::{
     self, Cover, Kind, Lasts, Link, LinkView, Picture, ShareError, Shared, SharedTrack,
 };
 use crate::storage::rendition_file;
+use crate::time::unix_secs;
 use crate::transcode::HIGH_KBPS;
 
 const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
@@ -111,7 +112,7 @@ pub async fn create(
     headers: HeaderMap,
     Json(new): Json<NewLink>,
 ) -> Result<Json<LinkView>, ApiError> {
-    let now = unix_now();
+    let now = unix_secs();
     let (link, token) =
         share::create(&state.db, &session.user, new.kind, new.id, new.lasts, now).await?;
     let mut view = share::view(&state.db, &link).await?;
@@ -164,7 +165,7 @@ pub async fn list(
         Some(session.user.id)
     };
     Ok(Json(Items {
-        items: share::list(&state.db, owner, unix_now()).await?,
+        items: share::list(&state.db, owner, unix_secs()).await?,
     }))
 }
 
@@ -181,7 +182,7 @@ pub async fn change(
     Json(change): Json<Change>,
 ) -> Result<Json<LinkView>, ApiError> {
     Ok(Json(
-        share::change(&state.db, &session.user, id, change.lasts, unix_now()).await?,
+        share::change(&state.db, &session.user, id, change.lasts, unix_secs()).await?,
     ))
 }
 
@@ -242,6 +243,12 @@ impl From<sqlx::Error> for Refused {
     }
 }
 
+impl From<getrandom::Error> for Refused {
+    fn from(error: getrandom::Error) -> Self {
+        Self::Failed(ApiError::Internal(error.to_string()))
+    }
+}
+
 impl IntoResponse for Refused {
     fn into_response(self) -> Response {
         match self {
@@ -289,7 +296,7 @@ async fn open(state: &AppState, address: IpAddr, token: &str) -> Result<(Link, S
         .limiter
         .may_try(address)
         .map_err(Refused::Busy)?;
-    let link = share::find_live(&state.db, token, unix_now()).await?;
+    let link = share::find_live(&state.db, token, unix_secs()).await?;
     let Some(link) = link else {
         state.shares.limiter.missed(address);
         return Err(Refused::Ended);
@@ -372,11 +379,12 @@ async fn asset(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
-/// A per-answer value for the page's `<style>`, which its policy lets run.
-pub(super) fn nonce() -> String {
+/// A per-answer value for the page's `<style>`, which its policy lets run:
+/// 128 bits of operating-system randomness.
+pub(super) fn nonce() -> Result<String, getrandom::Error> {
     let mut bytes = [0u8; 16];
-    let _ = getrandom::fill(&mut bytes);
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    getrandom::fill(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 pub(super) fn policy(nonce: &str, framed_by_anyone: bool) -> HeaderValue {
@@ -435,7 +443,7 @@ async fn page_of(
     }
     let (link, shared) = open(&state, address, &token).await?;
     if by_a_person(&headers) {
-        share::opened(&state.db, link.id, unix_now()).await?;
+        share::opened(&state.db, link.id, unix_secs()).await?;
     }
     let (colors, cover) = colors(&state, &shared).await;
     let downloads = state
@@ -444,7 +452,7 @@ async fn page_of(
         .formats(state.transcodes.ffmpeg())
         .await;
     let base = base_url(&state, &headers);
-    let nonce = nonce();
+    let nonce = nonce()?;
     let html = page::page(&Context {
         base: &base,
         token: &token,
@@ -477,7 +485,7 @@ async fn embed_of(
     let (link, shared) = open(&state, address, &token).await?;
     let (colors, cover) = colors(&state, &shared).await;
     let base = base_url(&state, &headers);
-    let nonce = nonce();
+    let nonce = nonce()?;
     let html = page::embed(&Context {
         base: &base,
         token: &token,
@@ -849,7 +857,7 @@ async fn oembed(
         Err(other) => return Err(other),
     };
     let (colors, cover) = colors(&state, &shared).await;
-    let now = unix_now();
+    let now = unix_secs();
     let cache_age = link.expires_at.map_or(3600, |at| (at - now).clamp(0, 3600));
     let answer = page::oembed(
         &Context {

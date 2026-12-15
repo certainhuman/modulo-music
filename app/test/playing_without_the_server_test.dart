@@ -18,8 +18,8 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
-import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/track_row.dart';
 

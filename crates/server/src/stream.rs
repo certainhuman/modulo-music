@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
@@ -23,6 +23,8 @@ use uuid::Uuid;
 
 use crate::fetch::upgrade::Offer;
 use crate::fetch::{Candidate, Fetcher, Lane, StreamTarget, Wanted, choose};
+use crate::locks::lock;
+use crate::time::unix_secs;
 
 /// Lookups run at once: each is a yt-dlp process or two.
 const LOOKUPS_AT_ONCE: usize = 3;
@@ -75,12 +77,6 @@ pub struct Found {
 
 type Lookup = Arc<OnceCell<Result<Found, String>>>;
 
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
-}
-
 /// Finds where tracks stream from, and remembers it.
 pub struct StreamResolver {
     fetcher: Option<Arc<Fetcher>>,
@@ -129,10 +125,7 @@ impl StreamResolver {
     /// Has `key` stream from `candidate`, its own page, rather than from
     /// what a search finds.
     pub fn pin(&self, key: StreamKey, candidate: Candidate) {
-        let mut pinned = self
-            .pinned
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pinned = lock(&self.pinned);
         // Pinned again each time such a track streams, so letting them all
         // go now and then costs nothing but bounds them.
         if pinned.len() >= MOST_PINNED {
@@ -165,10 +158,7 @@ impl StreamResolver {
             return Err(reason);
         }
         let lookup = {
-            let mut looking = self
-                .looking
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut looking = lock(&self.looking);
             Arc::clone(looking.entry(key).or_default())
         };
         let result = lookup
@@ -182,26 +172,17 @@ impl StreamResolver {
             })
             .await
             .clone();
-        self.looking
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&key);
+        lock(&self.looking).remove(&key);
         match &result {
             Ok(found) => {
-                let mut kept = self
-                    .found
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut kept = lock(&self.found);
                 // What can no longer be used goes as more is found.
-                let now = now();
+                let now = unix_secs();
                 kept.retain(|_, found| found.usable_until > now);
                 kept.insert(key, found.clone());
             }
             Err(reason) => {
-                let mut failed = self
-                    .failed
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut failed = lock(&self.failed);
                 failed.retain(|_, (_, at)| at.elapsed() < REMEMBER_FAILURES_FOR);
                 failed.insert(key, (reason.clone(), Instant::now()));
             }
@@ -217,9 +198,7 @@ impl StreamResolver {
     /// Whether a copy of the track has been asked for in the last hour: it
     /// will have audio of its own, and levels with it.
     pub fn is_kept(&self, track_id: Uuid) -> bool {
-        self.kept
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.kept)
             .get(&track_id)
             .is_some_and(|at| at.elapsed() < KEEP_ASKED_FOR)
     }
@@ -230,10 +209,7 @@ impl StreamResolver {
     }
 
     fn failed_lately(&self, key: StreamKey) -> Option<String> {
-        let failed = self
-            .failed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let failed = lock(&self.failed);
         failed
             .get(&key)
             .filter(|(_, at)| at.elapsed() < REMEMBER_FAILURES_FOR)
@@ -259,10 +235,7 @@ impl StreamResolver {
 
     /// Forgets what was found, as when its address stopped working.
     pub fn forget(&self, key: StreamKey) {
-        self.found
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&key);
+        lock(&self.found).remove(&key);
     }
 
     /// Forgets what was found because the source refused its address, and
@@ -281,23 +254,15 @@ impl StreamResolver {
     }
 
     fn remembered(&self, key: StreamKey) -> Option<Found> {
-        let found = self
-            .found
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let found = lock(&self.found);
         found
             .get(&key)
-            .filter(|found| found.usable_until > now())
+            .filter(|found| found.usable_until > unix_secs())
             .cloned()
     }
 
     async fn look_up(&self, key: StreamKey, wanted: &Wanted) -> Result<Found, String> {
-        let pinned = self
-            .pinned
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&key)
-            .cloned();
+        let pinned = lock(&self.pinned).get(&key).cloned();
         let sources: Vec<_> = self
             .fetcher
             .as_ref()
@@ -321,7 +286,7 @@ impl StreamResolver {
                 .map_err(|error| format!("{}: {error}", source.name()))?;
             let usable_until = target
                 .expires_at
-                .map_or(now() + UNDATED_LIFETIME.as_secs() as i64, |expires| {
+                .map_or(unix_secs() + UNDATED_LIFETIME.as_secs() as i64, |expires| {
                     expires - EXPIRY_MARGIN.as_secs() as i64
                 });
             return Ok(Found {
@@ -347,7 +312,7 @@ impl StreamResolver {
                 Ok(target) => {
                     let usable_until = target
                         .expires_at
-                        .map_or(now() + UNDATED_LIFETIME.as_secs() as i64, |expires| {
+                        .map_or(unix_secs() + UNDATED_LIFETIME.as_secs() as i64, |expires| {
                             expires - EXPIRY_MARGIN.as_secs() as i64
                         });
                     return Ok(Found {
@@ -426,10 +391,7 @@ impl StreamResolver {
             return;
         };
         let first = {
-            let mut kept = self
-                .kept
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut kept = lock(&self.kept);
             kept.retain(|_, at| at.elapsed() < KEEP_ASKED_FOR);
             kept.insert(track_id, Instant::now()).is_none()
         };

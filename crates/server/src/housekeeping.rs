@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::art::Art;
 use crate::limits::{Limits, POPULAR_PLAYS, POPULAR_WITHIN};
 use crate::storage::AudioStore;
+use crate::time::{ms_of, secs_of};
 
 /// How often it runs.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -115,9 +116,12 @@ impl Housekeeping {
 
     /// One run, as of `now`.
     pub async fn run(&self, now: SystemTime) -> sqlx::Result<Report> {
-        let mut report = Report::default();
-        // Before what links hold is let go, so an ended link holds nothing.
-        report.share_links = crate::share::forget_ended(&self.db, unix_seconds(now)).await?;
+        let mut report = Report {
+            // Before what links hold is let go, so an ended link holds
+            // nothing.
+            share_links: crate::share::forget_ended(&self.db, secs_of(now)).await?,
+            ..Report::default()
+        };
         self.forget_unsaved(now, &mut report).await?;
         self.let_audio_go(now, &mut report).await?;
         match self.art.forget_gone_albums().await {
@@ -135,7 +139,7 @@ impl Housekeeping {
             }
             Err(error) => tracing::warn!(%error, "could not trim pictures"),
         }
-        let now_s = unix_seconds(now);
+        let now_s = secs_of(now);
         report.jobs = sqlx::query(
             "DELETE FROM fetch_job WHERE state IN ('done', 'failed') AND finished_at < ?",
         )
@@ -341,8 +345,11 @@ impl Housekeeping {
     /// going first. The music folder is never touched.
     async fn let_audio_go(&self, now: SystemTime, report: &mut Report) -> sqlx::Result<()> {
         let settings = self.limits.get();
-        let now_ms = unix_millis(now);
-        let rows: Vec<(Uuid, String, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
+        let now_ms = ms_of(now);
+        // Each rendition, its file and size, when it last played, and how
+        // often lately.
+        type Row = (Uuid, String, Option<i64>, Option<i64>, i64);
+        let rows: Vec<Row> = sqlx::query_as(
             "SELECT r.id, r.provider_ref, r.size_bytes,
                     (SELECT MAX(played_at) FROM play p WHERE p.track_id = r.track_id),
                     (SELECT COUNT(*) FROM play p
@@ -372,7 +379,7 @@ impl Housekeeping {
         let mut staying = Vec::new();
         for (id, reference, size, last_played, recent) in rows {
             // Kept from a stream, it may not have been counted as played.
-            let stored = created(&id).map_or(0, |at| unix_millis(at));
+            let stored = created(&id).map_or(0, ms_of);
             let used = last_played.unwrap_or(0).max(stored);
             let since = now_ms - used;
             let size = match size {
@@ -441,14 +448,4 @@ pub async fn cached_audio_bytes(db: &SqlitePool) -> sqlx::Result<u64> {
 fn created(id: &Uuid) -> Option<SystemTime> {
     let (seconds, nanos) = id.get_timestamp()?.to_unix();
     Some(UNIX_EPOCH + Duration::new(seconds, nanos))
-}
-
-fn unix_seconds(at: SystemTime) -> i64 {
-    at.duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
-}
-
-fn unix_millis(at: SystemTime) -> i64 {
-    at.duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
 }

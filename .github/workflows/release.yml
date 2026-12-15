@@ -103,10 +103,10 @@ jobs:
           flutter test
 
       # Cargo never deletes old builds, and every release adds another build
-      # of the server (about 400 MB): by 2026-12-12 the cache held 200 GB and
-      # filled the PC's disk. Units no build has read or written for 7 days
-      # go; ext4's relatime keeps access times to within a day. The second
-      # folder is where sessions ran the same tests until then.
+      # of the server (about 400 MB), until the cache fills the PC's disk.
+      # Units no build has read or written for 7 days go; ext4's relatime
+      # keeps access times to within a day. The second folder is where the
+      # same tests ran before.
       - name: Sweep old builds from the test cache
         if: always()
         run: |

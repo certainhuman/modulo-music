@@ -23,8 +23,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use reqwest::header::USER_AGENT;
 use reqwest::{StatusCode, Url};
@@ -36,7 +36,9 @@ use uuid::Uuid;
 use crate::catalog::store;
 use crate::contact::UserAgent;
 use crate::local::{self, LocalLibrary};
+use crate::locks::{lock, read, write};
 use crate::musicbrainz::{self, MusicBrainz};
+use crate::time::unix_secs;
 
 mod resize;
 
@@ -177,18 +179,6 @@ type Row = (
 const USED_AT_EVERY: i64 = 24 * 60 * 60;
 type Lookup = Arc<OnceCell<Result<Option<Picture>, String>>>;
 
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 /// Finds, keeps and hands out pictures.
 pub struct Art {
     db: SqlitePool,
@@ -250,10 +240,7 @@ impl Art {
     /// Asks the Cover Art Archive at `at` from now on; or, with `None`,
     /// asks it nothing, and shows only the covers already kept.
     pub fn use_cover_art_archive(&self, at: Option<Url>) {
-        *self
-            .cover_art_archive
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = at;
+        *write(&self.cover_art_archive) = at;
         lock(&self.failed).clear();
     }
 
@@ -265,10 +252,7 @@ impl Art {
     }
 
     fn cover_art_archive(&self) -> Option<Url> {
-        self.cover_art_archive
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        read(&self.cover_art_archive).clone()
     }
 
     /// Whether Wikidata answers, as it is asked for an artist's photo.
@@ -413,7 +397,7 @@ impl Art {
              fetched_at = excluded.fetched_at",
         )
         .bind(i64::from(size))
-        .bind(unix_now())
+        .bind(unix_secs())
         .bind(kind.as_str())
         .bind(id)
         .execute(&self.db)
@@ -664,7 +648,7 @@ impl Art {
                 let path = self.folder.join(&file);
                 // A file that has gone is fetched again.
                 let found = path.is_file();
-                let now = unix_now();
+                let now = unix_secs();
                 if found && now - used_at.unwrap_or(fetched_at) >= USED_AT_EVERY {
                     // That it was used is only worth a write once a day.
                     let _ = sqlx::query(
@@ -686,7 +670,7 @@ impl Art {
                 })
             }
             Some((None, _, _, fetched_at, _))
-                if unix_now() - fetched_at < RETRY_MISSING_AFTER.as_secs() as i64 =>
+                if unix_secs() - fetched_at < RETRY_MISSING_AFTER.as_secs() as i64 =>
             {
                 Some(None)
             }
@@ -745,7 +729,7 @@ impl Art {
                 .as_ref()
                 .and_then(|(_, picture)| picture.credit.clone()),
         )
-        .bind(unix_now())
+        .bind(unix_secs())
         .execute(&self.db)
         .await
         .map_err(|error| error.to_string())?;

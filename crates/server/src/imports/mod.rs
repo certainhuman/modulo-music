@@ -10,16 +10,16 @@
 //! playlist, as favorites, as library albums or as follows, once it is all
 //! here and every item of it is settled.
 
-pub mod job;
-pub mod matching;
+pub(crate) mod job;
+pub(crate) mod matching;
 
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use crate::auth::unix_now;
 use crate::names;
 use crate::plays::{cut, offset, one_of};
+use crate::time::unix_secs;
 
 pub use job::Importer;
 
@@ -175,7 +175,7 @@ pub async fn create(db: &SqlitePool, account: Uuid, service: &str) -> sqlx::Resu
     .bind(id)
     .bind(account)
     .bind(service)
-    .bind(unix_now())
+    .bind(unix_secs())
     .execute(db)
     .await?;
     Ok(Some(id))

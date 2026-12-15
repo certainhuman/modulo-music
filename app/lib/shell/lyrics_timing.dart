@@ -15,14 +15,6 @@ abstract final class LyricsTiming {
   static int lineAt(List<LyricLine> lines, Duration position) =>
       _lastBy(lines.length, (index) => lines[index].time, position + ahead);
 
-  /// The last of [line]'s words to start by [position], or -1 before the
-  /// first or for a line without word times.
-  static int wordAt(LyricLine line, Duration position) {
-    final words = line.words;
-    if (words == null) return -1;
-    return _lastBy(words.length, (index) => words[index].time, position);
-  }
-
   /// How far [word] has lit up at [position]: 0 before it is sung, rising
   /// to 1 over [fade] once it is.
   static double lit(LyricWord word, Duration position, {Duration? fade}) {

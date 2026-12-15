@@ -28,7 +28,6 @@ pub struct QBittorrent {
 #[derive(Debug, Clone, Deserialize)]
 pub struct TorrentInfo {
     pub hash: String,
-    pub name: String,
     /// Such as `downloading`, `stalledDL`, `metaDL`, `queuedDL`.
     #[serde(default)]
     pub state: String,

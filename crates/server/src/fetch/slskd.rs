@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::{StatusCode, Url};
@@ -28,6 +28,7 @@ use tokio::time::Instant;
 use super::downloaded::{arrived, copy_into, last_part, quality_of};
 use super::progress::{self, Patience, Report};
 use super::{BoxFuture, Candidate, Lane, Source, SourceError, Wanted, another_take, words};
+use crate::locks::lock;
 
 /// The provider key of audio fetched from Soulseek.
 pub const PROVIDER: &str = "soulseek";
@@ -85,6 +86,9 @@ impl Default for Polling {
     }
 }
 
+/// What albums' searches found, when, by what was searched for.
+type AlbumsFound = HashMap<String, (Instant, Arc<Vec<Response>>)>;
+
 /// slskd, and where its finished downloads can be found.
 pub struct Slskd {
     http: reqwest::Client,
@@ -100,7 +104,7 @@ pub struct Slskd {
     /// fewer, as the administrator says.
     queuing: Semaphore,
     /// What albums' searches found lately, by what was searched for.
-    albums_found: Mutex<HashMap<String, (Instant, Arc<Vec<Response>>)>>,
+    albums_found: Mutex<AlbumsFound>,
     /// Held while an album is searched for, so that its other tracks wait
     /// for that search rather than start the same one.
     searching_album: tokio::sync::Mutex<()>,
@@ -285,9 +289,7 @@ impl Slskd {
     async fn search_album(&self, text: &str) -> Result<Arc<Vec<Response>>, SourceError> {
         let key = text.to_lowercase();
         let lately = || {
-            self.albums_found
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+            lock(&self.albums_found)
                 .get(&key)
                 .filter(|(at, _)| at.elapsed() < ALBUM_SEARCH_KEPT)
                 .map(|(_, found)| Arc::clone(found))
@@ -301,10 +303,7 @@ impl Slskd {
             return Ok(found);
         }
         let found = Arc::new(self.search(text).await?);
-        let mut albums_found = self
-            .albums_found
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut albums_found = lock(&self.albums_found);
         albums_found.retain(|_, (at, _)| at.elapsed() < ALBUM_SEARCH_KEPT);
         albums_found.insert(key, (Instant::now(), Arc::clone(&found)));
         Ok(found)

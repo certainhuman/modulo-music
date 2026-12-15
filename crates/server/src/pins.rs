@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use crate::auth::unix_now;
+use crate::time::unix_secs;
 
 /// The most anyone can pin: far more than a sidebar shows at once.
 pub const MOST: usize = 500;
@@ -60,7 +60,10 @@ pub async fn list(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Pin>> {
     if !chosen {
         return Ok(vec![Pin::Favorites]);
     }
-    let rows: Vec<(Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+    // A pin's album, playlist, artist or collection: one of them, or none
+    // for the favorites.
+    type Row = (Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<Uuid>);
+    let rows: Vec<Row> = sqlx::query_as(
         "SELECT album_id, playlist_id, artist_id, collection_id FROM pin
          WHERE account_id = ? ORDER BY position",
     )
@@ -138,7 +141,7 @@ pub async fn replace(db: &SqlitePool, account: Uuid, pins: &[Pin]) -> Result<(),
          ON CONFLICT (account_id) DO UPDATE SET chosen_at = excluded.chosen_at",
     )
     .bind(account)
-    .bind(unix_now())
+    .bind(unix_secs())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

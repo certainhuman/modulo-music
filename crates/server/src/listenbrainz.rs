@@ -18,6 +18,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::contact::UserAgent;
+use crate::locks::lock;
 
 /// ListenBrainz Labs, where similar artists are served.
 pub const DEFAULT_URL: &str = "https://labs.api.listenbrainz.org";
@@ -114,7 +115,6 @@ const DESCRIBED_AT_ONCE: usize = 25;
 /// the artist and those most like them, to artists further afield.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
-    Easy,
     Medium,
     Hard,
 }
@@ -122,7 +122,6 @@ pub enum Mode {
 impl Mode {
     fn as_str(self) -> &'static str {
         match self {
-            Self::Easy => "easy",
             Self::Medium => "medium",
             Self::Hard => "hard",
         }
@@ -279,7 +278,7 @@ impl ListenBrainzApi {
         query: &[(&str, String)],
     ) -> Result<T, Error> {
         {
-            let mut busy = self.busy_until.lock().expect("not poisoned");
+            let mut busy = lock(&self.busy_until);
             match *busy {
                 Some(until) if Instant::now() < until => return Err(Error::Busy),
                 Some(_) => *busy = None,
@@ -303,7 +302,7 @@ impl ListenBrainzApi {
                 .and_then(|value| value.trim().parse::<u64>().ok())
                 .map(Duration::from_secs)
                 .unwrap_or(BUSY_FOR);
-            *self.busy_until.lock().expect("not poisoned") = Some(Instant::now() + wait);
+            *lock(&self.busy_until) = Some(Instant::now() + wait);
             return Err(Error::Status(status.as_u16()));
         }
         if !status.is_success() {

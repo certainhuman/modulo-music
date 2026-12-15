@@ -26,9 +26,10 @@ use super::window::most_played_albums;
 use super::{
     DAY_MS, HOUR_MS, Heard, HeardAlbum, HeardArtist, Listen, MINUTE_MS, Reading, Tally,
     WIDEST_OFFSET_MS, civil_from_days, date, days_from_civil, imported_counts, read, today,
-    unix_now_ms, weekday,
+    weekday,
 };
 use crate::collections::{self, NameError, Playlist};
+use crate::time::unix_secs;
 
 /// A year with fewer counted plays than this is not looked back at.
 pub const FEWEST_PLAYS: i64 = 20;
@@ -175,7 +176,7 @@ pub async fn mark_seen(
     )
     .bind(account)
     .bind(year)
-    .bind(unix_now_ms() / 1000)
+    .bind(unix_secs())
     .execute(db)
     .await?;
     Ok(true)
@@ -869,7 +870,7 @@ async fn current(
                 .bind(year)
                 .bind(summary.to_string())
                 .bind(serde_json::to_string(&tracks).unwrap_or_default())
-                .bind(unix_now_ms() / 1000)
+                .bind(unix_secs())
                 .bind(&mark)
                 .execute(db)
                 .await?;
@@ -985,7 +986,7 @@ pub async fn playlist(
 
     let playlist =
         collections::create_playlist_named_after(db, account, &format!("Your {year}")).await?;
-    let now = unix_now_ms() / 1000;
+    let now = unix_secs();
     let mut tx = db.begin().await?;
     let mut place = 0i64;
     for track in &tracks {

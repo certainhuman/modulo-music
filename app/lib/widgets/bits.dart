@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart'
     show ValueListenable, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
-import 'package:modulo/shell/adaptive_shell.dart' show desktopBreakpoint;
+import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/theme/shades.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/motion.dart';

@@ -116,7 +116,7 @@ impl Setup {
         (album, tracks)
     }
 
-    async fn into_library(&self, album: Uuid) {
+    async fn add_to_library(&self, album: Uuid) {
         sqlx::query("INSERT INTO library_album (account_id, album_id, added_at) VALUES (?, ?, 1)")
             .bind(self.admin().await)
             .bind(album)
@@ -202,7 +202,7 @@ async fn an_album_nobody_keeps_or_played_goes_whole() {
     let s = setup().await;
     let (unsaved, _) = s.album("Unsaved", 3, s.long_ago()).await;
     let (saved, saved_songs) = s.album("Saved", 2, s.long_ago()).await;
-    s.into_library(saved).await;
+    s.add_to_library(saved).await;
 
     let report = s.run().await;
 
@@ -487,7 +487,7 @@ async fn streamed_audio_nobody_keeps_goes_hours_after_it_last_played() {
 async fn audio_someone_keeps_never_goes() {
     let s = setup().await;
     let (album, songs) = s.album("Saved", 1, s.long_ago()).await;
-    s.into_library(album).await;
+    s.add_to_library(album).await;
     s.played(songs[0], s.long_ago()).await;
     let kept = s.kept_audio(songs[0], 5_000_000, s.long_ago()).await;
 
@@ -561,7 +561,7 @@ async fn past_its_room_streamed_audio_goes_longest_unplayed_first() {
 async fn long_ended_jobs_and_long_unused_sign_ins_go() {
     let s = setup().await;
     let (album, songs) = s.album("Fetched", 1, s.long_ago()).await;
-    s.into_library(album).await;
+    s.add_to_library(album).await;
     for (state, ended_days_ago) in [("failed", 40u32), ("done", 5), ("queued", 0)] {
         sqlx::query(
             "INSERT INTO fetch_job (id, track_id, state, created_at, finished_at)
@@ -647,7 +647,7 @@ async fn an_administrator_sets_the_limits() {
 async fn an_album_taken_out_of_the_library_goes_unless_played() {
     let s = setup().await;
     let (album, _) = s.album("Tried", 2, s.long_ago()).await;
-    s.into_library(album).await;
+    s.add_to_library(album).await;
 
     let (status, _) = send(
         &s.app,
@@ -706,7 +706,7 @@ async fn past_their_room_pictures_nothing_saved_needs_go_least_used_first() {
     })
     .await;
     let (saved, _) = s.album("Saved", 1, s.long_ago()).await;
-    s.into_library(saved).await;
+    s.add_to_library(saved).await;
     let (old, new) = (Uuid::now_v7(), Uuid::now_v7());
     let folder = tempfile::tempdir().unwrap();
     kept_pictures(

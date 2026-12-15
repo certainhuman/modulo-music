@@ -18,9 +18,7 @@ use super::auth::SignedInByCookie;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::{self, CurrentSession};
-use crate::devices::{
-    self, ConnectionId, DeviceView, Forgot, Outgoing, PartyMode, PlayerState, Refused,
-};
+use crate::devices::{ConnectionId, DeviceView, Forgot, Outgoing, PartyMode, PlayerState, Refused};
 
 /// The largest frame a device may send: a long queue, with room to spare.
 const MAX_FRAME: usize = 1 << 20;
@@ -353,7 +351,7 @@ async fn handle(
         // own: `t` is its own time as it sent this, given back as it came.
         // `now_us` is `now` to the microsecond, for an app that can tell.
         Some("clock") => {
-            let now_us = devices::now_us();
+            let now_us = crate::time::unix_us();
             Some(
                 json!({
                     "type": "clock",

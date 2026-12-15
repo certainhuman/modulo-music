@@ -1,11 +1,13 @@
-//! Opening the server's SQLite database and bringing its schema up to date.
+//! Opening the server's SQLite database and bringing its schema up to
+//! date, and the server's own settings kept in it.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use sqlx::SqlitePool;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::{SqliteConnection, SqlitePool};
+use uuid::Uuid;
 
 static MIGRATOR: Migrator = sqlx::migrate!();
 
@@ -18,9 +20,8 @@ pub enum DbError {
 }
 
 /// How long opening the database is tried for before giving up, a try at a
-/// time. A disk busy writing other things, as a NAS's is just after a build
-/// or a large copy, can hold up the first write for longer than a try's 30
-/// seconds. Only opening is given longer: once open, a request that cannot
+/// time. A disk busy writing other things, as after a large copy, can hold
+/// up the first write for longer than a try's 30 seconds. Only opening is given longer: once open, a request that cannot
 /// have a connection in 30 seconds still fails.
 const OPENING_TIME: Duration = Duration::from_secs(120);
 
@@ -91,6 +92,39 @@ pub async fn open_in_memory() -> Result<SqlitePool, DbError> {
         .await?;
     MIGRATOR.run(&pool).await?;
     Ok(pool)
+}
+
+/// One of the server's own settings, as the Administration page last set
+/// it, if it ever did.
+pub(crate) async fn server_setting(db: &SqlitePool, key: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT value FROM server_setting WHERE key = ?")
+        .bind(key)
+        .fetch_optional(db)
+        .await
+}
+
+/// Sets one of the server's own settings, if `caller` is an administrator
+/// whose account is still enabled: whether they were, and so whether it is
+/// set.
+pub(crate) async fn set_server_setting_as(
+    conn: &mut SqliteConnection,
+    caller: Uuid,
+    key: &str,
+    value: &str,
+) -> sqlx::Result<bool> {
+    let changed = sqlx::query(
+        "INSERT INTO server_setting (key, value)
+         SELECT ?1, ?2
+         WHERE EXISTS (SELECT 1 FROM account WHERE id = ?3 AND is_admin AND NOT disabled)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(key)
+    .bind(value)
+    .bind(caller)
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(changed > 0)
 }
 
 #[cfg(test)]

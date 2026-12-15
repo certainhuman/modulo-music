@@ -16,8 +16,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use reqwest::header::USER_AGENT;
 use reqwest::{StatusCode, Url};
@@ -28,6 +28,8 @@ use uuid::Uuid;
 
 use crate::contact::UserAgent;
 use crate::local::{self, LocalLibrary};
+use crate::locks::{lock, read, write};
+use crate::time::unix_secs;
 
 /// How long a lookup may take; LRCLIB looks further afield when it has
 /// nothing, which can take a while.
@@ -371,16 +373,6 @@ fn parse_time(text: &str) -> Option<u64> {
     Some(minutes * 60_000 + whole * 1000 + fraction_ms)
 }
 
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum LyricsError {
     #[error("no such track")]
@@ -475,15 +467,12 @@ impl Lyrics {
 
     /// Asks LRCLIB at `root` from now on, or, with `None`, nobody.
     pub fn use_lrclib(&self, root: Option<Url>) {
-        *self.lrclib.write().unwrap_or_else(PoisonError::into_inner) = root;
+        *write(&self.lrclib) = root;
         lock(&self.failed).clear();
     }
 
     fn lrclib(&self) -> Option<Url> {
-        self.lrclib
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        read(&self.lrclib).clone()
     }
 
     /// The lyrics of the catalog track `id`, or `None` if none were found.
@@ -625,7 +614,7 @@ impl Lyrics {
         };
         let source = Source::parse(source.as_deref().unwrap_or_default());
         let found = found_from(synced, plain, instrumental, source);
-        if found.is_none() && unix_now() - fetched_at >= RETRY_MISSING_AFTER.as_secs() as i64 {
+        if found.is_none() && unix_secs() - fetched_at >= RETRY_MISSING_AFTER.as_secs() as i64 {
             return Ok(None);
         }
         Ok(Some(found))
@@ -650,7 +639,7 @@ impl Lyrics {
         .bind(found.and_then(|found| found.plain.clone()))
         .bind(found.is_some_and(|found| found.instrumental))
         .bind(found.map(|found| found.source.as_str()))
-        .bind(unix_now())
+        .bind(unix_secs())
         .execute(&self.db)
         .await?;
         Ok(())

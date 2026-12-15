@@ -6,6 +6,7 @@ import 'package:modulo/playback/local_player.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/social/in_step.dart';
 import 'package:modulo/social/party.dart';
+import 'package:modulo/system/precise_clock.dart';
 
 /// Has this device play what a party's host plays, in step: the same queue,
 /// the same track, the same moment of it, playing or paused alike.

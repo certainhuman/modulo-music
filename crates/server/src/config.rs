@@ -227,12 +227,6 @@ impl Config {
         self.data_dir.join("streaming")
     }
 
-    /// Where shared songs' videos were kept, before their cards showed
-    /// covers instead; removed at startup.
-    pub fn share_video_dir(&self) -> PathBuf {
-        self.data_dir.join("share-video")
-    }
-
     /// Where songs converted to lower bitrates are kept while they are
     /// played.
     pub fn transcode_dir(&self) -> PathBuf {

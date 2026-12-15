@@ -24,6 +24,7 @@ use super::progress::{Patience, Report, Transfer};
 use super::qbittorrent::{QBittorrent, Torrent, TorrentFile, TorrentInfo};
 use super::torrent::{info_hash, magnet_hash};
 use super::{BoxFuture, Candidate, Lane, Quality, Source, SourceError, Wanted, adds_a_take, words};
+use crate::locks::lock;
 use crate::names;
 
 /// The provider key of audio fetched through torrents.
@@ -143,10 +144,7 @@ impl Prowlarr {
     /// What a search finds, from the last few minutes' searches if one was
     /// the same.
     async fn search_again(&self, text: &str) -> Result<Vec<Found>, SourceError> {
-        let lately = self
-            .searched
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        let lately = lock(&self.searched)
             .get(text)
             .filter(|(at, _)| at.elapsed() < SEARCH_KEPT)
             .map(|(_, found)| found.clone());
@@ -154,10 +152,7 @@ impl Prowlarr {
             return Ok(found);
         }
         let found = self.search(text).await?;
-        let mut searched = self
-            .searched
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut searched = lock(&self.searched);
         searched.retain(|_, (at, _)| at.elapsed() < SEARCH_KEPT);
         searched.insert(text.to_owned(), (Instant::now(), found.clone()));
         Ok(found)
@@ -222,10 +217,7 @@ impl Prowlarr {
     }
 
     fn setting_up(&self, hash: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut setting_up = self
-            .setting_up
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut setting_up = lock(&self.setting_up);
         // Torrents nobody is setting up just now need no lock kept.
         setting_up.retain(|_, held| Arc::strong_count(held) > 1);
         Arc::clone(setting_up.entry(hash.to_owned()).or_default())

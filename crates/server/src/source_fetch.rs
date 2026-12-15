@@ -39,6 +39,7 @@ use uuid::Uuid;
 
 use crate::fetch::upgrade::Offer;
 use crate::fetch::{BoxFuture, Streamed, StreamedCopy, Wanted};
+use crate::locks::lock;
 use crate::loudness::{Analyzer, Outcome};
 use crate::source_levels::SourceLevels;
 use crate::stream::{Found, StreamKey, StreamResolver};
@@ -226,7 +227,7 @@ impl SourceFetches {
         self.fetches().get(&format!("{source}:{id}")).cloned()
     }
 
-    /// The download called `name`, as [`SourceFetch::name`] has it, if all
+    /// The download called `name`, such as `youtube:<video ID>`, if all
     /// of it arrived and it has not been let go of.
     pub fn finished(&self, name: &str) -> Option<Arc<SourceFetch>> {
         self.fetches()
@@ -276,9 +277,7 @@ impl SourceFetches {
     }
 
     fn fetches(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<SourceFetch>>> {
-        self.fetches
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.fetches)
     }
 
     /// A copy of the finished download in `into`, in the container its
@@ -352,11 +351,6 @@ impl SourceFetch {
         }
     }
 
-    /// The source's name for it, such as `youtube:<video ID>`.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
     pub fn progress(&self) -> Progress {
         self.progress.borrow().clone()
     }
@@ -366,21 +360,13 @@ impl SourceFetch {
     }
 
     fn touch(&self) {
-        *self
-            .used
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
+        *lock(&self.used) = Instant::now();
     }
 
     fn is_idle(&self, idle: Duration) -> bool {
         self.progress.borrow().state != Fetching::Running
             && self.users.load(Ordering::SeqCst) == 0
-            && self
-                .used
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .elapsed()
-                >= idle
+            && lock(&self.used).elapsed() >= idle
     }
 
     /// Keeps the file while the holding lasts.

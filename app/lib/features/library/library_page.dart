@@ -26,8 +26,8 @@ import 'package:modulo/server/collection_models.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
-import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/widgets/art_placeholder.dart';
 import 'package:modulo/widgets/availability.dart';
 import 'package:modulo/widgets/art_flight.dart';
@@ -835,7 +835,9 @@ class _EverythingState extends ConsumerState<_Everything> {
     final songs = _songs();
     final saved = ref.watch(_savedAudio);
     final show = ref.read(libraryViewProvider.notifier).show;
-    final cover = MediaQuery.sizeOf(context).width < 600 ? _narrowCover : 168.0;
+    final cover = MediaQuery.sizeOf(context).width < compactBreakpoint
+        ? _narrowCover
+        : 168.0;
     Widget showAll(LibraryView view) =>
         TextButton(onPressed: () => show(view), child: const Text('Show all'));
     final parts = <Widget>[
@@ -983,7 +985,9 @@ class _CollectionsView extends ConsumerWidget {
       collections: _collectionsShown(ref, collections),
       // Kept on the server, so making one needs it.
       canMake: online && !cutDown,
-      tileWidth: MediaQuery.sizeOf(context).width < 600 ? _narrowCover : 150,
+      tileWidth: MediaQuery.sizeOf(context).width < compactBreakpoint
+          ? _narrowCover
+          : 150,
       empty: _nothingShown(
         ref,
         total: collections.length,

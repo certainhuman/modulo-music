@@ -17,6 +17,7 @@ import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/shell/cover_flight.dart';
 import 'package:modulo/shell/full_player.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/shell/visualizer.dart';
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
@@ -562,7 +563,7 @@ class DesktopPlayerState extends ConsumerState<DesktopPlayer>
                                       child: Opacity(
                                         opacity: awake,
                                         alwaysIncludeSemantics: true,
-                                        child: _CloseButton(
+                                        child: PlayerCloseButton(
                                           onPressed: widget.onClose,
                                         ),
                                       ),
@@ -943,21 +944,6 @@ class _Backdrop extends StatelessWidget {
         ? backdrop
         : FadeTransition(opacity: shown, child: backdrop);
   }
-}
-
-class _CloseButton extends StatelessWidget {
-  const _CloseButton({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: 'Close the player',
-    iconSize: 30,
-    color: Theme.of(context).colorScheme.onSurface,
-    icon: const Icon(Icons.expand_more),
-    onPressed: onPressed,
-  );
 }
 
 /// The cover, as large as the room it is given, with the shadow it casts.

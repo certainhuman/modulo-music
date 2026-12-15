@@ -10,6 +10,8 @@
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
+use super::store;
+
 /// What a provider knows about one track.
 #[derive(Debug, Clone)]
 pub struct TrackDescription<'a> {
@@ -284,15 +286,10 @@ async fn resolve_artist(
     name: &str,
     mbid: Option<Uuid>,
 ) -> sqlx::Result<Uuid> {
-    if let Some(mbid) = mbid {
-        let by_mbid: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM artist WHERE mb_artist_id = ?")
-                .bind(mbid)
-                .fetch_optional(&mut *conn)
-                .await?;
-        if let Some(id) = by_mbid {
-            return Ok(id);
-        }
+    if let Some(mbid) = mbid
+        && let Some(id) = store::artist_id_by_musicbrainz_id(&mut *conn, mbid).await?
+    {
+        return Ok(id);
     }
 
     // With an ID in hand, an artist of the same name under another ID is a

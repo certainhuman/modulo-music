@@ -21,6 +21,7 @@ import 'package:modulo/features/search/search_page.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/player_morph.dart';
+import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/widgets/art_flight.dart';
 import 'package:modulo/widgets/art_image.dart';
 

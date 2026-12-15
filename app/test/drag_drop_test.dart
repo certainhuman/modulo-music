@@ -18,7 +18,7 @@ import 'package:modulo/devices/playback_sync.dart';
 import 'package:modulo/features/library/library_page.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart' show CurrentPage;
-import 'package:modulo/shell/full_player.dart' show AutoplayToggle, QueueView;
+import 'package:modulo/shell/queue_view.dart' show AutoplayToggle, QueueView;
 import 'package:modulo/shell/lyrics_view.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';

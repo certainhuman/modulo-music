@@ -85,8 +85,8 @@ foreach ($name in $tasks.Keys) {
         -Settings $settings -User $user -Force | Out-Null
     # Started from here, not by Start-ScheduledTask: Task Scheduler can put
     # a task in an older session of this user that Windows left "Down" after
-    # a crash, where no program starts (0xC0000142, seen 2026-12-13), and it
-    # says nothing of it.
+    # a crash, where no program starts (0xC0000142), and it says nothing of
+    # it.
     Start-Process conhost.exe -ArgumentList "--headless $($tasks[$name])"
 }
 

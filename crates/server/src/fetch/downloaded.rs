@@ -22,9 +22,8 @@ const SEARCH_DEPTH: usize = 6;
 /// How many times a finished download is looked for, at the source's own
 /// interval, before it counts as missing: two minutes at slskd's 3 s. slskd
 /// says a download succeeded before it moves the file out of its incomplete
-/// folder, which is a copy when the two are separate mounts (two seconds for
-/// a 44 MB file on the NAS); qBittorrent can move or rename a finished file
-/// too.
+/// folder, which is a copy when the two are separate mounts; qBittorrent can
+/// move or rename a finished file too.
 const ARRIVAL_LOOKS: u32 = 40;
 
 /// The codec, and whether it is lossless, for an audio file's extension.

@@ -21,6 +21,7 @@ use crate::catalog::store;
 use crate::fetch::Candidate;
 use crate::fetch::youtube_music::Direct;
 use crate::fetch::ytdlp::{Program, RunError, Runner, is_video_id};
+use crate::locks::lock;
 use crate::names;
 
 /// Who a song is by when nothing says.
@@ -202,9 +203,7 @@ impl Links {
     }
 
     fn read_lately(&self) -> MutexGuard<'_, HashMap<String, (Instant, LinkPreview)>> {
-        self.read
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.read)
     }
 
     /// YouTube Music, asked directly, where it may be.

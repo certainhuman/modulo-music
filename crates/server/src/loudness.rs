@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::catalog::store::{self, Unmeasured};
 use crate::local::LocalLibrary;
+use crate::locks::lock;
 use crate::storage::{AudioStore, rendition_file};
 
 /// How often measuring looks for work when nothing has woken it, which picks
@@ -77,9 +78,8 @@ impl Analyzer {
     ) -> Outcome {
         // AAC begins with samples its encoder put there to prime a decoder.
         // Players skip them, as ffmpeg does and `modulo-core` does not, so
-        // what it measured would be that much late: 14 to 23 ms on the files
-        // tried, which shows in what is drawn. Where ffmpeg is there, it
-        // decodes these.
+        // what it measured would be that much late, enough to show in what is
+        // drawn. Where ffmpeg is there, it decodes these.
         if is_primed(path)
             && let Ok(analysis) = analyze_with_ffmpeg(
                 &self.ffmpeg,
@@ -403,9 +403,7 @@ impl LoudnessWorker {
     }
 
     fn hurried(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Hurried>> {
-        self.hurried
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.hurried)
     }
 
     /// Signal this when renditions have been added or changed.

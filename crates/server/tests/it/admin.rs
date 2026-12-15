@@ -1,9 +1,10 @@
 //! What administrators alone may do and see: changing accounts, and the
 //! Administration page's view of the server.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
-use crate::support::{MusicFolder, TestApp, code, send_raw_as_is};
+use crate::support::{MusicFolder, TestApp, code, send, send_raw_as_is};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -14,6 +15,8 @@ use modulo_server::fetch::{BoxFuture, Candidate, Fetcher, Source, SourceError, W
 use modulo_server::links::Links;
 use modulo_server::{AppState, auth, db};
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -78,6 +81,35 @@ impl Harness {
         let uri = format!("/api/v1/users/{target}/username");
         let body = json!({ "username": username });
         self.call(Method::PUT, &uri, token, Some(body)).await
+    }
+
+    /// Sends a request whose body is held back until `release` is sent:
+    /// it is let in, and under way, while something else happens.
+    async fn held_back(
+        &self,
+        method: Method,
+        uri: &str,
+        token: &str,
+        body: Value,
+    ) -> (oneshot::Sender<()>, JoinHandle<(StatusCode, Value)>) {
+        let (waiting, waited_for) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let body = Body::from_stream(futures_util::stream::once(async move {
+            waiting.send(()).unwrap();
+            released.await.unwrap();
+            Ok::<_, Infallible>(body.to_string())
+        }));
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .unwrap();
+        let app = self.app.clone();
+        let answer = tokio::spawn(async move { send(&app, request).await });
+        waited_for.await.unwrap();
+        (release, answer)
     }
 
     async fn reset(&self, target: Uuid, token: &str, password: &str) -> (StatusCode, Value) {
@@ -272,14 +304,15 @@ async fn an_account_created_by_someone_removed_while_it_is_under_way_is_not_made
         let (ann, ann_token) = h.account("ann", true).await;
         let (_, ben_token) = h.account("ben", true).await;
 
-        // Ann is let in and the password is being hashed, which takes far
-        // longer than Ben removing her does.
+        // Ann is let in, and her request is under way when Ben removes her.
         let way_back = json!({ "username": "way-back", "password": PASSWORD, "is_admin": true });
+        let (release, created) = h
+            .held_back(Method::POST, "/api/v1/users", &ann_token, way_back)
+            .await;
         let uri = format!("/api/v1/users/{ann}");
-        let (created, removed) = tokio::join!(
-            h.call(Method::POST, "/api/v1/users", &ann_token, Some(way_back)),
-            h.call(method.clone(), &uri, &ben_token, body.clone()),
-        );
+        let removed = h.call(method.clone(), &uri, &ben_token, body.clone()).await;
+        release.send(()).unwrap();
+        let created = created.await.unwrap();
 
         assert!(removed.0.is_success(), "{method} {body:?}: {removed:?}");
         let made = h
@@ -314,11 +347,15 @@ async fn a_reset_by_someone_removed_while_it_is_under_way_changes_nothing() {
         let (ann, ann_token) = h.account("ann", true).await;
         let (ben, ben_token) = h.account("ben", true).await;
 
+        let reset_uri = format!("/api/v1/users/{ben}/password");
+        let reset_body = json!({ "new_password": "ann takes ben over" });
+        let (release, reset) = h
+            .held_back(Method::POST, &reset_uri, &ann_token, reset_body)
+            .await;
         let uri = format!("/api/v1/users/{ann}");
-        let (reset, removed) = tokio::join!(
-            h.reset(ben, &ann_token, "ann takes ben over"),
-            h.call(method.clone(), &uri, &ben_token, body.clone()),
-        );
+        let removed = h.call(method.clone(), &uri, &ben_token, body.clone()).await;
+        release.send(()).unwrap();
+        let reset = reset.await.unwrap();
 
         assert!(removed.0.is_success(), "{method} {body:?}: {removed:?}");
         assert_eq!(reset.0, refused, "{method} {body:?}: {reset:?}");

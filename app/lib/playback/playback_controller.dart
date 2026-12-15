@@ -11,11 +11,12 @@ import 'package:modulo/logging/log.dart';
 import 'package:modulo/offline/connection.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
-import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/offline/song_cache.dart';
 import 'package:modulo/playback/levels.dart';
 import 'package:modulo/playback/loudness.dart';
 import 'package:modulo/playback/media_kit_engine.dart';
+import 'package:modulo/playback/now_playing.dart';
+import 'package:modulo/playback/play_recorder.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
 import 'package:modulo/playback/silences.dart';
@@ -26,7 +27,6 @@ import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/social/in_step.dart' show hear;
-import 'package:modulo/social/party.dart';
 import 'package:modulo/system/precise_clock.dart';
 import 'package:modulo/system/system_media_session.dart';
 
@@ -632,70 +632,23 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   late PlaybackEngine _engine;
   late SystemMediaSession _system;
+
+  /// Keeps the system's media controls told what plays here.
+  late final _nowPlaying = NowPlayingPublisher(
+    ref,
+    _system,
+    () => (
+      own: state.remote == null || _alongside ? _local : null,
+      position: _position,
+    ),
+  );
   Duration _position = Duration.zero;
-
-  /// What the system was last told, to avoid telling it the same again.
-  NowPlayingInfo? _published;
-
-  /// The cover file to show the system for the track [_artworkOf], once
-  /// found.
-  Uri? _artwork;
-  String? _artworkOf;
-
-  /// How wide a cover the system is given.
-  static const _artworkSize = 500;
-
-  /// Finds the cover of what is playing, for the system to show, if that
-  /// is not done already.
-  void _findArtwork(QueueItem current) {
-    final trackId = current.track.id;
-    if (_artworkOf == trackId) return;
-    _artworkOf = trackId;
-    _artwork = null;
-    final art = current.art;
-    if (art == null) return;
-    ref
-        .read(artCacheProvider)
-        .fileOf(art, _artworkSize)
-        .then((file) {
-          if (!ref.mounted || _artworkOf != trackId || file == null) return;
-          _artwork = file;
-          _publish();
-        })
-        .catchError((Object error) {
-          log(
-            'Could not find the cover to show',
-            name: 'modulo.system',
-            error: error,
-          );
-        });
-  }
 
   /// The gain last given to the engine, in dB.
   double? _gain;
 
-  /// How long the current track has been listened to, counting only time
-  /// that played through, not jumps made by seeking.
-  Duration _listened = Duration.zero;
-
-  /// When the current track was first heard: `null` until it sounds, so
-  /// one waiting paused is not dated from when it was queued.
-  DateTime? _startedAt;
-
-  /// Whether the current track's play has been recorded.
-  bool _counted = false;
-
-  /// The song being listened to, its length as last known, and how far
-  /// into it was last heard: what is told of it once it is left, when the
-  /// queue has already moved on.
-  QueueItem? _heardItem;
-  Duration? _heardLength;
-  Duration _reached = Duration.zero;
-
-  /// How much of the play the server has been told of, and whether it has
-  /// been told how it ended.
-  Duration _told = Duration.zero;
-  bool _toldEnded = false;
+  /// What is listened to here, told to the server.
+  late final _recorder = PlayRecorder(ref);
 
   /// Whether the engine is being asked to seek: where it says it is may
   /// already be where it was sent.
@@ -711,18 +664,13 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// The place in the queue of the track the failure shown is about.
   int? _errorIndex;
 
-  /// Set when the system asks playback to stop, for example when the
-  /// Android notification is dismissed. Until something plays again, the
-  /// system is told that nothing is playing, although the queue remains.
-  bool _stopped = false;
-
   @override
   PlaybackState build() {
     _engine = ref.watch(playbackEngineProvider);
     _system = ref.watch(systemMediaSessionProvider);
     final subscriptions = <StreamSubscription<void>>[
       _engine.playing.listen((playing) {
-        if (playing) _stopped = false;
+        if (playing) _nowPlaying.stopped = false;
         // Whatever started it, it plays on alongside, with the system's
         // controls to keep it going in the background.
         if (playing && state.remote != null) _alongside = true;
@@ -732,7 +680,7 @@ class PlaybackController extends Notifier<PlaybackState> {
           clearError: playing && _overOnPlaying.contains(_local.error),
         );
         // In case it never plays on.
-        if (!playing) _tellMore();
+        if (!playing) _recorder.paused();
       }),
       _engine.duration.listen((duration) {
         _local = _local.copyWith(duration: duration);
@@ -836,7 +784,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       _system.commands.listen((command) => unawaited(_obey(command))),
     ];
     listenSelf((before, now) {
-      _publish();
+      _nowPlaying.publish();
       final was = before?.here ?? before;
       final local = now.here ?? now;
       if (!identical(was?.queue, local.queue) || was?.index != local.index) {
@@ -1042,7 +990,7 @@ class PlaybackController extends Notifier<PlaybackState> {
 
     final server = ref.read(serverApiProvider);
     _position = at;
-    _stopped = false;
+    _nowPlaying.stopped = false;
     _unshuffled = null;
     _keptGoingFor = null;
     _stopWaiting();
@@ -2031,7 +1979,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   /// Stops playing and empties the queue, as when signing out.
   Future<void> stop() async {
     controlThisDevice();
-    _endListening(stopped: true);
+    _recorder.end(stopped: true);
     _stopWaiting();
     await _engine.stop();
     _position = Duration.zero;
@@ -2189,7 +2137,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       _seeking = false;
     }
     _position = position;
-    _publish(positionJumped: true);
+    _nowPlaying.publish(positionJumped: true);
     // A song that could not be added as it started is tried again.
     unawaited(_settleUpcoming(_local.index));
   }
@@ -2796,152 +2744,12 @@ class PlaybackController extends Notifier<PlaybackState> {
     }
   }
 
-  /// Plays shorter than this are not recorded.
-  static const shortestCounted = Duration(seconds: 30);
-
-  /// A play is recorded after half the track, or this much of it, has been
-  /// heard, whichever comes first.
-  static const enoughToCount = Duration(minutes: 4);
-
-  /// A song left after less than this of it was heard is not told of: it
-  /// was passed over, not listened to.
-  static const leastSkipped = Duration(seconds: 2);
-
-  /// How much more of a play must have been heard for the server to be
-  /// told again while it may yet play on.
-  static const _worthTelling = Duration(seconds: 10);
-
-  /// A song heard to within this of its end ran to its end.
-  static const _nearlyAll = Duration(seconds: 3);
-
   /// Begins a listen to the current song, telling what became of the one
   /// before.
   void _startListening() {
-    _endListening();
-    _listened = Duration.zero;
-    _startedAt = null;
-    _counted = false;
+    _recorder.begin();
     _reachedEnd = false;
     _lostTouch = false;
-    _reached = Duration.zero;
-    _told = Duration.zero;
-    _toldEnded = false;
-  }
-
-  /// Whether what was heard reached the song's end.
-  bool get _ranOut {
-    final length = _heardLength;
-    return length != null && _reached >= length - _nearlyAll;
-  }
-
-  /// Whether going from [from] to [to] was the song starting over from its
-  /// end, as one on repeat does, and not a seek back to its start.
-  bool _startedOver({required Duration from, required Duration to}) {
-    final length = _heardLength;
-    return !_seeking &&
-        length != null &&
-        length > _nearlyAll * 2 &&
-        to < _nearlyAll &&
-        from >= length - _nearlyAll;
-  }
-
-  /// Tells the server what became of the song that was being listened to:
-  /// of its play, how it ended and how much was heard in all, or, of one
-  /// left before it counted, that it was.
-  void _endListening({bool stopped = false}) {
-    final item = _heardItem;
-    final startedAt = _startedAt;
-    _heardItem = null;
-    // Never heard, or not in the catalog yet to count it against.
-    if (item == null || startedAt == null || item.isUpcoming) return;
-    final finished = _ranOut;
-    if (_counted) {
-      if (_toldEnded) return;
-      _tell(
-        item,
-        startedAt,
-        again: true,
-        ended: finished
-            ? PlayReport.finished
-            : stopped
-            ? PlayReport.stopped
-            : PlayReport.skipped,
-      );
-      return;
-    }
-    final length = _heardLength;
-    if (finished || _listened < leastSkipped) return;
-    if (length != null && length < shortestCounted) return;
-    unawaited(
-      ref
-          .read(outboxProvider.notifier)
-          .add(
-            SkipReport(
-              trackId: item.track.id,
-              startedAt: startedAt.toUtc(),
-              listened: _listened,
-              heard: _heardOf(item, startedAt),
-            ),
-          ),
-    );
-  }
-
-  /// Tells the server more of a play it knows of, when enough more has
-  /// been heard: as playing pauses, since it may never go on.
-  void _tellMore() {
-    final item = _heardItem;
-    final startedAt = _startedAt;
-    if (item == null || startedAt == null || !_counted || _toldEnded) return;
-    if (_listened - _told < _worthTelling) return;
-    _tell(
-      item,
-      startedAt,
-      again: true,
-      ended: _ranOut ? PlayReport.finished : null,
-    );
-  }
-
-  /// Puts the play of [item] as it stands in the outbox.
-  void _tell(
-    QueueItem item,
-    DateTime startedAt, {
-    required bool again,
-    String? ended,
-  }) {
-    _told = _listened;
-    _toldEnded = ended != null;
-    final party = ref.read(partyProvider);
-    unawaited(
-      ref
-          .read(outboxProvider.notifier)
-          .add(
-            PlayReport(
-              trackId: item.track.id,
-              playedAt: startedAt.toUtc(),
-              listened: _listened,
-              heard: _heardOf(item, startedAt),
-              ended: ended,
-              albumId: item.albumId,
-              party: party.party == null
-                  ? null
-                  : party.hosting
-                  ? 'host'
-                  : 'member',
-              again: again,
-            ),
-          ),
-    );
-  }
-
-  /// Where and from what [item] was heard, begun at [startedAt].
-  static Heard _heardOf(QueueItem item, DateTime startedAt) {
-    final from = item.fromRadio ? 'radio' : item.playedFrom;
-    final cut = from?.indexOf(':') ?? -1;
-    return Heard(
-      utcOffset: startedAt.timeZoneOffset,
-      source: cut < 0 ? from : from!.substring(0, cut),
-      sourceId: cut < 0 ? null : from!.substring(cut + 1),
-    );
   }
 
   /// Notes a new position. Time that passed while playing counts as heard;
@@ -2968,7 +2776,12 @@ class PlaybackController extends Notifier<PlaybackState> {
     }
     final step = position - _position;
     // The same song again from its start is another listen.
-    if (local.playing && _startedOver(from: _position, to: position)) {
+    if (local.playing &&
+        _recorder.startedOver(
+          from: _position,
+          to: position,
+          seeking: _seeking,
+        )) {
       _startListening();
     }
     _position = position;
@@ -2978,14 +2791,14 @@ class PlaybackController extends Notifier<PlaybackState> {
     if (step > const Duration(seconds: 2)) return;
     final current = local.current;
     if (current == null) return;
-    _startedAt ??= ref.read(clockProvider)();
-    _listened += step;
-    _reached = position;
-    _heardItem = current;
-    _heardLength = local.duration > Duration.zero
-        ? local.duration
-        : current.track.duration;
-    _countIfHeardEnough();
+    _recorder.heard(
+      current,
+      step: step,
+      position: position,
+      length: local.duration > Duration.zero
+          ? local.duration
+          : current.track.duration,
+    );
   }
 
   // --- Silences ---------------------------------------------------------------
@@ -3057,25 +2870,6 @@ class PlaybackController extends Notifier<PlaybackState> {
     _keepGoing();
   }
 
-  void _countIfHeardEnough() {
-    final current = _local.current;
-    final startedAt = _startedAt;
-    if (_counted || current == null || startedAt == null) return;
-    // Not added yet, so there is nothing to count it against; it will be
-    // in a moment.
-    if (current.isUpcoming) return;
-    final length = _local.duration > Duration.zero
-        ? _local.duration
-        : current.track.duration;
-    if (length != null && length < shortestCounted) return;
-    final enough = length == null || length ~/ 2 > enoughToCount
-        ? enoughToCount
-        : length ~/ 2;
-    if (_listened < enough) return;
-    _counted = true;
-    _tell(current, startedAt, again: false);
-  }
-
   /// The rendition that plays for [track]: see [renditionPlayedFor].
   Rendition? _renditionOf(Track track) => renditionPlayedFor(ref, track);
 
@@ -3102,57 +2896,13 @@ class PlaybackController extends Notifier<PlaybackState> {
       case SeekTo(:final position):
         await seek(position, here: true);
       case Stop():
-        _stopped = true;
+        _nowPlaying.stopped = true;
         await _engine.pause();
-        _publish();
+        _nowPlaying.publish();
       case Refused():
         // Done with above, whatever is controlled.
         break;
     }
-  }
-
-  /// Tells the system what is playing, if that has changed.
-  ///
-  /// The position moves all the time and the system tracks it by itself, so
-  /// it is only sent along with another change or when it has
-  /// [positionJumped] through a seek.
-  void _publish({bool positionJumped = false}) {
-    final own = state.remote == null || _alongside ? _local : null;
-    final current = own?.current;
-    if (current != null) _findArtwork(current);
-    final info = own == null || current == null || _stopped
-        ? null
-        : NowPlayingInfo(
-            id: current.track.id,
-            title: current.track.title,
-            artist: current.track.artist,
-            album: current.albumTitle,
-            playing: own.playing,
-            hasNext: own.hasNext,
-            position: _position,
-            // The engine learns the length a moment after a track starts;
-            // until then, use what the catalog says.
-            duration: own.duration > Duration.zero
-                ? own.duration
-                : current.track.duration,
-            artwork: _artwork,
-          );
-
-    if (info == null && _published == null) return;
-    if (!positionJumped && (info?.sameExceptPosition(_published) ?? false)) {
-      return;
-    }
-    _published = info;
-    unawaited(
-      _system.publish(info).catchError((Object error, StackTrace stackTrace) {
-        log(
-          'Could not update the system media controls',
-          name: 'modulo.system',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }),
-    );
   }
 }
 

@@ -40,6 +40,7 @@ pub mod share;
 pub mod source_fetch;
 pub(crate) mod source_levels;
 pub mod sources;
+pub mod state;
 pub mod storage;
 pub mod stream;
 pub mod time;
@@ -79,9 +80,8 @@ pub struct AppState {
     pub local: Option<Arc<LocalLibrary>>,
     /// The server's own folder of fetched audio.
     pub audio: Arc<AudioStore>,
-    /// Fetches audio. The server always has one, though it may have no
-    /// sources enabled; tests can leave it out.
-    pub fetcher: Option<Arc<Fetcher>>,
+    /// Fetches audio, though it may have no sources enabled.
+    pub fetcher: Arc<Fetcher>,
     /// Which sources are set up, and how.
     pub sources: Arc<SourceManager>,
     /// Where metadata, pictures and lyrics come from.

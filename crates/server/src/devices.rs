@@ -334,6 +334,7 @@ impl Devices {
     }
 
     /// Sets [`Self::party_grace`], as tests do.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_party_grace(&self, grace: Duration) {
         let millis = u64::try_from(grace.as_millis()).unwrap_or(u64::MAX);
         self.party_grace_ms.store(millis, Ordering::Relaxed);

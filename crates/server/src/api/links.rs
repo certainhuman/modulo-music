@@ -185,23 +185,18 @@ pub async fn add(
     let (album_id, track_ids) = links::add_to_catalog(&state.db, &preview, None).await?;
     if request.library {
         library::add_album(&state.db, session.user.id, album_id).await?;
-        if let Some(fetcher) = &state.fetcher {
-            for (track_id, track) in track_ids.iter().zip(&preview.tracks) {
-                if store::best_rendition(&state.db, *track_id).await?.is_some() {
-                    continue;
-                }
-                let offer = Offer {
-                    source: ytdlp::PROVIDER.to_owned(),
-                    candidate: links::exact_candidate(
-                        &track.source,
-                        &track.title,
-                        track.duration_ms,
-                    ),
-                };
-                fetcher
-                    .request_track(*track_id, Some(session.user.id), Some(&offer))
-                    .await?;
+        for (track_id, track) in track_ids.iter().zip(&preview.tracks) {
+            if store::best_rendition(&state.db, *track_id).await?.is_some() {
+                continue;
             }
+            let offer = Offer {
+                source: ytdlp::PROVIDER.to_owned(),
+                candidate: links::exact_candidate(&track.source, &track.title, track.duration_ms),
+            };
+            state
+                .fetcher
+                .request_track(*track_id, Some(session.user.id), Some(&offer))
+                .await?;
         }
     }
     Ok(Json(Added {

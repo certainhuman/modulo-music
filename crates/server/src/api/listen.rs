@@ -263,10 +263,7 @@ pub struct Capabilities {
 pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
     Json(Capabilities {
         streaming: state.streams.can_stream(),
-        upgrades: state
-            .fetcher
-            .as_ref()
-            .is_some_and(|fetcher| fetcher.can_upgrade()),
+        upgrades: state.fetcher.can_upgrade(),
         song_pages: true,
         top_songs: true,
         play_details: true,

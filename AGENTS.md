@@ -10,7 +10,7 @@ behaves, in detail, is in [docs/](#reference).
 | Path | What it is |
 |---|---|
 | `crates/core` | `modulo-core`: file-level audio work shared by the app and the server: tags, loudness, levels, lyrics, pictures. |
-| `crates/server` | `modulo-server`: the HTTP server (axum, SQLite). Migrations in `migrations/`, tests in `tests/`. |
+| `crates/server` | `modulo-server`: the HTTP server (axum, SQLite). Migrations in `migrations/`, tests in `tests/it/` (one program, a module per area). |
 | `app` | The Flutter app for Windows, macOS, Linux, Android, iOS and the web. Code in `lib/`, widget tests in `test/`, end-to-end tests in `integration_test/`. |
 | `app/rust` | `modulo_bridge`: exposes `modulo-core` to Dart through flutter_rust_bridge, keeps the sign-in token in the system's credential store, and drives Windows' media controls. |
 | `app/rust_builder` | Generated build glue that compiles the bridge during `flutter build`. Do not edit. |
@@ -73,6 +73,7 @@ MODULO_WEB_DIR=app/build/web cargo run -p modulo-server
 
 ```bash
 cargo test --workspace
+cargo test -p modulo-server --test it stream::   # one area of the server's tests
 ```
 
 From `app/`:

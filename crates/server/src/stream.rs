@@ -116,7 +116,8 @@ impl StreamResolver {
     }
 
     /// Takes a source to have stalled after `idle` without a byte, rather
-    /// than [`READ_IDLE`].
+    /// than [`READ_IDLE`]; for tests.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_read_idle(mut self, idle: Duration) -> Self {
         self.read_idle = idle;
         self

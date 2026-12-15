@@ -19,6 +19,41 @@ of Linux programs only: with WSL's `/mnt/c/...` entries in it, a test that
 expects a program to be missing finds a Windows copy, which
 then fails to run.
 
+### The server's tests
+
+The server's tests from outside, through its HTTP API and its public
+modules, are one test program, `crates/server/tests/it`, with a module per
+area (`stream.rs`, `devices.rs` and so on), so the server is linked once for
+all of them. To run one area, or one test:
+
+```bash
+cargo test -p modulo-server --test it stream::
+cargo test -p modulo-server --test it stream::a_download_nobody_uses_is_let_go_of
+```
+
+What they share is in `tests/it/support`:
+
+- `TestApp` makes a server the way the real one is made, through
+  `modulo_server::state::Builder`, asking a stand-in MusicBrainz (and the
+  picture, lyrics and ListenBrainz stand-ins under paths of their own on it)
+  instead of the world. `.admin()` signs in an administrator under
+  `ADMIN_TOKEN`, and `.signed_in("sam")` an ordinary account whose token is
+  its name. `.music(folder)`, `.data_in(folder)`, `.contact(..)` and the
+  like stand for the matching `MODULO_*` settings; `.fetch_from(sources)`,
+  `.limits(settings)` and `.links(..)` for what the Administration page or
+  the network would give it. `support::state(&server)` is a server with an
+  administrator only.
+- `call`, `send`, `get` and `post` send requests to its router; `code` reads
+  an error's code.
+- `MusicFolder` writes songs into a temporary music folder.
+- `until` waits for something that happens in the background, asking again
+  every few milliseconds, rather than sleeping for a time that is too long
+  on a quick machine and too short on a busy one.
+
+Hooks only tests need, such as signing an account in without a password or
+shortening how long a party waits for its host, are behind the server's
+`test-support` feature, which the tests turn on for themselves.
+
 From `app/`, widget tests (no native code needed):
 
 ```bash

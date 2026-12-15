@@ -33,10 +33,7 @@ async fn status(state: &AppState, album_id: Uuid) -> Result<Json<AlbumFetch>, Ap
 }
 
 fn can_fill(state: &AppState) -> bool {
-    state
-        .fetcher
-        .as_ref()
-        .is_some_and(|fetcher| fetcher.can_fill())
+    state.fetcher.can_fill()
 }
 
 async fn require_album(state: &AppState, album_id: Uuid) -> Result<(), ApiError> {
@@ -62,11 +59,10 @@ pub async fn request_album(
     Extension(session): Extension<CurrentSession>,
     Path(album_id): Path<Uuid>,
 ) -> Result<Json<AlbumFetch>, ApiError> {
-    let fetcher = state
-        .fetcher
-        .as_ref()
-        .filter(|fetcher| fetcher.can_fill())
-        .ok_or(ApiError::FetchDisabled)?;
+    let fetcher = &state.fetcher;
+    if !fetcher.can_fill() {
+        return Err(ApiError::FetchDisabled);
+    }
     require_album(&state, album_id).await?;
     fetcher
         .request_album(album_id, Some(session.user.id))
@@ -110,11 +106,10 @@ pub async fn request_playlist(
     Extension(session): Extension<CurrentSession>,
     Path(playlist_id): Path<Uuid>,
 ) -> Result<Json<AlbumFetch>, ApiError> {
-    let fetcher = state
-        .fetcher
-        .as_ref()
-        .filter(|fetcher| fetcher.can_fill())
-        .ok_or(ApiError::FetchDisabled)?;
+    let fetcher = &state.fetcher;
+    if !fetcher.can_fill() {
+        return Err(ApiError::FetchDisabled);
+    }
     require_playlist(&state, &session, playlist_id).await?;
     fetcher
         .request_playlist(playlist_id, Some(session.user.id))

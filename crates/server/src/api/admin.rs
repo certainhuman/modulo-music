@@ -49,13 +49,12 @@ pub struct Fresh {
 }
 
 pub async fn status(State(state): State<AppState>, _: Admin) -> Result<Json<Status>, ApiError> {
-    let streams = state.fetcher.as_ref().and_then(|fetcher| {
-        fetcher
-            .sources_in(Lane::Fill)
-            .iter()
-            .find(|source| source.key() == ytdlp::PROVIDER)
-            .and_then(|source| source.direct_status())
-    });
+    let streams = state
+        .fetcher
+        .sources_in(Lane::Fill)
+        .iter()
+        .find(|source| source.key() == ytdlp::PROVIDER)
+        .and_then(|source| source.direct_status());
     let youtube_music = YoutubeMusic {
         enabled: state.sources.is_enabled(ytdlp::PROVIDER).await?,
         streams,

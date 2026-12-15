@@ -132,10 +132,6 @@ pub struct TrackUpgrade {
     upgrade: UpgradeOut,
 }
 
-fn fetcher(state: &AppState) -> Option<&Fetcher> {
-    state.fetcher.as_deref()
-}
-
 fn source_name(key: &str) -> String {
     SOURCES
         .iter()
@@ -146,7 +142,7 @@ fn source_name(key: &str) -> String {
 /// What places in line are counted from, and where each upgrade under way
 /// has got to: what every view of an upgrade's stage needs.
 struct Stages<'a> {
-    fetcher: Option<&'a Fetcher>,
+    fetcher: &'a Fetcher,
     /// Waiting for the sources to be asked, in order, without those being
     /// asked now.
     unsearched: Vec<Uuid>,
@@ -157,8 +153,8 @@ struct Stages<'a> {
 
 impl<'a> Stages<'a> {
     async fn new(state: &'a AppState) -> sqlx::Result<Self> {
-        let fetcher = fetcher(state);
-        let searching = fetcher.map(Fetcher::being_searched).unwrap_or_default();
+        let fetcher = &*state.fetcher;
+        let searching = fetcher.being_searched();
         let line = jobs::upgrade_line(&state.db).await?;
         let (searched, unsearched): (Vec<_>, Vec<_>) =
             line.into_iter().partition(|(_, searched)| *searched);
@@ -191,7 +187,7 @@ impl<'a> Stages<'a> {
             gives_up_at: None,
             transfer: None,
         };
-        let live = self.fetcher.and_then(|fetcher| fetcher.live(job.id));
+        let live = self.fetcher.live(job.id);
         match job.state.as_str() {
             "queued" if job.candidates.is_some() => {
                 Some(plain("found", Self::ahead(&self.searched, job.id)))
@@ -223,7 +219,7 @@ impl<'a> Stages<'a> {
     }
 
     fn tried(&self, job: &UpgradeJob) -> Vec<TriedOut> {
-        let tried: Vec<Tried> = match self.fetcher.and_then(|fetcher| fetcher.live(job.id)) {
+        let tried: Vec<Tried> = match self.fetcher.live(job.id) {
             Some(live) if job.is_active() => live.tried,
             _ => job
                 .tries
@@ -314,7 +310,7 @@ async fn track_status(
         None => UpgradeOut::default(),
     };
     Ok(Json(TrackUpgrade {
-        available: fetcher(state).is_some_and(Fetcher::can_upgrade),
+        available: state.fetcher.can_upgrade(),
         current,
         offers,
         upgrade,
@@ -336,9 +332,10 @@ pub async fn request_track(
     Extension(session): Extension<CurrentSession>,
     Path(track_id): Path<Uuid>,
 ) -> Result<Json<TrackUpgrade>, ApiError> {
-    let fetcher = fetcher(&state)
-        .filter(|fetcher| fetcher.can_upgrade())
-        .ok_or(ApiError::UpgradesDisabled)?;
+    let fetcher = &state.fetcher;
+    if !fetcher.can_upgrade() {
+        return Err(ApiError::UpgradesDisabled);
+    }
     if !store::track_exists(&state.db, track_id).await? {
         return Err(ApiError::NotFound("track"));
     }
@@ -363,9 +360,10 @@ pub async fn choose(
     Path(track_id): Path<Uuid>,
     Json(chosen): Json<Chosen>,
 ) -> Result<Json<TrackUpgrade>, ApiError> {
-    let fetcher = fetcher(&state)
-        .filter(|fetcher| fetcher.can_upgrade())
-        .ok_or(ApiError::UpgradesDisabled)?;
+    let fetcher = &state.fetcher;
+    if !fetcher.can_upgrade() {
+        return Err(ApiError::UpgradesDisabled);
+    }
     let latest = jobs::latest_upgrade(&state.db, track_id)
         .await?
         .ok_or(ApiError::NotFound("offer"))?;
@@ -413,15 +411,7 @@ pub async fn stop(
                 "only whoever asked for this upgrade, or an administrator, can stop it",
             ));
         }
-        match fetcher(&state) {
-            Some(fetcher) => {
-                fetcher.stop_upgrade(track_id).await?;
-            }
-            // Without the fetcher nothing is under way, but it may wait.
-            None => {
-                jobs::stop_waiting(&state.db, job.id).await?;
-            }
-        }
+        state.fetcher.stop_upgrade(track_id).await?;
     }
     track_status(&state, &session, track_id).await
 }
@@ -455,7 +445,7 @@ async fn album_status(state: &AppState, album_id: Uuid) -> Result<Json<AlbumUpgr
     let jobs = jobs::album_upgrades(&state.db, album_id).await?;
     let stages = Stages::new(state).await?;
     Ok(Json(AlbumUpgrade {
-        available: fetcher(state).is_some_and(Fetcher::can_upgrade),
+        available: state.fetcher.can_upgrade(),
         tracks: jobs
             .iter()
             .map(|job| AlbumTrackUpgrade {
@@ -481,9 +471,10 @@ pub async fn request_album(
     Extension(session): Extension<CurrentSession>,
     Path(album_id): Path<Uuid>,
 ) -> Result<Json<AlbumUpgrade>, ApiError> {
-    let fetcher = fetcher(&state)
-        .filter(|fetcher| fetcher.can_upgrade())
-        .ok_or(ApiError::UpgradesDisabled)?;
+    let fetcher = &state.fetcher;
+    if !fetcher.can_upgrade() {
+        return Err(ApiError::UpgradesDisabled);
+    }
     if !store::album_exists(&state.db, album_id).await? {
         return Err(ApiError::NotFound("album"));
     }
@@ -537,7 +528,7 @@ pub async fn mine(
         })
         .collect();
     Ok(Json(Upgrades {
-        available: fetcher(&state).is_some_and(Fetcher::can_upgrade),
+        available: state.fetcher.can_upgrade(),
         items,
     }))
 }

@@ -193,6 +193,7 @@ impl Radio {
     }
 
     /// Asks ListenBrainz anew once an answer is `fresh_for` old: for tests.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn answers_fresh_for(mut self, fresh_for: Duration) -> Self {
         self.fresh_for = fresh_for;
         self

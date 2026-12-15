@@ -168,9 +168,6 @@ async fn from_page(state: &AppState, id: Uuid) -> Result<(), String> {
     let (_, track_ids) = links::add_to_catalog(&state.db, &preview, Some(id))
         .await
         .map_err(|error| error.to_string())?;
-    let Some(fetcher) = &state.fetcher else {
-        return Ok(());
-    };
     for (track_id, track) in track_ids.iter().zip(&preview.tracks) {
         let fetch = store::best_rendition(&state.db, *track_id)
             .await
@@ -186,7 +183,11 @@ async fn from_page(state: &AppState, id: Uuid) -> Result<(), String> {
             source: ytdlp::PROVIDER.to_owned(),
             candidate: links::exact_candidate(&track.source, &track.title, track.duration_ms),
         };
-        if let Err(error) = fetcher.request_track(*track_id, None, Some(&offer)).await {
+        if let Err(error) = state
+            .fetcher
+            .request_track(*track_id, None, Some(&offer))
+            .await
+        {
             tracing::debug!(%error, "could not ask for a refreshed song's audio");
         }
     }

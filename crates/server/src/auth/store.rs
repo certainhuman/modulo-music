@@ -423,6 +423,9 @@ pub async fn reset_password(
     Ok(Outcome::Done)
 }
 
+/// Signs `user_id` in with a token whose hash is `token_hash`, as
+/// [`start_session`] does after a password, for tests.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn create_session(
     db: &SqlitePool,
     user_id: Uuid,

@@ -1911,6 +1911,7 @@ dependencies = [
  "lofty",
  "mime",
  "modulo-core",
+ "modulo-server",
  "reqwest",
  "serde",
  "serde_json",

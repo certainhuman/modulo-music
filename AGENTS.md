@@ -39,10 +39,12 @@ The three Rust crates form one Cargo workspace rooted here.
 ## Build and run
 
 ```bash
-cargo run -p modulo-server
+mkdir -p music
+MODULO_MUSIC_DIR=./music cargo run -p modulo-server
 ```
 
-The server listens on `127.0.0.1:4650` and keeps its data in `data/`.
+The server listens on `127.0.0.1:4650` and needs read and write access
+to `music/`. It stores its database and caches in `data/`.
 [server.md](docs/server.md#environment) lists its environment variables.
 Without `MODULO_YTDLP` the server can still play stored audio. Online
 fetching and streaming through yt-dlp are unavailable.
@@ -67,7 +69,8 @@ From the repository root, build and serve the web app in Bash.
 
 ```bash
 (cd app && flutter build web --release --no-web-resources-cdn)
-MODULO_WEB_DIR=app/build/web cargo run -p modulo-server
+mkdir -p music
+MODULO_MUSIC_DIR=./music MODULO_WEB_DIR=app/build/web cargo run -p modulo-server
 ```
 
 In PowerShell, start in the same directory.
@@ -76,6 +79,8 @@ In PowerShell, start in the same directory.
 Push-Location app
 flutter build web --release --no-web-resources-cdn
 Pop-Location
+New-Item -ItemType Directory -Path music -Force | Out-Null
+$env:MODULO_MUSIC_DIR = "./music"
 $env:MODULO_WEB_DIR = "app/build/web"
 cargo run -p modulo-server
 ```
@@ -177,9 +182,8 @@ Source** to **GitHub Actions**, once, then run the workflow.
 ## Releasing
 
 [releasing.md](docs/releasing.md): set the version in the workspace's
-`Cargo.toml` (and `Cargo.lock`) and the image's version in `compose.yaml`,
-[docker.md](docs/docker.md) and the site's
-[server page](site/pages/start/server.md), commit, and push a `vX.Y.Z` tag.
+`Cargo.toml` and `Cargo.lock`, commit, and push a `vX.Y.Z` tag.
+Keep the default image tag in `compose.yaml` and the setup examples at `latest`.
 The workflow builds on two self-hosted runners on the release PC. While the
 repository is public, GitHub-hosted runners build the ARM64 server image
 and the Apple apps. The release PC publishes both x86-64 and ARM64 under

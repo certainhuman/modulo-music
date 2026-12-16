@@ -10,8 +10,10 @@
 .DS_Store
 Thumbs.db
 
-# Server data (database, later: audio files)
+# Local server data, music and optional Cloudflare Tunnel token
 /data/
+/music/
+/tunnel-token.txt
 
 # The documentation site: its build and a local virtualenv
 /site/build/

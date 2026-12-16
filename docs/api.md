@@ -94,7 +94,7 @@ All `/admin` routes require an administrator. See [Administration](server.md#adm
 
 | Request | Result |
 |---|---|
-| `GET /admin/status` | Returns `server_version`, `core_version`, `uptime_seconds`, `library` counts (albums, tracks, tracks with audio), `scan` (null without a music folder), `loudness`, `queues` and `youtube_music`. Suitable for polling every few seconds. |
+| `GET /admin/status` | Returns `server_version`, `core_version`, `uptime_seconds`, `library` counts (albums, tracks, tracks with audio), `scan`, `loudness`, `queues` and `youtube_music`. Suitable for polling every few seconds. |
 | `GET /admin/tools` | Runs yt-dlp and ffmpeg. Returns `checked_at` and each tool's version and state (`ready`, `not_set`, `not_found` or `failed`). Cached for five minutes. Use `?refresh=true` to retest. |
 | `GET /admin/storage` | Reports `database_bytes`, `fetched_bytes` (including `cached_audio_bytes`), `pictures_bytes`, `streaming_bytes` and `music_bytes` from the last scan (nullable). Cached for a minute. Use `?refresh=true` to recount. |
 | `GET /admin/failures` | Returns up to 20 unresolved fetch and upgrade failures. Each item has `kind`, `title`, nullable `artist`, redacted `error` and `failed_at`. Requester names are omitted. |

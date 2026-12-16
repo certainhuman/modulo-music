@@ -442,8 +442,19 @@ impl LocalLibrary {
             size: 0,
             modified_at: 0,
         };
-        if let Some(folder) = destination.parent() {
-            tokio::fs::create_dir_all(folder).await?;
+        // A scan skips symlinks. Do not write through one either, even if a
+        // directory outside the library happens to have the right name.
+        let mut folder = self.root.clone();
+        if let Some((components, _)) = arrival.provider_ref.rsplit_once('/') {
+            for part in components.split('/') {
+                folder.push(part);
+                if let Err(error) = tokio::fs::create_dir(&folder).await
+                    && (error.kind() != std::io::ErrorKind::AlreadyExists
+                        || !tokio::fs::symlink_metadata(&folder).await?.is_dir())
+                {
+                    return Err(error);
+                }
+            }
         }
         move_into_place(file, &destination).await?;
         let metadata = tokio::fs::metadata(&destination).await?;

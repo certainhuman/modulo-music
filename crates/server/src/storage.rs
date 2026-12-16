@@ -1,5 +1,5 @@
-//! The server's own audio folder: files it fetched for itself, as opposed to
-//! the music folder it is pointed at and never writes to.
+//! The server's own audio folder for cached streams and fetched files
+//! that have not been saved to the music folder.
 
 use std::io;
 use std::path::{Component, Path, PathBuf};

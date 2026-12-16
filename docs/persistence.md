@@ -14,7 +14,7 @@ expires. Imported history remains available even without a catalog match.
 | [Year summaries](listening.md#listening-statistics) | Stored from December 15 until account deletion. Changes to imports for that year can trigger recalculation. Seen status and the saved playlist persist. |
 | Counts and recent listening statistics | Calculated from records on request. |
 | Saved audio | Protected from cache eviction while referenced by a library, favorite, playlist, collection or active share link. |
-| Music folder | Excluded from normal cache eviction. An upgrade can replace a file [saved by Modulo](server.md#saving-into-the-music-folder). |
+| [Music folder](server.md#saving-into-the-music-folder) | Holds new saved downloads. Cache cleanup skips this folder. An audio upgrade can replace a file Modulo saved. |
 | [Share links](sharing.md) | Until expiration, revocation or loss of access. A link protects its song, album or current playlist contents. Cleanup removes expired records. |
 | Streamed audio outside the music folder | By default 6 hours after use, or 30 days for tracks played at least 3 times in 30 days. The 20 GB cache budget can evict older audio sooner. |
 | Stream buffers (`streaming/`) | Temporary files expire after 10 minutes of inactivity. Startup removes leftovers. |

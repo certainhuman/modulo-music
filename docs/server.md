@@ -1,6 +1,12 @@
 # Running a server
 
-From the repository root, run `cargo run -p modulo-server` with stable Rust.
+From the repository root, start the server with stable Rust.
+
+```bash
+mkdir -p music
+MODULO_MUSIC_DIR=./music cargo run -p modulo-server
+```
+
 Check `http://127.0.0.1:4650/health` and create the first administrator
 using an installed client or the [web app](#web-app) before exposing the
 server. For the bundled server and web app, see [Docker](docker.md).
@@ -17,8 +23,7 @@ saved override to restore the fallback.
 |---|---|---|
 | `MODULO_BIND` | `127.0.0.1:4650` | Listen address and port. |
 | `MODULO_DATA_DIR` | `data` | SQLite database (`modulo.db`), `audio/`, `art/`, `streaming/` and `transcodes/`. |
-| `MODULO_MUSIC_DIR` | unset | Optional [local audio folder](#the-music-folder). |
-| `MODULO_SAVE_TO_MUSIC_DIR` | `off` | Set to `on` to [save fetched files](#saving-into-the-music-folder) in a writable music folder. |
+| `MODULO_MUSIC_DIR` | required | Existing [music folder](#the-music-folder) with read and write access. |
 | `MODULO_WEB_DIR` | unset | Web build directory to serve at `/`. |
 | `MODULO_YTDLP` | unset | Executable path or command on `PATH`. Without yt-dlp, stored audio still plays. Online [fetching](sources.md#fetching-audio) and [streaming](playback.md#streaming) through yt-dlp are unavailable. |
 | `MODULO_FFMPEG` | `ffmpeg` | Decoder fallback for analysis and encoder for [lower bitrates](playback.md#lower-bitrates) with libopus. |
@@ -76,7 +81,8 @@ From the repository root, build and serve the web app in Bash.
 
 ```bash
 (cd app && flutter build web --release --no-web-resources-cdn)
-MODULO_WEB_DIR=app/build/web cargo run -p modulo-server
+mkdir -p music
+MODULO_MUSIC_DIR=./music MODULO_WEB_DIR=app/build/web cargo run -p modulo-server
 ```
 
 In PowerShell, start in the same directory.
@@ -85,6 +91,8 @@ In PowerShell, start in the same directory.
 Push-Location app
 flutter build web --release --no-web-resources-cdn
 Pop-Location
+New-Item -ItemType Directory -Path music -Force | Out-Null
+$env:MODULO_MUSIC_DIR = "./music"
 $env:MODULO_WEB_DIR = "app/build/web"
 cargo run -p modulo-server
 ```
@@ -111,6 +119,10 @@ pending changes across reloads. It has no offline audio downloads. See
 
 ## The music folder
 
+Before opening the database, the server lists the folder and checks that
+it can create and remove a temporary file. Mount additional read-only
+collections in subfolders. See [Docker volumes](docker.md#volumes).
+
 Modulo scans at startup and on **Scan now**. A rendition is one audio
 file for a track. Lossless files rank first, then resolution or bitrate.
 For each new or changed file the scanner checks tags in this order.
@@ -127,8 +139,11 @@ separate lifetimes. See [retention](persistence.md).
 
 ## Saving into the music folder
 
-Enable `MODULO_SAVE_TO_MUSIC_DIR=on` with a writable `MODULO_MUSIC_DIR`.
-Existing fetched files stay in place. New files use catalog tags for
+Modulo saves new downloads in `MODULO_MUSIC_DIR` when someone keeps
+the track in a library, favorites, a playlist, a collection or a share
+link. Temporary streams stay in the data directory.
+
+New files use catalog tags for
 title, artist, album, album artist, track, disc, release date and MusicBrainz IDs.
 
 - Example paths include `Album Artist/Album/01 Title.opus`,
@@ -138,7 +153,7 @@ title, artist, album, album artist, track, disc, release date and MusicBrainz ID
   over a single or compilation, then the earliest. It replaces invalid
   Windows filename characters and adds a number on collision.
 - Across drives, Modulo copies to a hidden file before renaming it.
-  A failed write falls back to the data folder and logs the reason.
+  If writing fails, the download fails. Retry after fixing the folder.
 
 Modulo tracks which files it saved. An [upgrade](sources.md#upgrades) can
 delete the previous Modulo copy and empty directories it leaves behind.

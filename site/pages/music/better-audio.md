@@ -48,8 +48,8 @@ providers.
 1. Run [slskd](https://github.com/slskd/slskd) with a Soulseek account.
    Configure its shared files and create an API key under
    `web.authentication.api_keys` with `role: ReadWrite`.
-2. Add a read-only mount under the existing `services.server.volumes`
-   list. Replace the host path with slskd's completed downloads folder.
+2. Add a read-only mount to Modulo's `volumes` list. Replace the host
+   path with slskd's completed downloads folder.
 
     ```yaml
     - /srv/slskd/downloads:/downloads/slskd:ro

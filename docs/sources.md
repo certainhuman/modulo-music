@@ -33,8 +33,8 @@ source. For other tracks, the server searches in this order.
    version or the upload comes from the artist's channel.
 3. Prefer a matching video over a song matching only by duration.
    Download the best audio without re-encoding, typically Opus around
-   130 kbps. Record a rendition under `audio/youtube/` in the data
-   directory or [save to the music folder](server.md#saving-into-the-music-folder).
+   130 kbps. [Save library downloads in the music folder](server.md#saving-into-the-music-folder).
+   Cache temporary streams under `audio/youtube/` in the data directory.
 
 Pending requests survive restarts. A failed track records an error.
 Request the album again to retry. You can't manually select a different

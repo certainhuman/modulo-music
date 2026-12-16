@@ -21,14 +21,8 @@ pub struct Config {
     pub bind: SocketAddr,
     /// `MODULO_DATA_DIR`: where the database lives.
     pub data_dir: PathBuf,
-    /// `MODULO_MUSIC_DIR`: folder of audio files to serve. Local files are
-    /// disabled when it is not set.
+    /// Required for a running server. Tests of isolated components may omit it.
     pub music_dir: Option<PathBuf>,
-    /// `MODULO_SAVE_TO_MUSIC_DIR`: whether audio the server fetches goes
-    /// into the music folder, as `Artist/Album/01 Title.opus` with tags,
-    /// rather than into its own audio folder. Off unless set to `on`, and
-    /// only allowed with a music folder.
-    pub save_to_music_dir: bool,
     /// `MODULO_MUSICBRAINZ_URL`: MusicBrainz or a mirror of it.
     pub musicbrainz_url: String,
     /// `MODULO_CONTACT`: a URL or email address sent to MusicBrainz and
@@ -122,29 +116,21 @@ impl Config {
             }
         };
 
-        let music_dir = get("MODULO_MUSIC_DIR").map(PathBuf::from);
-        let save_to_music_dir = match get("MODULO_SAVE_TO_MUSIC_DIR") {
-            None => false,
-            Some(off) if off.eq_ignore_ascii_case("off") => false,
-            Some(on) if on.eq_ignore_ascii_case("on") => {
-                if music_dir.is_none() {
-                    return Err(ConfigError {
-                        name: "MODULO_SAVE_TO_MUSIC_DIR",
-                        value: on,
-                        reason: "there is no music folder to save to: set MODULO_MUSIC_DIR"
-                            .to_owned(),
-                    });
-                }
-                true
-            }
-            Some(other) => {
-                return Err(ConfigError {
-                    name: "MODULO_SAVE_TO_MUSIC_DIR",
-                    value: other,
-                    reason: "it is on or off".to_owned(),
-                });
-            }
-        };
+        let music_dir = get("MODULO_MUSIC_DIR").ok_or_else(|| ConfigError {
+            name: "MODULO_MUSIC_DIR",
+            value: String::new(),
+            reason: "set it to a readable, writable music folder".to_owned(),
+        })?;
+        // Do not silently start writing into an existing scan-only library.
+        if let Some(value) = get("MODULO_SAVE_TO_MUSIC_DIR")
+            && !value.eq_ignore_ascii_case("on")
+        {
+            return Err(ConfigError {
+                name: "MODULO_SAVE_TO_MUSIC_DIR",
+                value,
+                reason: "a writable music folder is required. Set MODULO_MUSIC_DIR to a writable folder and remove this setting".to_owned(),
+            });
+        }
 
         let listenbrainz_url = match get("MODULO_LISTENBRAINZ_URL") {
             Some(off) if off.eq_ignore_ascii_case("off") => None,
@@ -194,8 +180,7 @@ impl Config {
             data_dir: get("MODULO_DATA_DIR")
                 .unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned())
                 .into(),
-            music_dir,
-            save_to_music_dir,
+            music_dir: Some(music_dir.into()),
             web_dir: get("MODULO_WEB_DIR").map(PathBuf::from),
             public_url,
             musicbrainz_url: get("MODULO_MUSICBRAINZ_URL")
@@ -206,6 +191,26 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_FFMPEG.to_owned())
                 .into(),
         })
+    }
+
+    /// Check actual access as the server user before opening the database.
+    pub fn check_music_dir(&self) -> Result<(), ConfigError> {
+        let folder = self.music_dir.as_ref().ok_or_else(|| ConfigError {
+            name: "MODULO_MUSIC_DIR",
+            value: String::new(),
+            reason: "a music folder is required".to_owned(),
+        })?;
+        let invalid = |error: std::io::Error| ConfigError {
+            name: "MODULO_MUSIC_DIR",
+            value: folder.display().to_string(),
+            reason: format!("the server needs read and write access to this folder ({error})"),
+        };
+        std::fs::read_dir(folder).map_err(invalid)?;
+        tempfile::Builder::new()
+            .prefix(".modulo-write-test-")
+            .tempfile_in(folder)
+            .and_then(|file| file.close())
+            .map_err(invalid)
     }
 
     pub fn database_path(&self) -> PathBuf {
@@ -243,6 +248,7 @@ mod tests {
             vars.iter()
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| (*value).to_owned())
+                .or_else(|| (name == "MODULO_MUSIC_DIR").then(|| "music".to_owned()))
         })
     }
 
@@ -256,7 +262,7 @@ mod tests {
         );
         assert_eq!(config.musicbrainz_url, "https://musicbrainz.org");
         assert_eq!(config.contact, None);
-        assert_eq!(config.music_dir, None);
+        assert_eq!(config.music_dir, Some(PathBuf::from("music")));
         assert_eq!(config.web_dir, None);
         assert_eq!(config.ytdlp, None);
         assert_eq!(config.ffmpeg, PathBuf::from("ffmpeg"));
@@ -322,32 +328,23 @@ mod tests {
     }
 
     #[test]
-    fn fetched_audio_goes_into_the_music_folder_only_when_asked() {
-        assert!(!config(&[]).unwrap().save_to_music_dir);
-        let on = config(&[
-            ("MODULO_MUSIC_DIR", "/srv/music"),
-            ("MODULO_SAVE_TO_MUSIC_DIR", "ON"),
-        ])
-        .unwrap();
-        assert!(on.save_to_music_dir);
-        let off = config(&[
-            ("MODULO_MUSIC_DIR", "/srv/music"),
-            ("MODULO_SAVE_TO_MUSIC_DIR", "off"),
-        ])
-        .unwrap();
-        assert!(!off.save_to_music_dir);
+    fn a_music_folder_is_required_even_for_legacy_configurations() {
+        let missing = Config::from_lookup(|_| None).unwrap_err();
+        assert_eq!(missing.name, "MODULO_MUSIC_DIR");
+        assert!(config(&[("MODULO_MUSIC_DIR", "  ")]).is_err());
+        assert!(config(&[("MODULO_SAVE_TO_MUSIC_DIR", "off")]).is_err());
+        assert!(config(&[("MODULO_SAVE_TO_MUSIC_DIR", "ON")]).is_ok());
+    }
 
-        let nowhere = config(&[("MODULO_SAVE_TO_MUSIC_DIR", "on")]).unwrap_err();
-        assert!(
-            nowhere.to_string().contains("MODULO_MUSIC_DIR"),
-            "{nowhere}"
-        );
-        let unclear = config(&[
-            ("MODULO_MUSIC_DIR", "/srv/music"),
-            ("MODULO_SAVE_TO_MUSIC_DIR", "yes"),
-        ])
-        .unwrap_err();
-        assert!(unclear.to_string().contains("on or off"), "{unclear}");
+    #[test]
+    fn the_music_folder_must_exist_and_pass_an_access_check() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_str().unwrap();
+        let config = config(&[("MODULO_MUSIC_DIR", path)]).unwrap();
+        config.check_music_dir().unwrap();
+        assert_eq!(std::fs::read_dir(path).unwrap().count(), 0);
+        folder.close().unwrap();
+        assert!(config.check_music_dir().is_err());
     }
 
     #[test]

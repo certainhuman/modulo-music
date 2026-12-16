@@ -20,7 +20,7 @@ docker build --platform "linux/$arch" --progress plain --tag "$image" \
   --label "org.opencontainers.image.licenses=MIT" \
   .
 
-container=$(docker run -d --network none "$image")
+container=$(docker run -d --network none --tmpfs /music:rw,mode=1777 "$image")
 cleanup() {
   docker rm -f "$container" >/dev/null
   docker image rm "$image" >/dev/null

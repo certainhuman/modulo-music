@@ -4,7 +4,7 @@
 
 ??? question "The app can't reach the server"
     1. Run `docker compose ps` on the host. Look for `healthy`. If startup
-       failed, check `docker compose logs server`.
+       failed, check `docker compose logs`.
     2. On the host, open `http://localhost:4650/health`. Look for
        `"status":"ok"`. Use your configured port if you changed it.
     3. From the affected device, try the server's network address,
@@ -12,6 +12,11 @@
        fails, check the address, port mapping and firewall.
     4. For a proxy or VPN, test its address and follow the
        [remote access checks](start/outside.md#test-remote-access).
+
+??? question "The server asks for a writable music folder"
+    Check that `/music` is mounted and the server user can read and write
+    there. Mount [read-only collections](music/music-folder.md#read-only-access)
+    in subfolders of `/music`.
 
 ??? question "My iPhone can't reach a server at home"
     Enable **Settings → Privacy & Security → Local Network → Modulo** on

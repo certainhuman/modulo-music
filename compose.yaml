@@ -1,23 +1,13 @@
-# The Modulo server with Docker Compose. From this folder:
-#
-#   docker compose up -d
-#
-# downloads the server's image, the one each release publishes on ghcr.io,
-# and starts the server on port 4650. docs/docker.md says what each setting
-# does, how to upgrade, and how to build the image yourself.
-#
-# Settings marked "compose" are read by Docker Compose from the environment or
-# from a .env file beside this one; the defaults below apply when unset.
+# Give the server read and write access to ./music before running
+# docker compose up -d. See docs/docker.md for setup and upgrades.
 
 name: modulo
 
 services:
   server:
-    # Compose pulls the pinned release for x86-64 or ARM64. If the image
-    # is unavailable, Compose can build it from this checkout.
-    # To build your own, set MODULO_IMAGE=modulo-server:local in .env
-    # and run `docker compose up -d --build`.
-    image: ${MODULO_IMAGE:-ghcr.io/certainhuman/modulo-music:0.15.0}
+    # For a local build, change the image to modulo-server:local and run
+    # docker compose up -d --build from the repository.
+    image: ghcr.io/certainhuman/modulo-music:latest
     pull_policy: missing
     build:
       context: .
@@ -27,36 +17,24 @@ services:
       #   # Deno, the JavaScript runtime yt-dlp recommends for YouTube.
       #   DENO: "on"
     restart: unless-stopped
-    # compose: MODULO_UID and MODULO_GID, the user the server runs as. Give
-    # the owner of the folders mounted below, such as 568:568 for TrueNAS's
-    # apps user.
-    user: "${MODULO_UID:-1000}:${MODULO_GID:-1000}"
+    # Use IDs with read and write access to both mounts.
+    user: "1000:1000"
     ports:
-      # compose: MODULO_PORT, the port on this machine. The server is
-      # reachable from the network: create the administrator account as soon
-      # as it is up, since until then anyone who can reach it can claim it.
-      # Behind a reverse proxy on this machine, publish it on loopback only:
-      # "127.0.0.1:4650:4650".
-      - "${MODULO_PORT:-4650}:4650"
+      # Create the administrator account before allowing public access.
+      # For a reverse proxy on this host, use "127.0.0.1:4650:4650".
+      - "4650:4650"
     environment:
-      # A URL or email address sent to MusicBrainz, which asks every client
-      # for one and may throttle those without it.
-      MODULO_CONTACT: ${MODULO_CONTACT:-}
-      MODULO_PUBLIC_URL: ${MODULO_PUBLIC_URL:-}
-      # Behind a reverse proxy or a Cloudflare Tunnel, the addresses it
-      # connects from (docs/docker.md).
-      MODULO_TRUSTED_PROXIES: ${MODULO_TRUSTED_PROXIES:-}
-      # on saves fetched tracks into the music folder, filed and tagged.
-      MODULO_SAVE_TO_MUSIC_DIR: ${MODULO_SAVE_TO_MUSIC_DIR:-off}
-      # Any other MODULO_* variable in docs/server.md can be set here. Already
-      # set by the image: MODULO_BIND, MODULO_DATA_DIR (/data),
-      # MODULO_MUSIC_DIR (/music), MODULO_YTDLP and MODULO_FFMPEG.
+      # Optional. See docs/server.md for other server settings.
+      MODULO_CONTACT: ""
+      MODULO_PUBLIC_URL: ""
+      MODULO_TRUSTED_PROXIES: ""
     volumes:
-      # The database, fetched audio and pictures. Back this up.
+      # Back up the database and caches separately from the music folder.
       - data:/data
-      # compose: MODULO_MUSIC_FOLDER, your music. MODULO_MUSIC_MODE is rw, so
-      # that fetched tracks can be saved into it, or ro to only ever read it.
-      - ${MODULO_MUSIC_FOLDER:-./music}:/music:${MODULO_MUSIC_MODE:-rw}
+      # Required. Modulo needs read and write access to this folder.
+      - ./music:/music
+      # Optional. Mount each read-only collection under a different name.
+      # - /srv/archive:/music/archive:ro
     # The server needs no privileges of any kind.
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

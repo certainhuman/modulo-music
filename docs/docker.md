@@ -15,9 +15,9 @@ git clone https://github.com/certainhuman/modulo-music.git
 cd modulo-music
 ```
 
-Start with the default `./music` folder or set `MODULO_MUSIC_FOLDER` to
-an existing folder in a private `.env` beside `compose.yaml`. For read-only
-access, add `MODULO_MUSIC_MODE=ro`. Check [permissions](#volumes) first.
+Create `./music` and give the server user read and write access.
+To use a different folder, edit the host path for `/music` in `compose.yaml`.
+See [volumes](#volumes) for read-only collections.
 
 ```bash
 docker compose up -d
@@ -39,50 +39,47 @@ path with your own. It publishes on loopback only.
 docker run -d --name modulo --restart unless-stopped \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true \
   -p 127.0.0.1:4650:4650 \
-  -v modulo-data:/data -v /srv/music:/music:ro \
-  ghcr.io/certainhuman/modulo-music:0.15.0
+  -v modulo-data:/data -v /srv/music:/music \
+  ghcr.io/certainhuman/modulo-music:latest
 ```
 
 ## Volumes
 
 | Mount | Supplied Compose file | Required access |
 |---|---|---|
-| `/data` | `modulo_data` by default | Read and write for the database, fetched files and caches. The standalone example uses `modulo-data`. |
-| `/music` | `./music`, mounted read-write by default | Read for scanning. Write only to [save fetched audio](server.md#saving-into-the-music-folder) here. |
+| `/data` | `modulo_data` by default | Read and write for the database and caches. The standalone example uses `modulo-data`. |
+| `/music` | `./music` | Read and write for scanning and saving downloads. |
 
 Create host folders before starting. Set the numeric UID and GID to an
 account with the required permissions. Ownership alone does not determine
-access. For a [custom Compose file](../site/pages/start/server.md#with-your-own-compose-file)
+access. For a [custom Compose file](../site/pages/start/server.md#with-docker-compose)
 or [TrueNAS](../site/pages/start/server.md#on-truenas), use the host's
-paths and IDs. To enable saving, mount `/music` read-write and set
-`MODULO_SAVE_TO_MUSIC_DIR=on`.
+paths and IDs.
+
+Mount each additional read-only collection under `/music`, for example
+`/srv/archive:/music/archive:ro`. Keep the main mount writable. The
+server checks access at startup.
 
 ### Backing up
 
 Verify the actual mounted volume before archiving it. Stop the server,
 back up `/data`, check for `modulo.db` in the archive and restart.
-Back up your music, Compose file and environment separately. Protect
+Back up your music and Compose file separately. Protect
 off-host copies as carefully as source credentials. Follow the
 [backup and restore procedure](../site/pages/server/backups.md).
 
 ## Environment
 
-The supplied [Compose file](../compose.yaml) reads these inputs from
-the shell or `.env`. Keep secrets out of version control.
+Edit `services.server` in [compose.yaml](../compose.yaml) and apply changes
+with `docker compose up -d`. Set the image in `image`, the user and group
+in `user`, the host port in `ports` and the music folder in `volumes`.
+See [Server settings](../site/pages/server/settings.md#for-docker-compose)
+for examples.
 
-| Compose input | Default |
-|---|---|
-| `MODULO_IMAGE` | Release image pinned in `compose.yaml` |
-| `MODULO_UID`, `MODULO_GID` | `1000` each |
-| `MODULO_PORT` | `4650` on the host |
-| `MODULO_MUSIC_FOLDER`, `MODULO_MUSIC_MODE` | `./music`, `rw` |
-
-It also passes four settings to the server from those inputs —
-`MODULO_CONTACT`, `MODULO_PUBLIC_URL`, `MODULO_TRUSTED_PROXIES` and
-`MODULO_SAVE_TO_MUSIC_DIR`. For any other [server variable](server.md#environment),
-add a line under the existing `services.server.environment`, for example
-`MODULO_YOUTUBE_DIRECT: "off"`. Run `docker compose up -d` after edits.
-With `docker run`, pass server variables with `-e`.
+Set the optional contact, public URL and trusted proxies under
+`environment`. Add other
+[server variables](server.md#environment) to the same block, for example
+`MODULO_YOUTUBE_DIRECT: "off"`. With `docker run`, pass them with `-e`.
 
 | Image setting | Value |
 |---|---|
@@ -107,14 +104,14 @@ tunnel-only access. Test sign-in, playback and **Devices** remotely.
 ## Upgrading
 
 Back up first. A database migration may require the matching backup for
-rollback. With the default image, run `git pull` and `docker compose up -d`.
-Check for a `MODULO_IMAGE` override first. Follow the [upgrade guide](../site/pages/server/upgrading.md)
-for pinned tags, moving tags and archives. Verify health and the running
-version in **Administration → Server**.
+rollback. Run `docker compose up -d --pull always server` to update the
+repository's default `latest` image. For other images, check
+the [upgrade guide](../site/pages/server/upgrading.md).
+Verify health and the running version in **Administration → Server**.
 
 ## Building it yourself
 
-Set `MODULO_IMAGE=modulo-server:local` in `.env` and run
+Set `image: modulo-server:local` in `compose.yaml` and run
 `docker compose up -d --build` on x86-64 or ARM64. To transfer this
 image to a machine of the same architecture, use
 [Docker save and load](../site/pages/start/server.md#build-it-yourself).

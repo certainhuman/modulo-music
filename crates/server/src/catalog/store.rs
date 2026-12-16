@@ -1372,7 +1372,7 @@ pub async fn wanted_by_anyone(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool
 }
 
 /// Whether someone keeps a track: it is on an album in a library, a
-/// favorite, in a playlist, or shared by a link, alone or on its album. Its
+/// favorite, in a playlist or collection, or shared by a link. Its
 /// audio is then theirs, not a cache (see docs/persistence.md).
 pub async fn is_saved(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
@@ -1380,6 +1380,9 @@ pub async fn is_saved(db: &SqlitePool, track: Uuid) -> sqlx::Result<bool> {
              OR EXISTS (SELECT 1 FROM playlist_entry WHERE track_id = ?1)
              OR EXISTS (SELECT 1 FROM album_track t
                         JOIN library_album l ON l.album_id = t.album_id
+                        WHERE t.track_id = ?1)
+             OR EXISTS (SELECT 1 FROM album_track t
+                        JOIN collection_item c ON c.album_id = t.album_id
                         WHERE t.track_id = ?1)
              OR EXISTS (SELECT 1 FROM share_link WHERE track_id = ?1)
              OR EXISTS (SELECT 1 FROM album_track t

@@ -46,7 +46,6 @@ impl TestApp {
                 // Made only if something is kept there.
                 data_dir: std::env::temp_dir().join(format!("modulo-test-{}", Uuid::now_v7())),
                 music_dir: None,
-                save_to_music_dir: false,
                 musicbrainz_url: uri.clone(),
                 contact: None,
                 ytdlp: None,
@@ -112,13 +111,6 @@ impl Builder<'_> {
     /// Serving the songs in `folder`, as `MODULO_MUSIC_DIR` does.
     pub fn music(mut self, folder: impl AsRef<Path>) -> Self {
         self.config.music_dir = Some(folder.as_ref().to_owned());
-        self
-    }
-
-    /// Saving what it fetches into its music folder, as
-    /// `MODULO_SAVE_TO_MUSIC_DIR` does.
-    pub fn saving_to_music(mut self) -> Self {
-        self.config.save_to_music_dir = true;
         self
     }
 

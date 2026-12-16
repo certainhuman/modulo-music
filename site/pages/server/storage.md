@@ -33,7 +33,7 @@ clears cached search results and live transfer progress. Pending jobs resume.
 | Path | Contents |
 |---|---|
 | `modulo.db` | Database, including account data, settings and catalog records |
-| `audio/` | Fetched audio unless saved in the music folder |
+| `audio/` | Cached audio from streamed songs |
 | `art/` | Album covers and artist photos |
 | `streaming/` | Temporary stream files |
 | `transcodes/` | Audio converted for slower connections |

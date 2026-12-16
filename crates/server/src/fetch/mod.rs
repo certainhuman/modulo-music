@@ -468,11 +468,8 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 pub struct Fetcher {
     db: SqlitePool,
     store: Arc<AudioStore>,
-    /// The music folder, if there is one: where fetched audio goes when
-    /// `save_to_music` is set, and where a copy saved there before is
-    /// deleted from when better audio replaces it.
+    /// Where the server files saved audio and replaces upgraded copies.
     music: Option<Arc<LocalLibrary>>,
-    save_to_music: bool,
     /// The enabled sources, in the order they are asked.
     sources: RwLock<Vec<Arc<dyn Source>>>,
     /// Signaled when something is queued, or sources change.
@@ -500,7 +497,6 @@ impl Fetcher {
             db,
             store,
             music: None,
-            save_to_music: false,
             sources: RwLock::new(sources),
             wake: Notify::new(),
             wake_upgrade: Notify::new(),
@@ -519,10 +515,7 @@ impl Fetcher {
         let _ = self.streamed.set(streamed);
     }
 
-    /// Gives the fetcher the music folder, and has it save what it fetches
-    /// there if `save` is set.
-    pub fn with_music_folder(mut self, music: Option<Arc<LocalLibrary>>, save: bool) -> Self {
-        self.save_to_music = save && music.is_some();
+    pub fn with_music_folder(mut self, music: Option<Arc<LocalLibrary>>) -> Self {
         self.music = music;
         self
     }
@@ -822,8 +815,7 @@ impl Fetcher {
         })
     }
 
-    /// Moves a fetched file into the audio store and records it as a
-    /// rendition of the track, and says where it went.
+    /// Checks the fetched file and records where the track is stored.
     async fn keep(
         &self,
         track_id: Uuid,
@@ -852,23 +844,12 @@ impl Fetcher {
         file: PathBuf,
         audio: &modulo_core::file::AudioFile,
     ) -> Result<Kept, Box<dyn std::error::Error + Send + Sync>> {
-        if self.save_to_music
-            && let Some(music) = &self.music
-            && store::is_saved(&self.db, track_id).await.unwrap_or(true)
+        if let Some(music) = &self.music
+            && store::is_saved(&self.db, track_id).await?
         {
-            match self
+            return self
                 .save_into(music, track_id, provider, candidate, &file, audio)
-                .await
-            {
-                Ok(kept) => return Ok(kept),
-                Err(Unsaved::Elsewhere(error)) => {
-                    tracing::warn!(
-                        %error,
-                        "could not save fetched audio into the music folder, so the server keeps it"
-                    );
-                }
-                Err(Unsaved::Unrecorded(error)) => return Err(error),
-            }
+                .await;
         }
 
         let size_bytes = tokio::fs::metadata(&file)
@@ -918,14 +899,12 @@ impl Fetcher {
         candidate: &Candidate,
         file: &Path,
         audio: &modulo_core::file::AudioFile,
-    ) -> Result<Kept, Unsaved> {
-        let elsewhere = |error: Box<dyn std::error::Error + Send + Sync>| Unsaved::Elsewhere(error);
+    ) -> Result<Kept, Box<dyn std::error::Error + Send + Sync>> {
         let filing = crate::filing::filing_of(&self.db, track_id)
-            .await
-            .map_err(|error| elsewhere(error.into()))?
-            .ok_or_else(|| elsewhere("the track is not in the catalog".into()))?;
-        let extension = crate::storage::usable_extension(file)
-            .ok_or_else(|| elsewhere("the file has no usable extension".into()))?;
+            .await?
+            .ok_or("the track is not in the catalog")?;
+        let extension =
+            crate::storage::usable_extension(file).ok_or("the file has no usable extension")?;
 
         let tags = filing.tags();
         let tagged = file.to_owned();
@@ -938,23 +917,14 @@ impl Fetcher {
             Err(error) => tracing::warn!(%error, "could not tag fetched audio"),
         }
 
-        let arrival = music
-            .take_in(file, &filing.path(&extension))
-            .await
-            .map_err(|error| elsewhere(error.into()))?;
+        let arrival = music.take_in(file, &filing.path(&extension)).await?;
 
-        // In the folder now: what goes wrong from here is not undone by
-        // keeping the file elsewhere.
         let format = &audio.format;
         let duration_ms = i64::try_from(audio.tags.duration.as_millis())
             .ok()
             .filter(|&duration| duration > 0);
         let origin = format!("{provider}:{}", candidate.id);
-        let mut connection = self
-            .db
-            .acquire()
-            .await
-            .map_err(|error| Unsaved::Unrecorded(error.into()))?;
+        let mut connection = self.db.acquire().await?;
         store::upsert_rendition(
             &mut connection,
             &RenditionInput {
@@ -973,8 +943,7 @@ impl Fetcher {
                 modified_at: Some(arrival.modified_at),
             },
         )
-        .await
-        .map_err(|error| Unsaved::Unrecorded(error.into()))?;
+        .await?;
         tracing::info!(file = %arrival.provider_ref, "saved fetched audio into the music folder");
         Ok(Kept {
             provider: crate::local::PROVIDER.to_owned(),
@@ -987,14 +956,6 @@ impl Fetcher {
 struct Kept {
     provider: String,
     reference: String,
-}
-
-/// Why a file was not saved into the music folder.
-enum Unsaved {
-    /// Before it was moved: it can be kept in the audio store instead.
-    Elsewhere(Box<dyn std::error::Error + Send + Sync>),
-    /// After: it is in the folder, but has no rendition.
-    Unrecorded(Box<dyn std::error::Error + Send + Sync>),
 }
 
 #[cfg(test)]

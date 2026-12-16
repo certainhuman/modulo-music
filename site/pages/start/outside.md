@@ -13,31 +13,40 @@ Serve the web app at the root of a hostname such as
 `https://music.example.com/`. A subpath such as `/music/` won't work.
 Plain HTTP alone does not encrypt your sign-in.
 
+The examples below use the service name `modulo` from the
+[setup guide](server.md#with-docker-compose). If you use the repository's
+Compose file, use `server` in the service keys and tunnel address.
+
 ## Cloudflare Tunnel
 
 Use a domain on Cloudflare. Create a tunnel and set its public hostname
-to route to `http://server:4650`. The example runs `cloudflared` beside
+to route to `http://modulo:4650`. The example runs `cloudflared` beside
 Modulo on a dedicated Compose network. It needs no inbound router ports.
 
-Save the token as `TUNNEL_TOKEN` in your private `.env` file. Merge these
-keys into the existing Compose file. Keep the existing server image,
-volumes and other environment entries. Replace an existing
-`MODULO_TRUSTED_PROXIES` entry only if this is your sole proxy.
+Save just the tunnel token in `tunnel-token.txt` beside `compose.yaml`.
+Keep it out of version control. Merge the following entries into your
+Compose file, keeping the existing image, volumes and other settings.
+If you already trust another proxy, add the tunnel address to
+`MODULO_TRUSTED_PROXIES` separated by a comma.
 
 ```yaml
 services:
-  server:
+  modulo:
     environment:
       MODULO_TRUSTED_PROXIES: 172.30.46.10
   cloudflared:
     image: cloudflare/cloudflared:latest
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    command: tunnel --no-autoupdate run --token-file /run/secrets/tunnel_token
+    secrets:
+      - tunnel_token
     restart: unless-stopped
     networks:
       default:
         ipv4_address: 172.30.46.10
+
+secrets:
+  tunnel_token:
+    file: ./tunnel-token.txt
 
 networks:
   default:
@@ -62,7 +71,7 @@ publishes Modulo only on loopback. Run `docker compose up -d`.
 
 ```yaml
 services:
-  server:
+  modulo:
     ports:
       - "127.0.0.1:4650:4650"
 ```

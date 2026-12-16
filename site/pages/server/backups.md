@@ -3,18 +3,19 @@
 Back up these items together before an upgrade.
 
 - **Server data** — `/data` contains `modulo.db`, accounts, libraries,
-  history, playlists, fetched audio, pictures and source settings.
+  history, playlists, cached audio, pictures and source settings.
 - **Music** — back up the folder mounted at `/music` separately, including
-  any files Modulo [saves there](../music/music-folder.md).
-- **Configuration** — save `compose.yaml`, `.env` and any custom proxy
-  settings. Record the running image version.
+  any files Modulo [saves there](../music/music-folder.md). Back up each
+  additional collection at its source.
+- **Configuration** — save `compose.yaml` and any custom proxy settings.
+  Record the running image version.
 
 Keep a copy off the server. Restrict access to backups because they can
 contain private history, passwords for external services and API keys.
 
 ## Back up a named volume
 
-These Bash examples use the supplied Compose project. Run them in the
+These Bash examples use the [repository's Compose file](../start/server.md#use-the-repositorys-compose-file). Run them in the
 folder containing `compose.yaml`. Verify the actual volume name first.
 
 ```bash
@@ -48,10 +49,10 @@ verified a new one.
 
 ## Back up a folder
 
-If you mount a folder or a NAS dataset at `/data`, stop the server,
-copy the entire folder or take a snapshot, then restart the server.
-Preserve permissions. Keep `audio/` because some music may no longer
-be available online. You can omit `streaming/` and `transcodes/`.
+The [setup guide](../start/server.md#with-docker-compose) mounts `./data`
+at `/data`. Stop the server, copy the entire folder or take a snapshot,
+then restart the server. Back up `./music` separately.
+Preserve permissions. You can omit `streaming/` and `transcodes/`.
 
 ## Restore
 

@@ -41,9 +41,10 @@ and **Audio sources → YouTube Music → Check**. Check the installed
 version and any temporary service errors.
 
 When the error points to yt-dlp, update it in the running container.
+Use `server` in place of `modulo` with the repository's Compose file.
 
 ```bash
-docker compose exec server yt-dlp -U
+docker compose exec modulo yt-dlp -U
 ```
 
 Repeat **Check** and try playback again. The update survives a restart
@@ -52,7 +53,7 @@ but disappears when you replace the container. For a lasting update,
 
 If yt-dlp reports a missing JavaScript runtime, follow the
 [local build instructions](../start/server.md#build-it-yourself) to set
-`MODULO_IMAGE=modulo-server:local`, then build with Deno.
+`image: modulo-server:local`, then build with Deno.
 
 ```bash
 docker compose build --build-arg DENO=on

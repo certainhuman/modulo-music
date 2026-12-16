@@ -235,7 +235,7 @@ async fn setup_in(upgrades: Vec<Arc<dyn Source>>, music: Option<&MusicFolder>) -
         .data_in(data.path())
         .fetch_from(sources);
     if let Some(folder) = music {
-        app = app.music(folder).saving_to_music();
+        app = app.music(folder);
     }
     let TestApp {
         state, router: app, ..

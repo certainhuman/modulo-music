@@ -56,7 +56,7 @@ separate Modulo server. Some tests start their own local HTTP service.
 
 Tests that connect to a server need an isolated instance. They can
 create accounts, change the library and fetch audio. In Bash from the
-repository root, point `MODULO_MUSIC_DIR` at your test albums.
+repository root, point `MODULO_MUSIC_DIR` at a writable folder of test albums.
 
 ```bash
 MODULO_BIND=127.0.0.1:4651 MODULO_DATA_DIR="$(mktemp -d)" \

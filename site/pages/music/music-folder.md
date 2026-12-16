@@ -1,6 +1,8 @@
 # Your music folder
 
-The supplied Compose file mounts `MODULO_MUSIC_FOLDER` at `/music`.
+Modulo needs one folder it can read and write. The supplied Compose file
+mounts `./music` at `/music`. New library downloads go there.
+
 The server scans this folder at startup. After adding, changing or
 removing files, select **Administration → Library → Scan now**. Check the
 scan report for unreadable files. Modulo skips hidden files and folders.
@@ -27,30 +29,28 @@ The scanner recognizes `.aac`, `.aif`, `.aiff`, `.ape`, `.flac`, `.m4a`,
   `03 Night Drive.lrc` for `03 Night Drive.flac`. Modulo reads that file
   first, then embedded lyrics, then [online lyrics](../use/player.md#lyrics).
 
-## Saving what Modulo fetches into the folder
-
-By default, Modulo stores fetched audio under `/data/audio`. To make new
-files available to other players, put these settings in `.env` and run
-`docker compose up -d`.
-
-```dotenv
-MODULO_SAVE_TO_MUSIC_DIR=on
-MODULO_MUSIC_MODE=rw
-```
-
-The server user needs write access. This setting applies to new fetches,
-including copies saved after streaming. Existing files stay where they are.
-The server adds tags and organizes files by artist and album, for example
-`Album Artist/Album/01 Title.opus`. If a name is taken, Modulo adds a
-number. If it can't write to the folder, it logs the reason and uses its
-data folder instead.
-
-Normal cache cleanup skips the music folder. An [audio upgrade](better-audio.md)
-can delete the older copy **if Modulo saved it**, even in this folder.
-Modulo leaves files you supplied alone.
-
 ## Read-only access
 
-With the supplied Compose file, set `MODULO_MUSIC_MODE=ro` and leave
-`MODULO_SAVE_TO_MUSIC_DIR=off`. In a custom Compose file, use `:ro` on
-the music mount. Recreate the container to apply the change.
+To include a collection without giving Modulo permission to change it,
+mount it in a subfolder of `/music` with `:ro`. Use a different subfolder
+for each collection. Pick names that don't hide existing folders.
+
+For example, add this entry to the service's existing `volumes` list.
+
+```yaml
+- /srv/archive:/music/archive:ro
+```
+
+Modulo scans the archive along with the rest of `/music`.
+
+## Saved downloads
+
+Modulo tags new downloads and organizes them by artist and album, for
+example `Album Artist/Album/01 Title.opus`. If a name is taken, Modulo
+adds a number. Anyone with access to the folder can read these files.
+
+Temporary streams stay in the data folder. If a download fails, check
+free space and write permissions on the music folder before retrying.
+
+Cache cleanup skips the music folder. An [audio upgrade](better-audio.md)
+can replace a file Modulo saved. Files you supplied stay in place.

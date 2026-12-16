@@ -16,14 +16,61 @@ from your computer to your phone or invite friends to a listen party.
 
 ## Get started
 
-**Join a server** — Open the server address in a browser or
-[install the app](https://certainhuman.github.io/modulo-music/start/apps/)
-on Windows, macOS, Linux, Android, iPhone or iPad. Sign in with the
-account your administrator gave you.
+### Install the app
 
-**Host your own server** — [Start Modulo with Docker Compose](https://certainhuman.github.io/modulo-music/start/server/),
-[create the first account](https://certainhuman.github.io/modulo-music/start/first-sign-in/)
-and [add your music folder](https://certainhuman.github.io/modulo-music/music/music-folder/).
+For offline listening, [download the app for your device](https://github.com/certainhuman/modulo-music/releases/latest).
+On desktop, save the archive in an empty folder and run the commands there.
+
+**Windows x64** · PowerShell
+
+```powershell
+Expand-Archive .\Modulo-*-windows-x64.zip .\Modulo
+.\Modulo\modulo.exe
+```
+
+**macOS 12 or later** · Terminal
+
+```sh
+ditto -xk Modulo-*-macos.zip /Applications
+open /Applications/Modulo.app
+```
+
+**Linux x64** · Ubuntu or Debian
+
+```sh
+sudo apt install libmpv-dev mpv
+tar -xzf Modulo-*-linux-x64.tar.gz && ./modulo-*/modulo
+```
+
+**Android** · Open the ARM64 APK on your phone and tap **Install**.
+Use the ARM32 APK for a 32-bit device.
+
+**iPhone and iPad** · Add this URL to **Sources** in [SideStore](https://sidestore.io)
+and install Modulo.
+
+```text
+https://github.com/certainhuman/modulo-music/releases/latest/download/sidestore.json
+```
+
+Enter your server address in the app, select **Connect**, and sign in.
+
+[Full installation guide](https://certainhuman.github.io/modulo-music/start/apps/)
+
+### Run your own server with Docker Compose
+
+```yaml
+services:
+  modulo:
+    image: ghcr.io/certainhuman/modulo-music:latest
+    restart: unless-stopped
+    ports:
+      - "4650:4650"
+    volumes:
+      - ./data:/data
+      - ./music:/music
+```
+
+[Server setup and first sign-in](https://certainhuman.github.io/modulo-music/start/server/)
 
 ---
 

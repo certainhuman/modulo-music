@@ -13,13 +13,14 @@ The [Flutter app](app/lib) uses a [Rust bridge](app/rust) to share
 With stable Rust installed, start the server from the repository root.
 
 ```sh
-cargo run -p modulo-server
+mkdir -p music
+MODULO_MUSIC_DIR=./music cargo run -p modulo-server
 ```
 
 Check [the health endpoint](http://127.0.0.1:4650/health). The server
-keeps its database and audio in `data/`. To try your own music, set
-[`MODULO_MUSIC_DIR`](docs/server.md#the-music-folder) to a folder of test
-tracks before starting the server.
+keeps its database and caches in `data/`. It scans `music/` and saves
+new downloads there. To use a different folder, set
+[`MODULO_MUSIC_DIR`](docs/server.md#the-music-folder) to its path.
 
 For the app, install Flutter 3.50 or newer and the desktop tools for
 your platform. Enable Developer Mode on Windows. On Linux, install the

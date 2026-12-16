@@ -145,7 +145,7 @@ async fn setup_in(sources: Vec<Arc<dyn Source>>, music: Option<&MusicFolder>) ->
         .data_in(data.path())
         .fetch_from(sources);
     if let Some(folder) = music {
-        app = app.music(folder).saving_to_music();
+        app = app.music(folder);
     }
     let TestApp {
         state, router: app, ..
@@ -589,7 +589,7 @@ async fn a_file_already_in_the_saved_track_s_place_is_left_alone() {
 }
 
 #[tokio::test]
-async fn audio_the_music_folder_cannot_take_is_kept_by_the_server() {
+async fn a_blocked_music_folder_fails_the_download_without_filing_it_in_the_cache() {
     let (setup, music) = setup_saving(vec![FakeSource::new(Behavior::HasEverything)]).await;
     // A file where the artist's folder would go.
     music.write("Radiohead", b"not a folder");
@@ -597,9 +597,12 @@ async fn audio_the_music_folder_cannot_take_is_kept_by_the_server() {
 
     assert!(setup.fetcher.run_next().await.unwrap());
 
-    let album = setup.album().await;
-    assert_eq!(album["tracks"][0]["renditions"][0]["provider"], "fake");
-    assert_eq!(setup.stored_files().len(), 1);
+    assert_eq!(setup.status().await["tracks"][0]["state"], "failed");
+    assert!(setup.stored_files().is_empty());
+    assert_eq!(
+        std::fs::read(music.path("Radiohead")).unwrap(),
+        b"not a folder"
+    );
 }
 
 #[tokio::test]

@@ -41,11 +41,9 @@ for feature support. Android uses the workflow run number as its version code.
    Dockerfile and Windows installation.
 2. Set `workspace.package.version` in `Cargo.toml` and run `cargo check`
    to update `Cargo.lock`. The workflow passes that version to Flutter.
-3. Search for the previous image version in `compose.yaml`, `docs/docker.md`
-   and `site/pages/start/server.md`. Update the default tag and any examples
-   that use the current release. Run the [documentation checks](../CONTRIBUTING.md#documentation-checks).
-4. Commit as `Modulo X.Y.Z` and push `master`. Until publication, Compose
-   can fall back to building from the checkout if the new image is missing.
+3. Keep `latest` as the default image tag in `compose.yaml` and the
+   installation examples. Run the [documentation checks](../CONTRIBUTING.md#documentation-checks).
+4. Commit as `Modulo X.Y.Z` and push `master`.
 5. From the clean release commit at the repository root, verify the
    version and tag in Bash. The workflow rejects a mismatched tag.
 

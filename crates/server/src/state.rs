@@ -156,7 +156,7 @@ impl Builder {
         let audio = Arc::new(AudioStore::new(config.audio_dir()));
         let fetcher = Arc::new(
             Fetcher::new(db.clone(), Arc::clone(&audio), Vec::new())
-                .with_music_folder(local.clone(), config.save_to_music_dir),
+                .with_music_folder(local.clone()),
         );
         let sources = Arc::new(SourceManager::new(
             db.clone(),

@@ -963,7 +963,7 @@ impl Fetcher {
                 &self.db,
                 job.track_id,
                 (&kept.provider, &kept.reference),
-                self.music.is_some(),
+                kept.provider == crate::local::PROVIDER,
             )
             .await
             .map_err(|error| internal(&error))?;

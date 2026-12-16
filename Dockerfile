@@ -167,11 +167,9 @@ RUN echo /opt/ffmpeg/lib > /etc/ld.so.conf.d/ffmpeg.conf && ldconfig
 
 # The server runs as an ordinary user, `modulo` (1000:1000) unless another is
 # given at run time (`user:` in Compose, `--user`), such as the owner of
-# folders on a NAS. Whichever it is must be able to write the data folder, the
-# music folder when fetched tracks are saved there, and yt-dlp's folder, so
-# that yt-dlp can update itself in place: these are open to every user. Only
-# the server runs in the container, so that opens them to nobody else, and a
-# volume Docker creates for one of them starts out the same.
+# folders on a NAS. That user needs write access to the mounted data and
+# music folders and to yt-dlp's folder for in-place updates. A new Docker
+# volume inherits the permissions of its mount point.
 RUN groupadd --gid 1000 modulo \
  && useradd --uid 1000 --gid 1000 --create-home --shell /usr/sbin/nologin modulo \
  && install -d -m 0777 /data /music /opt/yt-dlp
@@ -230,5 +228,18 @@ STOPSIGNAL SIGINT
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["modulo-healthcheck"]
 
-ENTRYPOINT ["/usr/bin/tini", "--"]
+# A directory in the container layer would lose the library on recreation.
+COPY --chmod=755 <<'EOF' /usr/local/bin/modulo-entrypoint
+#!/bin/sh
+if [ "$1" = modulo-server ] && ! awk -v path="$MODULO_MUSIC_DIR" '
+  $5 == path && $6 ~ /^rw(,|$)/ { found=1 }
+  END { exit !found }
+' /proc/self/mountinfo; then
+  echo "Mount a writable music folder at $MODULO_MUSIC_DIR. Mount read-only collections in subfolders." >&2
+  exit 1
+fi
+exec "$@"
+EOF
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/modulo-entrypoint"]
 CMD ["modulo-server"]

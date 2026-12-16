@@ -9,15 +9,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     let config = Config::from_env()?;
+    config.check_music_dir()?;
 
     tokio::fs::create_dir_all(&config.data_dir).await?;
     let db = db::open(&config.database_path()).await?;
-    if config.music_dir.is_none() {
-        tracing::info!("MODULO_MUSIC_DIR is not set, so no local files are served");
-    }
-    if config.save_to_music_dir {
-        tracing::info!("fetched audio is saved into the music folder");
-    }
     // Which sources are enabled is the administrator's to change, but
     // yt-dlp can only be used if MODULO_YTDLP says where it is.
     if config.ytdlp.is_none() {

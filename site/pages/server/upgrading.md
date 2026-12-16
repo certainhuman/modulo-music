@@ -7,27 +7,23 @@ old image **and** the matching backup.
 Upgrade the server first, then the apps. Apps use the features the server
 advertises, so newer features may be unavailable until both are updated.
 
-## With the supplied Compose file
+## Update the server image
 
-Check `MODULO_IMAGE` in `.env`. If you haven't overridden the image,
-run these commands from the repository folder.
+Both [Compose examples](../start/server.md) use `latest`. In the folder
+containing `compose.yaml`, run the command for your service.
 
-```bash
-git pull
-docker compose up -d
-```
+| Compose file | Command |
+|---|---|
+| README or setup guide | `docker compose up -d --pull always modulo` |
+| Repository | `docker compose up -d --pull always server` |
 
-The updated Compose file selects the release image. If you
-[build locally](../start/server.md#build-it-yourself), run
-`docker compose up -d --build` after `git pull` instead.
+If you use a different image, follow the matching instructions.
 
-## With a custom image or Compose file
-
-- **Fixed version** — update the tag in `MODULO_IMAGE` or `image:` to the
+- **Fixed version** — change the tag in `image:` to the
   desired [release](https://github.com/certainhuman/modulo-music/releases)
   and run `docker compose up -d`. On TrueNAS, edit the app and save it.
-- **Moving tag** such as `latest` — run `docker compose pull --policy always server`
-  and then `docker compose up -d`. Use the actual service name if you changed it.
+- **Local build** — run `git pull` in the checkout, check that `image:`
+  still uses your local tag, then run `docker compose up -d --build`.
 - **Release archive** — [load the archive for your server](../start/server.md#install-without-registry-access),
   set the image name to the one Docker prints and recreate the container.
 

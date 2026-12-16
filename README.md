@@ -5,7 +5,7 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/full-player.webp">
-  <img src="docs/images/full-player.gif" width="100%" alt="Modulo’s full player with the Bars visualizer following Monkeys Spinning Monkeys by Kevin MacLeod">
+  <img src="docs/images/full-player.gif" width="100%" alt="Modulo’s full player highlights each word of “Daisy Bell” as the bars move to the music. The controls are collapsed.">
 </picture>
 
 Modulo is a self-hosted music server. Play your own files, find music on
@@ -30,11 +30,8 @@ and [add your music folder](https://certainhuman.github.io/modulo-music/music/mu
 <details>
 <summary>Player demo credits</summary>
 
-The visualizer follows an excerpt from
-[“Monkeys Spinning Monkeys”](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1400011)
-by Kevin MacLeod (incompetech.com), licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-The demo uses Henri Rousseau’s [*Tropical Forest with Monkeys*](https://www.nga.gov/artworks/61253-tropical-forest-monkeys)
-as custom cover art.
+The lyrics and visualizer follow [Edward M. Favor’s 1894 recording](https://commons.wikimedia.org/wiki/File:%27Daisy_Bell%27_-_Original_1894_Phonograph_Recording_with_Lyrics.opus)
+of Harry Dacre’s [“Daisy Bell”](https://en.wikisource.org/wiki/Daisy_Bell).
+The cover art is Alphonse Mucha’s [*Cycles Perfecta*](https://commons.wikimedia.org/wiki/File:Alfons_Mucha_-_1902_-_Cycles_Perfecta.jpg).
 
 </details>

@@ -41,7 +41,7 @@ for feature support. Android uses the workflow run number as its version code.
    to update `Cargo.lock`. The workflow passes that version to Flutter.
 3. Search for the previous image version in `compose.yaml`, `docs/docker.md`
    and `site/pages/start/server.md`. Update the image default, pinned
-   examples, archive filename and local tag. Run the [documentation checks](../AGENTS.md#the-docs-site).
+   examples, archive filename and local tag. Run the [documentation checks](../CONTRIBUTING.md#documentation-checks).
 4. Commit as `Modulo X.Y.Z` and push `master`. Until publication, Compose
    can fall back to building from the checkout if the new image is missing.
 5. From the clean release commit at the repository root, verify the

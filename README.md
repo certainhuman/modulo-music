@@ -27,7 +27,7 @@ and [add your music folder](https://certainhuman.github.io/modulo-music/music/mu
 
 ---
 
-[Contributing](AGENTS.md) · [MIT license](LICENSE)
+[Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
 <details>
 <summary>Player demo credits and license</summary>

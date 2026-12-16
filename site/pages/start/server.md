@@ -2,8 +2,8 @@
 
 Run Modulo on a computer or NAS that stays on while you listen.
 The Docker image includes the server, web app, yt-dlp and ffmpeg.
-Release images and archives run on x86-64. For 64-bit ARM, including
-some Raspberry Pi and NAS models, [build from source](#build-it-yourself).
+Docker automatically selects the x86-64 or ARM64 image for your server.
+Use the same Compose file on either architecture.
 
 !!! warning "Start on a trusted network"
     Anyone who can reach a new server can create its first administrator
@@ -128,8 +128,23 @@ Use `image: modulo-server:local` in your NAS Compose file or set
 
 ## Install without registry access
 
-For an x86-64 server, download `modulo-server-<version>.tar.gz` from a
-[release](https://github.com/certainhuman/modulo-music/releases) on a
-connected machine. Transfer it to the server. For example, for 0.15.0 run
-`docker load -i modulo-server-0.15.0.tar.gz`. Use `modulo-server:0.15.0`
-as the image name in `MODULO_IMAGE` or `image:`, then start the container.
+On a connected machine, download the archive for your server from
+[Releases](https://github.com/certainhuman/modulo-music/releases).
+Copy it to the server and load it with `docker load -i <archive>`.
+Use the local image name in `MODULO_IMAGE` or `image:`.
+
+| Server | Archive | Local image |
+|---|---|---|
+| x86-64 | `modulo-server-<version>.tar.gz` | `modulo-server:<version>` |
+| ARM64 | `modulo-server-<version>-arm64.tar.gz` | `modulo-server:<version>-arm64` |
+
+The 0.15.0 release has only an x86-64 archive. To transfer its ARM64 image,
+run these commands on a connected machine with Docker.
+
+```bash
+docker pull --platform linux/arm64 ghcr.io/certainhuman/modulo-music:0.15.0
+docker save --platform linux/arm64 -o modulo-arm64.tar ghcr.io/certainhuman/modulo-music:0.15.0
+```
+
+Copy `modulo-arm64.tar` to the ARM64 server and run `docker load -i modulo-arm64.tar`.
+Use `ghcr.io/certainhuman/modulo-music:0.15.0` as the image name.

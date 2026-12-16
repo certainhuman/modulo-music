@@ -28,8 +28,8 @@ The updated Compose file selects the release image. If you
   and run `docker compose up -d`. On TrueNAS, edit the app and save it.
 - **Moving tag** such as `latest` — run `docker compose pull --policy always server`
   and then `docker compose up -d`. Use the actual service name if you changed it.
-- **Release archive** — load the new image with `docker load -i`, update
-  the image name to `modulo-server:<version>` and recreate the container.
+- **Release archive** — [load the archive for your server](../start/server.md#install-without-registry-access),
+  set the image name to the one Docker prints and recreate the container.
 
 A restart alone keeps the previous image. Check `docker compose ps` for
 a healthy container and **Administration → Server** for the running

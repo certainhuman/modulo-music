@@ -2,8 +2,8 @@
 
 ## Quick start
 
-The x86-64 release image includes the server, web app, yt-dlp and ffmpeg.
-For ARM64, [build locally](#building-it-yourself).
+Docker selects the x86-64 or ARM64 image for your host. Both include the
+server, web app, yt-dlp and ffmpeg.
 
 **Start on a trusted network.** Anyone who reaches a new server can
 create the first administrator. Finish setup before enabling remote access.
@@ -118,7 +118,7 @@ Set `MODULO_IMAGE=modulo-server:local` in `.env` and run
 `docker compose up -d --build` on x86-64 or ARM64. To transfer this
 image to a machine of the same architecture, use
 [Docker save and load](../site/pages/start/server.md#build-it-yourself).
-To install the x86-64 release archive instead, follow
+To use a release archive, see
 [Install without registry access](../site/pages/start/server.md#install-without-registry-access).
 
 ## Keeping yt-dlp current

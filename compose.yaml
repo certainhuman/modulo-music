@@ -13,12 +13,9 @@ name: modulo
 
 services:
   server:
-    # compose: MODULO_IMAGE. By default the release's image at this
-    # checkout's version, as in Cargo.toml, for x86-64 machines. It is
-    # downloaded when missing, so a new version after `git pull` is
-    # downloaded by `docker compose up -d`. If it can't be, Docker builds it
-    # from this checkout instead (build: below). To build your own, such as
-    # on an ARM machine, name it something else, as MODULO_IMAGE=modulo-server:local,
+    # Compose pulls the pinned release for x86-64 or ARM64. If the image
+    # is unavailable, Compose can build it from this checkout.
+    # To build your own, set MODULO_IMAGE=modulo-server:local in .env
     # and run `docker compose up -d --build`.
     image: ${MODULO_IMAGE:-ghcr.io/certainhuman/modulo-music:0.15.0}
     pull_policy: missing

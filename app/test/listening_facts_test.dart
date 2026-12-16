@@ -95,6 +95,14 @@ double _countEnd(WidgetTester tester, String count, {required String length}) {
   return tester.getTopRight(find.text(count)).dx + (wider > 0 ? wider : 0);
 }
 
+/// Lets what was opened show, while an upgrade's mark moves and so never
+/// lets everything settle.
+Future<void> _whileMarksMove(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 /// Moves a mouse over [finder], and lets what that reveals show.
 Future<TestGesture> _pointAt(WidgetTester tester, Finder finder) async {
   final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -126,6 +134,25 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('keeps its counts in line while a song downloads a better '
+        'copy, how fast it comes standing where the format does', (
+      tester,
+    ) async {
+      final server = _played()..upgradeDownloads(weirdFishesTrackId, 0.42);
+      await pumpApp(tester, desktop, server: server, now: _now);
+      await tester.tap(find.text('In Rainbows'));
+      await _whileMarksMove(tester);
+
+      final speed = _inRow('Weird Fishes / Arpeggi', find.text('1.2 MB/s'));
+      expect(speed, findsOneWidget);
+      expect(_countEnd(tester, '92', length: '5:18'), _headingEnd(tester));
+      expect(_countEnd(tester, '29', length: '3:58'), _headingEnd(tester));
+      expect(
+        tester.getTopRight(speed).dx,
+        tester.getTopRight(_inRow('15 Step', find.text('FLAC'))).dx,
+      );
     });
 
     testWidgets('leaves a song never played without a count', (tester) async {
@@ -386,6 +413,20 @@ void main() {
       );
       await _pointAt(tester, find.text('Reckoner'));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('keep their counts in line while one downloads a better '
+        'copy', (tester) async {
+      final server = _played()..upgradeDownloads(weirdFishesTrackId, 0.42);
+      await songs(tester, desktop, server);
+      await _whileMarksMove(tester);
+
+      expect(
+        _inRow('Weird Fishes / Arpeggi', find.text('1.2 MB/s')),
+        findsOneWidget,
+      );
+      expect(_countEnd(tester, '92', length: '5:18'), _headingEnd(tester));
+      expect(_countEnd(tester, '38', length: '4:59'), _headingEnd(tester));
     });
 
     testWidgets('say it on their second line on a phone', (tester) async {

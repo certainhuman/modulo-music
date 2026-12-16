@@ -264,6 +264,10 @@ class TrackRow extends StatefulWidget {
   /// How wide the [plays] column is.
   static const playsWidth = 56.0;
 
+  /// How wide a row's [mark] or [availability] is: as wide as the widest,
+  /// an upgrade's, so that every row's columns line up whichever it has.
+  static const markWidth = 22.0;
+
   /// The album column's share of a row's width.
   static const albumShare = 0.28;
 
@@ -279,6 +283,15 @@ class _TrackRowState extends State<TrackRow> {
     _hovered.dispose();
     super.dispose();
   }
+
+  /// [mark], centered in the room every row keeps for one, then its gap.
+  Widget _markSlot(Widget mark) => Padding(
+    padding: const EdgeInsets.only(right: 8),
+    child: SizedBox(
+      width: TrackRow.markWidth,
+      child: Center(child: mark),
+    ),
+  );
 
   Widget _leading(BuildContext context) {
     final theme = Theme.of(context);
@@ -558,7 +571,10 @@ class _TrackRowState extends State<TrackRow> {
                       if (columns)
                         SizedBox(
                           width: TrackListHeader.statusWidth,
-                          child: statusText,
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: statusText,
+                          ),
                         )
                       else if (plays != null)
                         // At least as wide in every row, so the counts
@@ -583,14 +599,10 @@ class _TrackRowState extends State<TrackRow> {
                           child: statusText,
                         ),
                       if (widget.mark case final mark?)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: mark,
-                        )
+                        _markSlot(mark)
                       else if (widget.availability case final availability?)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: AvailabilityMark(
+                        _markSlot(
+                          AvailabilityMark(
                             availability,
                             detail: widget.status ?? widget.format,
                           ),
@@ -741,7 +753,10 @@ class TrackListHeader extends StatelessWidget {
   /// From the end of the plays to the clock over the lengths, in a list of
   /// numbered rows: the status, the mark with its gap, the heart, and the
   /// lengths less the clock itself, which stands 12 short of their end.
-  static const _afterPlays = statusWidth + 26 + 40 + 40 - 16 - 12;
+  static const _afterPlays = statusWidth + _markRoom + 40 + 40 - 16 - 12;
+
+  /// A row's mark with its gap.
+  static const _markRoom = TrackRow.markWidth + 8;
 
   @override
   Widget build(BuildContext context) {
@@ -788,7 +803,9 @@ class TrackListHeader extends StatelessWidget {
                         ),
                       // Over the status and the heart, and with the
                       // plays, which are set to the right, the mark too.
-                      SizedBox(width: statusWidth + 40 + (plays ? 26 : 0)),
+                      SizedBox(
+                        width: statusWidth + 40 + (plays ? _markRoom : 0),
+                      ),
                       // Over the lengths, then the menu, and the handles.
                       SizedBox(
                         width: 40,

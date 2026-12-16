@@ -636,15 +636,17 @@ class _Star extends CustomPainter {
 
 /// How far a download has got, in words, where a row has room: how fast it
 /// comes, or else how much is there; [wide] says both. The glass of the
-/// mark beside it fills as it arrives.
+/// mark beside it fills as it arrives. In a row it stands against the mark,
+/// as the format it stands in for does, clear of a count before it.
 class UpgradeProgress extends StatelessWidget {
   const UpgradeProgress({super.key, required this.transfer, this.wide = false});
 
   final UpgradeTransfer transfer;
   final bool wide;
 
-  /// How wide it is in a row.
-  static const width = 72.0;
+  /// How wide it is in a row: the room a row keeps for what it says of its
+  /// audio, less the gap before the mark.
+  static const width = 64.0;
 
   @override
   Widget build(BuildContext context) {
@@ -664,6 +666,7 @@ class UpgradeProgress extends StatelessWidget {
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
+      textAlign: wide ? null : TextAlign.end,
     );
     // Said by the mark beside it.
     return ExcludeSemantics(

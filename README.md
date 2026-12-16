@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/full-player.webp">
-  <img src="docs/images/full-player.gif" width="100%" alt="Modulo’s full player highlights each word of “Daisy Bell” as the bars move to the music. The controls are collapsed.">
+  <img src="docs/images/full-player.gif" width="100%" alt="Modulo’s full player highlights the lyrics of “Discipline” by Nine Inch Nails word by word. The visualizer moves to the beat above the collapsed controls.">
 </picture>
 
 <h1 align="center"><img src="app/assets/icon/modulo.svg" width="24" height="24" alt=""> Modulo</h1>
@@ -30,10 +30,14 @@ and [add your music folder](https://certainhuman.github.io/modulo-music/music/mu
 [Contributing](AGENTS.md) · [MIT license](LICENSE)
 
 <details>
-<summary>Player demo credits</summary>
+<summary>Player demo credits and license</summary>
 
-The lyrics and visualizer follow [Edward M. Favor’s 1894 recording](https://commons.wikimedia.org/wiki/File:%27Daisy_Bell%27_-_Original_1894_Phonograph_Recording_with_Lyrics.opus)
-of Harry Dacre’s [“Daisy Bell”](https://en.wikisource.org/wiki/Daisy_Bell).
-The cover art is Alphonse Mucha’s [*Cycles Perfecta*](https://commons.wikimedia.org/wiki/File:Alfons_Mucha_-_1902_-_Cycles_Perfecta.jpg).
+The demo syncs the lyrics and visualizer to the first chorus of “Discipline”
+by Nine Inch Nails, from [*The Slip*](https://archive.org/details/nine_inch_nails_the_slip)
+(2008). Words and music by Trent Reznor. Art direction by Rob Sheridan and Trent Reznor.
+
+The [original music and artwork](https://wiki.creativecommons.org/Case_Studies/Nine_Inch_Nails_The_Slip),
+the animated demo and its still image are licensed under
+[CC BY-NC-SA 3.0 US](https://creativecommons.org/licenses/by-nc-sa/3.0/us/).
 
 </details>

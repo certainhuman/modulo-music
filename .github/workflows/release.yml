@@ -7,18 +7,10 @@
 # Run by hand from the Actions tab, it builds everything without publishing:
 # the builds can be downloaded from the run's page for a day.
 #
-# Every job but the Apple ones runs on one of two self-hosted runners on the
-# release PC, set up with ci/pc-runner/: "modulo-pc-wsl" in its WSL Ubuntu
-# 24.04 (the tests, the image, the Linux app, the release) and
-# "modulo-pc-windows" on Windows (the Windows and Android apps). They have no
-# other labels, so nothing else reaches them, and they keep their tools and
-# build caches between runs. Not on the server's own machine: building there
-# stalled the other services on its disk.
-#
-# The iOS and macOS apps can only be built on a Mac, so they are built on
-# GitHub's own macOS runners, which are free for a public repository and
-# charged at ten times Linux's rate for a private one. While the repository
-# is private their jobs are skipped, and the release goes ahead without them.
+# The release PC runs the tests, the x86-64 image build, the desktop Linux,
+# Windows and Android builds, and publication. See ci/pc-runner/ for setup.
+# Public builds also use GitHub's ARM64 Linux runner for the server image
+# and macOS runners for the Apple apps.
 #
 # Only tags and people with write access can start it: it runs on that PC and
 # is given the Android signing key, so it must never run code from pull
@@ -126,44 +118,32 @@ jobs:
           du -sh "$HOME/.cache/modulo-release" || true
 
   image:
-    name: Server image
+    name: Server image (${{ matrix.arch }})
     needs: check
-    runs-on: modulo-pc-wsl
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event.repository.private && '["amd64"]' || '["amd64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'modulo-pc-wsl' }}
+    timeout-minutes: 120
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # With WSL's Docker Engine, whose build cache keeps the layers between
-      # releases: usually only the workspace's own code is built again. The
-      # labels are what ghcr.io shows: the repository it links the package
-      # to, a description and the license. They change the image's
-      # configuration alone, not its cached layers.
-      - name: Server image
-        run: |
-          docker build --progress plain --tag "modulo-server:$VERSION" \
-            --label "org.opencontainers.image.title=Modulo server" \
-            --label "org.opencontainers.image.description=Modulo, your own music server, with yt-dlp, ffmpeg and the web app inside." \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.version=$VERSION" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.licenses=MIT" \
-            .
-          mkdir -p dist
-          # An archive that `docker load` takes, for a machine that doesn't
-          # pull from ghcr.io. The ghcr job below pushes this same archive.
-          docker save "modulo-server:$VERSION" | gzip -1 > "dist/modulo-server-$VERSION.tar.gz"
-          # The archive is what is released. The layers stay in the build cache.
-          docker image rm "modulo-server:$VERSION"
-          # Except layers no build has used for 7 days: earlier releases' code.
-          docker builder prune -f --filter until=168h >/dev/null
+      - name: Build, test and save the server image
+        run: bash ci/build-server-image.sh "$ARCH" "$VERSION"
+
+      - name: Trim the release PC's Docker cache
+        if: matrix.arch == 'amd64'
+        run: docker builder prune -f --filter until=168h >/dev/null
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server-image
+          name: server-image-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
           retention-days: 1
@@ -477,7 +457,7 @@ jobs:
       # files in.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: "{server-image,android-app,linux-app,windows-build,ios-app,macos-app}"
+          pattern: "{server-image-amd64,server-image-arm64,android-app,linux-app,windows-build,ios-app,macos-app}"
           path: ${{ runner.temp }}/dist
           merge-multiple: true
 
@@ -520,7 +500,12 @@ jobs:
 
       - name: Checksums
         working-directory: ${{ runner.temp }}/dist
-        run: sha256sum -- * > SHA256SUMS
+        run: |
+          test -s "modulo-server-$VERSION.tar.gz"
+          if [[ "${{ github.event.repository.private }}" == false ]]; then
+            test -s "modulo-server-$VERSION-arm64.tar.gz"
+          fi
+          sha256sum -- * > SHA256SUMS
 
       # gh is installed on the runner (ci/pc-runner/setup-wsl.sh).
       - name: Release
@@ -533,13 +518,7 @@ jobs:
             --generate-notes \
             --verify-tag
 
-  # The server's image on GitHub's container registry, ghcr.io, for
-  # compose.yaml and people's own Compose files to pull rather than build or
-  # load. It is the release's own modulo-server-<version>.tar.gz, pushed
-  # once the release is made, so that a run whose release fails publishes
-  # nothing. x86-64 only, as the image is built. Like the Apple jobs, only
-  # while the repository is public; the package's first push also needs it
-  # made public once, by hand (docs/releasing.md).
+  # Publish only after the public release has both server archives.
   ghcr:
     name: Server image on ghcr.io
     needs: [check, release]
@@ -557,40 +536,31 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
-      # The archive comes from the release rather than the run's artifacts,
-      # which last a day, so that re-running this job later still works.
-      # Docker is given a configuration folder of its own in the job's
-      # temporary folder, so that the token is never written to the runner's
-      # ~/.docker; the next step logs out and deletes it, whatever happens.
-      - name: Push the image
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A retry can use the release even after the run's artifacts expire.
+      - name: Publish both images under the same tags
         env:
           GH_TOKEN: ${{ github.token }}
           DOCKER_CONFIG: ${{ runner.temp }}/docker-config
         run: |
+          set -euo pipefail
           dir="$RUNNER_TEMP/image"
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --pattern "modulo-server-$VERSION.tar.gz" --pattern SHA256SUMS --dir "$dir"
-          (cd "$dir" && sha256sum --check --ignore-missing SHA256SUMS)
-          docker load --quiet --input "$dir/modulo-server-$VERSION.tar.gz"
-          # ghcr.io takes lowercase names only.
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          tags=("$VERSION")
-          # A plain MAJOR.MINOR.PATCH also moves MAJOR.MINOR and latest; a
-          # pre-release such as 1.0.0-rc.1 gets only its own tag.
-          if [[ $VERSION =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
-            tags+=("${BASH_REMATCH[1]}" latest)
-          fi
+            --pattern "modulo-server-$VERSION.tar.gz" \
+            --pattern "modulo-server-$VERSION-arm64.tar.gz" \
+            --pattern SHA256SUMS --dir "$dir"
+          (
+            cd "$dir"
+            for archive in "modulo-server-$VERSION.tar.gz" "modulo-server-$VERSION-arm64.tar.gz"; do
+              awk -v file="$archive" '$2 == file {print $1 "  " file}' SHA256SUMS | sha256sum --check -
+            done
+          )
           mkdir -p "$DOCKER_CONFIG"
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          for tag in "${tags[@]}"; do
-            docker tag "modulo-server:$VERSION" "$image:$tag"
-            # Docker keeps the image in an index beside the build's
-            # provenance. Pushing the amd64 image alone, without that index,
-            # lets ghcr.io read its labels, and lists no "unknown/unknown"
-            # platform.
-            docker push --platform linux/amd64 "$image:$tag"
-            echo "- \`$image:$tag\`" >> "$GITHUB_STEP_SUMMARY"
-          done
+          bash ci/publish-server-images.sh "$dir"
 
       - name: Log out of ghcr.io
         if: always()
@@ -601,5 +571,5 @@ jobs:
           rm -rf -- "$DOCKER_CONFIG"
           # The tags this job made, as the image job removes its own.
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker image rm "modulo-server:$VERSION" "$image:$VERSION" \
-            "$image:${VERSION%.*}" "$image:latest" >/dev/null 2>&1 || true
+          docker image rm "modulo-server:$VERSION" "modulo-server:$VERSION-arm64" \
+            "$image:$VERSION-amd64" "$image:$VERSION-arm64" >/dev/null 2>&1 || true

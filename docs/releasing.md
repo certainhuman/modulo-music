@@ -1,13 +1,15 @@
 # Releasing Modulo
 
 The [release workflow](../.github/workflows/release.yml) tests and builds
-from one tag. The [release PC](release-runners.md) runs the required
-jobs. When the repository is public, GitHub-hosted macOS runners build
-the Apple apps and a separate job publishes the server image to GHCR.
+from one tag. The [release PC](release-runners.md) runs the tests, builds the
+x86-64 server and the Linux, Windows and Android apps, and publishes the
+release. For public repositories, GitHub-hosted runners build the ARM64
+server and the Apple apps.
 
 | Artifact | Contents and availability |
 |---|---|
-| `modulo-server-<version>.tar.gz` | Required x86-64 Docker archive with web app. [Registry publication](#the-server-image-on-ghcrio) follows a successful public release. |
+| `modulo-server-<version>.tar.gz` | x86-64 Docker archive with the web app. |
+| `modulo-server-<version>-arm64.tar.gz` | ARM64 Docker archive with the web app. Required for public releases. |
 | `Modulo-<version>-android-arm64.apk` | Android for 64-bit ARM devices. |
 | `Modulo-<version>-android-arm32.apk` | Android for 32-bit ARM devices. |
 | `Modulo-<version>-linux-x64.tar.gz` | Linux bundle and launcher script. |
@@ -40,8 +42,8 @@ for feature support. Android uses the workflow run number as its version code.
 2. Set `workspace.package.version` in `Cargo.toml` and run `cargo check`
    to update `Cargo.lock`. The workflow passes that version to Flutter.
 3. Search for the previous image version in `compose.yaml`, `docs/docker.md`
-   and `site/pages/start/server.md`. Update the image default, pinned
-   examples, archive filename and local tag. Run the [documentation checks](../CONTRIBUTING.md#documentation-checks).
+   and `site/pages/start/server.md`. Update the default tag and any examples
+   that use the current release. Run the [documentation checks](../CONTRIBUTING.md#documentation-checks).
 4. Commit as `Modulo X.Y.Z` and push `master`. Until publication, Compose
    can fall back to building from the checkout if the new image is missing.
 5. From the clean release commit at the repository root, verify the
@@ -54,8 +56,8 @@ test -n "$version" && git tag "v$version" && git push origin "v$version"
 
 For a dry run choose **Actions → Release → Run workflow** on a branch.
 Artifacts remain available for a day. A manual tag run can publish with
-the publish input enabled. Tag pushes publish automatically after checks,
-image, Android, Linux and Windows builds succeed. Apple failures produce
+the publish input enabled. Tag pushes publish automatically once tests
+and all required server and app builds pass. Apple build failures produce
 warnings and omit the affected downloads. GitHub generates release notes.
 
 ### Verify publication
@@ -64,11 +66,11 @@ warnings and omit the affected downloads. GitHub generates release notes.
   version. Check the workflow summary for omissions or signing warnings.
 - Download all release assets to an empty directory. Run `sha256sum -c SHA256SUMS`
   there and compare the filenames against the table above.
-- For public releases, pull the exact image with
-  `docker pull "ghcr.io/certainhuman/modulo-music:$version"` from a
-  signed-out client. Check the package visibility and image labels.
+- For public releases, run `docker buildx imagetools inspect "ghcr.io/certainhuman/modulo-music:$version"`.
+  Check for both `linux/amd64` and `linux/arm64`. Verify that a signed-out
+  client can pull the image.
 - Check the published [setup guide](https://certainhuman.github.io/modulo-music/start/server/)
-  against the released image and archive. Verify the release links and
+  against the released image and archives. Verify the release links and
   SideStore source when present.
 
 ## The Apple apps
@@ -105,10 +107,17 @@ prompt again after an update. Generate Apple icons with `app/tool/make_icons.py`
 
 ## The server image on ghcr.io
 
-After a successful public release, `ghcr` downloads the published archive,
-checks `SHA256SUMS` and pushes the `linux/amd64` image to
-`ghcr.io/certainhuman/modulo-music`. Stable releases use the full version,
-`<major>.<minor>` and `latest`. Prereleases use only their own tag.
+The release PC builds `linux/amd64`. For public releases, GitHub's
+`ubuntu-24.04-arm` runner builds `linux/arm64`. Each runner starts its
+container, checks `/health` and the web app files, and runs ffmpeg and
+yt-dlp before saving the image.
+
+After a public release, `ghcr` downloads both archives and checks their
+SHA-256 sums, architectures and commit labels. It pushes the images to
+`ghcr.io/certainhuman/modulo-music` under `<version>-amd64` and
+`<version>-arm64`, then checks that the image index lists both digests.
+Stable releases publish that index under the full version, `<major>.<minor>`
+and `latest`. Prereleases publish the index only under the full version.
 
 Only this job needs `packages: write`. It uses `GITHUB_TOKEN` and a
 temporary Docker configuration, then logs out and removes the configuration

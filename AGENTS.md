@@ -181,8 +181,9 @@ Source** to **GitHub Actions**, once, then run the workflow.
 [docker.md](docs/docker.md) and the site's
 [server page](site/pages/start/server.md), commit, and push a `vX.Y.Z` tag.
 The workflow builds on two self-hosted runners on the release PC. While the
-repository is public, it also builds the Apple apps on GitHub's macOS
-runners and pushes the server image to `ghcr.io/certainhuman/modulo-music`.
+repository is public, GitHub-hosted runners build the ARM64 server image
+and the Apple apps. The release PC publishes both x86-64 and ARM64 under
+the same tags at `ghcr.io/certainhuman/modulo-music`.
 
 ## Reference
 

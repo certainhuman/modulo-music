@@ -7,17 +7,17 @@ untrusted pull request code off these runners.
 
 | Custom label | Location | Jobs |
 |---|---|---|
-| `modulo-pc-wsl` | Ubuntu 24.04 under WSL, `/srv/ghr/runner` | Tests, server image, Linux app, release and GHCR publication |
+| `modulo-pc-wsl` | Ubuntu 24.04 under WSL, `/srv/ghr/runner` | Tests, x86-64 server image, Linux app, release and GHCR publication |
 | `modulo-pc-windows` | Windows, `C:\ghr` | Windows and Android apps |
 
-Jobs must request the runner's custom label. Labels select runners and
-provide no authorization boundary.
+Jobs on the release PC must request the runner's custom label. Labels select
+runners and provide no authorization boundary.
 
 ## Setup
 
-1. In WSL install Docker Engine and verify the build user can use it
-   without sudo. Setup uses sudo for Linux build dependencies, ffmpeg,
-   GitHub CLI and rustup.
+1. In WSL install Docker Engine and the Buildx plugin. Verify that the
+   build user can run `docker info` and `docker buildx version` without sudo.
+   Setup uses sudo for Linux build dependencies, ffmpeg, GitHub CLI and rustup.
 2. On Windows install the workflow's Flutter version on `PATH`, Visual
    Studio C++ tools, Android SDK with licenses accepted, JDK 21 with
    `JAVA_HOME` set, rustup and Git. Keep stable Rust current with

@@ -1,12 +1,14 @@
-# <img src="app/assets/icon/modulo.svg" width="36" alt=""> Modulo
-
-**[Documentation](https://certainhuman.github.io/modulo-music/)** ·
-[Downloads](https://github.com/certainhuman/modulo-music/releases/latest)
-
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/full-player.webp">
   <img src="docs/images/full-player.gif" width="100%" alt="Modulo’s full player highlights each word of “Daisy Bell” as the bars move to the music. The controls are collapsed.">
 </picture>
+
+<h1 align="center"><img src="app/assets/icon/modulo.svg" width="32" height="32" align="middle" alt=""> Modulo</h1>
+
+<p align="center">
+  <strong><a href="https://certainhuman.github.io/modulo-music/">Documentation</a></strong> ·
+  <a href="https://github.com/certainhuman/modulo-music/releases/latest">Downloads</a>
+</p>
 
 Modulo is a self-hosted music server. Play your own files, find music on
 YouTube Music, and download songs for offline listening. Move playback
